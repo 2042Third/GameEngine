@@ -29,17 +29,21 @@ namespace Strata
 	namespace ClipDrafts
 	{
 
-		Draft Make(const AnimationClip& source, const Skeleton& skeleton, const std::string& name, const ClipDraftSettings& settings)
+		Draft Make(const AnimationClip& source, const Skeleton& skeleton, const std::string& name, const ClipDraftSettings& settings, bool usualStride)
 		{
 			Draft draft;
-			std::optional<std::vector<AnimationChannelData>> channels = ClipDerivation(skeleton).Derive(source, settings, {}, &draft.Error);
+			draft.Settings = settings;
+			const ClipDerivation derivation(skeleton);
+			if (usualStride)
+				draft.Settings.Stride = derivation.FindUsualStride(source, settings);
+			std::optional<std::vector<AnimationChannelData>> channels = derivation.Derive(source, draft.Settings, {}, &draft.Error);
 			draft.Clip = channels ? AnimationClip::Create(name, std::move(*channels), &draft.Error) : nullptr;
 			if (draft.Clip)
 				draft.Facts = ClipAnalysis(skeleton).Analyze(*draft.Clip);
 			return draft;
 		}
 
-		std::optional<AssetHandle> FindWalk(const EditorAssetManager& assets, AssetHandle model)
+		std::optional<Walk> FindWalk(const EditorAssetManager& assets, AssetHandle model)
 		{
 			const nlohmann::json record = assets.GetImportRecord(model).value_or(nlohmann::json());
 			std::vector<LocomotionStart::ModelClip> clips = LocomotionStart::FindClips(assets, model);
@@ -56,23 +60,27 @@ namespace Strata
 				std::rotate(clips.begin(), clips.begin() + static_cast<std::ptrdiff_t>(*walk), clips.begin() + static_cast<std::ptrdiff_t>(*walk) + 1);
 			for (const LocomotionStart::ModelClip& clip : clips)
 			{
-				const AssetState state = assets.GetAssetState(clip.Clip);
 				const std::optional<ClipMotion> motion = ClipMotion::Find(assets, clip.Clip);
-				if (!motion && state != AssetState::Failed)
+				if (ClipMotion::IsLoading(assets, clip.Clip))
 					return std::nullopt;
 				if (motion && motion->Facts && LocomotionStart::StepsAhead(motion->Facts->GroundVelocity))
-					return clip.Clip;
+					return Walk { clip.Clip };
 			}
-			return UUID::Null();
+			const AssetHandle skeletonHandle = DeriveSubAssetHandle(model, "Skeleton");
+			const Ref<Skeleton> skeleton = assets.GetAssetType(skeletonHandle) == AssetType::Skeleton ? AssetManager::GetAsset<Skeleton>(skeletonHandle) : nullptr;
+			if (!skeleton && assets.IsHandleValid(skeletonHandle) && assets.GetAssetState(skeletonHandle) != AssetState::Failed)
+				return std::nullopt;
+			return Walk { UUID::Null(), !skeleton || ClipAnalysis(*skeleton).HasFeet() };
 		}
 
 	}
 
-	void ClipDraftPreview::Show(EditorContext& context, AssetHandle source, const std::string& name, const ClipDraftSettings& settings)
+	void ClipDraftPreview::Show(EditorContext& context, AssetHandle source, const std::string& name, const ClipDraftSettings& settings, bool usualStride)
 	{
 		if (m_Job && m_Job->Done.load(std::memory_order_acquire))
 		{
 			m_Problem = m_Job->Made.Error;
+			m_Tried = m_Job->Made.Settings;
 			if (m_Job->Made.Clip)
 			{
 				m_Facts = m_Job->Made.Facts;
@@ -84,7 +92,12 @@ namespace Strata
 		}
 		const Entity character = m_Shown && context.GetClipPlayback().GetUnsaved() == m_Shown ? context.GetEditScene()->GetEntityByUUID(context.GetClipPlayback().GetEntity()) : Entity();
 		m_CharacterScale = character ? std::optional(AnimationMath::GetUniformScale(context.GetEditScene()->GetWorldTransform(character))) : std::nullopt;
-		if (m_Job || (m_Begun == settings && m_Source == source && m_Name == name))
+		if (character && m_Reveals && context.GetClipPlayback().IsShown())
+		{
+			context.GetViewport().GetActiveView().Reveal(context, character);
+			m_Reveals = false;
+		}
+		if (m_Job)
 			return;
 		const EditorAssetManager* assets = context.GetAssetManager();
 		const std::optional<AssetMetadata> metadata = assets ? assets->GetMetadata(source) : std::nullopt;
@@ -94,14 +107,21 @@ namespace Strata
 		const Ref<Skeleton> skeleton = AssetManager::GetAsset<Skeleton>(ClipMotion::FindSkeleton(*assets, source));
 		if (!clip || !skeleton)
 			return; // Loading: asked again next frame
+		// The stride it took is what was asked for, from then on.
+		const bool same = m_Begun == settings && m_BegunUsual == usualStride;
+		if ((same || (!usualStride && m_Tried == settings)) && m_Source == source && m_Name == name && m_BegunClip.lock() == clip && m_BegunSkeleton.lock() == skeleton)
+			return;
 		m_Source = source;
 		m_Name = name;
 		m_Begun = settings;
+		m_BegunUsual = usualStride;
+		m_BegunClip = clip;
+		m_BegunSkeleton = skeleton;
 		const Ref<Job> job = CreateRef<Job>();
 		m_Job = job;
-		JobSystem::Submit([job, clip, skeleton, name, settings]()
+		JobSystem::Submit([job, clip, skeleton, name, settings, usualStride]()
 		{
-			job->Made = ClipDrafts::Make(*clip, *skeleton, name, settings);
+			job->Made = ClipDrafts::Make(*clip, *skeleton, name, settings, usualStride);
 			job->Done.store(true, std::memory_order_release);
 		});
 	}

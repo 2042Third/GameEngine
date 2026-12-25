@@ -60,11 +60,12 @@ namespace Strata
 		void FillIn();
 		// The mirrored clip's name goes with the clip's until the person types one.
 		void FollowName();
-		// Whether it starts from a draft of the walk; the walk is looked for while its clips load.
+		// Whether a draft of the walk could be where it starts, and whether it is; the walk is looked for while its clips load.
+		bool CanDraft() const;
 		bool IsDrafting() const;
 		void FindWalk(EditorPanelContext& context);
 		void DrawForm(EditorPanelContext& context, float width);
-		void DrawStart(float width);
+		void DrawStart(EditorPanelContext& context, float width);
 		void Submit(EditorPanelContext& context, bool inBlender);
 		void DrawProgress(EditorPanelContext& context, float width);
 	private:
@@ -85,11 +86,12 @@ namespace Strata
 		bool m_Mirror = false;
 		std::string m_MirrorName;
 		std::string m_FilledMirrorName;
-		std::optional<AssetHandle> m_Walk; // What a draft would be made from: none known yet, or null
+		std::optional<ClipDrafts::Walk> m_Walk; // What a draft would be made from: none known yet, or none there
 		std::string m_WalkName;
-		std::string m_NoDraft; // Why none can be made for this character
+		std::string m_NoDraft; // Why none can be made of it for this character, the way it goes now
 		bool m_WantsDraft = true; // Where there is one: a start of the person's choice sets it
 		ClipDraftSettings m_Draft;
+		bool m_UsualStride = true; // The preview finds the stride that suits the character, until it did or the person sets one
 		ClipDraftPreview m_Preview;
 		bool m_Drafted = false; // What was submitted
 		bool m_InBlender = false;

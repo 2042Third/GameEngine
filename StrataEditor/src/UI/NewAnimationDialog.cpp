@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <initializer_list>
 #include <optional>
 #include <string_view>
@@ -43,20 +44,25 @@ namespace Strata
 		// What a clip is for, and what that fills in.
 		struct Use
 		{
-			const char* ID; // blender.newClip's `use`
+			const char* ID;
+			const char* Command; // blender.newClip's `use`
 			const char* Label;
 			const char* Name;
 			const char* Side; // The mirrored one's; null: a mirrored one is not offered by itself
 			std::optional<float> Turn; // Where a draft of the walk goes (ClipDraftSettings); none: no draft helps
 			const char* Hint;
 		};
-		constexpr std::array<Use, 6> c_Uses = { {
-			{ "stepLeft", "Moving: step left", "StrafeLeft", "right", 90.0f, "Steps to the left on the spot. The mirrored clip steps to the right." },
-			{ "stepRight", "Moving: step right", "StrafeRight", "left", -90.0f, "Steps to the right on the spot. The mirrored clip steps to the left." },
-			{ "backward", "Moving: backward", "WalkBackward", nullptr, 180.0f, "Walks backward on the spot." },
-			{ "forward", "Moving: forward", "WalkForward", nullptr, std::nullopt, "Walks forward on the spot." },
-			{ "loop", "A pose that goes on: standing, sitting", "Stand", nullptr, std::nullopt, "Plays over and over." },
-			{ "once", "Once: a jump, a hit, a wave", "Action", nullptr, std::nullopt, "Plays once and returns to the pose it starts in." }
+		constexpr std::array<Use, 10> c_Uses = { {
+			{ "stepLeft", "stepLeft", "Moving: step left", "StrafeLeft", "right", 90.0f, "Steps to the left on the spot. The mirrored clip steps to the right." },
+			{ "stepRight", "stepRight", "Moving: step right", "StrafeRight", "left", -90.0f, "Steps to the right on the spot. The mirrored clip steps to the left." },
+			{ "backward", "backward", "Moving: backward", "WalkBackward", nullptr, 180.0f, "Walks backward on the spot." },
+			{ "aheadLeft", "stepLeft", "Moving: ahead and left", "StrafeAheadLeft", "right", 45.0f, "Steps ahead and to the left on the spot. The mirrored clip steps ahead and to the right." },
+			{ "aheadRight", "stepRight", "Moving: ahead and right", "StrafeAheadRight", "left", -45.0f, "Steps ahead and to the right on the spot. The mirrored clip steps ahead and to the left." },
+			{ "backLeft", "stepLeft", "Moving: back and left", "StrafeBackLeft", "right", 135.0f, "Steps back and to the left on the spot. The mirrored clip steps back and to the right." },
+			{ "backRight", "stepRight", "Moving: back and right", "StrafeBackRight", "left", -135.0f, "Steps back and to the right on the spot. The mirrored clip steps back and to the left." },
+			{ "forward", "forward", "Moving: forward", "WalkForward", nullptr, std::nullopt, "Walks forward on the spot." },
+			{ "loop", "loop", "A pose that goes on: standing, sitting", "Stand", nullptr, std::nullopt, "Plays over and over." },
+			{ "once", "once", "Once: a jump, a hit, a wave", "Action", nullptr, std::nullopt, "Plays once and returns to the pose it starts in." }
 		} };
 
 		constexpr size_t c_Once = c_Uses.size() - 1;
@@ -103,9 +109,10 @@ namespace Strata
 			return name + "Mirrored";
 		}
 
-		// How long and how turned its steps are, and what comes of it on the scene's character.
-		void DrawDraft(const std::string& probe, ClipDraftSettings& settings, const ClipDraftPreview& preview, float width)
+		// How long and how turned its steps are, and what comes of it on the scene's character. True when the person changed something.
+		bool DrawDraft(const std::string& probe, ClipDraftSettings& settings, const ClipDraftPreview& preview, bool playing, float width)
 		{
+			const ClipDraftSettings before = settings;
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const auto slider = [&](const char* name, const char* label, const char* tooltip, float& value, float unit, float min, float max, const char* format)
 			{
@@ -120,17 +127,22 @@ namespace Strata
 					shown = std::get<float>(*start);
 					changed = true;
 				}
-				UI::ItemProbe::Record(key, true, 0, fmt::format("{:.0f}", shown));
+				UI::ItemProbe::Record(key, (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) == 0, 0, fmt::format("{:.0f}", shown));
 				UI::ItemTooltip(tooltip);
 				if (changed)
 					value = std::clamp(shown / unit, min, max);
 			};
-			slider("Stride", "Length of its steps", "Compared to the walk's. Long steps to a side cross the legs, short ones scurry", settings.Stride, 100.0f,
+			slider("Stride", "Length of its steps", "Compared to the walk's. Long steps to a side are a split, short ones scurry", settings.Stride, 100.0f,
 				ClipDraftSettings::c_MinStride, ClipDraftSettings::c_MaxStride, "%.0f %% of the walk's");
-			slider("HipTurn", "Turn into the way it goes", "How far the feet turn that way. The hips and the knees follow by a part of it", settings.HipTurn, 1.0f, 0.0f,
+			const bool aside = std::abs(std::sin(glm::radians(settings.Turn))) > 0.01f;
+			ImGui::BeginDisabled(!aside);
+			slider("HipTurn", "Turn into the way it goes", aside ? "How far the feet turn that way. The hips and the knees follow by a part of it" : "Only for steps to a side", settings.HipTurn, 1.0f, 0.0f,
 				ClipDraftSettings::c_MaxHipTurn, "%.0f degrees");
-			if (!preview.GetProblem().empty())
-				Caption(fmt::format("No draft with these settings: {}.", preview.GetProblem()), colors.Warning, width, (probe + ".DraftProblem").c_str());
+			ImGui::EndDisabled();
+			if (playing)
+				Caption("Stop the game to see it on the character.", colors.TextSecondary, width, (probe + ".DraftUnseen").c_str());
+			else if (!preview.GetProblem().empty())
+				Caption(fmt::format("No draft with these settings. {}.", StringUtils::Capitalize(preview.GetProblem())), colors.Warning, width, (probe + ".DraftProblem").c_str());
 			else if (preview.GetFacts())
 			{
 				// In metres at the size of the character that shows it.
@@ -142,6 +154,7 @@ namespace Strata
 			}
 			else
 				Caption("Making the draft...", colors.TextSecondary, width);
+			return settings != before;
 		}
 
 		std::string MakeUnique(const std::vector<std::string>& names, const std::string& name)
@@ -176,7 +189,9 @@ namespace Strata
 			return;
 		else
 			m_AssetsVersion = version;
+		// The walk may be another one, or the feet be named.
 		m_Walk.reset();
+		m_NoDraft.clear();
 		const AssetHandle chosen = m_Pose < m_Poses.size() ? m_Poses[m_Pose].Clip : m_From;
 		const float seconds = m_Pose < m_Poses.size() ? m_Poses[m_Pose].Seconds : m_Seconds;
 		const bool first = m_Poses.empty();
@@ -230,11 +245,18 @@ namespace Strata
 		m_Draft = ClipDraftSettings();
 		m_Draft.Turn = use.Turn.value_or(0.0f);
 		m_Draft.Stride = ClipDraftSettings::GetUsualStride(m_Draft.Turn);
+		m_UsualStride = true;
+		m_NoDraft.clear();
+	}
+
+	bool NewAnimationDialog::CanDraft() const
+	{
+		return m_Use && c_Uses[*m_Use].Turn && m_Walk && m_Walk->Clip.IsValid() && m_NoDraft.empty() && !m_From.IsValid();
 	}
 
 	bool NewAnimationDialog::IsDrafting() const
 	{
-		return m_WantsDraft && m_Use && c_Uses[*m_Use].Turn && m_Walk && m_Walk->IsValid() && !m_From.IsValid();
+		return m_WantsDraft && CanDraft();
 	}
 
 	void NewAnimationDialog::FindWalk(EditorPanelContext& context)
@@ -243,9 +265,8 @@ namespace Strata
 			return;
 		const EditorAssetManager& assets = *context.Context.GetAssetManager();
 		m_Walk = ClipDrafts::FindWalk(assets, m_Model);
-		const std::optional<AssetMetadata> walk = m_Walk ? assets.GetMetadata(*m_Walk) : std::nullopt;
+		const std::optional<AssetMetadata> walk = m_Walk ? assets.GetMetadata(m_Walk->Clip) : std::nullopt;
 		m_WalkName = walk ? walk->Name : std::string();
-		m_NoDraft.clear();
 	}
 
 	void NewAnimationDialog::FollowName()
@@ -286,16 +307,19 @@ namespace Strata
 			DrawProgress(context, width);
 		if (m_Phase == Phase::Form && IsDrafting() && !context.Context.IsPlaying())
 		{
-			m_Preview.Show(context.Context, *m_Walk, m_Name, m_Draft);
-			// What the usual settings cannot do is up to the character, and it starts from a pose as before.
-			ClipDraftSettings usual;
-			usual.Turn = m_Draft.Turn;
-			usual.Stride = ClipDraftSettings::GetUsualStride(usual.Turn);
-			if (!m_Preview.GetProblem().empty() && m_Draft == usual)
+			m_Preview.Show(context.Context, m_Walk->Clip, m_Name, m_Draft, m_UsualStride);
+			// The answer for these settings, not for some before them.
+			const std::optional<ClipDraftSettings>& tried = m_Preview.GetSettings();
+			if (m_UsualStride && tried && tried->Turn == m_Draft.Turn && tried->HipTurn == m_Draft.HipTurn)
 			{
-				m_NoDraft = fmt::format("No draft can be made from {} for this character: {}.", m_WalkName, m_Preview.GetProblem());
-				m_Walk = UUID::Null();
-				m_Preview.Stop(context.Context);
+				m_UsualStride = false;
+				m_Draft.Stride = tried->Stride;
+				// What the usual settings cannot do is up to the character, and it starts from a pose as before.
+				if (!m_Preview.GetProblem().empty())
+				{
+					m_NoDraft = fmt::format("No draft can be made from {} for this character. {}.", m_WalkName, StringUtils::Capitalize(m_Preview.GetProblem()));
+					m_Preview.Stop(context.Context);
+				}
 			}
 		}
 		else
@@ -303,10 +327,10 @@ namespace Strata
 		UI::EndModal();
 	}
 
-	void NewAnimationDialog::DrawStart(float width)
+	void NewAnimationDialog::DrawStart(EditorPanelContext& context, float width)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
-		const bool canDraft = m_Use && c_Uses[*m_Use].Turn && m_Walk && m_Walk->IsValid() && !m_From.IsValid();
+		const bool canDraft = CanDraft();
 		const bool drafting = IsDrafting();
 		const std::string draft = fmt::format("A draft made from {}", m_WalkName);
 		ImGui::TextUnformatted(drafting ? "Starts as" : m_Poses[m_Pose].Seconds > 0.0f ? "Starts and ends in the pose of" : m_Poses[m_Pose].Clip.IsValid() ? "Starts and ends in the first pose of" : "Starts and ends in");
@@ -335,13 +359,26 @@ namespace Strata
 		UI::ItemProbe::Record("NewAnimation.Pose", true, 0, drafting ? draft : m_Poses[m_Pose].Name);
 		if (drafting)
 		{
-			DrawDraft("NewAnimation", m_Draft, m_Preview, width);
+			// What the person set is theirs, also before the usual stride was found.
+			if (DrawDraft("NewAnimation", m_Draft, m_Preview, context.Context.IsPlaying(), width))
+				m_UsualStride = false;
 			return;
 		}
 		if (!m_NoDraft.empty())
 			Caption(m_NoDraft, colors.TextSecondary, width, "NewAnimation.NoDraft");
+		else if (m_Use && c_Uses[*m_Use].Turn && m_Walk && !m_Walk->Clip.IsValid() && !m_From.IsValid())
+		{
+			Caption(m_Walk->HasFeet ? "No draft: this model has no clip that walks forward to make it from."
+				: "No draft: Strata finds no feet, because no bone is called foot or ankle. Name them in the model's import settings, as Left Foot and Right Foot.",
+				colors.TextSecondary, width, "NewAnimation.NoDraft");
+			if (!m_Walk->HasFeet && UI::LinkButton("NewAnimation.NameFeet", "Show the Import Settings", Icons::ArrowRight))
+			{
+				context.Shell->ShowAsset(m_Model);
+				ImGui::CloseCurrentPopup();
+			}
+		}
 		Caption(fmt::format("It lasts {}. In Blender the last key ends it: move the last keys in the Dope Sheet to make it longer or shorter.",
-			m_Use && BlenderBridge::NewClip::IsStep(c_Uses[*m_Use].ID) ? "two thirds of a second, quick enough to keep up with a walk to the side" : "one second"),
+			m_Use && BlenderBridge::NewClip::IsStep(c_Uses[*m_Use].Command) ? "two thirds of a second, quick enough to keep up with a walk to the side" : "one second"),
 			colors.TextSecondary, width, "NewAnimation.Length");
 	}
 
@@ -356,7 +393,7 @@ namespace Strata
 		ImGui::TextUnformatted("What is it for?");
 		ImGui::SetNextItemWidth(width);
 		const char* use = m_Use ? c_Uses[*m_Use].Label : "Choose...";
-		if (ImGui::BeginCombo("##NewAnimation.Use", use))
+		if (ImGui::BeginCombo("##NewAnimation.Use", use, ImGuiComboFlags_HeightLargest))
 		{
 			for (size_t index = 0; index < c_Uses.size(); index++)
 			{
@@ -376,7 +413,7 @@ namespace Strata
 		UI::TextField("NewAnimation.Name", "Name", m_Name, "StrafeLeft", width);
 		const bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
 		ImGui::Spacing();
-		DrawStart(width);
+		DrawStart(context, width);
 		ImGui::Spacing();
 		const char* side = m_Use ? c_Uses[*m_Use].Side : nullptr;
 		ImGui::Checkbox(side ? fmt::format("Also the {} side, mirrored", side).c_str() : "Also a mirrored one", &m_Mirror);
@@ -422,7 +459,7 @@ namespace Strata
 		}
 		ImGui::SameLine();
 		// A file of the person's own has no action for a clip that Strata made (blender.edit).
-		const bool ready = problem.empty() && (!drafting || m_Preview.GetProblem().empty());
+		const bool ready = problem.empty() && (!drafting || m_Preview.GetProblem().empty() || m_Preview.GetSettings() != m_Draft);
 		const bool canPose = ready && !noBlender && !(drafting && m_OwnFile);
 		if (UI::DialogButton("NewAnimation.PoseInBlender", "Pose in Blender", !drafting, canPose) || (submitted && !drafting && canPose))
 			Submit(context, true);
@@ -444,16 +481,17 @@ namespace Strata
 			parameters["mirror"] = m_MirrorName;
 		if (drafting)
 		{
-			parameters["clip"] = UUIDToJson(*m_Walk);
+			parameters["clip"] = UUIDToJson(m_Walk->Clip);
 			parameters["turn"] = m_Draft.Turn;
-			parameters["stride"] = m_Draft.Stride;
+			if (!m_UsualStride) // Else the command finds it
+				parameters["stride"] = m_Draft.Stride;
 			parameters["hipTurn"] = m_Draft.HipTurn;
 		}
 		else
 		{
 			parameters["asset"] = UUIDToJson(m_Model);
 			if (m_Use)
-				parameters["use"] = c_Uses[*m_Use].ID;
+				parameters["use"] = c_Uses[*m_Use].Command;
 			if (m_Poses[m_Pose].Clip.IsValid())
 				parameters["from"] = UUIDToJson(m_Poses[m_Pose].Clip);
 			if (m_Poses[m_Pose].Seconds > 0.0f)
@@ -639,7 +677,7 @@ namespace Strata
 		const std::optional<AssetMetadata> source = assets->GetMetadata(m_Source);
 		Caption(fmt::format("{}, made from {}", clip->Name, source ? source->Name : std::string("a clip that is gone")), colors.TextSecondary, width);
 		ImGui::Spacing();
-		DrawDraft("ClipDraft", m_Settings, m_Preview, width);
+		DrawDraft("ClipDraft", m_Settings, m_Preview, context.Context.IsPlaying(), width);
 		if (!m_Error.empty())
 			Caption(m_Error, colors.Error, width, "ClipDraft.Error");
 		ImGui::Spacing();
@@ -650,7 +688,7 @@ namespace Strata
 			ImGui::CloseCurrentPopup();
 		}
 		ImGui::SameLine();
-		if (UI::DialogButton("ClipDraft.Confirm", "Change", true, !m_Answer && m_Settings != m_Before && m_Preview.GetProblem().empty()))
+		if (UI::DialogButton("ClipDraft.Confirm", "Change", true, !m_Answer && m_Settings != m_Before && (m_Preview.GetProblem().empty() || m_Preview.GetSettings() != m_Settings)))
 		{
 			const Ref<Answer> answer = CreateRef<Answer>();
 			m_Answer = answer;

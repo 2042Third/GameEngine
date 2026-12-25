@@ -16,6 +16,7 @@
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationPreview.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/ModelClipFiles.h>
@@ -24,6 +25,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <glm/glm.hpp>
 
@@ -328,7 +330,7 @@ TEST_SUITE("Editor.ClipFiles")
 		refuse({ { "clip", walk }, { "name", "Other" }, { "hipTurn", "far" } }, "'hipTurn' must be a number");
 		refuse({ { "clip", result["mirror"] }, { "name", "Other" } }, "'StrafeRight' is itself made from another clip: draft from 'Walk' instead");
 		refuse({ { "clip", result["clip"] }, { "name", "Other" } }, "is a draft");
-		refuse({ { "clip", c_WaveClip }, { "name", "Other" } }, "No draft of 'Wave' can be made: ");
+		refuse({ { "clip", c_WaveClip }, { "name", "Other" } }, "No draft of 'Wave' can be made. ");
 		CHECK(harness.Context.GetUndoStack().GetHistory().size() == before);
 		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
 
@@ -376,6 +378,15 @@ TEST_SUITE("Editor.ClipFiles")
 		// None where none are asked for, and for clips whose feet do not step.
 		CHECK(harness.Run("clip.create", { { "path", "Animations/Bare.stclip" }, { "source", walk }, { "tracks", nlohmann::json::array() } })["setup"]["Tracks"].empty());
 		CHECK(harness.Run("clip.create", { { "path", "Animations/Wave.stclip" }, { "source", c_WaveClip } })["setup"]["Tracks"].empty());
+		// Events of one's own stay as they are given, and are then no measured ones; the clip's own are.
+		nlohmann::json given = created["setup"]["Tracks"];
+		CHECK(harness.Run("clip.create", { { "path", "Animations/Same.stclip" }, { "source", walk }, { "tracks", given } })["setup"]["Tracks"] == given);
+		given[0]["Events"][0]["Duration"] = given[0]["Events"][0]["Duration"].get<double>() * 0.5;
+		const nlohmann::json own = harness.Run("clip.create", { { "path", "Animations/Own.stclip" }, { "source", walk }, { "tracks", given } })["setup"]["Tracks"];
+		CHECK_FALSE(own[0].contains("Measured"));
+		CHECK(own[0]["Events"].size() == given[0]["Events"].size());
+		CHECK(own[0]["Events"][0]["Duration"].get<double>() == doctest::Approx(given[0]["Events"][0]["Duration"].get<double>()));
+		CHECK(own[1]["Measured"] == true);
 		const nlohmann::json refused = { { "path", "Animations/Bad.stclip" }, { "source", c_WaveClip },
 			{ "tracks", { { { "Name", "Feet" }, { "Type", "Foot" }, { "Measured", true } } } } };
 		CHECK_MESSAGE(harness.Try("clip.create", refused).Error.find("has no steps to measure") != std::string::npos, harness.Try("clip.create", refused).Error);
@@ -507,11 +518,14 @@ TEST_SUITE("Editor.ClipFiles")
 		REQUIRE(strider.IsValid());
 		const AssetHandle walk = DeriveSubAssetHandle(strider, "Animation/Walk");
 		// The model's walk is found by its name, never the draft made of it.
-		std::optional<AssetHandle> found;
+		std::optional<ClipDrafts::Walk> found;
 		CHECK(WaitUntil([&]() { context.Update(0.016f); found = ClipDrafts::FindWalk(harness.GetAssets(), strider); return found.has_value(); }, std::chrono::milliseconds(15000)));
-		CHECK(found == walk);
+		REQUIRE(found);
+		CHECK(found->Clip == walk);
 		CHECK(WaitUntil([&]() { context.Update(0.016f); found = ClipDrafts::FindWalk(harness.GetAssets(), harness.Model); return found.has_value(); }, std::chrono::milliseconds(15000)));
-		CHECK(found == UUID::Null());
+		REQUIRE(found);
+		CHECK_FALSE(found->Clip.IsValid());
+		CHECK_FALSE(found->HasFeet); // It is an arm
 
 		context.NewScene();
 		harness.Run("asset.place", { { "asset", "Models/Strider.gltf" }, { "point", { 0, 0, 0 } } });
@@ -526,7 +540,40 @@ TEST_SUITE("Editor.ClipFiles")
 		};
 		REQUIRE(show([&]() { return playback.GetUnsaved() != nullptr; }));
 		CHECK(preview.GetProblem().empty());
+		CHECK(preview.GetSettings() == settings);
 		CHECK(preview.GetUnseen().empty());
+		// The character has the pose of the clip that is no asset yet, not that of the walk it stands in for.
+		const Ref<Skeleton> skeleton = AssetManager::LoadAssetSync<Skeleton>(DeriveSubAssetHandle(strider, "Skeleton"));
+		const Ref<AnimationClip> walking = AssetManager::LoadAssetSync<AnimationClip>(walk);
+		REQUIRE(skeleton);
+		REQUIRE(walking);
+		const auto checkPose = [&]()
+		{
+			const auto requests = context.GetAnimationPreview().GetRequests();
+			REQUIRE(requests.size() == 1);
+			SkeletonPose shown;
+			REQUIRE(context.GetAnimationPreview().GetPose(requests[0].first, shown));
+			REQUIRE(shown.Joints.size() == skeleton->GetJointCount());
+			const auto findDistance = [&](const AnimationClip& clip)
+			{
+				std::vector<JointPose> pose(skeleton->GetRestPose().begin(), skeleton->GetRestPose().end());
+				clip.Sample(clip.Bind(*skeleton), std::fmod(requests[0].second.Time, clip.GetDuration()), pose);
+				std::vector<glm::mat4> model(pose.size());
+				skeleton->ComputeModelTransforms(pose, model);
+				float most = 0.0f;
+				for (const char* foot : { "Foot.L", "Foot.R" })
+				{
+					const JointIndex joint = skeleton->FindJoint(foot);
+					REQUIRE(joint != c_NoJoint);
+					most = std::max(most, glm::length(glm::vec3(model[joint][3] - shown.Joints[joint][3])));
+				}
+				return most;
+			};
+			CHECK(findDistance(*requests[0].second.Unsaved) < 1.0e-3f);
+			CHECK(findDistance(*walking) > 0.03f);
+		};
+		context.Update(0.2f);
+		checkPose();
 		CHECK(playback.GetClip() == walk);
 		CHECK(playback.GetUnsaved()->GetName() == "StrafeLeft");
 		REQUIRE(preview.GetFacts());
@@ -543,12 +590,33 @@ TEST_SUITE("Editor.ClipFiles")
 		REQUIRE(show([&]() { return playback.GetUnsaved() != first; }));
 		CHECK(getRequest().Time >= time);
 		CHECK(preview.GetFacts()->GroundVelocity.x == doctest::Approx(0.36f).epsilon(0.03));
+		context.Update(0.016f);
+		checkPose();
 		// Settings without a draft: says why, and the last one plays on.
 		settings.Stride = 5.0f;
 		REQUIRE(show([&]() { return !preview.GetProblem().empty(); }));
+		CHECK(preview.GetSettings()->Stride == 5.0f); // What the problem is about, whatever is asked for next
 		CHECK(playback.IsPlaying());
 		settings.Stride = 0.4f;
 		REQUIRE(show([&]() { return preview.GetProblem().empty(); }));
+		CHECK(preview.GetSettings() == settings);
+		// The usual stride in place of the settings', which is not made again once it is what is asked for.
+		const auto ask = [&](bool usual, const std::function<bool()>& condition)
+		{
+			return WaitUntil([&]() { preview.Show(context, walk, "StrafeLeft", settings, usual); context.Update(0.016f); return condition(); }, std::chrono::milliseconds(15000));
+		};
+		REQUIRE(ask(true, [&]() { return preview.GetSettings()->Stride != 0.4f; }));
+		CHECK(preview.GetSettings()->Stride == doctest::Approx(0.65f));
+		const Ref<const AnimationClip> usual = playback.GetUnsaved();
+		settings = *preview.GetSettings();
+		for (int update = 0; update < 30; update++)
+			ask(false, []() { return true; });
+		CHECK(playback.GetUnsaved() == usual);
+		CHECK(harness.GetAssets().GetChangeVersion() == assets);
+		// The walk is another one: so is the draft.
+		harness.Run("asset.reimport", { { "asset", "Models/Strider.gltf" } });
+		CHECK(ask(false, [&]() { return playback.GetUnsaved() != usual; }));
+		const uint64_t imported = harness.GetAssets().GetChangeVersion();
 		preview.Stop(context);
 		CHECK_FALSE(playback.IsPlaying());
 		CHECK(playback.GetUnsaved() == nullptr);
@@ -561,7 +629,7 @@ TEST_SUITE("Editor.ClipFiles")
 		preview.Stop(context);
 		CHECK(playback.IsPlaying());
 		CHECK(context.GetUndoStack().GetHistory().size() == steps);
-		CHECK(harness.GetAssets().GetChangeVersion() == assets);
+		CHECK(harness.GetAssets().GetChangeVersion() == imported);
 
 		// Without a character there is a draft, and what is missing.
 		context.NewScene();

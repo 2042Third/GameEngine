@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <utility>
 #include <vector>
 
@@ -344,51 +345,59 @@ namespace Strata::BlenderActions
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record(fmt::format("{}.{}", probe, note.ID), true, 0, note.Text);
 			bool first = true;
+			// Beside the button before it, or below when the panel is too narrow.
+			const auto placeButton = [&first](const char* label)
+			{
+				const ImGuiStyle& style = ImGui::GetStyle();
+				if (!first && ImGui::GetItemRectMax().x + style.ItemSpacing.x + UI::DialogButtonWidth(label) <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x)
+					ImGui::SameLine();
+				first = false;
+			};
 			UseForMovement::Stepping stepping;
-			AssetHandle other = UUID::Null();
+			std::vector<AssetHandle> others; // Those that are no steps
 			if (note.ID == "unused")
 			{
 				const std::vector<AssetHandle> unusedClips = context.GetBlenderBridge().GetUnusedClips(context, model);
 				stepping = UseForMovement::FindStepping(context, model, unusedClips);
-				// The first that is no step.
-				const auto still = std::find_if(unusedClips.begin(), unusedClips.end(), [&stepping](AssetHandle clip) { return std::find(stepping.Clips.begin(), stepping.Clips.end(), clip) == stepping.Clips.end(); });
-				other = still != unusedClips.end() ? *still : UUID::Null();
+				std::copy_if(unusedClips.begin(), unusedClips.end(), std::back_inserter(others),
+					[&stepping](AssetHandle clip) { return std::find(stepping.Clips.begin(), stepping.Clips.end(), clip) == stepping.Clips.end(); });
 			}
 			const bool canMove = !stepping.Clips.empty();
 			if (canMove || !stepping.Reason.empty())
 			{
 				const std::string id = fmt::format("{}.{}.use", probe, note.ID);
+				placeButton("Use for Movement");
 				if (UI::DialogButton(id.c_str(), "Use for Movement", canMove, canMove))
 					used = stepping.Clips;
 				UI::ItemTooltip(UseForMovement::GetTooltip(stepping.Reason));
-				first = false;
 			}
-			const std::optional<AssetMetadata> otherMetadata = other.IsValid() ? context.GetAssetManager()->GetMetadata(other) : std::nullopt;
-			if (otherMetadata)
+			for (size_t index = 0; index < others.size(); index++)
 			{
-				if (!first)
-					ImGui::SameLine();
-				first = false;
-				if (UI::DialogButton(fmt::format("{}.{}.useOther", probe, note.ID).c_str(), fmt::format("Use {}...", otherMetadata->Name).c_str(), !canMove))
-					asked = other;
+				const std::optional<AssetMetadata> metadata = context.GetAssetManager()->GetMetadata(others[index]);
+				if (!metadata)
+					continue;
+				const std::string label = fmt::format("Use {}...", metadata->Name);
+				placeButton(label.c_str());
+				const std::string id = index == 0 ? fmt::format("{}.{}.useOther", probe, note.ID) : fmt::format("{}.{}.useOther{}", probe, note.ID, index + 1);
+				if (UI::DialogButton(id.c_str(), label.c_str(), !canMove && index == 0))
+					asked = others[index];
 				UI::ItemTooltip(UseForMovement::c_UseTooltip);
 			}
 			for (const BlenderNote::Button& button : note.Buttons)
 			{
-				if (!first)
-					ImGui::SameLine();
-				first = false;
 				const std::string id = fmt::format("{}.{}.{}", probe, note.ID, button.ID);
 				// The button that plays a clip also ends it.
 				if (button.Command == "clip.play")
 				{
 					const AssetHandle clip = UUIDFromJson(button.Parameters.value("clip", nlohmann::json())).value_or(UUID::Null());
 					const std::string label = IsPlaying(context, clip) ? fmt::format("Stop{}", button.Label.substr(std::min(button.Label.find(' '), button.Label.size()))) : button.Label;
-					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove && !otherMetadata, !context.IsPlaying()))
+					placeButton(label.c_str());
+					if (UI::DialogButton(id.c_str(), label.c_str(), button.Primary && !canMove && others.empty(), !context.IsPlaying()))
 						toggled = clip;
 					UI::ItemTooltip(context.IsPlaying() ? "Stop the game first" : button.Tooltip);
 					continue;
 				}
+				placeButton(button.Label.c_str());
 				if (UI::DialogButton(id.c_str(), button.Label.c_str(), button.Primary))
 					chosen = button;
 				if (!button.Tooltip.empty())

@@ -675,6 +675,73 @@ TEST_SUITE("Editor.BlenderBridge")
 		CHECK(harness.Wait([&]() { return harness.ListClips() == "Wave (Model), Swing (Model), WaveRight (Blender)"; }));
 	}
 
+	TEST_CASE("A draft becomes a clip of its own in Blender when the person says so, and its mirror image follows that")
+	{
+		BridgeHarness harness;
+		constexpr const char* c_Strider = "Models/Strider.gltf";
+		harness.Model = harness.GetAssets().FindAssetByPath(c_Strider);
+		REQUIRE(harness.Model.IsValid());
+		harness.Clips = harness.ProjectFile.parent_path() / "Assets" / "Models" / "Strider.gltf.stkeys";
+		harness.Blend = harness.ProjectFile.parent_path() / "Assets" / "Models" / "Strider.blend";
+		harness.Run("clip.derive", { { "clip", UUIDToJson(harness.GetClip("Walk")) }, { "name", "StrafeLeft" }, { "mirror", "StrafeRight" } });
+		REQUIRE(harness.ListClips().find("StrafeLeft (Draft), StrafeRight (Mirror)") != std::string::npos);
+		const EditorCommandResult refused = harness.Try("blender.edit", { { "asset", c_Strider }, { "clip", "StrafeLeft" } });
+		CHECK_FALSE(refused.Success);
+		CHECK_MESSAGE(refused.Error.find("StrafeLeft is drafted from Walk. Edited on its own, StrafeLeft will no longer follow Walk") != std::string::npos, refused.Error);
+		CHECK(refused.Error.find("or edit") == std::string::npos);
+		CHECK(refused.ErrorData["draftOf"] == "Walk");
+		CHECK_FALSE(refused.ErrorData.contains("mirrorOf"));
+		CHECK_FALSE(FileSystem::Exists(harness.Blend));
+
+		harness.Run("blender.edit", { { "asset", c_Strider }, { "clip", "StrafeLeft" }, { "detach", true } });
+		const nlohmann::json asked = ReadAsked(harness.GetFolder()).value();
+		CHECK(asked["clip"] == "StrafeLeft");
+		REQUIRE(asked["create"].size() == 1);
+		CHECK(asked["create"][0]["numbers"]["frames"].size() > 10);
+		// A new clip that starts in a pose of it has that pose as numbers.
+		harness.Run("blender.newClip", { { "asset", c_Strider }, { "name", "Lean" }, { "frames", 30 }, { "from", "StrafeLeft" }, { "time", 0.25 } });
+		CHECK(ReadAsked(harness.GetFolder()).value()["create"][0]["numbers"]["frames"].size() == 2);
+		harness.Run("blender.edit", { { "asset", c_Strider }, { "clip", "StrafeLeft" }, { "detach", true } });
+		// The walk itself, as Blender would export it under the draft's name.
+		nlohmann::json posed = JsonUtils::Parse(FileSystem::ReadText(harness.GetAssets().GetAbsolutePath(harness.Model)).value()).value();
+		posed.erase("skins");
+		posed.erase("meshes");
+		for (nlohmann::json& node : posed["nodes"])
+		{
+			node.erase("mesh");
+			node.erase("skin");
+		}
+		harness.Save([&](FakeBlend& blend) { blend.Set(FakeAction { "StrafeLeft", "StrafeLeft", "Posed", JsonUtils::Dump(posed) }); }, { "StrafeLeft" });
+		CHECK(harness.Wait([&]() { return harness.ListClips().find("StrafeLeft (Blender), StrafeRight (Mirror)") != std::string::npos; }));
+		harness.Settle();
+		CHECK(harness.Run("clip.analyze", { { "clip", UUIDToJson(harness.GetClip("StrafeLeft")) } })["direction"] == "forward");
+		CHECK(harness.Run("clip.analyze", { { "clip", UUIDToJson(harness.GetClip("StrafeRight")) } })["direction"] == "forward");
+		CHECK_FALSE(harness.ReadClips().Find("StrafeLeft")->Keys.empty());
+	}
+
+	TEST_CASE("A draft of a model with a file of the person's own is not added to that file")
+	{
+		BridgeHarness harness;
+		constexpr const char* c_Strider = "Models/Strider.gltf";
+		harness.Model = harness.GetAssets().FindAssetByPath(c_Strider);
+		REQUIRE(harness.Model.IsValid());
+		const std::filesystem::path own = harness.Directory / "Work" / "Strider.blend";
+		REQUIRE(FileSystem::CreateDirectories(own.parent_path()));
+		FakeBlend blend;
+		blend.Actions.push_back(FakeAction::Turn("Walk", 40.0f));
+		REQUIRE(blend.Write(own));
+		REQUIRE(harness.Run("blender.link", { { "asset", c_Strider }, { "blend", FileSystem::ToUTF8(own) } })["own"] == true);
+		harness.Run("clip.derive", { { "clip", UUIDToJson(harness.GetClip("Walk")) }, { "name", "StrafeLeft" } });
+		for (const bool detach : { false, true })
+		{
+			const EditorCommandResult refused = harness.Try("blender.edit", { { "asset", c_Strider }, { "clip", "StrafeLeft" }, { "detach", detach } });
+			CHECK_FALSE(refused.Success);
+			CHECK_MESSAGE(refused.Error.find("StrafeLeft is drafted from Walk by Strata, and your own Blender file has no action for it. Make an action for it in Blender") != std::string::npos,
+				refused.Error);
+		}
+		CHECK(harness.ListClips().find("StrafeLeft (Draft)") != std::string::npos);
+	}
+
 	TEST_CASE("Blender can save while Strata still reads the file")
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("BlenderSaveWhileRead");

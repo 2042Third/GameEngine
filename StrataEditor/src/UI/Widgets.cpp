@@ -775,6 +775,10 @@ namespace Strata::UI
 	namespace
 	{
 
+		// The dialog that lets what is behind it be looked at, and the frame it said so.
+		ImGuiID s_ClearModal = 0;
+		int s_ClearModalFrame = -1;
+
 		bool BeginModalWindow(const char* name, std::string_view title, bool* open, ImGuiWindowFlags flags, const ModalAside* aside)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
@@ -808,6 +812,11 @@ namespace Strata::UI
 			ImGui::PopStyleVar();
 			if (!visible)
 				return false;
+			if (aside && aside->Clear)
+			{
+				s_ClearModal = ImGui::GetCurrentWindow()->ID;
+				s_ClearModalFrame = ImGui::GetFrameCount();
+			}
 
 			const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
 			Heading(title, TextSize::Title);
@@ -831,6 +840,16 @@ namespace Strata::UI
 	bool BeginModal(const char* name, std::string_view title, bool* open, const ModalAside* aside)
 	{
 		return BeginModalWindow(name, title, open, ImGuiWindowFlags_AlwaysAutoResize, aside);
+	}
+
+	bool IsBesideModal()
+	{
+		const ImGuiContext& g = *ImGui::GetCurrentContext();
+		const ImGuiWindow* modal = ImGui::GetTopMostPopupModal();
+		// Dialogs are drawn after the panels: what it said is a frame old. Nor while one of its sliders is dragged or its list is open.
+		if (!modal || modal->ID != s_ClearModal || ImGui::GetFrameCount() - s_ClearModalFrame > 1 || g.OpenPopupStack.Size > 1 || g.ActiveId != 0)
+			return false;
+		return g.HoveredWindowBeforeClear && g.HoveredWindowBeforeClear->RootWindow == ImGui::GetCurrentWindow()->RootWindow;
 	}
 
 	bool BeginResizableModal(const char* name, std::string_view title, bool* open, const ImVec2& size, const ImVec2& minimumSize)

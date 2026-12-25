@@ -15,6 +15,7 @@
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/GltfImporter.h>
 #include <Strata/Asset/ModelClipFiles.h>
+#include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
 
 #include <algorithm>
@@ -48,7 +49,36 @@ namespace Strata
 			return { { "type", "array" }, { "items", { { "type", "object" } } },
 				{ "description", std::string("Event tracks: [{\"Name\" (unique), \"Type\": \"ID\" | \"Foot\" (foot phases) | \"Transition\" (where "
 					"transitions may leave the state), \"Kind\": \"Immediate\" (moments; ID tracks only, their default) | \"Duration\" (spans), "
-					"\"Sync\": true for the track whose events make the clip's sync track (at most one), \"Events\": [...]}]. ") + c_EventFields } };
+					"\"Sync\": true for the track whose events make the clip's sync track (at most one), \"Measured\": true for a Foot or Footsteps track that holds "
+					"what the clip's feet do and follows the clip (without Events it is filled in; with others than the clip's it is a track like any other), "
+					"\"Events\": [...]}]. ") + c_EventFields } };
+		}
+
+		// "Measured" tracks somebody gives: without events they get what the clip's feet do; those with other events than that are theirs.
+		bool FillMeasuredTracks(const EditorContext& context, AnimationClipSetupData& data, std::string& outError)
+		{
+			for (AnimationEventTrack& track : data.Tracks)
+			{
+				if (!track.Measured)
+					continue;
+				AnimationClipSetupData measured;
+				measured.Clip = data.Clip;
+				measured.Tracks = { track };
+				std::string error;
+				const bool found = ClipSetupEdit::MeasureTracks(context, measured, false, &error);
+				if (!track.Events.empty())
+				{
+					track.Measured = found && measured.Tracks[0].Events == track.Events;
+					continue;
+				}
+				if (!found)
+				{
+					outError = fmt::format("Track '{}': {}", track.Name, error);
+					return false;
+				}
+				track = std::move(measured.Tracks[0]);
+			}
+			return true;
 		}
 
 		// An optional number of seconds; records the problem in `arguments` when it is not one.
@@ -315,7 +345,7 @@ namespace Strata
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
 				data.Tracks = std::move(*tracks);
 				// Without tracks it starts with what the clip's feet do.
-				if (!ClipSetupEdit::MeasureTracks(context, data, !arguments.Has("tracks"), &error))
+				if (arguments.Has("tracks") ? !FillMeasuredTracks(context, data, error) : !ClipSetupEdit::MeasureTracks(context, data, true, &error))
 					return EditorCommandResult::InvalidParameters(error);
 				if (!AnimationClipSetup::Validate(data, &error))
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
@@ -353,18 +383,8 @@ namespace Strata
 				if (!tracks)
 					return EditorCommandResult::InvalidParameters(fmt::format("Invalid clip setup: {}", error));
 				data.Tracks = std::move(*tracks);
-				// "Measured" without events asks for them; with events of its own the track is somebody's (SetData).
-				for (AnimationEventTrack& track : data.Tracks)
-				{
-					if (!track.Measured || !track.Events.empty())
-						continue;
-					AnimationClipSetupData measured;
-					measured.Clip = data.Clip;
-					measured.Tracks = { track };
-					if (!ClipSetupEdit::MeasureTracks(context, measured, false, &error))
-						return EditorCommandResult::InvalidParameters(fmt::format("Track '{}': {}", track.Name, error));
-					track = std::move(measured.Tracks[0]);
-				}
+				if (!FillMeasuredTracks(context, data, error))
+					return EditorCommandResult::InvalidParameters(error);
 				AnimationClipSetup::SortEvents(data);
 				return CommitSetup(context, handle, data, "Set events");
 			} });
@@ -649,7 +669,7 @@ namespace Strata
 			"and shortened, and the legs are solved again with the character's own bones; body and arms keep the walk's timing. It is a draft to start from: "
 			"look at it (clip.play), use it (animgraph.useClip), and let a person finish it in Blender (blender.edit with detach). It is made by the model's "
 			"import and follows every change of the clip it is made from. Given a draft, it changes that one's settings instead (no name or mirror then). "
-			"Fails, with the reason, for a clip whose feet do not step (clip.analyze) or that is itself made from another one, for a character without two "
+			"Fails, with the reason, for a clip whose feet do not step (clip.analyze), that goes another way than its character faces (draft from the walk ahead) or that is itself made from another one, for a character without two "
 			"legs of a thigh, a shin and a foot (named foot or ankle, with a left and a right one), for steps its legs cannot reach and for a name another clip has. "
 			"Answers once the clips are imported, so editor.batch refuses it. Returns what clip.rename returns, of the draft, and draftOf (the clip it follows), "
 			"turn, stride, hipTurn, direction and groundSpeed (as clip.analyze) and mirror (the mirrored clip, or null).",
@@ -657,9 +677,9 @@ namespace Strata
 				{ "name", StringSchema("The new clip's name, e.g. \"StrafeLeft\"") },
 				{ "direction", { { "type", "string" }, { "enum", { "left", "right", "back" } }, { "description", "Where it goes (default left)" } } },
 				{ "turn", NumberSchema("Instead of direction, for the ways between: degrees from the walk's way to its left (-180 to 180; 45: ahead and left)") },
-				{ "stride", NumberSchema("Length of a step as a share of the walk's, 0.2 to 1.5 (default 0.65, back 0.9). Longer steps to the side cross the legs, "
-					"shorter ones scurry") },
-				{ "hipTurn", NumberSchema("Degrees the feet turn into the way it goes, 0 to 60 (default 20); body and knees follow by a part of it") },
+				{ "stride", NumberSchema("Length of a step as a share of the walk's, 0.2 to 1.5 (default 0.65, back 0.9, or less where this character's legs would do the "
+					"splits: the answer says which). Longer steps to the side are a split, shorter ones scurry") },
+				{ "hipTurn", NumberSchema("Degrees the feet turn into the way it goes, 0 to 60 (default 20); hips and knees follow by a part of it. Nothing for a walk back") },
 				{ "mirror", StringSchema("Also adds its mirrored clip, with this name, e.g. \"StrafeRight\"") } }, { "clip" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -687,8 +707,7 @@ namespace Strata
 						arguments.SetError(fmt::format("Parameter 'direction' is \"left\", \"right\" or \"back\", not \"{}\"", direction));
 					settings.Turn = direction == "left" ? 90.0f : direction == "right" ? -90.0f : 180.0f;
 				}
-				if (!present)
-					settings.Stride = ClipDraftSettings::GetUsualStride(settings.Turn);
+				const bool usualStride = !present && !arguments.Has("stride");
 				settings.Stride = arguments.GetFloat("stride", settings.Stride, ClipDraftSettings::c_MinStride, ClipDraftSettings::c_MaxStride);
 				settings.HipTurn = arguments.GetFloat("hipTurn", settings.HipTurn, 0.0f, ClipDraftSettings::c_MaxHipTurn);
 				if (!arguments.IsValid())
@@ -709,28 +728,28 @@ namespace Strata
 				{
 					std::string Key;
 					std::string Mirror;
-					std::optional<ClipFacts> Facts;
+					ClipDrafts::Draft Made;
 				};
 				const Ref<Added> added = CreateRef<Added>(); // Written by the edit, read once it ended
 				return ModelClipEdit::Run(context, target.Model, present ? fmt::format("Change Draft {}", target.Name) : fmt::format("Draft Clip {} from {}", name, target.Name),
-					[added, source, skeleton, key = target.Key, changes = present.has_value(), name, mirror, settings](ModelClipFile& file, std::span<const ModelOwnClip> own,
-						std::string& outError)
+					[added, source, skeleton, key = target.Key, changes = present.has_value(), name, mirror, settings, usualStride](ModelClipFile& file,
+						std::span<const ModelOwnClip> own, std::string& outError)
 					{
-						added->Key = changes ? key : file.AddDraft(key, name, settings, own, &outError);
-						if (added->Key.empty() || (changes && !file.SetDraft(key, settings, &outError)))
+						added->Made = ClipDrafts::Make(*source, *skeleton, name, settings, usualStride);
+						const ClipDrafts::Draft& made = added->Made;
+						added->Key = changes ? key : file.AddDraft(key, name, made.Settings, own, &outError);
+						if (added->Key.empty() || (changes && !file.SetDraft(key, made.Settings, &outError)))
 							return false;
 						if (!mirror.empty() && (added->Mirror = file.AddMirror(added->Key, mirror, own, &outError)).empty())
 						{
 							outError = fmt::format("The mirrored clip: {}", outError);
 							return false;
 						}
-						const ClipDrafts::Draft made = ClipDrafts::Make(*source, *skeleton, name, settings);
-						added->Facts = made.Facts;
 						if (!made.Clip)
-							outError = fmt::format("No draft of '{}' can be made: {}", source->GetName(), made.Error);
+							outError = fmt::format("No draft of '{}' can be made. {}", source->GetName(), StringUtils::Capitalize(made.Error));
 						return made.Clip != nullptr;
 					},
-					[added, target, followed, settings](EditorContext& context)
+					[added, target, followed](EditorContext& context)
 					{
 						const auto findClip = [&target](const std::string& key) { return DeriveSubAssetHandle(target.Model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, key)); };
 						ModelClipEdit::Target draft = target;
@@ -738,11 +757,12 @@ namespace Strata
 						draft.Clip = findClip(added->Key);
 						nlohmann::json result = ModelClipEdit::DescribeTarget(context, draft);
 						result["draftOf"] = UUIDToJson(followed);
-						result["turn"] = settings.Turn;
-						result["stride"] = settings.Stride;
-						result["hipTurn"] = settings.HipTurn;
-						result["direction"] = added->Facts ? nlohmann::json(ClipMotion::DescribeDirection(added->Facts->GroundVelocity)) : nlohmann::json(nullptr);
-						result["groundSpeed"] = added->Facts ? nlohmann::json(added->Facts->GetGroundSpeed()) : nlohmann::json(nullptr);
+						const std::optional<ClipFacts>& facts = added->Made.Facts;
+						result["turn"] = added->Made.Settings.Turn;
+						result["stride"] = added->Made.Settings.Stride;
+						result["hipTurn"] = added->Made.Settings.HipTurn;
+						result["direction"] = facts ? nlohmann::json(ClipMotion::DescribeDirection(facts->GroundVelocity)) : nlohmann::json(nullptr);
+						result["groundSpeed"] = facts ? nlohmann::json(facts->GetGroundSpeed()) : nlohmann::json(nullptr);
 						result["mirror"] = added->Mirror.empty() ? nlohmann::json(nullptr) : nlohmann::json(UUIDToJson(findClip(added->Mirror)));
 						return result;
 					});
@@ -843,8 +863,8 @@ namespace Strata
 			"Names the joints that are a model's feet, where their names do not say it (a rig whose joints are called Bone.012): its clips are then measured "
 			"like any other's (clip.analyze), so that walks keep in step, can be used for moving (animgraph.useClip) and be drafted from (clip.derive). "
 			"Legs are found from the feet up. Kept in the model's import settings LeftFoot and RightFoot; the model is imported again in the "
-			"background. Fails, changing nothing, for a joint the model does not have, naming the joints that reach the ground at rest. Two empty names go "
-			"back to finding feet by name. Answers once the clips are imported: {model, leftFoot, rightFoot, clips: [{clip, name, steps, direction and "
+			"background; no undo step: two empty names go back to finding feet by name. Fails, changing nothing, for a joint the model does not have, naming the joints that reach the ground at rest. "
+			"Answers once the clips are imported: {model, leftFoot, rightFoot, clips: [{clip, name, steps, direction and "
 			"groundSpeed, or the reason for no steps}]}.",
 			ObjectSchema({ { "model", AssetSchema("A model with bones") }, { "leftFoot", StringSchema("The joint that is the left foot (a model faces +z, its left "
 				"is +x)") }, { "rightFoot", StringSchema("The joint that is the right foot") } }, { "model", "leftFoot", "rightFoot" }),
@@ -875,23 +895,39 @@ namespace Strata
 				if (!assets.SetImportSettingsInBackground(model, { { "LeftFoot", left }, { "RightFoot", right } }, &error))
 					return EditorCommandResult::Fail(error);
 				const std::weak_ptr<AssetManagerBase> started = assets.weak_from_this();
-				return EditorCommandResult::Defer([started, model, left, right](EditorContext& context) -> std::optional<EditorCommandResult>
+				struct Answer
+				{
+					std::optional<std::vector<AssetHandle>> Clips; // Once they are imported
+					size_t Next = 0;
+					nlohmann::json Items = nlohmann::json::array();
+				};
+				const Ref<Answer> answer = CreateRef<Answer>();
+				return EditorCommandResult::Defer([started, model, left, right, answer](EditorContext& context) -> std::optional<EditorCommandResult>
 				{
 					const Ref<AssetManagerBase> manager = started.lock();
 					const EditorAssetManager* current = context.GetAssetManager();
 					if (!manager || manager.get() != current)
 						return EditorCommandResult::Fail("The project was closed before the import finished");
-					if (current->IsImportPending(model))
-						return std::nullopt;
-					const AssetImportInfo info = current->GetImportInfo(model);
-					if (!current->GetMetadata(model) || !info.Error.empty())
-						return EditorCommandResult::Fail(info.Error.empty() ? std::string("The model was deleted before its import finished") : fmt::format("Import failed: {}", info.Error));
-					nlohmann::json clips = nlohmann::json::array();
-					for (const AssetHandle clip : info.SubAssets)
+					if (!answer->Clips)
 					{
-						const std::optional<ClipMotion> motion = current->GetAssetType(clip) == AssetType::AnimationClip ? ClipMotion::Measure(*current, clip) : std::nullopt;
+						if (current->IsImportPending(model))
+							return std::nullopt;
+						const AssetImportInfo info = current->GetImportInfo(model);
+						if (!current->GetMetadata(model) || !info.Error.empty())
+							return EditorCommandResult::Fail(info.Error.empty() ? std::string("The model was deleted before its import finished") : fmt::format("Import failed: {}", info.Error));
+						answer->Clips = info.SubAssets;
+						std::erase_if(*answer->Clips, [current](AssetHandle asset) { return current->GetAssetType(asset) != AssetType::AnimationClip; });
+					}
+					// One a frame: a library has hundreds, and measuring one takes milliseconds.
+					if (answer->Next < answer->Clips->size())
+					{
+						const AssetHandle clip = (*answer->Clips)[answer->Next];
+						const std::optional<ClipMotion> motion = ClipMotion::Find(*current, clip);
+						if (ClipMotion::IsLoading(*current, clip))
+							return std::nullopt; // What was found is still the version before the import, if anything
+						answer->Next++;
 						if (!motion)
-							continue;
+							return std::nullopt;
 						nlohmann::json item = { { "clip", UUIDToJson(clip) }, { "name", motion->Name }, { "steps", motion->Facts != nullptr } };
 						if (motion->Facts)
 						{
@@ -902,9 +938,10 @@ namespace Strata
 						{
 							item["reason"] = motion->Reason;
 						}
-						clips.push_back(std::move(item));
+						answer->Items.push_back(std::move(item));
+						return std::nullopt;
 					}
-					return EditorCommandResult::Ok({ { "model", UUIDToJson(model) }, { "leftFoot", left }, { "rightFoot", right }, { "clips", std::move(clips) } });
+					return EditorCommandResult::Ok({ { "model", UUIDToJson(model) }, { "leftFoot", left }, { "rightFoot", right }, { "clips", std::move(answer->Items) } });
 				});
 			} }));
 

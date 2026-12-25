@@ -23,6 +23,8 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationController.h>
+#include <Strata/Animation/ClipAnalysis.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
@@ -515,6 +517,8 @@ namespace Strata
 				UI::PropertyLabel(property.DisplayName, tooltip, probe);
 				PropertyWidgetOptions options;
 				options.ProbeKey = probe;
+				if (property.Name == "LeftFoot" || property.Name == "RightFoot")
+					options.TextHint = GetFootHint(assets, metadata.Handle, property.Name == "LeftFoot");
 				ImGui::BeginDisabled(!inactive.empty());
 				if (DrawPropertyWidget(property, value, *context.GetActiveScene(), options).Changed)
 				{
@@ -993,6 +997,25 @@ namespace Strata
 				ModelSize::FormatScale(*view.Warning->SuggestedScale), ModelSize::FormatSize(size * view.Warning->ScaleFactor));
 		}
 		return view;
+	}
+
+	const std::string& AssetInspectorPanel::GetFootHint(const EditorAssetManager& assets, AssetHandle model, bool left)
+	{
+		const AssetHandle handle = DeriveSubAssetHandle(model, "Skeleton");
+		const Ref<Skeleton> skeleton = assets.GetAssetType(handle) == AssetType::Skeleton ? AssetManager::GetAsset<Skeleton>(handle) : nullptr;
+		if (!skeleton || m_FeetOf.lock() != skeleton)
+		{
+			m_FeetOf = skeleton;
+			m_FootHints = {};
+			const std::optional<ClipAnalysis> analysis = skeleton ? std::make_optional<ClipAnalysis>(*skeleton) : std::nullopt;
+			// Those the settings named say nothing about what the names do.
+			if (analysis && skeleton->GetFeet()[0] == c_NoJoint)
+			{
+				const auto describe = [&](JointIndex joint) { return analysis->HasFeet() ? fmt::format("{}, by its name", skeleton->GetJointName(joint)) : std::string("Not found by the names"); };
+				m_FootHints = { describe(analysis->GetLeftFoot()), describe(analysis->GetRightFoot()) };
+			}
+		}
+		return m_FootHints[left ? 0 : 1];
 	}
 
 	void AssetInspectorPanel::DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata)
