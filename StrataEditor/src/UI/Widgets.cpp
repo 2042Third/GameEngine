@@ -1401,6 +1401,41 @@ namespace Strata::UI
 		return shorten(low);
 	}
 
+	std::string WrapName(std::string_view text, float maxWidth)
+	{
+		auto fits = [maxWidth](std::string_view part) { return ImGui::CalcTextSize(part.data(), part.data() + part.size()).x <= maxWidth; };
+		if (fits(text))
+			return std::string(text);
+		// The end of the longest first line, never inside a character.
+		auto nextCharacter = [text](size_t position)
+		{
+			position++;
+			while (position < text.size() && (static_cast<unsigned char>(text[position]) & 0xC0) == 0x80)
+				position++;
+			return position;
+		};
+		size_t full = nextCharacter(0);
+		while (full < text.size() && fits(text.substr(0, nextCharacter(full))))
+			full = nextCharacter(full);
+		// The last break in the line's second half (earlier, the line would look empty) that leaves a rest that fits.
+		auto findBreak = [&](auto&& isBreak) -> size_t
+		{
+			for (size_t split = full; split > full / 2 && split > 0 && split < text.size(); split--)
+			{
+				if (isBreak(text[split - 1], text[split]))
+					return fits(text.substr(split)) ? split : 0;
+			}
+			return 0;
+		};
+		// After a separator, else before a capital that starts a word.
+		size_t split = findBreak([](char before, char) { return before == '_' || before == '-' || before == '.' || before == ' '; });
+		if (split == 0)
+			split = findBreak([](char before, char after) { return after >= 'A' && after <= 'Z' && ((before >= 'a' && before <= 'z') || (before >= '0' && before <= '9')); });
+		if (split == 0)
+			split = full;
+		return std::string(text.substr(0, split)) + "\n" + ElideStart(text.substr(split), maxWidth);
+	}
+
 	float DialogButtonWidth(const char* label)
 	{
 		return std::max(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f, ImGui::GetFontSize() * c_DialogButtonWidthInFontSizes);

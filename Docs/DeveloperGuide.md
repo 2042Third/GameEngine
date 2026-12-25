@@ -5423,6 +5423,9 @@ editor, previewed in the Scene view while the scene is edited.
   grid, list or folder tree draws it, `GetRenameTileRect`; a rename from the tree takes the tree's row), else at the
   items' top left, clamped inside the panel: never where the menu that made the item was clicked. Escape cancels it, as
   in the Hierarchy.
+  A tile's name takes a second line when one of the folder does not fit in one and the browser is tall enough
+  (`UI::WrapName`: broken where a part of the name ends, both ends kept), else its middle is left out (`UI::ElideMiddle`):
+  the clips of a character differ at the end.
 - **Thumbnails** (`Editor/ThumbnailCache`, `EditorContext::GetThumbnails`, null without a GPU): ask for an asset's
   thumbnail every frame it is on screen (`Request`) and draw the type's icon until it is ready. Textures come from their
   mip tail by byte range (never a load), materials, meshes, models and prefabs are rendered one at a time offscreen and

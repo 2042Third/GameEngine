@@ -488,6 +488,43 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		CHECK(laptop.Title == "Roughness");
 	}
 
+	TEST_CASE("The clips of a character are told apart on their tiles: two lines for names that need them, one in a short browser")
+	{
+		auto show = [](float height)
+		{
+			BrowserEditor editor(fmt::format("ContentBrowserNames{}", height), { ImVec2(1600.0f, height), 1.0f });
+			const char* names[] = { "Walking_A_InPlace_Left", "Walking_A_InPlace_Right", "Pistol_Walk_Backward_Strafe_Diagonal_Left", "Pistol_Walk_Backward_Strafe_Diagonal_Right" };
+			for (const char* name : names)
+				editor.Run("material.create", { { "path", fmt::format("Clips/{}.stmat", name) } });
+			editor.Browser().SetCurrentDirectory("Clips");
+			editor.Frames(4);
+			std::vector<std::string> titles;
+			for (const char* name : names)
+				titles.push_back(editor.Browser().GetShownTileTitle(editor.Assets().FindAssetByPath(fmt::format("Clips/{}.stmat", name))));
+			return titles;
+		};
+		const std::vector<std::string> desktop = show(1400.0f);
+		CHECK(desktop[0] == "Walking_A_\nInPlace_Left");
+		CHECK(desktop[1] == "Walking_A_\nInPlace_Right");
+		for (const size_t index : { 2, 3 })
+		{
+			CAPTURE(desktop[index]);
+			CHECK(desktop[index].starts_with("Pistol_Walk"));
+			CHECK(desktop[index].find("\n\xE2\x80\xA6") != std::string::npos);
+			CHECK(desktop[index].ends_with(index == 2 ? "Left" : "Right"));
+		}
+		// No room for two lines: both ends in one, and still no two alike.
+		const std::vector<std::string> small = show(540.0f);
+		for (const std::string& title : small)
+		{
+			CAPTURE(title);
+			CHECK(title.find('\n') == std::string::npos);
+			CHECK(title.find("\xE2\x80\xA6") != std::string::npos);
+		}
+		CHECK(small[0] != small[1]);
+		CHECK(small[2] != small[3]);
+	}
+
 	TEST_CASE("The arrow keys move the selection over the items, and F2 and Delete act on a folder selected in the tree")
 	{
 		BrowserEditor editor("ContentBrowserKeyboard", { ImVec2(1600.0f, 1400.0f), 1.0f });

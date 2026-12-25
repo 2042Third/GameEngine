@@ -43,6 +43,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Strata
@@ -250,17 +251,29 @@ namespace Strata
 		}
 		m_TileTitles.clear();
 		m_TileTitleWidth = 0.0f;
+		m_HasLongTitle.reset();
 	}
 
-	const std::string& ContentBrowserPanel::GetTileTitle(size_t index, float width)
+	bool ContentBrowserPanel::HasLongTitle(float width)
 	{
-		if (width != m_TileTitleWidth || m_TileTitles.size() != m_Labels.size())
+		if (!m_HasLongTitle || width != m_LongTitleWidth)
+		{
+			m_LongTitleWidth = width;
+			m_HasLongTitle = std::any_of(m_Labels.begin(), m_Labels.end(), [width](const ItemLabels& labels) { return ImGui::CalcTextSize(labels.Title.c_str()).x > width; });
+		}
+		return *m_HasLongTitle;
+	}
+
+	const std::string& ContentBrowserPanel::GetTileTitle(size_t index, float width, bool twoLines)
+	{
+		if (width != m_TileTitleWidth || twoLines != m_TileTitlesWrap || m_TileTitles.size() != m_Labels.size())
 		{
 			m_TileTitleWidth = width;
+			m_TileTitlesWrap = twoLines;
 			m_TileTitles.assign(m_Labels.size(), std::string());
 		}
 		if (m_TileTitles[index].empty())
-			m_TileTitles[index] = UI::ElideMiddle(m_Labels[index].Title, width);
+			m_TileTitles[index] = twoLines ? UI::WrapName(m_Labels[index].Title, width) : UI::ElideMiddle(m_Labels[index].Title, width);
 		return m_TileTitles[index];
 	}
 
@@ -1083,15 +1096,19 @@ namespace Strata
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const std::vector<AssetBrowserItem>& items = m_View.GetItems();
 		ThumbnailCache* thumbnails = panelContext.Context.GetThumbnails();
-		const float titleHeight = ImGui::GetTextLineHeight();
-		const float titleSpace = titleHeight + style.ItemInnerSpacing.y * 2.0f;
 		// Tiles are as wide as the slider picked, so their names keep their room. A browser too short to show a whole tile
 		// with its name (a laptop's docked panel) lowers the picture above the name to the height in view instead, down to
-		// c_MinFitTileScale. A tile's item takes the spacing too.
+		// c_MinFitTileScale. A tile's item takes the spacing too. Names too long for a line get two in every tile of the folder,
+		// where the browser is tall enough for that.
 		const float picked = std::round(ImGui::GetFontSize() * std::clamp(m_TileScale, c_MinTileScale, c_MaxTileScale));
 		const float smallest = std::round(ImGui::GetFontSize() * c_MinFitTileScale);
 		const ImGuiWindow* pane = ImGui::GetCurrentWindow();
 		const float paneHeight = pane->InnerRect.Max.y - (ImGui::GetCursorScreenPos().y + pane->Scroll.y);
+		const float titleWidth = picked - style.ItemInnerSpacing.x * 2.0f;
+		const float lineHeight = ImGui::GetTextLineHeight();
+		const bool twoLines = HasLongTitle(titleWidth) && paneHeight >= smallest + lineHeight * 2.0f + style.ItemInnerSpacing.y * 2.0f + style.ItemSpacing.y;
+		const float titleHeight = twoLines ? lineHeight * 2.0f : lineHeight;
+		const float titleSpace = titleHeight + style.ItemInnerSpacing.y * 2.0f;
 		const float inView = std::floor(paneHeight - titleSpace - style.ItemSpacing.y);
 		const float pictureHeight = std::max(smallest, std::min(picked, inView));
 		const ImVec2 tileSize(picked, pictureHeight + titleSpace);
@@ -1214,10 +1231,19 @@ namespace Strata
 
 					// The title under the picture, both its ends in the tile's width: the clips of a character differ at the end
 					// ("Walking_A_Left", "Walking_A_Right").
-					const std::string& title = GetTileTitle(index, tileSize.x - style.ItemInnerSpacing.x * 2.0f);
-					const float titleWidth = ImGui::CalcTextSize(title.c_str()).x;
-					drawList->AddText(ImVec2(min.x + (tileSize.x - titleWidth) * 0.5f, max.y - titleHeight - style.ItemInnerSpacing.y),
-						UI::ToColorU32(!item.ImportError.empty() ? colors.Error : colors.Text), title.c_str());
+					const std::string_view title = GetTileTitle(index, titleWidth, twoLines);
+					const size_t lineEnd = std::min(title.find('\n'), title.size());
+					float lineY = max.y - titleHeight - style.ItemInnerSpacing.y;
+					for (const std::string_view line : { title.substr(0, lineEnd), title.substr(std::min(lineEnd + 1, title.size())) })
+					{
+						if (line.empty())
+							continue;
+						const char* end = line.data() + line.size();
+						const float lineWidth = ImGui::CalcTextSize(line.data(), end).x;
+						drawList->AddText(ImVec2(min.x + (tileSize.x - lineWidth) * 0.5f, lineY), UI::ToColorU32(!item.ImportError.empty() ? colors.Error : colors.Text),
+							line.data(), end);
+						lineY += lineHeight;
+					}
 
 					const std::optional<ImRect> shown = GetShownPart(min, max);
 					if (item.Kind == AssetBrowserItemKind::Folder && shown)
