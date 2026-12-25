@@ -47,6 +47,8 @@ namespace
 	constexpr std::array<MotionBlurSamples, 4> c_MotionBlurQuality = { MotionBlurSamples::Off, MotionBlurSamples::Samples8, MotionBlurSamples::Samples12,
 		MotionBlurSamples::Samples16 };
 	constexpr std::array<uint32_t, 4> c_ReflectionProbeResolution = { 128, 128, 256, 256 };
+	constexpr std::array<PlanarReflectionsLevel, 4> c_PlanarReflections = { PlanarReflectionsLevel::One, PlanarReflectionsLevel::One, PlanarReflectionsLevel::Two,
+		PlanarReflectionsLevel::TwoFull };
 	constexpr std::array<GlobalIlluminationLevel, 4> c_GlobalIllumination = { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Off,
 		GlobalIlluminationLevel::High, GlobalIlluminationLevel::High };
 	constexpr std::array<float, 4> c_EffectsDensity = { 0.5f, 1.0f, 1.0f, 1.0f };
@@ -70,6 +72,7 @@ namespace
 		CHECK(settings.Reflections == c_Reflections[column]);
 		CHECK(settings.MotionBlurQuality == c_MotionBlurQuality[column]);
 		CHECK(settings.ReflectionProbeResolution == c_ReflectionProbeResolution[column]);
+		CHECK(settings.PlanarReflections == c_PlanarReflections[column]);
 		CHECK(settings.GlobalIllumination == c_GlobalIllumination[column]);
 		CHECK(settings.EffectsDensity == c_EffectsDensity[column]);
 		// The players' rows follow no preset.
@@ -284,6 +287,10 @@ TEST_SUITE("Renderer.Quality")
 			// High's reflection probes are 256 texels per face at every size.
 			CHECK(resolved.ReflectionProbeResolution == 256);
 			resolved.ReflectionProbeResolution = medium.ReflectionProbeResolution;
+			// High shows two planar reflections where Medium shows one: a cost of scenes with two in view.
+			CHECK(resolved.PlanarReflections == PlanarReflectionsLevel::Two);
+			CHECK(medium.PlanarReflections == PlanarReflectionsLevel::One);
+			resolved.PlanarReflections = medium.PlanarReflections;
 			// High runs global illumination's High layout for scenes that ask, at every size; Medium runs none.
 			CHECK(resolved.GlobalIllumination == GlobalIlluminationLevel::High);
 			CHECK(medium.GlobalIllumination == GlobalIlluminationLevel::Off);
@@ -347,6 +354,8 @@ TEST_SUITE("Renderer.Quality")
 		refused({ { "EnvironmentResolution", "1024" } });
 		refused({ { "EnvironmentResolution", 512 } });
 		refused({ { "Reflections", "Mirror" } });
+		refused({ { "PlanarReflections", "Three" } });
+		refused({ { "PlanarReflections", 1 } });
 		refused({ { "ReflectionProbeResolution", "512" } });
 		refused({ { "ReflectionProbeResolution", 256 } });
 
@@ -365,9 +374,11 @@ TEST_SUITE("Renderer.Quality")
 		nlohmann::json lowered = RendererQuality::GetPresetValues()[static_cast<size_t>(RendererQualityPreset::High)];
 		lowered["GlobalIllumination"] = "Low";
 		lowered["MotionBlur"] = "Off";
+		lowered["PlanarReflections"] = "Off";
 		RendererQualitySettings expected = RendererQuality::GetPreset(RendererQualityPreset::High);
 		expected.GlobalIllumination = GlobalIlluminationLevel::Low;
 		expected.MotionBlur = SceneEffectChoice::Off;
+		expected.PlanarReflections = PlanarReflectionsLevel::Off;
 		CHECK(RendererQuality::FromEffectiveValue(lowered) == expected);
 		// Rows that are missing or unreadable keep the preset's.
 		CHECK(RendererQuality::FromEffectiveValue({ { "Preset", "Low" }, { "ShadowCascades", "many" } }) == RendererQuality::GetPreset(RendererQualityPreset::Low));
@@ -912,13 +923,20 @@ TEST_SUITE("Renderer.Quality")
 		lowGI.GlobalIllumination = GlobalIlluminationLevel::Low;
 		CHECK(MemoryBytes(lowGI, { 3840, 2160 }, "GlobalIllumination") == 40563320);
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "GlobalIllumination") == 0);
+		// Planar reflections, for a scene with as many planes as show: the targets on the surfaces, and per plane a view of half the
+		// size (Ultra: of all of it) with its cascades and local shadows.
+		CHECK(MemoryMiB(high, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (1920ull * 1080 * 32 + 6ull * 2048 * 2048 * 4)) >> 20);
+		CHECK(MemoryMiB(ultra, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (3840ull * 2160 * 32 + 6ull * 2048 * 2048 * 4)) >> 20);
+		RendererQualitySettings withoutPlanes = high;
+		withoutPlanes.PlanarReflections = PlanarReflectionsLevel::Off;
+		CHECK(MemoryBytes(withoutPlanes, { 3840, 2160 }, "PlanarReflections") == 0);
 		// The rows that allocate nothing of their own have no estimate.
 		for (const RendererQuality::RowTraits& row : RendererQuality::GetRowTraits())
 		{
 			CAPTURE(std::string(row.Field));
 			CHECK((row.MemoryBytes != nullptr) == (row.Field == "ShadowResolution" || row.Field == "LocalShadowAtlasSize" || row.Field == "EnvironmentResolution"
 				|| row.Field == "Reflections" || row.Field == "MotionBlurQuality" || row.Field == "ReflectionProbeResolution"
-				|| row.Field == "GlobalIllumination" || row.Field == "AmbientOcclusionQuality"));
+				|| row.Field == "PlanarReflections" || row.Field == "GlobalIllumination" || row.Field == "AmbientOcclusionQuality"));
 		}
 	}
 }

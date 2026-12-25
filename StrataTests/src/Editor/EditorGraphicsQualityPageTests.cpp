@@ -164,9 +164,9 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		}
 		// Shadows and detail (9, with the point and spot shadows' views per frame and softness), the sun's filter taps and contact shadows,
 		// the ambient occlusion's samples, the sky's reflection map, the screen-space reflections, the motion blur's samples, the
-		// reflection probes' resolution, global illumination, the effects' density; the players' anti-aliasing, motion blur, depth
+		// reflection probes' resolution, planar reflections, global illumination, the effects' density; the players' anti-aliasing, motion blur, depth
 		// of field, film grain and chromatic aberration.
-		CHECK(RendererQuality::GetRowTraits().size() == 23);
+		CHECK(RendererQuality::GetRowTraits().size() == 24);
 		CHECK(choices == 5);
 		// The project's preset, High (the default), is chosen: its header and cells on the accent's highlight.
 		for (const char* preset : { "Low", "Medium", "High", "Ultra", "Custom" })
@@ -256,16 +256,18 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		// reflections': Checkerboard 19.8 MiB at 1920 x 1080 and 79.1 MiB at 3840 x 2160, Spatial 58.0 and 232.0 MiB; the motion
 		// blur's: 24.2 and 96.9 MiB), the reflection probes' cubes (17.0 MiB at 128 per face, 68.0 at 256) and, at High and Ultra,
 		// global illumination's layout (233.3 MiB at every size with the sub-voxel cells a renderer keeps by default; the Ultra
-		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB). Whole MiB, rounded down.
-		CHECK(TextOf(PageKey("Memory1080.Low")) == "66 MiB");
-		CHECK(TextOf(PageKey("Memory1080.Medium")) == "262 MiB");
-		CHECK(TextOf(PageKey("Memory1080.High")) == "863 MiB");
-		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.17 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Medium")) == "394 MiB");
-		CHECK(TextOf(PageKey("Memory2160.High")) == "2.05 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "2.44 GiB");
+		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB). Planar reflections add their planes' views and
+		// the targets on the surfaces: 67.5, 119.6, 247.4 and 342.3 MiB at 1920 x 1080 from Low to Ultra, 186.2, 238.2, 413.5 and
+		// 793.2 at 3840 x 2160. Whole MiB, rounded down.
+		CHECK(TextOf(PageKey("Memory1080.Low")) == "133 MiB");
+		CHECK(TextOf(PageKey("Memory1080.Medium")) == "381 MiB");
+		CHECK(TextOf(PageKey("Memory1080.High")) == "1.08 GiB");
+		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.51 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Medium")) == "632 MiB");
+		CHECK(TextOf(PageKey("Memory2160.High")) == "2.46 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "3.22 GiB");
 		// Custom's column under High shows where a switch to Custom starts: High's values.
-		CHECK(TextOf(PageKey("Memory2160.Custom")) == "2.05 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Custom")) == "2.46 GiB");
 		CHECK(ColorOf(PageKey("Memory2160.High")) == AccentMuted());
 		// The harness renders nothing on a GPU.
 		CHECK(TextOf(PageKey("GPU")) == "GPU times appear while the Scene view renders");
@@ -290,9 +292,9 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK_FALSE(editor.Context().IsSceneModified());
 		CHECK(ColorOf(PageKey("Header.Ultra")) == AccentMuted());
 		// Custom's column keeps showing the stored tuning (two cascades of High's, 512 MiB, with the atlas, the sky's map and the
-		// reflections' and motion blur's targets, the probes' cubes, global illumination and the occlusion's levels), which comes
+		// reflections' and motion blur's targets, the probes' cubes, planar reflections, global illumination and the occlusion's levels), which comes
 		// back when Custom is chosen, and an edit there starts from it, as its tooltip says.
-		CHECK(TextOf(PageKey("Memory2160.Custom")) == "1.3 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Custom")) == "1.61 GiB");
 		CHECK(HoverCustomTooltip(editor, "ShadowCascades") == "Editing a value switches to Custom, starting from the Custom values chosen earlier, "
 			"which this column shows");
 

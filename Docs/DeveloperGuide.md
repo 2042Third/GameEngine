@@ -7297,6 +7297,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `Reflections` (screen-space reflections a scene asks for) | Off | Checkerboard (TAA only) | Spatial | SpatialHigh |
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
+| `PlanarReflections` (planes a view draws at once, and their pictures' size of the view's; "Planar reflections") | One, half | One, half | Two, half | TwoFull: two, whole |
 | `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
 | `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
@@ -7307,13 +7308,14 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
+| Planar reflections per view (scenes with as many planes; estimate) | 67 MiB, 186 MiB at 2160 rows | 119 MiB, 238 MiB at 2160 rows | 247 MiB, 413 MiB at 2160 rows | 342 MiB, 793 MiB at 2160 rows |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
-  `ReflectionProbeResolution`, `GlobalIllumination`, `MaxShadowedLocalLights`, `LocalShadowViewsPerFrame` and
+  `ReflectionProbeResolution`, `PlanarReflections`, `GlobalIllumination`, `MaxShadowedLocalLights`, `LocalShadowViewsPerFrame` and
   `LocalShadowSoftness` for scenes that use them; `Renderer.Quality` checks it).
   Custom is the section's fields (High's values by default). `RendererQuality::Clamp` keeps every knob in its range.
 - **Auto by rows:** `RendererQuality::ResolveShadowMapSize` resolves Auto and AutoFine for the renderer's viewport rows
@@ -11506,8 +11508,14 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - A `PlanarReflectionComponent` (`Renderer/RendererComponents.h`) is a flat mirror: a rectangle that mirrors on its +Y side.
   Each plane that shows is drawn as one more view of the scene from the mirrored camera, so it reflects what is off the
   screen and behind other things too, on every GPU with clip distances (`SceneRenderer::GetPlanarReflections`), and a pass lays
-  the pictures on the surfaces that lie in the planes. `SceneRendererSpecification::MaxPlanarReflections` is 0 by default: frames
-  cost nothing for planes.
+  the pictures on the surfaces that lie in the planes. A frame without a plane costs nothing.
+- **How many:** the quality row `PlanarReflections` (`PlanarReflectionsLevel`): One at Low and Medium and Two at High at half
+  the view's size each way, two at its whole size at Ultra (`TwoFull`). A mirror is content, so no preset turns it off;
+  Custom and the players' options can. `SceneRendererSpecification::MaxPlanarReflections` limits a renderer on top of it: 0
+  by default (tests, thumbnails, probe bakes), while the game's, the editor views' and captures' renderers take what the
+  quality says; `PlanarReflectionScale` is for tests. The recommended quality keeps its preset's row: Low's one plane costs a
+  small GPU a second, half-size view only where a scene has one. Of the Scene view's four views only the active one draws
+  planes (`SceneRenderOptions::PlanarReflections`), and one that stops being it lets their memory go.
 - **Surfaces take the pictures** in `Effects/PlanarSurfaces.comp` (`SceneRendererPlanarSurfaces.cpp`), at full resolution in a target
   of its own that the forward pass reads where it reads screen-space reflections (SRV 18). In a frame that shows a plane the prepass
   writes the surface target (shading normal, roughness, metallic) in every quality, also without motion vectors
@@ -11548,7 +11556,7 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   2 m/s, a mirror that moves and things that do; what is softer already at rest (ripples, a half-size picture) gains no more by moving.
 - **Which planes** is pure code (`Renderer/PlanarReflectionOrder`, `Renderer.PlanarReflectionOrder` tests): a plane seen from
   behind, outside the view, below 0.1% of the screen or beyond `MaxDistance` is not drawn, and says why
-  (`PlanarReflectionOrder::State`). Of the others at most `MaxPlanarReflections` are, by `Priority`, then by their share of the
+  (`PlanarReflectionOrder::State`). Of the others as many as the quality says are, by `Priority`, then by their share of the
   screen; one that is drawn counts 1.25 times its size, so two alike do not take turns. Without clip distances every plane is
   `Unsupported`.
 - **Reflections come and go by time** (`PlanarReflection::Fade`, `SceneRenderer::c_PlanarFadeSeconds`): a plane that loses its
@@ -11562,8 +11570,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **The mirrored view** (`SceneRendererPlanarReflections.cpp`) is a `SceneRenderer` of its own per plane, made with
   `SceneRendererSpecification::ForReflection`: the view's specification and quality (`GetReflectionQuality`) with shadow maps of
   at most 2048 texels, Low ambient occlusion, no contact shadows, no reflections, no temporal anti-aliasing of its own and no
-  planes of its own (two facing mirrors end after one bounce). Its size is `PlanarReflectionScale` (0.5) of the view's times
-  the component's `Resolution`, never more than the view's. A half-size picture keeps the view's LOD error and leaves out what
+  planes of its own (two facing mirrors end after one bounce). Its size is the quality's share of the view's (half each way, at
+  Ultra all of it) times the component's `Resolution`, never more than the view's. A half-size picture keeps the view's LOD error and leaves out what
   is under one of its pixels, which is twice the view's error already; a full-size one doubles both. It draws an HDR image
   (`HDROutputOnly`: the targets of what follows are never made) at the view's pre-exposure in command lists that execute before
   the view's, after the view has synced the render scene, so the view's choice of effect lights stands. World text, the
@@ -11607,8 +11615,7 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - What the mirror shows and the view has never drawn (something behind the camera, alone in its kind) compiles its
   pipelines in the frame it first shows, as anything new in view does.
 - **The editor** draws every plane's outline and, on the selected ones, an arrow the way it mirrors
-  (`SceneGizmoSettings::PlaneEntities`). The component's name and the reasons beside its surface properties say that surfaces do
-  not take the pictures yet (`NoSurfaceShowsPlanes`): both go with the pass that makes them do.
+  (`SceneGizmoSettings::PlaneEntities`).
 - Tests: `GPU.SceneRenderer.PlanarReflections` (each picture equal, within one code, and its depth equal to the same camera's direct
   picture of the scene without what stands behind the mirror: tilted, 10 km out, every kind of material, skinned and mirrored
   meshes, decals and lights, both draw paths, Low to Ultra; the view bit-equal with and without planes; no pipelines asked for

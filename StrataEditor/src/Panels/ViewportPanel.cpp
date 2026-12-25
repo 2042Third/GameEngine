@@ -574,7 +574,10 @@ namespace Strata
 		ViewportSettings renderSettings = settings;
 		renderSettings.ShowGameUI = renderSettings.ShowGameUI || canvas;
 		if (renderer)
+		{
 			renderer->SetPathTracing({ .ShowNormal = sceneView.ShowsNormalPicture() });
+			renderer->SetPlanarReflections(sub.Slot == viewport.GetActiveViewSlot());
+		}
 		// The editor camera at the view's own quality setting (the project's by default, Medium for views 2 to 4), the scene's
 		// camera at the game's (the project's, with the players' options while playing).
 		const bool rendered = renderer && view && renderer->Render(context, size, *view, renderSettings, view->EditorOverlays && !canvas,

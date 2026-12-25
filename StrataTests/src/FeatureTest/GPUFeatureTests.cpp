@@ -291,7 +291,7 @@ TEST_SUITE("GPU.FeatureTest")
 		const SceneCamera camera = LookAt(center + normal * 3.0f + glm::normalize(glm::vec3(world[0])) * 0.8f, center,
 			static_cast<float>(c_Width) / static_cast<float>(c_Height));
 		SceneRendererSpecification specification;
-		specification.MaxPlanarReflections = 1; // No program asks for a mirror yet
+		specification.MaxPlanarReflections = SceneRendererSpecification::c_MaxPlanarReflections; // As the programs do
 		specification.SpreadLightingUpdates = false;
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Width, c_Height);

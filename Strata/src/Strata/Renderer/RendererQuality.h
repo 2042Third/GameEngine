@@ -122,6 +122,17 @@ namespace Strata
 		Ultra = 3
 	};
 
+	// What a machine affords of planar reflections (PlanarReflectionComponent; a scene without a plane costs nothing): how many of a
+	// scene's planes a view draws at once and the size of their pictures. One and Two draw them at half the view's size each way,
+	// TwoFull at its whole size. The values never change meaning (the section stores their names).
+	enum class PlanarReflectionsLevel : uint8_t
+	{
+		Off = 0,
+		One = 1,
+		Two = 2,
+		TwoFull = 3
+	};
+
 	// The march of a screen-space reflection ray (Effects/ScreenSpaceReflections.comp, ScreenSpaceReflectionsSpatial.comp):
 	// its steps along the ray and the bisection's refinements of a hit.
 	struct ScreenReflectionSteps
@@ -188,6 +199,9 @@ namespace Strata
 		// slots and a scratch cube: 17 MiB at 128, 68 MiB at 256, allocated only by renderers that show a probe. Captures are
 		// 1024x512 from 256-texel faces, so 256 needs no new bake.
 		uint32_t ReflectionProbeResolution = 128;
+		// Planar reflections, for scenes with planes: each plane drawn is one more view of the scene (about 180 MB and 0.35 ms at High at
+		// 3840x2160 in the Showcase; DG "Planar reflections").
+		PlanarReflectionsLevel PlanarReflections = PlanarReflectionsLevel::One;
 		// The world-space global illumination's layout for scenes whose Post Process asks for it (experimental; Off at Low and
 		// Medium: none runs). 25 MiB at Low and 156 MiB at High per view that runs it, at any resolution
 		// (GlobalIlluminationLayout::GetMemoryBytes; DG "Global illumination").
@@ -249,6 +263,10 @@ namespace Strata
 		AmbientOcclusionSamples GetAmbientOcclusionSamples(AmbientOcclusionLevel level);
 		const char* ReflectionsQualityToString(ReflectionsQuality quality); // "Off", "Checkerboard", "Spatial", "SpatialHigh"
 		std::optional<ReflectionsQuality> ReflectionsQualityFromString(std::string_view name);
+		const char* PlanarReflectionsLevelToString(PlanarReflectionsLevel level); // "Off", "One", "Two", "TwoFull"
+		std::optional<PlanarReflectionsLevel> PlanarReflectionsLevelFromString(std::string_view name);
+		uint32_t GetPlanarReflectionCount(PlanarReflectionsLevel level); // Planes drawn at once: 0, 1, 2, 2
+		float GetPlanarReflectionScale(PlanarReflectionsLevel level);    // Their pictures' size, of the view's each way: 0.5, TwoFull 1
 		// The march of a mode: Checkerboard 24 + 6, Spatial 32 + 6, SpatialHigh 48 + 8 (Off: Checkerboard's, unused).
 		ScreenReflectionSteps GetScreenReflectionSteps(ReflectionsQuality quality);
 		// Whether a mode traces every pixel at full resolution with the previous frame's color (Spatial, SpatialHigh).

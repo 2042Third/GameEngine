@@ -241,6 +241,25 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		CHECK(renderer.GetStats().PlanarReflections == 1);
 		CHECK(FindReflection(renderer, lesser).Color == nullptr);
 
+		// The quality has its say in how many, the renderer's limit above it, and a frame may ask for none.
+		RendererQualitySettings quality = MirrorSpecification().Quality;
+		quality.PlanarReflections = PlanarReflectionsLevel::Off;
+		renderer.SetQuality(quality);
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(renderer.GetStats().PlanarReflections == 0);
+		CHECK(renderer.FindPlanarRenderer(greater.GetHandle()) == nullptr);
+		quality.PlanarReflections = PlanarReflectionsLevel::Two;
+		renderer.SetQuality(quality);
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(renderer.GetStats().PlanarReflections == 1);
+		SceneRenderOptions without;
+		without.PlanarReflections = false;
+		REQUIRE(renderer.Render(scene, camera, nullptr, without));
+		CHECK(renderer.GetStats().PlanarReflections == 0);
+		CHECK(renderer.FindPlanarRenderer(greater.GetHandle()) == nullptr);
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(FindReflection(renderer, greater).State == PlanarState::Drawn);
+
 		// The smaller by its priority, and the larger one's texture is taken over: one view serves one plane at a time.
 		lesser.GetComponent<PlanarReflectionComponent>().Priority = 1;
 		REQUIRE(renderer.Render(scene, camera));

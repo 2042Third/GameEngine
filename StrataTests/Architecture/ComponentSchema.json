@@ -1589,8 +1589,8 @@
 		},
 		{
 			"Category": "Rendering",
-			"Description": "A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a polished wall, still water, a wet floor). It mirrors on its +Y side (the green axis); lay it on the surface. Each one in view draws the scene once more. Being built: surfaces do not show it yet",
-			"DisplayName": "Planar Reflection (in progress)",
+			"Description": "A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a polished wall, still water, a wet floor). It mirrors on its +Y side (the green axis); lay it on the surface. Each one in view draws the scene once more; the graphics quality says how many show at once (Planar reflections)",
+			"DisplayName": "Planar Reflection",
 			"Extra": false,
 			"Flags": 0,
 			"Name": "PlanarReflection",
@@ -1670,7 +1670,7 @@
 					"Name": "Resolution",
 					"Section": "Cost",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Multiplies the reflection's resolution, half the view's each way: 2 is sharp and costs most, 0.5 is enough for rough floors. The image itself is never drawn at another resolution",
+					"Tooltip": "Multiplies the reflection's resolution, half the view's each way (all of it at Ultra): 2 is sharp and costs most, 0.5 is enough for rough floors. The image itself is never drawn at another resolution",
 					"Type": "Float"
 				},
 				{

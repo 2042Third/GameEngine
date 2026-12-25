@@ -23,6 +23,7 @@ namespace Strata::Tests
 		SceneRendererSpecification specification = ExactSpecification();
 		specification.MaxPlanarReflections = planes;
 		specification.PlanarReflectionScale = 1.0f;
+		specification.Quality.PlanarReflections = PlanarReflectionsLevel::TwoFull;
 		specification.SpreadLightingUpdates = false;
 		specification.FadeLevelsOfDetail = false;
 		return specification;

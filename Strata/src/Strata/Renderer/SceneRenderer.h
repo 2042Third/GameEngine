@@ -345,12 +345,17 @@ namespace Strata
 		// first frame is complete).
 		GlobalIlluminationSettings GlobalIllumination;
 
-		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws at most this many of the
-		// scene's planes, the most important in view (PlanarReflectionOrder), each as one more view of the scene by a renderer of its
-		// own (ForReflection), PlanarReflectionScale of the viewport's size each way. 0: none, and a frame costs nothing for them.
+		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws the most
+		// important of the scene's planes in view (PlanarReflectionOrder), as many as the quality says (PlanarReflectionsLevel) but at
+		// most this many, each as one more view of the scene by a renderer of its own (ForReflection). 0 (the default: tests, tools,
+		// thumbnails and bakes): none, and a frame costs nothing for them. The programs' views ask for c_MaxPlanarReflections.
+		// PlanarReflectionScale: the pictures' size, of the viewport's each way; 0: as the quality says.
 		uint32_t MaxPlanarReflections = 0;
-		float PlanarReflectionScale = 0.5f;
+		float PlanarReflectionScale = 0.0f;
 		static constexpr uint32_t c_MaxPlanarReflections = 4;
+		// The two with the quality's say.
+		uint32_t GetPlanarReflectionLimit() const;
+		float GetPlanarReflectionScale() const;
 
 		// Every frame asks for its HDR image alone (SceneRenderOptions::HDROutput): the targets of what follows it (bloom, tone
 		// mapping) are not made, and a frame that asks for more is refused.
@@ -568,6 +573,9 @@ namespace Strata
 		// (LightSurfaceComponent), which are black without. Off in a mirrored view: a light's highlight on the mirror is its face's
 		// reflection already.
 		bool LightSources = true;
+		// The scene's planar reflections are drawn where the renderer has them (SceneRendererSpecification::MaxPlanarReflections). Off, the
+		// frame shows their surfaces with the other reflections, and the memory they take goes.
+		bool PlanarReflections = true;
 		// The modules' effects (particles) are drawn. Off, no effect pass runs in the frame, as in a ProbeCapture.
 		bool DrawEffects = true;
 		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay

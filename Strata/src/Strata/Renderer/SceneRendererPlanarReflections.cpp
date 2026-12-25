@@ -53,6 +53,16 @@ namespace Strata
 
 	}
 
+	uint32_t SceneRendererSpecification::GetPlanarReflectionLimit() const
+	{
+		return std::min({ MaxPlanarReflections, c_MaxPlanarReflections, RendererQuality::GetPlanarReflectionCount(Quality.PlanarReflections) });
+	}
+
+	float SceneRendererSpecification::GetPlanarReflectionScale() const
+	{
+		return PlanarReflectionScale > 0.0f ? PlanarReflectionScale : RendererQuality::GetPlanarReflectionScale(Quality.PlanarReflections);
+	}
+
 	SceneRendererSpecification SceneRendererSpecification::ForReflection(const SceneRendererSpecification& view)
 	{
 		SceneRendererSpecification specification = view;
@@ -65,7 +75,7 @@ namespace Strata
 		specification.MaxPlanarReflections = 0;
 		// The view it belongs to prefetches around its own camera.
 		specification.PrefetchDistance = 0.0f;
-		specification.Quality = GetReflectionQuality(view.Quality, view.PlanarReflectionScale);
+		specification.Quality = GetReflectionQuality(view.Quality, view.GetPlanarReflectionScale());
 		return specification;
 	}
 
@@ -156,7 +166,7 @@ namespace Strata
 		{
 			if (view.Renderer->GetViewportSize().x > 0 || view.Renderer.get() == made)
 				continue;
-			const glm::uvec2 size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.PlanarReflectionScale);
+			const glm::uvec2 size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, m_Specification.GetPlanarReflectionScale());
 			view.Renderer->SetViewportSize(size.x, size.y);
 		}
 		// What its pipelines with motion vectors draw into; a failure is reported by the view that draws without.
@@ -303,7 +313,7 @@ namespace Strata
 		const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection)
 	{
 		SceneRenderer& renderer = *planarView.Renderer;
-		const float scale = m_Specification.PlanarReflectionScale * component.Resolution;
+		const float scale = m_Specification.GetPlanarReflectionScale() * component.Resolution;
 		reflection.Size = PlanarReflectionOrder::GetViewSize(m_ViewportSize, scale);
 		renderer.SetViewportSize(reflection.Size.x, reflection.Size.y);
 		renderer.SetQuality(SceneRendererSpecification::GetReflectionQuality(m_Specification.Quality, scale));
@@ -425,7 +435,7 @@ namespace Strata
 	void SceneRenderer::DrawPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
 		bool cameraCut)
 	{
-		const uint32_t limit = std::min(m_Specification.MaxPlanarReflections, SceneRendererSpecification::c_MaxPlanarReflections);
+		const uint32_t limit = options.PlanarReflections ? m_Specification.GetPlanarReflectionLimit() : 0;
 		if (limit == 0)
 		{
 			RetirePlanarViews();
@@ -519,7 +529,7 @@ namespace Strata
 			PlanarReflection& reflection = m_PlanarReflections[scratch.Ranked[scratch.Selected[index]]];
 			const PlanarReflectionComponent& component = *scratch.Candidates[scratch.Ranked[scratch.Selected[index]]].Component;
 			PlanarView* planarView = AssignPlanarView(reflection.Entity, PlanarReflectionOrder::GetViewSize(m_ViewportSize,
-				m_Specification.PlanarReflectionScale * component.Resolution), scratch.Shown);
+				m_Specification.GetPlanarReflectionScale() * component.Resolution), scratch.Shown);
 			// Without a view its renderer comes in one of the next frames, or once a plane that goes has let go of one; what fails is
 			// reported by the mirrored renderer, and the plane shows what it would without one.
 			if (!planarView || !RenderPlanarView(*planarView, scene, camera, options, component, lent, reflection))
