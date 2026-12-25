@@ -619,6 +619,13 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const ComponentInfo* decal = ComponentRegistry::Find("Decal");
 		REQUIRE(decal);
 		CHECK(std::string(UI::GetComponentIcon(*decal)) == Icons::Sticker);
+		// So is a mirror one.
+		Entity mirror = scene.CreateEntity("Mirror");
+		mirror.AddComponent<PlanarReflectionComponent>();
+		CHECK(icon(mirror) == Icons::MirrorRectangular);
+		const ComponentInfo* plane = ComponentRegistry::Find("PlanarReflection");
+		REQUIRE(plane);
+		CHECK(std::string(UI::GetComponentIcon(*plane)) == Icons::MirrorRectangular);
 	}
 
 	TEST_CASE("UI components and UI elements get the icons of the UI presets")
@@ -1468,6 +1475,18 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(editor.Get(id).GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 2.0f, 3.0f));
 		CHECK(editor.Get(other).GetComponent<TransformComponent>().Translation == glm::vec3(0.0f, 6.0f, 7.0f));
 		CHECK(editor.UndoPosition() == position + 4);
+	}
+
+	TEST_CASE("A size along an entity's X and Z is labeled X and Z")
+	{
+		AuthoringEditor editor;
+		const UUID id = editor.Create("Mirror", { { "components", { { "PlanarReflection", { { "Size", { 3, 5 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Inspector.PlanarReflection.Size.X"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.Size.Y"));
+		REQUIRE(editor.Click("Inspector.PlanarReflection.Size.Z"));
+		CHECK(editor.Get(id).GetComponent<PlanarReflectionComponent>().Size == glm::vec2(3.0f, PlanarReflectionComponent().Size.y));
 	}
 
 	TEST_CASE("Dragging the yaw of several entities past 90 degrees turns them past 90 degrees")
