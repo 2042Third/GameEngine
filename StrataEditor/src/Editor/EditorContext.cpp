@@ -3106,6 +3106,7 @@ namespace Strata
 			UpdateRuntimeSceneLoad(budget);
 			const uint64_t stepsBefore = GetFixedStepCount();
 			m_RuntimeScene->OnUpdateRuntime(timestep, &budget);
+			GetGameWindow().OnGameUpdated();
 			// Time standing still (time scale 0, a pause menu) runs frames but no fixed step: taps count those frames instead.
 			if (m_RuntimeScene && !m_RuntimeScene->IsPaused() && m_RuntimeScene->GetTimeScale() <= 0.0f && GetFixedStepCount() == stepsBefore)
 				m_FrozenInputFrames++;

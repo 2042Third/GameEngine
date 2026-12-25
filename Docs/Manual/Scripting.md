@@ -203,7 +203,9 @@ own, rename it or write `::SaveData`: since 0.10.0 the SDK has one.
 ## When the player switches away
 
 `Game::IsFocused()` is false while the player is in another program. The game goes on running then, without their input:
-pause it, or turn its sound down, in the update where it turns false.
+pause it, or turn its sound down, in the update where it turns false. A minimized game stands still, its sound with it;
+a fullscreen one is minimized as the player presses Alt+Tab, and its first update once they are back still reads false,
+so the same few lines pause it too.
 
 ```cpp
 const bool focused = Game::IsFocused();
@@ -213,7 +215,8 @@ m_WasFocused = focused;
 ```
 
 In the editor it is the editor's own window that counts, so you can click into the Inspector and tune a playing game. The
-First Person kit's pause menu opens this way.
+First Person kit's pause menu opens this way, and both of its menus silence the game with `Audio::SetMasterVolume(0)`
+until the player is back (`FollowFocus` in `FirstPerson.cpp`).
 
 ## Graphics options
 

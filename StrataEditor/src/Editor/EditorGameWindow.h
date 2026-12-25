@@ -29,9 +29,14 @@ namespace Strata
 		GameWindowState GetState() override;
 
 		void Clear();
+		// The editor's window lost the focus: the game reads it unfocused at least until its next update ran (OnGameUpdated),
+		// so that it sees every loss, also one the window was minimized for and came back from between two frames.
+		void OnFocusLost() { m_FocusLost = true; }
+		void OnGameUpdated() { m_FocusLost = false; }
 		// What the game reads as its focus instead of the window's (input.focus: tools have the player leave and come back);
 		// nullopt: the window's. Forgotten by Clear.
 		void SetSimulatedFocus(std::optional<bool> focused) { m_SimulatedFocus = focused; }
+		std::optional<bool> GetSimulatedFocus() const { return m_SimulatedFocus; }
 		bool HasRequests() const;
 		// The resolution the game asked for, or nothing.
 		std::optional<glm::uvec2> GetRequestedResolution() const
@@ -55,6 +60,7 @@ namespace Strata
 		std::optional<uint32_t> m_Height;
 		std::optional<bool> m_VSync;
 		std::optional<bool> m_SimulatedFocus;
+		bool m_FocusLost = false;
 		uint64_t m_Version = 0;
 		float m_ContentScale = 1.0f;
 	};

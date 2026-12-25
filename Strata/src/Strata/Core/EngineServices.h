@@ -94,7 +94,8 @@ namespace Strata
 		// physical size multiplies by: UICanvas ConstantPhysicalSize). 1 without a window.
 		float ContentScale = 1.0f;
 		// The window has the system's focus: the player is in this program, not in another. In the editor, the editor's window
-		// (a click on another of its panels is no loss). True without a window, which nobody can leave.
+		// (a click on another of its panels is no loss). Every loss is reported to at least one update of the game, also when
+		// the window was minimized with it and is back. True without a window, which nobody can leave.
 		bool Focused = true;
 	};
 

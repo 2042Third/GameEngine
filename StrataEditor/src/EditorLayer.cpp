@@ -1305,6 +1305,9 @@ namespace Strata
 		// Whatever reaches the editor (window changes, input ImGui did not take) is activity.
 		m_LastInputTime = m_Host->GetTime();
 
+		if (event.GetEventType() == EventType::WindowLostFocus)
+			m_Context.GetGameWindow().OnFocusLost();
+
 		EventDispatcher dispatcher(event);
 		dispatcher.Dispatch<WindowCloseEvent>([this](WindowCloseEvent&)
 		{

@@ -275,6 +275,15 @@ TEST_SUITE("Scripting.Game")
 				RunFrames(scene, 1);
 				CHECK(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused") == focused);
 			}
+			// Lost and back between two updates, as a fullscreen window that Alt+Tab minimized: one update still sees the loss.
+			window.Focused = true;
+			service.OnFocusLost();
+			for (const bool focused : { false, true })
+			{
+				RunFrames(scene, 1);
+				CHECK(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused") == focused);
+				service.ApplyRequests(); // As the runtime does after every update of the game
+			}
 			window.Focused = false;
 			RunFrames(scene, 1);
 			CHECK_FALSE(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused"));

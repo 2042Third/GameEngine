@@ -733,8 +733,8 @@ it calls the modules' hooks.
 - **The interface.** `EngineModule`: `GetName`, `GetDependencies` (`EngineModuleDependency { Name, Required }`; a
   dependency that is not required only orders, if the module is there), `OnInit(EngineContext&)` (the application, its
   window or null, the modules), `GetStartFailure` (what a person is told when `OnInit` failed), `OnBeginFrame`
-  (returns `EngineFrameAction::Continue`, `Skip` or `Close`), `OnUpdate`, `OnRenderUI`, `OnEndFrame`, `OnEvent`,
-  `OnStop`, `OnRelease`, `OnShutdown`. The frame hooks get an `EngineFrame` (the timestep, `WaitSeconds`, the layer
+  (returns `EngineFrameAction::Continue`, `Skip` or `Close`), `OnUpdate`, `OnRenderUI`, `OnEndFrame`,
+  `OnMinimizedChanged`, `OnEvent`, `OnStop`, `OnRelease`, `OnShutdown`. The frame hooks get an `EngineFrame` (the timestep, `WaitSeconds`, the layer
   stack).
 - **The registry.** `EngineModuleRegistry` (same files; `Application::GetModules`) makes the modules and sorts them
   topologically, keeping the program's listing order where the dependencies leave a choice (Kahn's algorithm taking the
@@ -786,6 +786,7 @@ The hooks, in the order of the program's frame:
 | --- | --- | --- |
 | `OnInit` | dependency | Application constructor, after `JobSystem::Init`, the window and `Input` |
 | `OnEvent` | dependency | Each event, after the application's own bookkeeping (minimized), **before** the layers. A handled event stops there. |
+| `OnMinimizedChanged` | dependency | After the Input stage of the frame in which the window was minimized or came back; the frames between are skipped. Audio: the output pauses meanwhile, as the game stands still. |
 | `OnBeginFrame` | dependency | After the Input stage. Graphics: vsync, `GraphicsDevice::BeginFrame` (its wait added to `frame.WaitSeconds`), `Renderer::BeginFrame`. `Skip`: the frame is not counted and the loop waits 16 ms; `Close`: device lost. The modules after one that skipped or closed get no `OnBeginFrame`, and no module the frame's other hooks. |
 | `OnUpdate` | dependency | After the layers' `OnUpdate`. Audio: `AdvanceNullDevice` on the null device, `AudioEngine::Update`. |
 | `OnRenderUI` | dependency | ImGui: the `Editor.UI` stage, `ImGuiLayer::Begin`, every layer's `OnImGuiRender`, `Renderer::PrepareBackBuffer`, `End(backBuffer)`. The frame's work time ends after this hook. |
@@ -802,6 +803,7 @@ and the runtime's modules:
  2  Input::BeginFrame                new input frame; queued simulated input applies
  3  Window::ProcessEvents            glfwPollEvents: Input::Process*, events through the modules and the layers
     InputActions::Update             the project's input actions take the frame's input (once per input frame)
+                                     minimized or back: EngineModule::OnMinimizedChanged (Audio pauses its output)
                                      window minimized: sleep 16 ms, frame skipped (not counted)
  4  EngineModule::OnBeginFrame       Graphics: vsync, GraphicsDevice::BeginFrame (cannot begin, e.g. mid-resize: Skip,
                                      sleep 16 ms; device lost: Close), Renderer::BeginFrame

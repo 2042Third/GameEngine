@@ -2405,7 +2405,9 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   data>/<Game>/Saves` in a shipped game, `<project>/.strata/Saves` in the editor). `Game::IsFocused` is the focus of the
   window the game runs in: in play mode the editor's, not the Game view's, so that tuning a playing game in the
   Inspector does not pause it, and what `input.focus` says until play stops (`EditorGameWindow::SetSimulatedFocus`);
-  true without a window. Save names are checked in the engine before any path is formed (`SaveFiles::ValidateName`: no
+  true without a window. Every loss reaches at least one update of the game: the program tells its window service of
+  `WindowLostFocusEvent` (`OnFocusLost`), which reports the game unfocused until its next update ran, because a
+  fullscreen window minimizes as it loses the focus and no frame runs until it is back. Save names are checked in the engine before any path is formed (`SaveFiles::ValidateName`: no
   separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the title from `IGameTitle` (the
   manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene` is the running scene's
   `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window, the saves and

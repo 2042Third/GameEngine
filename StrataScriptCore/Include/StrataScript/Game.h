@@ -120,7 +120,9 @@ namespace Strata
 		}
 
 		// Whether the player is in the game: false while another program has the focus (they switched away from it), when a
-		// game may pause or turn its sound down. The game goes on running meanwhile, without input. In the editor it is the
+		// game may pause or turn its sound down. The game goes on running meanwhile, without input; minimized (a fullscreen game
+		// is, as the player leaves it) it stands still and silent, and its first update once it is back still reads false, so
+		// that no game misses that they were gone. In the editor it is the
 		// editor's window that counts, not the Game view, so tuning a playing game in the Inspector is no loss. True for a game
 		// without a window (headless) and with engines that predate it.
 		static bool IsFocused()

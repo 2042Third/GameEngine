@@ -702,7 +702,9 @@ Game::DeleteSaveFile("Slot 1");
 
 `Game::IsFocused` is the focus of the window the game runs in: in play mode the editor's own window, so a click in the
 Inspector is no loss; a headless game is always focused. Pause when it turns false, not while it is false, so that a game
-started behind other windows runs (the First Person kit's `PauseMenu`); `input.focus {"focused": false}` tests it.
+started behind other windows runs (the First Person kit's `PauseMenu`); `input.focus {"focused": false}` tests it. A
+minimized game (Alt+Tab minimizes a fullscreen one) stands still and silent, and its first update once it is back still
+reads false.
 
 Window requests apply after the frame in an exported game; the editor's play mode only records them (`editor.status
 {"sections": ["game"]}`, a notice over the Game view, whose "Game's request" resolution renders at it), its own window stays. Saves go to `<user data>/<Game>/Saves` in an exported

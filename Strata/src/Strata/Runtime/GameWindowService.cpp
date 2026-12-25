@@ -84,7 +84,7 @@ namespace Strata
 		state.Height = size.y;
 		state.VSync = m_Window->IsVSync();
 		state.ContentScale = m_Window->GetContentScale();
-		state.Focused = m_Window->IsFocused();
+		state.Focused = !m_FocusLost && m_Window->IsFocused();
 		return state;
 	}
 
@@ -95,6 +95,7 @@ namespace Strata
 
 	void GameWindowService::ApplyRequests()
 	{
+		m_FocusLost = false;
 		if (!HasPendingRequests())
 			return;
 

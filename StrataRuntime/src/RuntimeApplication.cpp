@@ -204,6 +204,12 @@ namespace Strata
 			if (lastOfFrames || playedEnough)
 				RequestScreenshot();
 		}
+
+		void OnEvent(Event& event) override
+		{
+			if (event.GetEventType() == EventType::WindowLostFocus && m_WindowService)
+				m_WindowService->OnFocusLost();
+		}
 	private:
 		// Every frame from the first one on gets a row: what the frame left is captured when the frame profiler records it
 		// (after the frame's work time is measured, so capturing it costs the frame nothing), and the row is written once

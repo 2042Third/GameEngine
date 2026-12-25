@@ -34,6 +34,20 @@ namespace Strata
 		AudioEngine::Update();
 	}
 
+	void AudioModule::OnMinimizedChanged(bool minimized)
+	{
+		if (minimized && !AudioEngine::IsPaused())
+		{
+			AudioEngine::SetPaused(true);
+			m_PausedOutput = true;
+		}
+		else if (!minimized && m_PausedOutput)
+		{
+			AudioEngine::SetPaused(false);
+			m_PausedOutput = false;
+		}
+	}
+
 	void AudioModule::OnShutdown()
 	{
 		AudioEngine::Shutdown();

@@ -285,9 +285,22 @@ TEST_SUITE("Scripting.Game")
 		// A tool plays a game whose window lies behind others as if the player were in it.
 		Input::SetWindowFocused(false);
 		CHECK(harness.Run("input.state")["focused"] == true);
-		harness.Run("input.releaseAll", { { "wait", false } });
+		CHECK(harness.Run("input.releaseAll", { { "wait", false } })["released"]["focus"] == true);
 		CHECK(harness.Run("input.state")["focused"] == false);
 		Input::SetWindowFocused(true);
+		CHECK(harness.Run("input.releaseAll", { { "wait", false } })["released"]["focus"].is_null());
+
+		// The editor's window lost the focus and is back before the game's next update: that update still sees the loss, unless
+		// a tool plays the game.
+		harness.Context.GetGameWindow().OnFocusLost();
+		harness.Frame();
+		CHECK_FALSE(harness.Field<bool>(script, "WindowRequests", "Focused"));
+		harness.Frame();
+		CHECK(harness.Field<bool>(script, "WindowRequests", "Focused"));
+		harness.Run("input.focus", { { "focused", true } });
+		harness.Context.GetGameWindow().OnFocusLost();
+		harness.Frame();
+		CHECK(harness.Field<bool>(script, "WindowRequests", "Focused"));
 
 		harness.Run("input.focus", { { "focused", false } });
 		harness.Run("play.stop");
