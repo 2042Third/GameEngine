@@ -688,8 +688,9 @@ namespace Strata
 		// Drawn planes: the camera that saw the reflection and what it saw, in Size texels: luminance in nits times the frame's
 		// pre-exposure (RGBA16F) and depth (reversed-Z). A point the plane shows at (u, v) of Camera's view of the scene (without the
 		// frame's own jitter) lies at (1 - u, v) + Jitter / Size of them: in frames temporal anti-aliasing resolves the picture is
-		// jittered too, by Jitter of its own texels (+y down), so that the history gathers what a single picture this small cannot
-		// hold. The textures are valid until the renderer's next frame.
+		// jittered too, by Jitter of its own texels (+y down): the frame's own offset, turned left to right as the picture is. At the
+		// view's size each pixel then finds its sample at a texel's center, and a smaller picture gives the history what a single one
+		// cannot hold. The textures are valid until the renderer's next frame.
 		SceneCamera Camera;
 		glm::vec2 Jitter = glm::vec2(0.0f);
 		glm::uvec2 Size = glm::uvec2(0);
@@ -1939,10 +1940,12 @@ namespace Strata
 		// Releases one set of cubes (through Renderer::ReleaseDeferred: frames in flight may sample them) and empties it.
 		static void ReleaseReflectionProbeState(std::optional<ReflectionProbeState>& state);
 		// The prepass's framebuffer of the frame: with the velocity target in a frame with motion vectors, and the surface target
-		// in one with screen-space reflections.
+		// in one with screen-space or planar reflections.
 		nvrhi::IFramebuffer* GetPrepassFramebuffer() const
 		{
-			return m_ReflectionFrame ? m_SurfacePrepassFramebuffer.Get() : m_MotionFrame ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get();
+			if (IsSurfaceFrame())
+				return m_MotionFrame ? m_SurfacePrepassFramebuffer.Get() : m_SurfaceStillFramebuffer.Get();
+			return m_MotionFrame ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get();
 		}
 		// Screen-space reflections' targets, their prepass framebuffer, the trace's layout, pipeline and binding sets (per history
 		// texture), made by the first frame that traces them; false (reported) when they cannot be created. Checkerboard
@@ -1960,6 +1963,28 @@ namespace Strata
 		// Hands every screen-space reflection resource of the viewport's size (both modes', with the color copy's history) to
 		// `released`: with the render targets, and when the quality's Reflections mode changes.
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
+		// The surface target and the prepass framebuffer that writes it, with the velocity target or without; made once.
+		bool EnsureSurfaceTarget(bool motion);
+		// The frame's prepass writes the surface target, for the reflections that read it.
+		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
+		// The traces' binding sets, which name the planar reflections' target (GetTracedPlanarSurfaces: black without one).
+		bool CreateScreenReflectionSets();
+		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* traced);
+		nvrhi::ITexture* GetTracedPlanarSurfaces() const;
+		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
+		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
+		bool PreparePlanarSurfaces(bool atOnce);
+		// Has the prepass's other form compiled: with the surface target for one without, and the other way around.
+		bool PrepareSurfaceTwin(const PipelineKey& key);
+		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarMergeDesc() const;
+		void CreatePlanarSurfacePipelines();
+		// What the pass needs of a drawn plane in a frame of `camera`.
+		static RenderData::PlanarSurfaceData GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component, const SceneCamera& camera);
+		// Lays the frame's planes (m_PlanarSurfaces) on the surfaces that take them, and what the screen-space trace found below them.
+		bool ComposePlanarSurfaces(nvrhi::ICommandList* commandList);
+		bool MergeScreenReflections(nvrhi::ICommandList* commandList);
+		void ReleasePlanarSurfaces(std::vector<nvrhi::ResourceHandle>& released);
 		// What the scene binding sets bind at SRV 18: the reflections' target once made, else a black texture.
 		nvrhi::ITexture* GetBoundScreenReflections() const;
 		// The scene-color copy, its layout, pipeline and binding sets (one per level), made by the first frame that draws a
@@ -3433,6 +3458,39 @@ namespace Strata
 		PlanarScratch m_PlanarScratch;
 		std::vector<entt::entity> m_PlanarWaiting; // Planes the latest frame showed without their reflections
 		std::optional<std::chrono::steady_clock::time_point> m_LastPlanarFadeTime;
+		// Their surfaces (SceneRendererPlanarSurfaces.cpp): the frame shows a plane, what the pass knows of its planes and their
+		// pictures in the same order, the target the forward pass reads (rgb the reflected light times the weight, a the weight), and
+		// the pipelines and binding sets of the pass and the merge, with the textures these name.
+		struct PlanarPicture
+		{
+			nvrhi::ITexture* Color = nullptr;
+			nvrhi::ITexture* Depth = nullptr;
+		};
+		// The prepass's pipelines compiled in both forms, with the surface target and without: for frames with motion vectors or for
+		// those without.
+		enum class SurfaceForms : uint8_t
+		{
+			None,
+			Still,
+			Moving
+		};
+		static constexpr size_t c_PlanarSetTextures = 3 + 2 * RenderData::c_MaxPlanarSurfaces;
+		bool m_PlanarFrame = false;
+		RenderData::PlanarSurfaceBuffer m_PlanarSurfaces;
+		std::array<PlanarPicture, RenderData::c_MaxPlanarSurfaces> m_PlanarPictures;
+		SurfaceForms m_PlanarSurfaceForms = SurfaceForms::None;
+		nvrhi::TextureHandle m_PlanarSurfaceTexture;
+		nvrhi::BufferHandle m_PlanarSurfaceBuffer;
+		nvrhi::ShaderHandle m_PlanarSurfaceShader;
+		nvrhi::ShaderHandle m_PlanarMergeShader;
+		nvrhi::BindingLayoutHandle m_PlanarSurfaceLayout;
+		nvrhi::BindingLayoutHandle m_PlanarMergeLayout;
+		nvrhi::ComputePipelineHandle m_PlanarSurfacePipeline;
+		nvrhi::ComputePipelineHandle m_PlanarMergePipeline;
+		nvrhi::BindingSetHandle m_PlanarSurfaceSet;
+		std::array<nvrhi::ITexture*, c_PlanarSetTextures> m_PlanarSetBound = {};
+		nvrhi::BindingSetHandle m_PlanarMergeSet;
+		nvrhi::ITexture* m_PlanarMergeBound = nullptr;
 		LentView m_Lent;                      // Set around a mirrored view's frame by the renderer it belongs to
 		bool m_EnvironmentBorrowed = false;   // m_Environment is a lent one: another renderer writes its maps
 		bool m_SceneGoesOn = false;           // The frame before drew this frame's render scene, or the one it is a clone of
@@ -3642,9 +3700,12 @@ namespace Strata
 		nvrhi::TextureHandle m_SurfaceTexture;
 		nvrhi::TextureHandle m_ScreenReflectionTexture;
 		nvrhi::FramebufferHandle m_SurfacePrepassFramebuffer;
+		nvrhi::FramebufferHandle m_SurfaceStillFramebuffer; // Without the velocity target: planar reflections in frames without motion vectors
 		nvrhi::ShaderHandle m_PrepassSurfacePixelShader;
 		// Its form that marks light surfaces (ST_PREPASS_LIGHT_SURFACES), drawn in frames with a rect light (m_AreaLightsFrame)
 		nvrhi::ShaderHandle m_PrepassSurfaceAreaPixelShader;
+		nvrhi::ShaderHandle m_PrepassSurfaceStillPixelShader;
+		nvrhi::ITexture* m_TracedPlanarSurfaces = nullptr; // What the traces' sets name as the planar reflections' target
 		nvrhi::BindingLayoutHandle m_ScreenReflectionLayout;
 		nvrhi::ComputePipelineHandle m_ScreenReflectionPipeline;
 		// The traces' forms that leave light surfaces out (ST_SSR_LIGHT_SURFACES), run in frames with a rect light

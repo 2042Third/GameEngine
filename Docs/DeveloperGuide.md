@@ -7239,7 +7239,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   evaluation, contact shadows and blur), `SceneRendererShadowView.cpp` the shadows debug view,
   `SceneRendererGeometryViews.cpp` the wireframe and culled debug views, `SceneRendererPathTracing.cpp` the path-traced view,
   `SceneRendererScreenReflections.cpp`, `SceneRendererReflectionProbes.cpp`, `SceneRendererAtmosphere.cpp`,
-  `SceneRendererPlanarReflections.cpp`, `SceneRendererLocalShadows.cpp`, `SceneRendererExtraction.cpp` and
+  `SceneRendererPlanarReflections.cpp`, `SceneRendererPlanarSurfaces.cpp`, `SceneRendererLocalShadows.cpp`, `SceneRendererExtraction.cpp` and
   `SceneRendererGPUDriven.cpp`. Their members stay
   declared in `SceneRenderer.h`, grouped under a comment naming their file. A feature's new pass goes into its file
   and is called from `RenderFrame`, which times it in its GPU stage.
@@ -11505,10 +11505,26 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 
 - A `PlanarReflectionComponent` (`Renderer/RendererComponents.h`) is a flat mirror: a rectangle that mirrors on its +Y side.
   Each plane that shows is drawn as one more view of the scene from the mirrored camera, so it reflects what is off the
-  screen and behind other things too, on every GPU with clip distances. What exists: the component, the choice of planes and
-  the mirrored views with their color and depth (`SceneRenderer::GetPlanarReflections`). **Surfaces do not take the pictures
-  yet**, so `SceneRendererSpecification::MaxPlanarReflections` is 0 by default and frames cost nothing for planes; the pass
-  that lays the pictures on surfaces turns it on with its quality row.
+  screen and behind other things too, on every GPU with clip distances (`SceneRenderer::GetPlanarReflections`), and a pass lays
+  the pictures on the surfaces that lie in the planes. `SceneRendererSpecification::MaxPlanarReflections` is 0 by default: frames
+  cost nothing for planes.
+- **Surfaces take the pictures** in `Effects/PlanarSurfaces.comp` (`SceneRendererPlanarSurfaces.cpp`), at full resolution in a target
+  of its own that the forward pass reads where it reads screen-space reflections (SRV 18). In a frame that shows a plane the prepass
+  writes the surface target (shading normal, roughness, metallic) in every quality, also without motion vectors
+  (`DepthPrepassSurfaceStill` forms); a frame without one costs nothing and compiles nothing. A pixel's view ray is reflected about the
+  plane, bent by the normal map as the surface's normals say times `Distortion`, and followed to where the picture's own depth says it
+  meets something: a flat mirror's ray stays on one texel, whose center it finds exactly in a picture of the view's size; a ripple moves what
+  is near it little and what is far more. Tilts of the normals under a thousandth are the target's rounding (half floats) and do not count.
+- **Who owns a pixel:** the plane's weight (`GetPlaneWeight` in `Include/PlanarSurfaces.slang`) is the share of the pixel's specular
+  indirect light that is the plane's. It is 1 on a smooth surface in the rectangle and falls to 0 over `BlendDistance` inside its edges,
+  over the last quarter of `Thickness` off its plane, between 15 and 20 degrees of tilt (of the triangles, not of the normal map) and
+  over the last 30% of `MaxRoughness`, times `PlanarReflection::Fade`. **Where it is 1 the plane alone lights the pixel, and nothing
+  else traces a reflection there** (the traces skip pixels whose whole reach a plane owns: `IsOwnedByPlane`). Below 1 what remains is lit as
+  without a plane: the target holds the plane's light times its weight, whatever traces (screen-space reflections, rays) lays its result,
+  premultiplied by its own confidence, under it (`target + (1 - target.a) * traced`: `Effects/PlanarSurfacesMerge.comp`), and the forward
+  pass gives the rest to the probes and the sky. Where two planes meet the more important one lies over the other.
+- **Not on every surface:** unlit surfaces reflect nothing; transparent surfaces and glass keep their probes, and so does a clear coat's
+  own layer; decals change the roughness and the normal after the prepass, so a puddle painted by a decal does not become a mirror.
 - **Which planes** is pure code (`Renderer/PlanarReflectionOrder`, `Renderer.PlanarReflectionOrder` tests): a plane seen from
   behind, outside the view, below 0.1% of the screen or beyond `MaxDistance` is not drawn, and says why
   (`PlanarReflectionOrder::State`). Of the others at most `MaxPlanarReflections` are, by `Priority`, then by their share of the
@@ -11574,7 +11590,8 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   meshes, decals and lights, both draw paths, Low to Ultra; the view bit-equal with and without planes; no pipelines asked for
   without one; the preparation; the lent field), `GPU.SceneRenderer.PlanarReflections.Views` (two mirrors at once, kept and
   retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
-  `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out),
+  `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out; a perfect mirror equal, within a code, to
+  the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; who owns a pixel),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
   `PlanarReflectionShowcaseHigh4K`.
 

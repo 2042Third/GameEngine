@@ -185,6 +185,12 @@ namespace Strata
 			m_PlanarPipelinesReady = false;
 			m_PlanarDecals = false;
 			m_PlanarSceneId = 0;
+			if (m_PlanarSurfaceTexture || m_PlanarSurfaceBuffer)
+			{
+				std::vector<nvrhi::ResourceHandle> released;
+				ReleasePlanarSurfaces(released);
+				Renderer::ReleaseDeferred(std::move(released));
+			}
 		}
 		while (m_PlanarViews.size() > kept)
 		{
@@ -256,7 +262,7 @@ namespace Strata
 		if (m_SceneGoesOn)
 			lent.Environment = m_Environment;
 		lent.Temporal = m_TemporalFrame;
-		lent.Jitter = m_TemporalFrame ? m_Stats.Jitter : glm::vec2(0.0f);
+		lent.Jitter = m_TemporalFrame ? glm::vec2(-m_Stats.Jitter.x, m_Stats.Jitter.y) : glm::vec2(0.0f); // The picture is turned left to right
 		lent.NoiseTurn = m_NoiseTurn;
 		return lent;
 	}
@@ -374,6 +380,7 @@ namespace Strata
 		bool cameraCut)
 	{
 		m_PlanarReflections.clear();
+		m_PlanarSurfaces.Counts.x = 0;
 		m_PlanarPendingAssets = 0;
 		ReleaseRetiredPlanarViews();
 		DrawPlanarReflections(scene, renderScene, camera, options, cameraCut);
@@ -388,6 +395,7 @@ namespace Strata
 				|| (state == PlanarReflectionOrder::State::TooSmall && m_PlanarScratch.Candidates[index].Whole))
 				m_PlanarWaiting.push_back(m_PlanarReflections[index].Entity);
 		}
+		m_PlanarFrame = m_PlanarSurfaces.Counts.x > 0;
 		m_Stats.PlanarViews = static_cast<uint32_t>(m_PlanarViews.size());
 		m_Stats.RetiredPlanarViews = static_cast<uint32_t>(m_RetiredPlanarViews.size());
 	}
@@ -426,6 +434,7 @@ namespace Strata
 			{
 				m_PlanarSceneRender = m_RenderCount;
 				m_PlanarPipelinesReady = false;
+				m_PlanarSurfaceForms = SurfaceForms::None;
 				for (PlanarView& view : m_PlanarViews)
 				{
 					view.Entity = entt::null;
@@ -443,7 +452,8 @@ namespace Strata
 			m_PlanarReflectionsReady = true;
 			return;
 		}
-		const bool ready = EnsurePlanarViews(wanted, renderScene.GetDecals().GetCount() > 0);
+		const bool viewsReady = EnsurePlanarViews(wanted, renderScene.GetDecals().GetCount() > 0);
+		const bool ready = PreparePlanarSurfaces(!m_Specification.SpreadLightingUpdates) && viewsReady;
 		PlanarScratch& scratch = m_PlanarScratch;
 		PlanarReflectionOrder::Select(scratch.Ranks, static_cast<uint32_t>(scratch.Ranks.size()), scratch.Selected);
 		const size_t selected = std::min<size_t>(limit, scratch.Selected.size());
@@ -510,7 +520,16 @@ namespace Strata
 			m_Stats.PlanarReflectionsFading += planarView->Weight < 1.0f ? 1u : 0u;
 			planarView->DrawnRender = m_RenderCount + 1;
 			m_Stats.PlanarReflections++;
+			if (reflection.Fade > 0.0f)
+			{
+				const uint32_t shown = m_PlanarSurfaces.Counts.x++;
+				m_PlanarSurfaces.Planes[shown] = GetPlanarSurfaceData(reflection, component, camera);
+				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth };
+			}
 		}
+		// The most important last: it lies over the others where two planes meet.
+		std::reverse(m_PlanarSurfaces.Planes, m_PlanarSurfaces.Planes + m_PlanarSurfaces.Counts.x);
+		std::reverse(m_PlanarPictures.begin(), m_PlanarPictures.begin() + m_PlanarSurfaces.Counts.x);
 
 		// A view's first frame allocates what it draws with and computes the sky's light: drawn once, unseen, before its plane shows.
 		// Renderers of single images need no such frame.

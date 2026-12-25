@@ -322,10 +322,11 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		}
 		REQUIRE(renderer.ArePlanarReflectionsReady());
 		const PipelineCache::Counts before = Renderer::GetPipelines().GetCreatedCounts();
-		// The mirrored view's renderer adds the clipped forms of the scene's pipelines, none of its own compute passes.
+		// The mirrored view's renderer adds the clipped forms of the scene's pipelines, none of its own compute passes; the view adds
+		// the pass that lays the picture on surfaces, the one that joins screen-space reflections to it, and its prepass's other form.
 		MESSAGE("pipelines made for the mirrored view: ", before.GraphicsPipelines - first.GraphicsPipelines, " graphics, ",
 			before.ComputePipelines - first.ComputePipelines, " compute");
-		CHECK(before.ComputePipelines == first.ComputePipelines);
+		CHECK(before.ComputePipelines <= first.ComputePipelines + 2); // Fewer after a case that made them
 		CHECK(Renderer::GetPipelines().GetPrepareRequestCount() > requests);
 		REQUIRE(renderer.Render(scene, toward));
 		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
@@ -473,6 +474,27 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 				CHECK(own * 1024.0f > 1.0f);
 				CHECK(seen == doctest::Approx(own).epsilon(0.06));
 			}
+
+			// A perfect mirror there shows the picture and none of the field's own reflections.
+			mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+			Entity surface = AddMirrorSurface(assets, scene, glm::vec3(0.0f, 2.75f, 3.5f), facesBack, glm::vec2(5.5f));
+			specification.EntityIDs = true;
+			SceneRenderer reflecting(specification);
+			settle(reflecting, camera);
+			const ReadbackImage picture = ReadColor(FindReflection(reflecting, mirror).Color);
+			const ReadbackImage image = ReadColor(reflecting.GetHDRTexture());
+			const std::vector<glm::uvec2> pixels = FindPixels(reflecting, surface);
+			CHECK(pixels.size() > 4000);
+			int codes = 0;
+			for (const glm::uvec2& pixel : pixels)
+			{
+				for (int channel = 0; channel < 3; channel++)
+				{
+					codes = std::max(codes, std::abs(GetCode(ReadHalfTexel(image, pixel.x, pixel.y)[channel] * 16.0f)
+						- GetCode(ReadHalfTexel(picture, c_Size - 1 - pixel.x, pixel.y)[channel] * 16.0f)));
+				}
+			}
+			CHECK(codes <= 1);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

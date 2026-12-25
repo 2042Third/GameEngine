@@ -88,6 +88,8 @@ namespace Strata
 	{
 		for (const GraphicsEntry& entry : m_GraphicsPipelines)
 			entry.Job.Wait();
+		for (const ComputeEntry& entry : m_ComputePipelines)
+			entry.Job.Wait();
 	}
 
 	nvrhi::BindingLayoutHandle PipelineCache::GetBindingLayout(const nvrhi::BindingLayoutDesc& desc)
@@ -141,21 +143,55 @@ namespace Strata
 		return specialized;
 	}
 
+	PipelineCache::ComputeEntry* PipelineCache::FindCompute(const nvrhi::ComputePipelineDesc& desc)
+	{
+		for (ComputeEntry& entry : m_ComputePipelines)
+		{
+			if (entry.Desc.CS == desc.CS && AreSameLayouts(entry.Desc.bindingLayouts, desc.bindingLayouts))
+				return &entry;
+		}
+		return nullptr;
+	}
+
 	nvrhi::ComputePipelineHandle PipelineCache::GetComputePipeline(const nvrhi::ComputePipelineDesc& desc)
 	{
-		for (const auto& [cached, pipeline] : m_ComputePipelines)
+		ComputeEntry* entry = FindCompute(desc);
+		if (entry)
 		{
-			if (cached.CS == desc.CS && AreSameLayouts(cached.bindingLayouts, desc.bindingLayouts))
-				return pipeline;
+			entry->Job.Wait();
+			if (*entry->Pipeline)
+				return *entry->Pipeline;
 		}
 		ST_PROFILE_SCOPE("PipelineCache.CreateCompute");
 		nvrhi::ComputePipelineHandle pipeline = m_Device->createComputePipeline(desc);
-		if (pipeline)
+		if (!pipeline)
+			return nullptr;
+		if (entry)
+			*entry->Pipeline = pipeline;
+		else
 		{
-			m_ComputePipelines.emplace_back(desc, pipeline);
+			m_ComputePipelines.push_back({ desc, CreateRef<nvrhi::ComputePipelineHandle>(pipeline), {} });
 			m_Created.ComputePipelines++;
 		}
 		return pipeline;
+	}
+
+	bool PipelineCache::PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc)
+	{
+		m_PrepareRequests++;
+		if (const ComputeEntry* entry = FindCompute(desc))
+			return entry->Job.IsComplete();
+		ComputeEntry entry { desc, CreateRef<nvrhi::ComputePipelineHandle>(), {} };
+		// The job holds copies: the cache's entries move as it grows.
+		entry.Job = JobSystem::Submit([device = m_Device, desc, result = entry.Pipeline]()
+		{
+			ST_PROFILE_SCOPE("PipelineCache.PrepareCompute");
+			*result = device->createComputePipeline(desc);
+		});
+		const bool complete = entry.Job.IsComplete();
+		m_ComputePipelines.push_back(std::move(entry));
+		m_Created.ComputePipelines++;
+		return complete;
 	}
 
 	PipelineCache::GraphicsEntry* PipelineCache::FindGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo)

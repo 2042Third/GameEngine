@@ -131,6 +131,8 @@ strata_add_shaders(Strata_Renderer
 		Effects/ScreenSpaceReflectionsSpatial.comp
 		Effects/ReflectionResolve.comp
 		Effects/SceneColorCopy.comp
+		Effects/PlanarSurfaces.comp
+		Effects/PlanarSurfacesMerge.comp
 		Effects/ScreenShadows.frag
 		Effects/ContactShadows.frag
 		Effects/ScreenShadowsBlur.frag
@@ -249,6 +251,8 @@ strata_add_shaders(Strata_Renderer
 		"Scene/DepthPrepass.frag|Scene/SelectionMask.frag|ST_SELECTION_MASK"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurface.frag|ST_VELOCITY,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurface.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE"
+		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceStill.frag|ST_PREPASS_SURFACE"
+		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceStill.frag|ST_NO_ENTITY_IDS,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceLightSurfaces.frag|ST_VELOCITY,ST_PREPASS_SURFACE,ST_PREPASS_LIGHT_SURFACES"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE,ST_PREPASS_LIGHT_SURFACES"
 		"Overlay/Outline.frag|Overlay/OutlineMask.frag|ST_OUTLINE_MASK"

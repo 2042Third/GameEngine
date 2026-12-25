@@ -1,0 +1,270 @@
+#include "stpch.h"
+#include "Strata/Renderer/SceneRenderer.h"
+
+#include "Strata/Core/Assert.h"
+#include "Strata/Core/Profiling.h"
+#include "Strata/Renderer/PipelineCache.h"
+#include "Strata/Renderer/Renderer.h"
+#include "Strata/Renderer/RendererComponents.h"
+#include "Strata/Renderer/SceneRenderData.h"
+#include "Strata/Renderer/ShaderLibrary.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+// Planar reflections on surfaces (DeveloperGuide "Planar reflections"): in a frame that shows a plane the prepass writes the surface
+// target, and a compute pass lays the planes' pictures on the surfaces that take them (Effects/PlanarSurfaces.comp), at full
+// resolution, in a target of its own that the forward pass reads as it reads screen-space reflections (SRV 18). Those join it where
+// a plane's weight leaves them room (Effects/PlanarSurfacesMerge.comp). SceneRendererPlanarReflections.cpp draws the pictures.
+
+namespace Strata
+{
+
+	namespace
+	{
+
+		// The reflected luminance (pre-exposed) times the weight, and the weight.
+		constexpr nvrhi::Format c_PlanarSurfaceFormat = nvrhi::Format::RGBA16_FLOAT;
+		constexpr uint32_t c_GroupSize = 8;
+
+		static_assert(RenderData::c_MaxPlanarSurfaces == SceneRendererSpecification::c_MaxPlanarReflections);
+
+	}
+
+	bool SceneRenderer::PreparePlanarSurfaces(bool atOnce)
+	{
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		if (!m_PlanarSurfaceLayout)
+		{
+			nvrhi::BindingLayoutDesc layout;
+			layout.visibility = nvrhi::ShaderType::Compute;
+			layout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(27)
+			};
+			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
+				layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(28 + slot));
+			layout.addItem(nvrhi::BindingLayoutItem::Sampler(8));
+			layout.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
+			nvrhi::BindingLayoutDesc mergeLayout;
+			mergeLayout.visibility = nvrhi::ShaderType::Compute;
+			mergeLayout.bindings = {
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Sampler(8),
+				nvrhi::BindingLayoutItem::Texture_UAV(0)
+			};
+			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
+			m_PlanarSurfaceShader = shaders.Get("Effects/PlanarSurfaces.comp");
+			m_PlanarMergeShader = shaders.Get("Effects/PlanarSurfacesMerge.comp");
+			m_PlanarMergeLayout = pipelines.GetBindingLayout(mergeLayout);
+			m_PlanarSurfaceLayout = pipelines.GetBindingLayout(layout);
+			ST_CORE_VERIFY(m_PlanarSurfaceShader && m_PlanarMergeShader && m_PlanarMergeLayout && m_PlanarSurfaceLayout,
+				"SceneRenderer: the planar reflections' shaders are missing");
+		}
+		if (!m_PlanarSurfaceTexture)
+		{
+			nvrhi::TextureDesc desc;
+			desc.width = m_ViewportSize.x;
+			desc.height = m_ViewportSize.y;
+			desc.format = c_PlanarSurfaceFormat;
+			desc.isUAV = true;
+			desc.debugName = m_Specification.DebugName + ".PlanarSurfaces";
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			m_PlanarSurfaceTexture = m_Device->createTexture(desc);
+		}
+		if (!m_PlanarSurfaceBuffer)
+		{
+			m_PlanarSurfaceBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
+				.setByteSize(sizeof(RenderData::PlanarSurfaceBuffer))
+				.setStructStride(sizeof(glm::vec4))
+				.setInitialState(nvrhi::ResourceStates::ShaderResource)
+				.setKeepInitialState(true)
+				.setDebugName(m_Specification.DebugName + ".PlanarSurfaces"));
+		}
+		if (!EnsureSurfaceTarget(m_MotionFrame) || !m_PlanarSurfaceTexture || !m_PlanarSurfaceBuffer)
+		{
+			m_Errors.Report(fmt::format("failed to create the planar reflections' targets for a {}x{} viewport; rendering without them", m_ViewportSize.x,
+				m_ViewportSize.y));
+			return false;
+		}
+		if (atOnce)
+			return true;
+		// Compiled on workers while no plane shows: the passes, and the prepass's forms that write the surface target.
+		if (!m_PlanarSurfacePipeline || !m_PlanarMergePipeline)
+		{
+			const bool ready = pipelines.PrepareComputePipeline(GetPlanarSurfaceDesc());
+			if (!pipelines.PrepareComputePipeline(GetPlanarMergeDesc()) || !ready)
+				return false;
+			CreatePlanarSurfacePipelines();
+		}
+		if (m_PlanarSurfaceForms != (m_MotionFrame ? SurfaceForms::Moving : SurfaceForms::Still))
+		{
+			if (m_RenderCount <= m_PlanarSceneRender)
+				return false; // Nothing is known of what a scene needs before a frame of it
+			bool ready = true;
+			for (const auto& [key, pipeline] : m_ScenePipelines)
+				ready = PrepareSurfaceTwin(key) && ready;
+			if (!ready)
+				return false;
+			m_PlanarSurfaceForms = m_MotionFrame ? SurfaceForms::Moving : SurfaceForms::Still;
+		}
+		return true;
+	}
+
+	bool SceneRenderer::PrepareSurfaceTwin(const PipelineKey& key)
+	{
+		if (key.PassType != Pass::Prepass || key.Velocity != m_MotionFrame || m_ReflectionFrame || !m_SurfaceTexture)
+			return true;
+		PipelineKey twin = key;
+		twin.Surface = !key.Surface;
+		twin.AreaLights = m_AreaLightsFrame && twin.Surface && twin.Velocity;
+		return PrepareScenePipeline(twin);
+	}
+
+	nvrhi::ComputePipelineDesc SceneRenderer::GetPlanarSurfaceDesc() const
+	{
+		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarSurfaceShader).addBindingLayout(m_PlanarSurfaceLayout);
+	}
+
+	nvrhi::ComputePipelineDesc SceneRenderer::GetPlanarMergeDesc() const
+	{
+		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarMergeShader).addBindingLayout(m_PlanarMergeLayout);
+	}
+
+	void SceneRenderer::CreatePlanarSurfacePipelines()
+	{
+		m_PlanarSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(GetPlanarSurfaceDesc());
+		m_PlanarMergePipeline = Renderer::GetPipelines().GetComputePipeline(GetPlanarMergeDesc());
+		ST_CORE_VERIFY(m_PlanarSurfacePipeline && m_PlanarMergePipeline, "SceneRenderer: failed to create the planar reflections' pipelines");
+	}
+
+	RenderData::PlanarSurfaceData SceneRenderer::GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component,
+		const SceneCamera& camera)
+	{
+		const auto finiteIn = [](float value, float low, float high, float fallback) { return std::isfinite(value) ? std::clamp(value, low, high) : fallback; };
+		RenderData::PlanarSurfaceData data;
+		// The camera's position, which every position of its frame is relative to, and its mirror image; in double, as they may be far from
+		// the origin. The picture was drawn from that image rounded to a float, a fraction of a millimeter beside it kilometers out: it
+		// is taken to be the mirror's exactly, so that each pixel still finds its own texel's center.
+		const glm::dvec3 origin(camera.Position);
+		const PlanarReflectionOrder::Plane& plane = reflection.Plane;
+		const double distance = PlanarReflectionOrder::GetDistance(plane, origin);
+		const glm::dvec2 jitter = glm::dvec2(reflection.Jitter.x, -reflection.Jitter.y) * 2.0 / glm::dvec2(reflection.Size);
+		const glm::dmat4 viewProjection = glm::translate(glm::dmat4(1.0), glm::dvec3(jitter, 0.0)) * glm::dmat4(reflection.Camera.Projection)
+			* glm::dmat4(GetRelativeView(reflection.Camera)) * glm::translate(glm::dmat4(1.0), 2.0 * distance * glm::dvec3(plane.Normal));
+		data.ViewProjection = glm::mat4(viewProjection);
+		data.InverseViewProjection = glm::mat4(glm::inverse(viewProjection));
+		data.Plane = glm::vec4(plane.Normal, static_cast<float>(distance));
+		// The rows of the rectangle's inverse: along each half edge a point counts from -1 to 1, whatever angle they stand at.
+		const glm::dvec3 center = plane.Center - origin;
+		const auto row = [&center](const glm::dvec3& half, const glm::dvec3& across)
+		{
+			const glm::dvec3 axis = across / glm::dot(half, across);
+			return glm::vec4(glm::vec3(axis), static_cast<float>(-glm::dot(axis, center)));
+		};
+		data.RowX = row(glm::dvec3(plane.HalfX), glm::cross(glm::dvec3(plane.HalfZ), glm::dvec3(plane.Normal)));
+		data.RowZ = row(glm::dvec3(plane.HalfZ), glm::cross(glm::dvec3(plane.HalfX), glm::dvec3(plane.Normal)));
+		// The blend ends where the rectangle does, so its middle takes the whole reflection however long BlendDistance is.
+		const float reach = std::min(1.0f / glm::length(glm::vec3(data.RowX)), 1.0f / glm::length(glm::vec3(data.RowZ)));
+		constexpr float c_Smoothest = 0.01f; // Of 0 a perfect mirror still takes the reflection
+		data.Limits = glm::vec4(finiteIn(component.BlendDistance, 0.0f, reach, 0.0f), finiteIn(component.Thickness, 0.0001f, 1.0e6f, 0.05f),
+			finiteIn(component.MaxRoughness, c_Smoothest, 1.0f, 0.5f), finiteIn(component.Distortion, 0.0f, 10.0f, 1.0f));
+		data.Size = glm::vec4(glm::vec2(reflection.Size), 1.0f / glm::vec2(reflection.Size));
+		data.Shown = glm::vec4(reflection.Fade, 0.0f, 0.0f, 0.0f);
+		return data;
+	}
+
+	bool SceneRenderer::ComposePlanarSurfaces(nvrhi::ICommandList* commandList)
+	{
+		ST_PROFILE_FUNCTION();
+		if (!m_PlanarSurfacePipeline || !m_PlanarMergePipeline)
+			CreatePlanarSurfacePipelines();
+		const uint32_t count = m_PlanarSurfaces.Counts.x;
+		commandList->writeBuffer(m_PlanarSurfaceBuffer, &m_PlanarSurfaces, offsetof(RenderData::PlanarSurfaceBuffer, Planes) + count * sizeof(RenderData::PlanarSurfaceData));
+
+		// The textures change only as planes take other views, or the targets another size.
+		std::array<nvrhi::ITexture*, c_PlanarSetTextures> textures = { m_DepthTexture, m_SurfaceTexture, m_NormalTexture };
+		for (uint32_t plane = 0; plane < RenderData::c_MaxPlanarSurfaces; plane++)
+		{
+			textures[3 + plane] = plane < count ? m_PlanarPictures[plane].Color : Renderer::GetBlackTexture();
+			textures[3 + RenderData::c_MaxPlanarSurfaces + plane] = plane < count ? m_PlanarPictures[plane].Depth : Renderer::GetBlackTexture();
+		}
+		if (!m_PlanarSurfaceSet || textures != m_PlanarSetBound)
+		{
+			nvrhi::BindingSetDesc set;
+			set.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(22, textures[0]),
+				nvrhi::BindingSetItem::Texture_SRV(23, textures[1]),
+				nvrhi::BindingSetItem::Texture_SRV(26, textures[2]),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(27, m_PlanarSurfaceBuffer)
+			};
+			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
+				set.addItem(nvrhi::BindingSetItem::Texture_SRV(28 + slot, textures[3 + slot]));
+			set.addItem(nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler));
+			set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, m_PlanarSurfaceTexture));
+			nvrhi::BindingSetHandle created = m_Device->createBindingSet(set, m_PlanarSurfaceLayout);
+			if (!created)
+				return false;
+			m_PlanarSurfaceSet = std::move(created);
+			m_PlanarSetBound = textures;
+		}
+		nvrhi::ComputeState state;
+		state.pipeline = m_PlanarSurfacePipeline;
+		state.bindings = { m_PlanarSurfaceSet };
+		commandList->setComputeState(state);
+		commandList->dispatch((m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize, (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize, 1);
+		return true;
+	}
+
+	bool SceneRenderer::MergeScreenReflections(nvrhi::ICommandList* commandList)
+	{
+		if (!m_PlanarMergeSet || m_PlanarMergeBound != m_ScreenReflectionTexture)
+		{
+			nvrhi::BindingSetDesc set;
+			set.bindings = {
+				nvrhi::BindingSetItem::Texture_SRV(22, m_ScreenReflectionTexture),
+				nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
+				nvrhi::BindingSetItem::Texture_UAV(0, m_PlanarSurfaceTexture)
+			};
+			nvrhi::BindingSetHandle created = m_Device->createBindingSet(set, m_PlanarMergeLayout);
+			if (!created)
+				return false;
+			m_PlanarMergeSet = std::move(created);
+			m_PlanarMergeBound = m_ScreenReflectionTexture;
+		}
+		nvrhi::ComputeState state;
+		state.pipeline = m_PlanarMergePipeline;
+		state.bindings = { m_PlanarMergeSet };
+		commandList->setComputeState(state);
+		commandList->dispatch((m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize, (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize, 1);
+		return true;
+	}
+
+	void SceneRenderer::ReleasePlanarSurfaces(std::vector<nvrhi::ResourceHandle>& released)
+	{
+		auto release = [&released](auto& handle)
+		{
+			if (handle)
+				released.emplace_back(handle.Get());
+			handle = nullptr;
+		};
+		release(m_PlanarSurfaceTexture);
+		release(m_PlanarSurfaceBuffer);
+		release(m_PlanarSurfaceSet);
+		release(m_PlanarMergeSet);
+		m_PlanarSetBound = {};
+		m_PlanarMergeBound = nullptr;
+		m_PlanarSurfaceForms = SurfaceForms::None;
+		// The surface target goes with the last that reads it.
+		if (!m_ScreenReflectionTexture)
+			ReleaseScreenReflections(released);
+	}
+
+}

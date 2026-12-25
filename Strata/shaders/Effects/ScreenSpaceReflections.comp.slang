@@ -33,6 +33,7 @@ struct ReflectionParameters
 	float MaxRoughness; // Rougher surfaces reflect nothing; the confidence fades over the last quarter below it
 	float HistoryScale; // The frame's pre-exposure over the history's
 	uint Frame;         // The history's frame count: which pixel of each block traces
+	uint Planes;        // 1: the frame shows planar reflections
 };
 [[vk::push_constant]] ConstantBuffer<ReflectionParameters> u_Reflections;
 
@@ -54,6 +55,9 @@ float4 TraceReflection(int2 pixel, int2 size)
 {
 	float depth = u_Depth.Load(int3(pixel, 0)).r;
 	if (depth <= 0.0)
+		return float4(0.0);
+	// Where planes own the pixel and what is around it nothing found here would show.
+	if (u_Reflections.Planes != 0u && IsOwnedByPlane(pixel, size, 3))
 		return float4(0.0);
 	float4 surface = u_Surface.Load(int3(pixel, 0));
 	float roughnessFade = clamp((u_Reflections.MaxRoughness - surface.z) / max(0.25 * u_Reflections.MaxRoughness, 1e-4), 0.0, 1.0);

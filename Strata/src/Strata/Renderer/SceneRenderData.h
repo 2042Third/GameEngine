@@ -121,7 +121,7 @@ namespace Strata
 			// w its angular radius (0: no disk); rgb its illuminance at the ground in lux, through the atmosphere.
 			glm::vec4 SunDiskDirection;
 			glm::vec4 SunDiskColor;
-			// x: 1 when the frame traced screen-space reflections (SRV 18 holds them); y: 1 when the forward pass joins global
+			// x: 1 when the frame has reflections of its own (SRV 18: its planar ones, the traced screen-space ones, or both); y: 1 when the forward pass joins global
 			// illumination's field into the diffuse indirect light (the scene asked, the field is used: b3 and SRV 35), z: the
 			// scene's GI intensity (0 to 4); w: the alpha^2 the directional light's disk adds to its highlight's lobe
 			// (GetSunLobeAlpha2; 0 without a directional light).
@@ -692,8 +692,9 @@ namespace Strata
 			float MaxRoughness; // PostProcessComponent::ScreenSpaceReflectionsMaxRoughness: rougher surfaces reflect nothing
 			float HistoryScale; // The frame's pre-exposure over the TAA history's (what the trace fetches is the previous frame)
 			uint32_t Frame;     // The TAA history's frame count: which pixel of each 2x2 block traces, and the steps' offset
+			uint32_t Planes;    // 1 when the frame shows planar reflections: nothing traces where they own the pixel
 		};
-		static_assert(sizeof(ScreenReflectionParameters) == 16);
+		static_assert(sizeof(ScreenReflectionParameters) == 20);
 
 		// Effects/ScreenSpaceReflectionsSpatial.comp's push constants (RendererQualitySettings::Reflections Spatial, SpatialHigh).
 		struct SpatialReflectionParameters
@@ -705,9 +706,30 @@ namespace Strata
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
-			uint32_t Padding = 0;
+			uint32_t Planes = 0;        // As ScreenReflectionParameters'
 		};
 		static_assert(sizeof(SpatialReflectionParameters) == 32);
+
+		// The planes a frame shows on its surfaces (Effects/PlanarSurfaces.comp; Include/PlanarSurfaces.slang mirrors both).
+		constexpr uint32_t c_MaxPlanarSurfaces = 4;
+		struct PlanarSurfaceData
+		{
+			glm::mat4 ViewProjection;        // A position relative to the view's camera to the clip space of the mirrored picture
+			glm::mat4 InverseViewProjection; // And back
+			glm::vec4 Plane;  // xyz: the unit normal, w: the camera's signed distance
+			glm::vec4 RowX;   // A camera-relative point (w 1) times it: between two opposite edges of the rectangle, -1 to 1
+			glm::vec4 RowZ;
+			glm::vec4 Limits; // PlanarReflectionComponent's x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion
+			glm::vec4 Size;   // xy: the picture's texels, zw: 1 / size
+			glm::vec4 Shown;  // x: PlanarReflection::Fade
+		};
+		static_assert(sizeof(PlanarSurfaceData) == 224);
+		struct PlanarSurfaceBuffer
+		{
+			glm::uvec4 Counts = glm::uvec4(0u); // x: the planes, the most important last
+			PlanarSurfaceData Planes[c_MaxPlanarSurfaces];
+		};
+		static_assert(sizeof(PlanarSurfaceBuffer) == 16 + c_MaxPlanarSurfaces * 224);
 
 		// Overlay/Grid.frag
 		struct GridParameters

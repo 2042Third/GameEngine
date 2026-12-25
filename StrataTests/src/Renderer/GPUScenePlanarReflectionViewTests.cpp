@@ -58,18 +58,6 @@ namespace
 		return false;
 	}
 
-	// The picture a view of its own gives of what a drawn plane saw.
-	ReadbackImage RenderDirect(const SceneRendererSpecification& view, Scene& scene, const PlanarReflection& reflection, SceneRenderOptions options)
-	{
-		SceneRenderer direct(SceneRendererSpecification::ForReflection(view));
-		direct.SetViewportSize(reflection.Size.x, reflection.Size.y);
-		options.HDROutput = true;
-		options.ClipPlane = SceneClipPlane { .Point = reflection.Plane.Center + glm::dvec3(reflection.Plane.Normal) * PlanarReflectionOrder::GetClipOffset(reflection.Plane),
-			.Normal = reflection.Plane.Normal };
-		REQUIRE(direct.Render(scene, reflection.Camera, nullptr, options));
-		return ReadColor(direct.GetHDRTexture());
-	}
-
 	Entity AddProceduralSky(Scene& scene, const glm::vec3& zenith)
 	{
 		Entity sky = scene.CreateEntity("Sky");
@@ -428,7 +416,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Views")
 			REQUIRE(renderer.GetStats().TemporalAntiAliasing);
 			const PlanarReflection reflection = FindReflection(renderer, mirror);
 			REQUIRE(reflection.State == PlanarState::Drawn);
-			CHECK(reflection.Jitter == renderer.GetStats().Jitter);
+			CHECK(reflection.Jitter == renderer.GetStats().Jitter * glm::vec2(-1.0f, 1.0f)); // Turned left to right, as the picture
 			CHECK(reflection.Jitter != glm::vec2(0.0f));
 			pictures.push_back(ReadColor(reflection.Color));
 			jitters.push_back(reflection.Jitter);

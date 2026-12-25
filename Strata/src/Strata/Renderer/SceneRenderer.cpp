@@ -2602,6 +2602,7 @@ namespace Strata
 		m_LightingStatsIrradiance = nullptr;
 		// Screen-space reflections' targets (made again by the next frame that traces them).
 		ReleaseScreenReflections(released);
+		ReleasePlanarSurfaces(released);
 		// The scene-color copy (made again by the next frame that draws glass).
 		release(m_SceneColorTexture);
 		for (nvrhi::BindingSetHandle& set : m_SceneColorSets)
@@ -2812,7 +2813,7 @@ namespace Strata
 		// the surface target the form that marks light surfaces.
 		PipelineKey key = requested;
 		key.AreaLights = m_AreaLightsFrame && (key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
-			|| (key.PassType == Pass::Prepass && key.Surface));
+			|| (key.PassType == Pass::Prepass && key.Surface && key.Velocity));
 		// Those with the field's gather of a frame whose near probes are in use take its near twins.
 		key.NearProbes = m_NearFieldFrame && key.Field;
 		// The opaque pass of a frame with decals in view takes the forms that lay them.
@@ -2835,6 +2836,9 @@ namespace Strata
 		// A mirrored view needs its form of the pipeline next: compiled on a worker beside this one.
 		if (!m_PlanarViews.empty() && IsMirroredPass(key.PassType))
 			PrepareMirroredPipeline(key);
+		// And a frame that begins or ceases to show a plane the prepass's other form.
+		if (m_PlanarSurfaceForms != SurfaceForms::None)
+			PrepareSurfaceTwin(key);
 		const auto [desc, framebuffer] = DescribeScenePipeline(key);
 		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
 		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
@@ -2884,7 +2888,9 @@ namespace Strata
 		switch (key.PassType)
 		{
 			case Pass::Prepass:
-				if (key.Surface)
+				if (key.Surface && !key.Velocity)
+					desc.PS = m_PrepassSurfaceStillPixelShader;
+				else if (key.Surface)
 					desc.PS = key.AreaLights ? m_PrepassSurfaceAreaPixelShader : m_PrepassSurfacePixelShader;
 				else
 					desc.PS = key.Velocity ? m_PrepassVelocityPixelShader : m_PrepassPixelShader;
@@ -3008,7 +3014,8 @@ namespace Strata
 		}
 
 		nvrhi::IFramebuffer* framebuffer = localShadowPass ? m_LocalShadowFramebuffer.Get() : shadowPass ? m_ShadowFramebuffers[0].Get()
-			: (key.PassType == Pass::Prepass ? (key.Surface ? m_SurfacePrepassFramebuffer.Get() : key.Velocity ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get())
+			: (key.PassType == Pass::Prepass ? (key.Surface ? (key.Velocity ? m_SurfacePrepassFramebuffer.Get() : m_SurfaceStillFramebuffer.Get())
+				: key.Velocity ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get())
 			: (selectionMask ? m_SelectionMaskFramebuffer.Get() : key.PassType == Pass::Wireframe ? m_OverlayFramebuffer.Get()
 			: (key.PassType == Pass::Glass ? (key.Velocity ? m_GlassMotionFramebuffer.Get() : m_GlassFramebuffer.Get()) : m_ForwardFramebuffer.Get())));
 		return { std::move(desc), framebuffer };
@@ -3232,7 +3239,7 @@ namespace Strata
 		}
 		// Blended transparent surfaces have no EQUAL test to agree with and write no motion: the plain shaders.
 		const bool velocity = m_MotionFrame && pass != Pass::Transparent;
-		const bool surface = m_ReflectionFrame && pass == Pass::Prepass;
+		const bool surface = IsSurfaceFrame() && pass == Pass::Prepass;
 		const bool field = m_FieldFrame && (pass == Pass::Opaque || pass == Pass::Transparent);
 		DrawBuckets(commandList, state, drawn, firstArgument,
 			[pass, velocity, surface, field](const SceneDrawBatch& batch)
@@ -3663,7 +3670,7 @@ namespace Strata
 				* glm::translate(glm::dmat4(1.0), offset));
 		}
 		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
-		frame.ReflectionParams = glm::vec4(m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+		frame.ReflectionParams = glm::vec4(m_ReflectionFrame || m_PlanarFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);
 		frame.CameraForward = glm::vec4(glm::length(forward) > 1e-6f ? glm::normalize(forward) : glm::vec3(0.0f, 0.0f, -1.0f), camera.Orthographic ? 1.0f : 0.0f);
@@ -4195,15 +4202,26 @@ namespace Strata
 			}
 			commandList->endMarker();
 		}
-		if (!m_ReflectionProbeConversions.empty() || m_ReflectionFrame)
+		if (!m_ReflectionProbeConversions.empty() || m_ReflectionFrame || m_PlanarFrame)
 		{
 			gpuTimer.Next(gpuStages.Reflections);
 			commandList->beginMarker("Reflections");
 			ConvertReflectionProbes(commandList);
+			// The planes first: nothing is traced where they own the pixel, and what is traced goes below them.
+			if (m_PlanarFrame && !ComposePlanarSurfaces(commandList))
+			{
+				m_Errors.Report("failed to create the planar reflections' binding set; their surfaces are not up to date");
+				degraded = true;
+			}
 			if (m_ReflectionFrame && m_SpatialReflectionResources)
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)
 				TraceScreenReflections(commandList, postProcess);
+			if (m_PlanarFrame && m_ReflectionFrame && !MergeScreenReflections(commandList))
+			{
+				m_Errors.Report("failed to create the reflections' merge binding set; screen-space reflections do not show beside planar ones");
+				degraded = true;
+			}
 			commandList->endMarker();
 		}
 		// The effects' compute work, with the depth, the light clusters, the shadows and the GI field ready.

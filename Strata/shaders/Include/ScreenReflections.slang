@@ -16,6 +16,24 @@ static const float c_ThicknessScale = 0.02;
 // the ray has left to its exit: what it would have met there is unknown.
 static const float c_EdgeFade = 0.1;
 
+// The frame's planar reflections, their weight in a (Effects/PlanarSurfaces.comp).
+Texture2D<float4> u_PlanarReflections : register(t28);
+
+// Whether planar reflections own every pixel this one's trace reaches (Include/PlanarSurfaces.slang): the pixel and, where the
+// result is spread or sampled between pixels, the corners of that reach. Nothing found here would show.
+bool IsOwnedByPlane(int2 pixel, int2 size, int reach)
+{
+	if (TexelFetch(u_PlanarReflections, pixel, 0).a < 1.0)
+		return false;
+	for (uint corner = 0u; corner < 4u; corner++)
+	{
+		int2 offset = int2((corner & 1u) != 0u ? reach : -reach, (corner & 2u) != 0u ? reach : -reach);
+		if (TexelFetch(u_PlanarReflections, clamp(pixel + offset, int2(0), size - 1), 0).a < 1.0)
+			return false;
+	}
+	return true;
+}
+
 // The view distance (along the camera's forward axis) of a depth: the inverse projection's z and w rows do not depend on x and
 // y (the jitter only offsets them). Only for depths in front of the far plane (above 0, reversed-Z).
 float GetViewDistance(float depth)
