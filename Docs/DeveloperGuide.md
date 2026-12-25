@@ -5704,7 +5704,8 @@ editor, previewed in the Scene view while the scene is edited.
   step cut off until the step can no longer merge), and
   the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
   edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
-  `FieldDrag::TrackLastItem`. While the mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
+  `FieldDrag::TrackLastItem`. It works in a modal dialog too (Array's fields), where every other shortcut waits. While the
+  mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
   to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,

@@ -1507,10 +1507,22 @@ namespace Strata
 		// Nothing changes behind a modal dialog (global routes ignore modality). The shortcuts that act on the selection
 		// (Delete, Ctrl+D, F2, Ctrl+C/X/V, Ctrl+A) belong to the Hierarchy and the Viewport, which handle them while they have
 		// the keyboard focus (EditorActions::HandleSelectionShortcuts): a key pressed in another panel never edits the scene.
-		if (ImGui::GetTopMostPopupModal())
-			return;
 		using namespace KeymapActions;
 		constexpr KeymapInput::Route c_Global = KeymapInput::Route::Global;
+		// While the mouse holds a field's drag, undo, Escape and a right click take back the drag and nothing else, as Escape does
+		// a view's operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and
+		// the drag would write over it.
+		const auto cancelFieldDrag = [this](bool undoPressed)
+		{
+			if (UI::FieldDrag::IsActive() && (undoPressed || UI::FieldDrag::IsEscapePressed() || UI::FieldDrag::TakeRightClick()))
+				CancelFieldDrag();
+		};
+		if (ImGui::GetTopMostPopupModal())
+		{
+			// A dialog's own fields (Array's offset).
+			cancelFieldDrag(KeymapInput::IsPressed(c_Undo, c_Global));
+			return;
+		}
 		// Play mode toggles always: it is also the way out of a game that has the input.
 		if (KeymapInput::IsPressed(c_Play, c_Global))
 		{
@@ -1526,12 +1538,8 @@ namespace Strata
 			return;
 		const bool undo = KeymapInput::IsPressed(c_Undo, c_Global);
 		const bool redo = KeymapInput::IsPressed(c_Redo, c_Global);
-		// While the mouse holds a field's drag, undo, Escape and a right click take back the drag and nothing else, as Escape does
-		// a view's operation; an earlier step undone under a drag (of a field, a node, a key of a curve) would go unnoticed, and
-		// the drag would write over it.
 		const bool dragging = ImGui::IsAnyItemActive() && ImGui::IsMouseDown(ImGuiMouseButton_Left);
-		if (UI::FieldDrag::IsActive() && (undo || UI::FieldDrag::IsEscapePressed() || UI::FieldDrag::TakeRightClick()))
-			CancelFieldDrag();
+		cancelFieldDrag(undo);
 		// Undo and redo go through their commands, so the activity journal shows them and replays repeat them. While playing they
 		// take back and redo only the steps of assets (a material's values), which the running game shows (EditorContext::CanUndo);
 		// a key pressed for a step that waits for play to stop says so instead of doing nothing.
