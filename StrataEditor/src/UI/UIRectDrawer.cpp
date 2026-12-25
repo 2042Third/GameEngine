@@ -9,6 +9,7 @@
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/RunningDrag.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
 
@@ -40,16 +41,31 @@ namespace Strata::UI
 		};
 		AnchorGridOptions s_GridOptions;
 
-		// After a number field drawn with ImGui: whether Undo cancelled its drag this frame and `value` went back to a value other
-		// than `shown`, the one the field was given.
-		bool PutBackCancelledDrag(float shown, float& value)
+		// The drag of a margin, a position or a size of rects of the running game.
+		RunningDrag s_RunningDrag;
+
+		// After a number field drawn with ImGui that writes `properties` of the rects: whether `value` is to be set. `shown` is the
+		// value the field was given; a drag cancelled this frame puts back the one it started from, and in the running game each
+		// rect's own.
+		bool FinishNumberField(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, std::string_view field,
+			std::initializer_list<const PropertyInfo*> properties, float shown, bool changed, float& value)
 		{
 			const std::optional<PropertyValue> start = FieldDrag::TrackLastItem(shown);
-			const float* number = start ? std::get_if<float>(&*start) : nullptr;
-			if (!number)
-				return false;
-			value = *number;
-			return value != shown;
+			if (start)
+			{
+				value = std::get<float>(*start);
+				changed = value != shown;
+			}
+			return !s_RunningDrag.Follow(context, entities, info, field, { properties.begin(), properties.size() }, changed, start.has_value()) && changed;
+		}
+
+		// After it was set: whatever ended the edit, the next one is another.
+		void EndNumberField(EditorContext& context)
+		{
+			if (!ImGui::IsItemDeactivatedAfterEdit())
+				return;
+			context.GetUndoStack().BreakMerge();
+			s_RunningDrag.Reset();
 		}
 
 		void Notice(const char* icon, std::string_view text, const ImVec4& color)
@@ -251,7 +267,8 @@ namespace Strata::UI
 						ImGui::SetNextItemWidth(-FLT_MIN);
 						ImGui::PushID(probe.c_str());
 						bool changed = ImGui::DragFloat("##Margin", &value, 0.5f, 0.0f, 0.0f, "%.1f");
-						changed = PutBackCancelledDrag(margins[side], value) || changed;
+						if (positionProperty && sizeProperty)
+							changed = FinishNumberField(context, entities, info, name, { positionProperty, sizeProperty }, margins[side], changed, value);
 						ItemProbe::Record(probe);
 						if (changed)
 						{
@@ -259,8 +276,7 @@ namespace Strata::UI
 							if (!UIRectEdit::SetMarginWithUndo(context, entities, axis, side == 1, value, &error))
 								ST_WARN("UI Rect {}: {}", name, error);
 						}
-						if (ImGui::IsItemDeactivatedAfterEdit())
-							context.GetUndoStack().BreakMerge();
+						EndNumberField(context);
 						ImGui::PopID();
 					}
 					continue;
@@ -281,7 +297,7 @@ namespace Strata::UI
 					ImGui::PushID(probe.c_str());
 					const float shown = value[axis];
 					bool changed = ImGui::DragFloat("##Axis", &value[axis], 0.5f, 0.0f, 0.0f, "%.1f");
-					changed = PutBackCancelledDrag(shown, value[axis]) || changed;
+					changed = FinishNumberField(context, entities, info, name, { property }, shown, changed, value[axis]);
 					ItemProbe::Record(probe);
 					if (changed)
 					{
@@ -291,8 +307,7 @@ namespace Strata::UI
 						if (!SetPropertyComponentsWithUndo(context, entities, info, *property, PropertyValue(value), components, &error))
 							ST_WARN("UI Rect {}: {}", name, error);
 					}
-					if (ImGui::IsItemDeactivatedAfterEdit())
-						context.GetUndoStack().BreakMerge();
+					EndNumberField(context);
 					ImGui::PopID();
 				}
 			}

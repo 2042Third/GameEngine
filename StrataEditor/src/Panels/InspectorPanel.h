@@ -4,6 +4,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/RunningDrag.h"
 #include "UI/TransformDimensions.h"
 
 #include <Strata/Core/UUID.h>
@@ -21,7 +22,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
 namespace Strata
@@ -143,10 +143,6 @@ namespace Strata
 		void DrawReflectionsQuality(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// With nothing selected: the project's Graphics Quality and a link to its page.
 		void DrawGraphicsQualityLink(EditorPanelContext& panelContext);
-		// Remembers the entities' own values as an edit of several of them in the running scene begins (m_RunningDrag), and gives
-		// them back when it was a drag that is cancelled now. True when it did: there is nothing more to set.
-		bool FollowRunningDrag(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
-			const PropertyEditResult& result);
 		// An edit of a rotation shared by several entities: continues the edit in progress, or begins one from the angles the
 		// widget showed (RotationAnglesEdit keeps each entity's own angles through a drag).
 		bool UpdateRotationEdit(EditorContext& context, std::span<const Entity> entities, const ComponentInfo& info, const PropertyInfo& property,
@@ -281,15 +277,8 @@ namespace Strata
 		AnimatorStart m_AnimatorStart;
 		// The rotation of several entities being edited, until the widget reports the edit finished.
 		std::optional<RotationAnglesEdit> m_RotationEdit;
-		// The drag of a field over several entities of the running scene, which has no undo step to drop: each entity's own value
-		// from before it, for a cancel. Until the widget reports the edit finished.
-		struct RunningDrag
-		{
-			std::string Component;
-			std::string Property;
-			std::vector<std::pair<UUID, PropertyValue>> Values;
-		};
-		std::optional<RunningDrag> m_RunningDrag;
+		// The drag of a property row over entities of the running game.
+		UI::RunningDrag m_RunningDrag;
 		struct PendingCommand
 		{
 			std::string Name;

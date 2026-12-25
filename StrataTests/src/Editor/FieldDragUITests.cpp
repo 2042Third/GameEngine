@@ -71,11 +71,12 @@ namespace
 			return *item;
 		}
 
-		// Presses the left button in the field's middle and moves the mouse to the right by `pixels`; it stays down.
-		void BeginDrag(std::string_view field, float pixels)
+		// Presses the left button in the field, at this part of its width, and moves the mouse to the right by `pixels`; it stays
+		// down.
+		void BeginDrag(std::string_view field, float pixels, float place = 0.5f)
 		{
 			const UI::ItemProbe::Item item = Probe(field);
-			Start = ImVec2((item.Min.x + item.Max.x) * 0.5f, (item.Min.y + item.Max.y) * 0.5f);
+			Start = ImVec2(item.Min.x + (item.Max.x - item.Min.x) * place, (item.Min.y + item.Max.y) * 0.5f);
 			Harness.MoveMouse(Start);
 			Frames(2);
 			Harness.SetMouseButton(ImGuiMouseButton_Left, true);
@@ -481,7 +482,7 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
 		REQUIRE_FALSE(history.empty());
 		EditorViewport& viewport = editor.Context().GetViewport();
-		const auto drag = [&](const char* popup, const char* field, const auto& read, float pixels = 30.0f)
+		const auto drag = [&](const char* popup, const char* field, const auto& read, float pixels = 30.0f, float place = 0.5f)
 		{
 			CAPTURE(std::string_view(field));
 			if (popup)
@@ -490,12 +491,12 @@ TEST_SUITE("Editor.UI.FieldDrag")
 				editor.Frames(2);
 			}
 			const auto before = read();
-			editor.BeginDrag(field, pixels);
+			editor.BeginDrag(field, pixels, place);
 			CHECK(read() != before);
 			editor.CancelAndRelease(history, [&]() { return read() == before; });
 			// The cancel closed nothing: the field drags again (later than a double click, which would type into it).
 			editor.Frames(30);
-			editor.BeginDrag(field, pixels);
+			editor.BeginDrag(field, pixels, place);
 			CHECK(read() != before);
 			editor.PressKey(ImGuiKey_Escape);
 			CHECK(read() == before);
@@ -508,8 +509,10 @@ TEST_SUITE("Editor.UI.FieldDrag")
 			}
 		};
 		drag("Viewport.Camera", "Viewport.Camera.FieldOfView", [&]() { return viewport.GetCamera().GetFOV(); });
-		// The middle of the pair is the far plane, whose three shown digits need a long drag to change.
-		drag("Viewport.Camera", "Viewport.Camera.ClipPlanes", [&]() { return glm::vec2(viewport.GetCamera().GetNear(), viewport.GetCamera().GetFar()); }, 200.0f);
+		// The near plane, then the far one, whose three shown digits need a long drag to change.
+		const auto clipPlanes = [&]() { return glm::vec2(viewport.GetCamera().GetNear(), viewport.GetCamera().GetFar()); };
+		drag("Viewport.Camera", "Viewport.Camera.ClipPlanes", clipPlanes, 30.0f, 0.1f);
+		drag("Viewport.Camera", "Viewport.Camera.ClipPlanes", clipPlanes, 200.0f);
 		drag("Viewport.Camera", "Viewport.Camera.FlySpeed", [&]() { return viewport.GetCamera().GetFlySpeed(); });
 		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Move", [&]() { return viewport.GetToolSettings().TranslateSnap; });
 		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Rotate", [&]() { return viewport.GetToolSettings().RotateSnap; });
@@ -554,6 +557,87 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		editor.CancelAndRelease(history, [&]() { return editor.Transform(low).Translation.x == left && editor.Transform(high).Translation.x == left; });
 		editor.Run("play.stop");
 		CHECK(isAtStart());
+	}
+
+	TEST_CASE("While the game plays, a cancelled drag gives back what it changed when the selection changes under it")
+	{
+		FieldDragEditor editor;
+		const auto create = [&editor](const std::string& name, float x) { return editor.Create(name, { { "Transform", { { "Translation", { x, 0.0, 0.0 } } } } }); };
+		const UUID low = create("Low", 1.0f);
+		const UUID high = create("High", 7.0f);
+		const UUID other = create("Other", 20.0f);
+		constexpr const char* c_Field = "Inspector.Transform.Translation.X.Value";
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		editor.Select({ low, high });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const auto getX = [&editor](UUID id) { return editor.Transform(id).Translation.x; };
+
+		// An agent selects another in place of the second while the mouse holds the field, and the drag goes on.
+		editor.BeginDrag(c_Field, 100.0f);
+		CHECK(getX(high) != 7.0f);
+		editor.Run("selection.set", { { "entities", { UUIDToJson(low), UUIDToJson(other) } } });
+		editor.MoveBy(120.0f);
+		editor.MoveBy(140.0f);
+		CHECK(getX(other) != 20.0f);
+		editor.CancelAndRelease(history, [&]() { return getX(low) == 1.0f && getX(high) == 7.0f && getX(other) == 20.0f; });
+		editor.Run("play.stop");
+
+		// The game destroys the first one, whose value the field showed: the other gets its own back.
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Select({ low, high });
+		editor.BeginDrag(c_Field, 100.0f);
+		CHECK(getX(high) != 7.0f);
+		REQUIRE(editor.Get(low));
+		editor.Context().GetActiveScene()->DestroyEntity(editor.Get(low));
+		editor.MoveBy(110.0f);
+		CHECK_FALSE(editor.Get(low));
+		editor.CancelAndRelease(history, [&]() { return getX(high) == 7.0f; });
+		editor.Run("play.stop");
+	}
+
+	TEST_CASE("While the game plays, a cancelled drag of stretched UI rects gives each its own place back")
+	{
+		FieldDragEditor editor;
+		const nlohmann::json canvas = editor.Run("ui.create", { { "type", "canvas" } });
+		const auto create = [&](const nlohmann::json& position, const nlohmann::json& size)
+		{
+			const nlohmann::json panel = editor.Run("ui.create", { { "type", "panel" }, { "parent", canvas["entity"] } })["entity"];
+			editor.Run("component.set", { { "entity", panel }, { "component", "UIRect" },
+				{ "values", { { "AnchorMin", { 0.0, 0.0 } }, { "AnchorMax", { 1.0, 0.0 } }, { "Position", position }, { "Size", size } } } });
+			return *UUIDFromJson(panel);
+		};
+		const UUID first = create({ 10.0, 20.0 }, { -40.0, 50.0 });
+		const UUID second = create({ 30.0, 90.0 }, { -120.0, 70.0 });
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		editor.Select({ first, second });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const auto isAt = [&](UUID id, const glm::vec2& position, const glm::vec2& size)
+		{
+			const UIRectComponent& rect = editor.Get(id).GetComponent<UIRectComponent>();
+			return rect.Position == position && rect.Size == size;
+		};
+		const auto isAtStart = [&]() { return isAt(first, { 10.0f, 20.0f }, { -40.0f, 50.0f }) && isAt(second, { 30.0f, 90.0f }, { -120.0f, 70.0f }); };
+		REQUIRE(isAtStart());
+		for (const char* field : { "Inspector.UIRect.Left", "Inspector.UIRect.Right", "Inspector.UIRect.PosY", "Inspector.UIRect.Height" })
+		{
+			CAPTURE(field);
+			editor.BeginDrag(field, 60.0f);
+			CHECK_FALSE(isAtStart());
+			editor.CancelAndRelease(history, isAtStart);
+		}
+		// One that ends as an edit is none to go back to.
+		editor.BeginDrag("Inspector.UIRect.PosY", 60.0f);
+		editor.Release();
+		const glm::vec2 left = editor.Get(second).GetComponent<UIRectComponent>().Position;
+		CHECK(left.y != 90.0f);
+		editor.BeginDrag("Inspector.UIRect.PosY", 60.0f);
+		editor.CancelAndRelease(history, [&]() { return isAt(second, left, { -120.0f, 70.0f }); });
+		editor.Run("play.stop");
 	}
 
 	TEST_CASE("A material's dragged value goes back and its file is not written")

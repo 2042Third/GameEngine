@@ -5841,9 +5841,11 @@ editor, previewed in the Scene view while the scene is edited.
   the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
   edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
   `FieldDrag::TrackLastItem`, also one of the editor's own settings, which have no undo step (the Scene view's camera and
-  snap steps, the Content Browser's tile size). A drag over several entities of the running game, which has no step to
-  drop either, gives each its own value back (`InspectorPanel::FollowRunningDrag`). It works in a modal dialog too
-  (Array's fields), where every other shortcut waits. While the mouse holds any other item, undo and redo do nothing.
+  snap steps, the Content Browser's tile size) and one that sends its value when the drag ends (the graph debugger's
+  parameters). A drag over several entities of the running game, which has no step to drop either, gives each its own
+  value back, also one that was selected while it ran (`UI/RunningDrag.h`, which the Inspector's rows and the UI Rect
+  drawer's follow). It works in a modal dialog too (Array's fields), where every other shortcut waits. While the mouse
+  holds any other item, undo and redo do nothing.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
