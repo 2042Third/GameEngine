@@ -52,12 +52,14 @@ namespace
 	struct Loop
 	{
 		std::string Name;
-		int Frames = 0; // At 30 a second
+		int Frames = 0;        // At the rate it was made at
+		float Drift = 0.0f;    // Radians by which it turns another way until its end
+		bool Unclosed = false; // Without its last key, which repeats the first
 	};
 
-	// The arm with clips that swing its elbow once around, keyed 30 times a second; `rate` other than 30: as a scene of Blender with
-	// that frame rate exports them, keyed on its whole frames up to the last one within the clip.
-	nlohmann::json MakeLoops(const std::vector<Loop>& loops, int rate)
+	// The arm with clips that swing its elbow once around, made at `source` frames a second; `rate` other than that: as a scene of
+	// Blender with that frame rate exports them, keyed on its whole frames up to the last one within the clip.
+	nlohmann::json MakeLoops(const std::vector<Loop>& loops, int rate, int source = 30)
 	{
 		nlohmann::json document = Tests::CreateSkinnedArmDocument({ .Animations = false });
 		document["asset"]["generator"] = c_Blender;
@@ -67,13 +69,15 @@ namespace
 			const auto getAngle = [&loop](int frame) { return 0.6f * std::sin(6.2831853f * static_cast<float>(frame % loop.Frames) / static_cast<float>(loop.Frames)); };
 			std::vector<float> times;
 			std::vector<float> rotations;
-			for (int key = 0; key * 30 <= loop.Frames * rate; key++)
+			const int end = loop.Frames * rate - (loop.Unclosed ? source : 0);
+			for (int key = 0; key * source <= end; key++)
 			{
 				times.push_back(static_cast<float>(key) / static_cast<float>(rate));
-				const int before = key * 30 / rate;
-				const float between = static_cast<float>(key * 30 % rate) / static_cast<float>(rate);
+				const int before = key * source / rate;
+				const float between = static_cast<float>(key * source % rate) / static_cast<float>(rate);
 				const float angle = between > 0.0f ? glm::mix(getAngle(before), getAngle(before + 1), between) : getAngle(before);
-				const glm::quat rotation = glm::angleAxis(angle, glm::vec3(0.0f, 0.0f, 1.0f));
+				const float drift = loop.Drift * static_cast<float>(key * source) / static_cast<float>(loop.Frames * rate);
+				const glm::quat rotation = glm::angleAxis(drift, glm::vec3(1.0f, 0.0f, 0.0f)) * glm::angleAxis(angle, glm::vec3(0.0f, 0.0f, 1.0f));
 				rotations.insert(rotations.end(), { rotation.x, rotation.y, rotation.z, rotation.w });
 			}
 			const size_t input = Tests::AddGltfAccessor(document, times, "SCALAR", 1);
@@ -118,6 +122,28 @@ TEST_SUITE("Asset.CharacterFile")
 		many.push_back({ "Limp", 33 });
 		many.push_back({ "Strafe", 36 });
 		CHECK(Mentions(ImportWarnings(MakeLoops(many, 24)), " and 2 more end a part of a frame early"));
+	}
+
+	TEST_CASE("Clips cut to a scene of 25 frames a second, and clips of 24 in one of 30, are told with their rates")
+	{
+		const std::vector<std::string> pal = ImportWarnings(MakeLoops(c_Loops, 25));
+		REQUIRE(pal.size() == 1);
+		CHECK(pal.front().find("made at 30 frames a second, and Blender cut them to the 25 of its scene") != std::string::npos);
+		// 33, 19 and 29 frames are 41.25, 23.75 and 36.25 of 30 a second.
+		const std::vector<std::string> film = ImportWarnings(MakeLoops({ { "Idle", 33 }, { "Run", 19 }, { "Walk", 29 }, { "Wave", 16 } }, 30, 24));
+		REQUIRE(film.size() == 1);
+		CHECK(film.front().find("made at 24 frames a second, and Blender cut them to the 30 of its scene. In Blender set Frame Rate to 24") != std::string::npos);
+	}
+
+	TEST_CASE("Loops an artist left open are not told as cut: those without their last frame, nor those that end elsewhere")
+	{
+		// Two are cut. Without the repeated last key a loop lacks a whole frame, which no change of rate takes.
+		std::vector<Loop> loops = { { "Idle", 32 }, { "Walk", 38 }, { "A", 25, 0.0f, true }, { "B", 30, 0.0f, true } };
+		CHECK(Mentions(ImportWarnings(MakeLoops(loops, 24)), "'Walk' and 'Idle' end a part of a frame early"));
+		loops.push_back({ "C", 35, 0.0f, true });
+		CHECK(ImportWarnings(MakeLoops(loops, 24)).empty()); // Most of the open ones are the artist's
+
+		CHECK(ImportWarnings(MakeLoops({ { "Idle", 32, 0.25f }, { "Run", 24, 0.25f }, { "Walk", 38, 0.25f } }, 24)).empty());
 	}
 
 	TEST_CASE("Clips that close are not told as cut, nor what another program wrote, nor one alone")
@@ -170,6 +196,16 @@ TEST_SUITE("Asset.CharacterFile")
 		AddMesh(document, "Floor");
 		AddMesh(document, "Wall");
 		CHECK(ImportWarnings(document).empty());
+	}
+
+	TEST_CASE("A stray mesh without a name is told by the name that leaves it out")
+	{
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		const size_t cube = AddMesh(document, "Cube");
+		document["nodes"][cube].erase("name");
+		const std::string name = "Node" + std::to_string(cube);
+		CHECK(Mentions(ImportWarnings(document), "'" + name + "' is a mesh beside the armature"));
+		CHECK(ImportWarnings(document, { { "ExcludeNodes", name } }).empty());
 	}
 
 	TEST_CASE("What a character holds, what a clip moves and a model without a skin are no stray meshes")

@@ -490,7 +490,7 @@ namespace Strata
 						open.insert(open.end(), node.children, node.children + node.children_count);
 					}
 					if (alone)
-						strays.push_back(root->name ? StringUtils::MakeValidUTF8(root->name) : fmt::format("Node {}", cgltf_node_index(m_Data.get(), root)));
+						strays.push_back(StringUtils::MakeValidUTF8(GetNodeName(root->name, cgltf_node_index(m_Data.get(), root))));
 				}
 				if (strays.empty() || strays.size() > c_MostStrays)
 					return;
