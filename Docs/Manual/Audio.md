@@ -30,10 +30,10 @@ again. Any sample rate and mono or stereo files work: the engine converts them a
 An **Audio Source** component (Add Component > Audio) plays a clip from its entity:
 
 - **Clip**: the clip it plays. Drag one from the Content Browser onto the field.
+- **Volume** (1 is the clip as it is, up to 4).
 - **Group**: which of the players' volume sliders it follows (below): **Music** for the score, **Effects** for
   everything else.
-- **Volume** (1 is the clip as it is, up to 4) and **Pitch** (1 is the clip's own speed; 2 an octave up and twice as
-  fast, 0.5 an octave down).
+- **Pitch** (1 is the clip's own speed; 2 an octave up and twice as fast, 0.5 an octave down).
 - **Loop**: plays again from the start when it ends (music, an engine's hum, a fire's crackle).
 - **Play On Start**: starts when the game starts or the entity appears. Clear it for sounds a script starts.
 - **Spatial**: heard from where the entity is (below). Clear it for music and other sounds heard the same everywhere.

@@ -92,7 +92,8 @@ namespace Strata
 		// Plays a clip once, without spatialization (interface sounds, music stingers). The sound pauses and stops with the
 		// scene. A clip that takes longer than a quarter second to load is dropped: request clips early
 		// (Assets::RequestLoad). volume >= 0, pitch > 0 (1 is the clip's own pitch).
-		// A music stinger names its group, Music, to follow the players' music volume.
+		// A music stinger names its group, Music, to follow the players' music volume; an engine that predates the groups plays
+		// it all the same.
 		static bool PlayOneShot(AssetHandle clip, float volume = 1.0f, float pitch = 1.0f, AudioGroup group = AudioGroup::Effects)
 		{
 			if (const StrataScriptHostAPI* host = group != AudioGroup::Effects ? ST_SCRIPT_DETAIL_HOST_WITH(AudioPlayOneShotInGroup) : nullptr)

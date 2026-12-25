@@ -129,6 +129,44 @@ ST_SCRIPT_CLASS(AudioMisuse)
 	ST_SCRIPT_FIELD(Done);
 }
 
+// On an engine that predates the volume groups (the host table ends before them), what a script plays in a group is still
+// heard, as every sound was then, and the groups read as unchanged.
+class AudioWithoutGroups : public CheckingScript
+{
+public:
+	AssetHandle Clip;
+	bool Done = false;
+
+	void OnUpdate(float) override
+	{
+		if (Done)
+			return;
+		Done = true;
+
+		StrataScriptHostAPI older = *Detail::GetHost();
+		older.StructSize = static_cast<uint32_t>(offsetof(StrataScriptHostAPI, AudioSetGroupVolume));
+		const StrataScriptHostAPI* engine = Detail::s_Host;
+		Detail::s_Host = &older;
+		const bool played = Audio::PlayOneShot(Clip, 0.5f, 1.0f, AudioGroup::Music);
+		const bool playedAt = Audio::PlayOneShotAt(Clip, { 1.0f, 2.0f, 3.0f }, 0.5f, 1.0f, AudioGroup::Music);
+		Audio::SetGroupVolume(AudioGroup::Music, 0.25f);
+		const float volume = Audio::GetGroupVolume(AudioGroup::Music);
+		Detail::s_Host = engine;
+
+		Expect(played, "PlayOneShot in a group");
+		Expect(playedAt, "PlayOneShotAt in a group");
+		Expect(volume == 1.0f && Audio::GetGroupVolume(AudioGroup::Music) == 1.0f, "the group volume");
+	}
+};
+
+ST_SCRIPT_CLASS(AudioWithoutGroups)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Clip);
+	ST_SCRIPT_FIELD(Done);
+}
+
 // Where audio cannot play, every call that would make a sound fails harmlessly. Mode 0: the engine has no audio output
 // (sources exist, silent: they can be paused, stopped and moved, but not played); 1: the scene plays without its audio
 // system; 2: the engine predates the audio functions (the script uses a host table that ends before them).

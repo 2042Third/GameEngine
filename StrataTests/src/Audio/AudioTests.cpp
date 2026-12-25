@@ -714,6 +714,65 @@ TEST_SUITE("Audio.Source")
 		CHECK(source.IsPlaying());
 	}
 
+	TEST_CASE("Sources change their volume group while an output device mixes them")
+	{
+		ScopedAudioEngine engine;
+		REQUIRE(engine.Initialized);
+		const Ref<AudioClip> clip = CreateSineClip(0.5f);
+		std::vector<Scope<AudioSource>> sources;
+		for (int index = 0; index < 8; index++)
+		{
+			sources.push_back(CreateScope<AudioSource>());
+			REQUIRE(sources.back()->SetClip(clip));
+			sources.back()->SetLooping(true);
+			sources.back()->SetVolume(0.05f);
+			sources.back()->Play();
+		}
+
+		// The device's thread walks the groups' lists of voices while this one moves voices between them and turns the groups.
+		std::atomic<bool> mixing = true;
+		std::atomic<bool> finite = true;
+		std::thread mixer([&mixing, &finite]()
+		{
+			std::vector<float> output(64 * c_Channels);
+			while (mixing.load())
+			{
+				AudioEngine::ReadFrames(output.data(), 64);
+				if (!std::all_of(output.begin(), output.end(), [](float sample) { return std::isfinite(sample) && std::abs(sample) < 4.0f; }))
+					finite = false;
+			}
+		});
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+		uint32_t moves = 0;
+		while (std::chrono::steady_clock::now() < deadline)
+		{
+			for (const Scope<AudioSource>& source : sources)
+				source->SetGroup(moves++ % 2 == 0 ? AudioGroup::Music : AudioGroup::Effects);
+			AudioEngine::SetGroupVolume(AudioGroup::Music, moves % 3 == 0 ? 0.0f : 1.0f);
+			moves++; // Every source changes its group in every round
+		}
+		mixing = false;
+		mixer.join();
+
+		CHECK(moves > 0);
+		CHECK(finite.load());
+		// Every voice still plays, in the group it was last given.
+		AudioEngine::SetGroupVolume(AudioGroup::Music, 0.0f);
+		for (const Scope<AudioSource>& source : sources)
+		{
+			CHECK(source->IsPlaying());
+			source->SetGroup(AudioGroup::Music);
+		}
+		CHECK(MeasureRms() == 0.0f);
+		// Heard one at a time: the moves left them out of step, so together they may cancel each other.
+		for (const Scope<AudioSource>& source : sources)
+		{
+			source->SetGroup(AudioGroup::Effects);
+			CHECK(MeasureRms() == doctest::Approx(0.05f * c_SineRms).epsilon(0.05));
+			source->SetGroup(AudioGroup::Music);
+		}
+	}
+
 	TEST_CASE("A seek made as a source finishes applies to its next Play")
 	{
 		ScopedAudioEngine engine;

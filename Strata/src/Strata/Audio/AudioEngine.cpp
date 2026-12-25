@@ -26,10 +26,19 @@ namespace Strata
 		constexpr double c_MaxNullDeviceAdvance = 1.0;
 
 		// Engine-wide settings, kept while the engine is not initialized so the next Init can apply them.
+		// Every group at full volume, however many there are.
+		constexpr std::array<float, c_AudioGroupCount> MakeGroupVolumes()
+		{
+			std::array<float, c_AudioGroupCount> volumes = {};
+			for (float& volume : volumes)
+				volume = 1.0f;
+			return volumes;
+		}
+
 		struct AudioEngineSettings
 		{
 			float MasterVolume = 1.0f;
-			std::array<float, c_AudioGroupCount> GroupVolumes = { 1.0f, 1.0f };
+			std::array<float, c_AudioGroupCount> GroupVolumes = MakeGroupVolumes();
 			bool Paused = false;
 			// miniaudio's listener defaults (right-handed, facing -Z with +Y up) already match the engine's
 			// conventions; Init still applies these values explicitly.

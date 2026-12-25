@@ -149,6 +149,15 @@ TEST_SUITE("Scripting.Audio")
 		RunAudioScript(clip, "AudioMisuse", 21);
 	}
 
+	TEST_CASE("On an engine without volume groups, sounds played in one are still heard")
+	{
+		ScopedAudioEngine audioEngine;
+		REQUIRE(audioEngine.Initialized);
+		ScopedMasterVolume masterVolume;
+		AudioProject project;
+		RunAudioScript(project.AddClip(2.0f), "AudioWithoutGroups", 3);
+	}
+
 	TEST_CASE("Audio functions play nothing without audio output, in scenes without audio and on older engines")
 	{
 		ScopedMasterVolume masterVolume;

@@ -4652,7 +4652,7 @@
 					"Min": 0.0,
 					"Name": "Group",
 					"Speed": 0.0,
-					"Tooltip": "The volume the players set for it: a settings menu can have a slider for the music and one for everything else",
+					"Tooltip": "Which of the players' volume sliders it follows. Music: the score. Effects: every other sound, also ambience and voices. A settings menu's script sets the groups' volumes (Audio::SetGroupVolume; the First Person kit's does)",
 					"Type": "Enum"
 				},
 				{
