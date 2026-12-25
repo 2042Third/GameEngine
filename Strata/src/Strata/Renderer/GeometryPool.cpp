@@ -485,6 +485,35 @@ namespace Strata
 		commandList->copyBuffer(buffer, to, m_Scratch, 0, bytes);
 	}
 
+	bool GeometryPool::RecordVertexMove(nvrhi::ICommandList* commandList, GeometryHandle handle, uint32_t rangeStart, uint32_t rangeSize)
+	{
+		if (!EnsureScratch(static_cast<uint64_t>(rangeSize) * c_AttributeStride))
+		{
+			ST_CORE_ERROR("GeometryPool: no scratch buffer to move vertices");
+			return false;
+		}
+		Entry& entry = m_Entries[handle - 1];
+		VertexArena& arena = m_Arenas[static_cast<size_t>(entry.Allocation.Arena)];
+		// A small mesh may lie elsewhere in its new range: what both places hold moves, which is all of the mesh.
+		const uint32_t from = entry.Allocation.FirstVertex;
+		const uint32_t to = PlaceVertices(rangeStart, entry.Vertices);
+		const uint32_t room = rangeStart + rangeSize - to;
+		const uint32_t count = std::min(entry.Allocation.VertexCount, room);
+		RecordMove(commandList, arena.Positions, uint64_t(from) * c_PositionStride, uint64_t(to) * c_PositionStride, uint64_t(count) * c_PositionStride);
+		RecordMove(commandList, arena.Attributes, uint64_t(from) * c_AttributeStride, uint64_t(to) * c_AttributeStride, uint64_t(count) * c_AttributeStride);
+		if (arena.Skinned)
+			RecordMove(commandList, arena.Skin, uint64_t(from) * c_SkinStride, uint64_t(to) * c_SkinStride, uint64_t(count) * c_SkinStride);
+		arena.Owners.erase(entry.VertexRange);
+		arena.Owners[rangeStart] = handle;
+		entry.VertexRange = rangeStart;
+		entry.Allocation.FirstVertex = to;
+		entry.Allocation.VertexCount = room;
+		WriteEntry(handle);
+		m_MovedBytes += static_cast<uint64_t>(rangeSize) * GetVertexBytes(arena);
+		m_Moves++;
+		return true;
+	}
+
 	bool GeometryPool::CompactArenas(nvrhi::ICommandList* commandList, uint64_t maxBytes, bool force)
 	{
 		bool moved = false;
@@ -507,32 +536,9 @@ namespace Strata
 			const std::vector<RangeAllocator::Move> moves = arena.Allocator.PlanCompaction(maxUnits, movable(arena.Owners));
 			for (const RangeAllocator::Move& move : moves)
 			{
-				if (!EnsureScratch(static_cast<uint64_t>(move.Size) * c_AttributeStride))
-				{
-					ST_CORE_ERROR("GeometryPool: no scratch buffer for compaction");
+				if (!RecordVertexMove(commandList, arena.Owners.at(move.From), move.To, move.Size))
 					return moved;
-				}
-				const GeometryHandle handle = arena.Owners.at(move.From);
-				Entry& entry = m_Entries[handle - 1];
-				// A small mesh may lie elsewhere in its new range: what both places hold moves, which is all of the mesh.
-				const uint32_t from = entry.Allocation.FirstVertex;
-				const uint32_t to = PlaceVertices(move.To, entry.Vertices);
-				const uint32_t room = move.To + move.Size - to;
-				const uint32_t count = std::min(entry.Allocation.VertexCount, room);
-				RecordMove(commandList, arena.Positions, uint64_t(from) * c_PositionStride, uint64_t(to) * c_PositionStride, uint64_t(count) * c_PositionStride);
-				RecordMove(commandList, arena.Attributes, uint64_t(from) * c_AttributeStride, uint64_t(to) * c_AttributeStride, uint64_t(count) * c_AttributeStride);
-				if (arena.Skinned)
-					RecordMove(commandList, arena.Skin, uint64_t(from) * c_SkinStride, uint64_t(to) * c_SkinStride, uint64_t(count) * c_SkinStride);
-				arena.Owners.erase(move.From);
-				arena.Owners[move.To] = handle;
-				entry.VertexRange = move.To;
-				entry.Allocation.FirstVertex = to;
-				entry.Allocation.VertexCount = room;
-				WriteEntry(handle);
-				const uint64_t bytes = static_cast<uint64_t>(move.Size) * vertexBytes;
-				budget -= std::min(budget, bytes);
-				m_MovedBytes += bytes;
-				m_Moves++;
+				budget -= std::min(budget, static_cast<uint64_t>(move.Size) * vertexBytes);
 				moved = true;
 			}
 		}
@@ -570,6 +576,24 @@ namespace Strata
 			return false;
 		const bool moved = CompactArenas(commandList, maxBytes, true);
 		SubmitCommandList({});
+		return moved;
+	}
+
+	bool GeometryPool::MoveVertices(GeometryHandle handle)
+	{
+		if (!Find(handle) || m_Entries[handle - 1].Uploading)
+			return false;
+		RangeAllocator& allocator = m_Arenas[static_cast<size_t>(m_Entries[handle - 1].Allocation.Arena)].Allocator;
+		const uint32_t from = m_Entries[handle - 1].VertexRange;
+		const uint32_t size = allocator.GetSize(from);
+		const uint32_t to = allocator.Allocate(size);
+		if (to == RangeAllocator::c_InvalidOffset)
+			return false;
+		nvrhi::ICommandList* commandList = OpenCommandList();
+		const bool moved = commandList && RecordVertexMove(commandList, handle, to, size);
+		SubmitCommandList({});
+		// The range left is free at once, as after a compaction: later writes into it execute after the frames that read it.
+		allocator.Free(moved ? from : to);
 		return moved;
 	}
 

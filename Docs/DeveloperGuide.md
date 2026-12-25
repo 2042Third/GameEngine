@@ -628,11 +628,12 @@ that what works on that card alone shows early.
   while it is within the budget; unstable ones (a spread above 25%) and those over budget, counts too, stay as they are.
   `--baseline <files>` compares two builds' results per metric (medians and their ratio; `--max-ratio` flags rises above
   it, within `--slack` ms below `--slack-below` ms). `--selftest` (CTest `StrataTools.PerfStability`) checks the rules.
-  **Within a build** the GPU's time for very many instances of one small mesh moved by half with the mesh's place in the
-  geometry pool, which the cases run before it decided: until wave 11, `Render100kCubesTAAGPU` measured 0.95 to 1.89 ms for
-  the same work, and its budget of 1.525 ms came from a lucky 1.017. Small meshes are placed now ([Batching](#batching)),
-  but two blocks may still share a memory slice: before calling such a rise a regression, compare both builds with
-  the case alone and with its whole suite, and read `GPU.Prepass` beside `GPU.Opaque` (both rise alike).
+  **Within a build** the GPU's time for very many instances of one small mesh moves by half with the mesh's place in the
+  geometry pool ([Batching](#batching)), which the cases run before it decide: until wave 11 `Render100kCubesTAAGPU`
+  measured 0.95 to 1.89 ms for the same work, and its `Measured` of 1.017 ms is such a lucky place. The pool places
+  small meshes now, and `PerfGPU.Renderer`'s cases move them to another place before every measurement
+  (`GeometryPool::MoveVertices`), so a confirming attempt does not repeat an unlucky one. Before calling a rise of
+  `GPU.Prepass` and `GPU.Opaque` together a regression, look at every attempt's value.
   **Between builds** the CPU medians of frames under a millisecond move by several percent with where the code lands
   alone: step 0's tip built twice, its engine code 48 bytes apart (a function of `__nop()`s before `main` in
   `TestMain.cpp`), measured `PerfGPU.Renderer`'s CPU metrics at 0.93 to 1.07 of each other (geometric mean 1.000). A
@@ -7524,12 +7525,16 @@ lights, Post Process and the sky), and never a resolution below the output's.
   block: as if one slice of the graphics card's memory served each block, and the slice that all instances read their
   few vertices from limited the draw (an inference from the timings; the vendor does not document it). 100,000 cubes
   (864 bytes of attributes) took 0.33 ms in the depth prepass with half of them in each of two blocks, 0.61 ms inside
-  one block, and up to 0.83 ms at some places (blocks that share a slice, by the same reading).
+  one block, and up to 0.87 ms at some places (blocks that share a slice, by the same reading).
   `GeometryPool::PlaceVertices` therefore starts a mesh of 15 to 42 vertices up to 28 vertices into its range, with a
   block's boundary in the middle of its attributes, and compaction places it anew. Smaller meshes are served fast enough
-  anywhere and larger ones fill a block in every place. Such a mesh's first vertex is thus not its range's start, and
-  only the pool knows the range. A change of `c_AttributeStride` or of a vertex stream measures this again: write index
-  patterns at every first vertex over an attribute block's period (256 vertices) and time the prepass.
+  anywhere and larger ones fill a block in every place. About one placed mesh in five still draws dearer (one in ten by
+  half or more, at most as one inside a block), as if its two blocks shared a slice; which places do depends on where
+  the driver put the buffers, so it changes with the process and no rule avoids it (the cubes at 288 placed starts in
+  each of eight processes: 0.36 ms on average, and 0.51 at 128 unplaced ones). A placed mesh's first vertex is thus not
+  its range's start, and only the pool knows the range. A change of `c_AttributeStride` or of a vertex stream measures
+  this again: write index patterns at every first vertex over an attribute block's period (256 vertices) and time the
+  prepass.
 - The pool also keeps GPU culling's tables (`RenderData::GeometryEntry`, `GeometrySubmesh`, `GeometryLOD` in
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and

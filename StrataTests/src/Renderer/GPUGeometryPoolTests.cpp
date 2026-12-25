@@ -520,6 +520,26 @@ TEST_SUITE("GPU.Renderer.GeometryPool")
 			for (const SmallMesh& mesh : meshes)
 				CHECK(isWhole(mesh));
 
+			// A mesh moved alone lies in another range of its size, whole and placed; the range it left is free.
+			for (const uint32_t index : { 0u, 2u, 5u })
+			{
+				const GeometryAllocation from = *pool->Find(meshes[index].Handle);
+				const uint64_t taken = pool->GetStats().UsedBytes;
+				CHECK(pool->MoveVertices(meshes[index].Handle));
+				const GeometryAllocation& to = *pool->Find(meshes[index].Handle);
+				CHECK((to.FirstVertex >= from.FirstVertex + from.VertexCount || to.FirstVertex + to.VertexCount <= from.FirstVertex));
+				CHECK(to.FirstIndex == from.FirstIndex);
+				CHECK(pool->GetStats().UsedBytes == taken);
+				if (meshes[index].Vertices < 43)
+					CHECK(IsPlacedInMiddle(to.FirstVertex, meshes[index].Vertices));
+			}
+			for (const SmallMesh& mesh : meshes)
+				CHECK(isWhole(mesh));
+			pool->SetUploading(meshes[0].Handle, true);
+			CHECK_FALSE(pool->MoveVertices(meshes[0].Handle));
+			pool->SetUploading(meshes[0].Handle, false);
+			CHECK_FALSE(pool->MoveVertices(c_InvalidGeometry));
+
 			// Every third one goes; compaction moves others down by distances that are no whole number of blocks.
 			std::vector<SmallMesh> kept;
 			std::map<GeometryHandle, uint32_t> before;

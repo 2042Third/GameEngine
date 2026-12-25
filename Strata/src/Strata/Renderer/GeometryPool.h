@@ -179,6 +179,9 @@ namespace Strata
 		// Compacts every arena as far as `maxBytes` of copies allow, whatever its fragmentation; false when nothing moved
 		// (tests and tools).
 		bool Compact(uint64_t maxBytes);
+		// Moves the handle's vertices into another free range, as compaction does (tests and tools: perf tests measure a mesh
+		// again at another place); false when there is none, or the handle is freed or uploading.
+		bool MoveVertices(GeometryHandle handle);
 
 		GeometryPoolStats GetStats() const;
 		uint32_t GetVertexCapacity(GeometryArena arena) const { return m_Arenas[static_cast<size_t>(arena)].Allocator.GetCapacity(); }
@@ -270,6 +273,9 @@ namespace Strata
 		// Copies [from, from + bytes) to [to, to + bytes) of a buffer through the scratch buffer (the ranges may overlap).
 		void RecordMove(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, uint64_t from, uint64_t to, uint64_t bytes);
 		bool EnsureScratch(uint64_t bytes);
+		// Copies the handle's vertices to where they go in the range [rangeStart, rangeStart + rangeSize) of its arena, which
+		// becomes its range (the allocator has it already); false when there is no scratch buffer (logged).
+		bool RecordVertexMove(nvrhi::ICommandList* commandList, GeometryHandle handle, uint32_t rangeStart, uint32_t rangeSize);
 		// Compacts the arenas over the threshold (or all with `force`) within `maxBytes`; true when something moved.
 		bool CompactArenas(nvrhi::ICommandList* commandList, uint64_t maxBytes, bool force);
 		nvrhi::ICommandList* OpenCommandList();
