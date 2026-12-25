@@ -231,7 +231,8 @@ namespace Strata
 		};
 		constexpr EffectPreset c_EffectPresets[] = {
 			{ Icons::Flame, "Fire", "A small fire of a few open flames, with embers, smoke and a warm light: a brazier, a torch, anything seen in the dark", true },
-			{ Icons::Flame, "Campfire", "A log fire a meter wide: dense flames that hold their color in full daylight, with embers, smoke and a strong warm light", true },
+			{ Icons::Flame, "Campfire", "The flames of a log fire, a meter wide (lay your own logs or stones at its foot): dense enough to hold in full daylight, with embers, "
+				"smoke and a warm light", true },
 			{ Icons::CloudFog, "Smoke", "A rising column of smoke", true },
 			{ Icons::Sparkles, "Sparks", "Sparks in bursts that bounce on the surface they start from", true },
 			{ Icons::Wind, "Dust", "Dust stirred up near the ground", true },

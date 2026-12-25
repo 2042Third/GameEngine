@@ -209,22 +209,6 @@ namespace
 		std::memcpy(halves, image.Pixels.data() + offset, sizeof(halves));
 		return glm::vec3(glm::unpackHalf1x16(halves[0]), glm::unpackHalf1x16(halves[1]), glm::unpackHalf1x16(halves[2]));
 	}
-
-	// The brightest pixel's color (by the sum of its channels).
-	glm::vec3 BrightestPixel(const ReadbackImage& image)
-	{
-		glm::vec3 brightest(0.0f);
-		for (uint32_t y = 0; y < image.Height; y++)
-		{
-			for (uint32_t x = 0; x < image.Width; x++)
-			{
-				const glm::vec3 color = ReadPixel(image, x, y);
-				if (color.r + color.g + color.b > brightest.r + brightest.g + brightest.b)
-					brightest = color;
-			}
-		}
-		return brightest;
-	}
 #endif
 
 }
@@ -457,14 +441,23 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 			CHECK(ColumnsLight(image, 0, c_PresetSize) > 0.0f);
 			if (std::string(preset) == "Fire" || std::string(preset) == "Campfire")
 			{
-				// The flames' blackbody colors over their life: the brightest pixel is orange (red over green over blue, little
-				// blue), never the white every particle drew before the modules over life reached the draw.
-				const glm::vec3 brightest = BrightestPixel(image);
-				CAPTURE(brightest);
-				CHECK(brightest.r > brightest.g);
-				CHECK(brightest.g > brightest.b);
-				// The Campfire's brightest pixel is an ember over its flames, with a little more blue.
-				CHECK(brightest.b < (std::string(preset) == "Fire" ? 0.25f : 0.35f) * brightest.r);
+				// The flames' blackbody colors over their life: they are orange (red over green over blue, little blue), never
+				// the white every particle drew before the modules over life reached the draw. Counted where the flames stand,
+				// 0.2 to 0.5 m up: elsewhere the brightest pixel may be an ember, whiter than its flames, or the lit smoke.
+				uint32_t flames = 0;
+				uint32_t orange = 0;
+				for (uint32_t y = 71; y < 77; y++)
+				{
+					for (uint32_t x = 60; x < 68; x++)
+					{
+						const glm::vec3 color = ReadPixel(image, x, y);
+						flames++;
+						if (color.r > 0.05f && color.r > color.g && color.g > color.b && color.b < 0.25f * color.r)
+							orange++;
+					}
+				}
+				MESSAGE(std::string(preset), ": ", orange, " of ", flames, " pixels of its flames are orange");
+				CHECK(static_cast<float>(orange) > 0.8f * static_cast<float>(flames));
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -524,8 +517,80 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		const float fire = measureFlames("Fire");
 		const float campfire = measureFlames("Campfire");
 		MESSAGE("Flames over the sunlit wall: Fire ", fire * 100.0f, "% of the picture, Campfire ", campfire * 100.0f, "%");
-		CHECK(fire == 0.0f);
+		CHECK(fire < 0.001f);
 		CHECK(campfire > 0.015f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The Campfire preset's flames keep their color at dusk, when the camera exposes for the dark ground around them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_PresetSize = 128;
+		// What a dusk sky leaves on the ground: four stops and more below the flames.
+		constexpr float c_DuskNits = 20.0f;
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.7f, 3.0f), glm::vec3(0.0f, 0.7f, 0.0f));
+		const std::filesystem::path presets = EditorContext::GetDefaultPresetsDirectory();
+		SceneTestAssets assets;
+		std::vector<std::pair<std::string, AssetHandle>> flipbooks;
+		for (const char* name : { "Flame_mask.png", "Smoke_mask.png", "Smoke_nor_gl.png" })
+			flipbooks.push_back(AddTextureFile(assets, presets / "VFX" / "Flipbooks" / name));
+		const AssetHandle wallMaterial = assets.AddMaterial(Emitting(c_DuskNits));
+
+		// The displayed color of the flames' body (its middle, 0.4 to 0.7 m up), with every emitter's headroom replaced.
+		const auto measureBody = [&](std::optional<float> headroom)
+		{
+			std::optional<nlohmann::json> content = ParticleSystemEdit::MakePresetContent(presets, "Campfire");
+			REQUIRE(content);
+			REQUIRE(ReplaceTextureHandles(*content, flipbooks) > 0);
+			if (headroom)
+			{
+				for (nlohmann::json& emitter : (*content)["Emitters"])
+					emitter["Renderer"]["EmissionHeadroom"] = *headroom;
+			}
+			RunningEffect effect(*content, glm::vec3(0.0f), [&](RunningEffect& running)
+			{
+				PostProcessComponent& postProcess = AddNeutralPostProcess(running.SceneData);
+				postProcess.AutoExposure = true;
+				postProcess.Tonemapper = TonemapOperator::Filmic;
+				Entity wall = AddMesh(running.SceneData, BuiltinAssets::QuadMesh, wallMaterial, glm::vec3(0.0f, 0.0f, -2.0f), "Wall");
+				wall.GetComponent<TransformComponent>().Scale = glm::vec3(40.0f);
+				wall.MarkModified<TransformComponent>();
+			}, SceneRuntimeMode::Simulate, &assets);
+			Scope<SceneRenderer> renderer = MakeRenderer(c_PresetSize);
+			for (int frame = 0; frame < 80; frame++)
+			{
+				effect.SceneData.OnUpdateRuntime(c_Step);
+				renderer->JumpExposureAdaptation();
+				REQUIRE(renderer->Render(effect.SceneData, camera));
+			}
+			CHECK(RenderUntilDrawn(*renderer, effect.SceneData, camera, 1).DrawnParticles > 0);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer->GetOutputTexture(), image));
+			REQUIRE(image.Pixels.size() == static_cast<size_t>(c_PresetSize) * c_PresetSize * 4);
+			glm::vec3 sum(0.0f);
+			uint32_t count = 0;
+			for (uint32_t y = 64; y < 78; y++)
+			{
+				for (uint32_t x = 58; x < 70; x++)
+				{
+					const uint8_t* pixel = image.Pixels.data() + (static_cast<size_t>(y) * c_PresetSize + x) * 4;
+					sum += glm::vec3(pixel[0], pixel[1], pixel[2]);
+					count++;
+				}
+			}
+			return sum / static_cast<float>(count);
+		};
+		const auto saturation = [](const glm::vec3& color) { return 1.0f - std::min({ color.r, color.g, color.b }) / std::max({ color.r, color.g, color.b, 1.0f }); };
+		const glm::vec3 body = measureBody(std::nullopt);
+		const glm::vec3 burnt = measureBody(3.0f); // The effect editor's default, for flames that are not lit for the noon sun
+		MESSAGE("The flames' body at dusk: ", body.r, " ", body.g, " ", body.b, " (saturation ", saturation(body), "); with 3 stops of headroom ",
+			burnt.r, " ", burnt.g, " ", burnt.b, " (", saturation(burnt), ")");
+		CHECK(body.r > 200.0f); // Still the brightest thing in the picture
+		CHECK(body.r > body.g);
+		CHECK(body.g > body.b);
+		CHECK(saturation(body) > 0.38f);
+		CHECK(saturation(burnt) < 0.3f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

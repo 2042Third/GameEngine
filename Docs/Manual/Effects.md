@@ -22,8 +22,9 @@ API for agents.
   copied and the folders it made for them.
 - **Fire and Campfire light what is around them**: Fire's flames' **Light** module gives it a warm light 1.2 m above
   them (600 candela, Source Radius 0.25 m, with shadows) that flickers with the flames, comes up as the fire starts and
-  dies down when it stops. Change it, or remove the module for a fire that should not light its surroundings, in the
-  effect's Flames emitter (see "Lights" below).
+  dies down when it stops. Campfire's is dimmer (120 candela, 1.1 m up, Source Radius 0.35 m), so that the ground at
+  dusk stays darker than its flames; raise it for a fire that should light a clearing. Change the light, or remove the
+  module for a fire that should not light its surroundings, in the effect's Flames emitter (see "Lights" below).
 - The Content Browser's **New > Particle Effect** makes an effect (Empty or a preset, with its flipbooks) in the open
   folder without placing it; drag it into the Scene view to place it.
 - The presets come with Strata, in the `Presets/VFX` folder beside the editor. Change your project's copy, not those
@@ -32,7 +33,7 @@ API for agents.
 | Preset | What it is | Start from it for | GPU time at 3840 x 2160, 6 m away |
 | --- | --- | --- | --- |
 | Fire | A small fire about a meter tall: flame tongues (700 nits, added to what is behind them, a flipbook drawn upright), embers rising from them, lit wood smoke above, and its light | Braziers, torches and fires seen in the dark; for a bonfire, scale the entity and set the Particle System's **Size Scale** and **Spawn Scale** to the same factor (scaling the entity alone gives a ring of small flames) | 0.33-0.38 ms |
-| Campfire | A log fire a meter wide and 1.5 m tall: a dense body of flame (20,000 nits) with taller tongues out of its middle (16,000 nits), partly opaque, so it stands before a sunlit ground or sky; embers, a wider column of smoke, and a 500-candela light | Campfires and signal fires outdoors, by day as at night | 0.38-0.39 ms |
+| Campfire | A log fire a meter wide and 1.5 m tall: a dense body of flame (20,000 nits) with taller tongues out of its middle (16,000 nits), opaque where it is thick, so it stands before a sunlit ground or sky; embers, a wider column of smoke, and a 120-candela light. The logs are yours: lay a few logs or stones across its foot, where the flames start | Campfires and signal fires outdoors, by day as at night | 0.38-0.39 ms |
 | Smoke | A rising column of faint, lit puffs (albedo 0.55) that widen as they climb and drift with a light wind | Chimneys, smoldering ruins, signal fires | 0.45-0.51 ms (the costly one: every pixel of the column is shaded by several lit layers) |
 | Sparks | A burst of thin stretched sparks (12,000 nits) that fall, bounce and die, with a few soft puffs of smoke | Impacts, welding, a hammer on an anvil | 0.15-0.21 ms |
 | Dust | A low, wide cloud of many faint, sandy puffs that spread and settle | Footfalls, landings, a vehicle on a dirt road | 0.27-0.32 ms |
@@ -40,11 +41,12 @@ API for agents.
 Every preset is judged in a new project at noon and at dusk (the sun 2 degrees up, 240 lux), close up and from 6
 meters, with TAA on and off, paused and playing. In full sun Fire reads faint: its thin
 flames only add their light to the bright ground behind them. Campfire holds there, as the thick, sooty flames of a log
-fire do: they hide part of what is behind them (its flames' **Blend** is 0.3 to 0.45, not 1) and are bright enough for
-noon. At dusk both pool their light on the ground around them. A new project's camera exposes automatically, and at dusk
+fire do: they hide what is behind them (its flames' **Blend** is 0 to 0.1, not 1) and are bright enough for noon. At
+dusk both pool their light on the ground around them. A new project's camera exposes automatically, and at dusk
 it opens up for the dark ground (the flames themselves are not metered); the flames still keep their tongues and their
 orange, because a glowing particle far brighter than what the camera exposes for rolls off (**Roll Off Emission**,
-below) instead of burning white. The Effects Density row of the quality settings thins every effect on Low. The GPU
+below) instead of burning white. Campfire's flames roll off sooner than Fire's, so its thick body stays golden there,
+where Fire's middle goes pale. The Effects Density row of the quality settings thins every effect on Low. The GPU
 times (measured on an RTX 5090) include about 0.13-0.17 ms that the first effect in view pays for sorting and setup,
 whatever it draws; more effects share it.
 
@@ -172,9 +174,10 @@ white blob with no tongues in it. Around 1,500 nits the tongues keep an orange b
 shows a fire at dusk. The Fire preset's flames are added to what is behind them (Blend 1) at 700 nits, with a yellower
 gradient: a flame never darkens what is behind it (in sun, a partly blended flame darker than the sunlit ground reads
 as brown straw), and the overlapping tongues add up to the Showcase's brightness at dusk. In daylight such a fire reads
-faint and yellow. The Campfire preset is made for the sun as well: partly blended, but more than twenty times as
-bright, so that its flames are brighter than the sunlit ground they hide, and with a low **Emission Headroom** (0.8 and
-1.2 stops), which keeps that brightness from burning white once the camera exposes for dusk.
+faint and yellow. The Campfire preset is made for the sun as well: blended, but more than twenty times as bright, so that
+its flames are brighter than the sunlit ground they hide, and with a very low **Emission Headroom** (0.1 stops in the body,
+0.3 in the tongues), which holds that brightness just above what the camera exposes for once it exposes for dusk. The
+lower the headroom, the more of their color the flames keep; a glowing thing that should read as blinding wants more.
 
 Smoke is lit by the scene: it glows where the fire's light and the low sun reach it and is grey elsewhere, so give it a
 real albedo (0.3 to 0.6) rather than making it bright, and build its density from many faint puffs rather than a few

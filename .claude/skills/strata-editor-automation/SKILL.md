@@ -533,9 +533,9 @@ returns the length, runs and slope between two points (and draws a ruler in the 
 hides them in a view).
 
 **Particle effects** (toolset `vfx`): `vfx.addPreset {"preset": "Fire", "translation": [x, y, z]}` adds an entity playing a
-preset (Fire, Campfire, Smoke, Sparks, Dust, Empty; outdoors by day take Campfire, whose flames hold against sunlight;
-it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else makes a fresh copy `Effects/<Preset>
-2.stparticles`, so changing one effect never changes another), `vfx.create {path, preset}` makes an effect asset (or
+preset (Fire, Campfire, Smoke, Sparks, Dust, Empty; outdoors take Campfire, whose flames hold against sunlight and keep
+their color at dusk (it brings no logs: place some at its foot); it reuses `Effects/<Preset>.stparticles` while that
+still holds the preset, else makes a fresh copy `Effects/<Preset> 2.stparticles`, so changing one effect never changes another), `vfx.create {path, preset}` makes an effect asset (or
 `{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get
 {asset}` returns its content (emitters, modules with every field, parameters), its warnings and every module type's
 schema; change it with `vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing),

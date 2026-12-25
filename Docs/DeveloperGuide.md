@@ -4696,9 +4696,10 @@ editor, previewed in the Scene view while the scene is edited.
   `Presets/VFX` (`Presets/VFX/README.md`); its look is judged with the look-dev harness's `vfxpresets.*` shots (a new
   project at noon and at dusk, Campfire at sunset too, 1 m and 6 m away, TAA on and off, paused and playing) and its
   cost with `PerfGPU.VFX.Preset.*` (each preset at 3840x2160 from 6 m). Campfire is the fire for daylight: its flames
-  hide part of what is behind them (Blend 0.3 and 0.45), are lit for noon (16,000 to 20,000 nits) and roll off low
-  (Emission Headroom 0.8 and 1.2 stops) so that dusk keeps their color; `GPU.VFX.EndToEnd` holds it against a sunlit
-  wall, where Fire vanishes.
+  hide what is behind them (Blend 0 and 0.1), are lit for noon (16,000 to 20,000 nits) and roll off low (Emission
+  Headroom 0.1, the field's least, and 0.3 stops) so that dusk keeps their color; its light is dim (120 cd) so that the
+  ground at dusk stays below the flames. `GPU.VFX.EndToEnd` holds it against a sunlit wall, where Fire vanishes, and
+  measures its body's displayed color before a dusk one.
 - **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
   `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
   entity gets a `ParticleSystem` component named after the asset.

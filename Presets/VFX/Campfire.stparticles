@@ -257,14 +257,14 @@
 						0.5
 					],
 					"AmbientScale": 1,
-					"Blend": 0.3,
+					"Blend": 0,
 					"CameraFade": [
 						0.3,
 						1
 					],
 					"Curvature": 0.5,
 					"Emission": 20000,
-					"EmissionHeadroom": 0.8,
+					"EmissionHeadroom": 0.1,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
@@ -558,7 +558,7 @@
 						"FadeOut": 0.5,
 						"Flicker": 0.3,
 						"FlickerRate": 6,
-						"Intensity": 500,
+						"Intensity": 120,
 						"Offset": [
 							0,
 							1.1,
@@ -580,14 +580,14 @@
 						0.5
 					],
 					"AmbientScale": 1,
-					"Blend": 0.45,
+					"Blend": 0.1,
 					"CameraFade": [
 						0.3,
 						1
 					],
 					"Curvature": 0.5,
 					"Emission": 16000,
-					"EmissionHeadroom": 1.2,
+					"EmissionHeadroom": 0.3,
 					"Lighting": "Unlit",
 					"MaxScreenSize": 0.5,
 					"MinScreenSize": 0,
