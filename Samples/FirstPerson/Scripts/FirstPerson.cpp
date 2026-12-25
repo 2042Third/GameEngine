@@ -19,6 +19,8 @@ namespace FirstPerson
 		GameSettings s_Settings;
 		bool s_Loaded = false;
 		bool s_Demo = false;
+		bool s_Focused = false; // Game::IsFocused in the last update; false first, so a start behind other windows is no loss
+		bool s_Away = false;    // The player left for another program: the game is silent
 
 		// Gamepad controls a player knows by their short names.
 		constexpr std::pair<std::string_view, std::string_view> c_GamepadNames[] = {
@@ -129,9 +131,20 @@ namespace FirstPerson
 	void ApplySettings()
 	{
 		const GameSettings& settings = GetSettings();
-		Audio::SetMasterVolume(settings.MasterVolume);
+		Audio::SetMasterVolume(s_Away ? 0.0f : settings.MasterVolume);
 		Audio::SetGroupVolume(AudioGroup::Music, settings.MusicVolume);
 		Audio::SetGroupVolume(AudioGroup::Effects, settings.EffectsVolume);
+	}
+
+	bool FollowFocus()
+	{
+		const bool focused = Game::IsFocused();
+		if (focused == s_Focused)
+			return false;
+		s_Focused = focused;
+		s_Away = !focused;
+		ApplySettings();
+		return s_Away;
 	}
 
 	bool IsGamepadBinding(std::string_view binding)
