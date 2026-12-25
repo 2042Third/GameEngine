@@ -2345,7 +2345,8 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
 - Audio: `AudioSource` and `Audio` go through the scene's `IAudioPlayback` (the `AudioSystem`); without it (simulate mode)
-  the calls fail. The master volume belongs to the engine (the engine service `IAudioOutput`), so it works in any scene.
+  the calls fail. The master volume and the groups' belong to the engine (the engine service `IAudioOutput`), so they
+  work in any scene.
 - Animation: `Animator` (`Entity::GetAnimator`: play and cross-fade states, play clips, parameters, speed, the current
   state, joint transforms; host functions `AnimatorPlay` to `AnimatorGetJointTransform`, appended to ABI version 1 after
   scene streaming's; the graph parameters `SetVector`, `SetID`, `SetTarget`, `SetJointTarget` and `ClearTarget`, host
@@ -2665,14 +2666,20 @@ and `AudioSystem`, the built-in "Audio" scene system.
   hierarchy order, else the primary camera. Pausing the scene (`Scene::SetPaused`, which calls
   `SceneSystem::OnPausedChanged`) pauses its sound; stopping it releases every voice.
 - **Gameplay API:** `AudioSystem::Play`, `Pause`, `Stop`, `IsPlaying`, `Seek` and `GetPlaybackPosition` per entity,
-  `PlayOneShot`/`PlayOneShotAt` by clip handle and the engine-wide master volume. Game code goes through the system rather
+  `PlayOneShot`/`PlayOneShotAt` by clip handle and the engine-wide master and group volumes. Game code goes through the system rather
   than `AudioEngine` directly, so that its sounds pause and stop with the scene. Scripts reach the same API through the SDK's
   `AudioSource` (`Entity::GetAudioSource`) and `Audio` (`StrataScript/Audio.h`).
-- **Observing sound:** `AudioSystem::GetVoices` lists every source and one-shot (entity, clip, volume, pitch, playing,
+- **Volume groups:** `AudioGroup` (`Scene/AudioGroup.h`: Effects, the default, and Music) is a source's `Group` property
+  and a one-shot's last argument. `AudioEngine` keeps one mixer node a group between the voices and the endpoint, so
+  `SetGroupVolume` changes what plays at once, and a voice's own volume never holds its group's: `GetVoices` reports both
+  apart. Volumes set before the engine initializes are kept and applied then, as the master volume is; the editor puts its
+  own back when play ends (`EditorContext`). A new group is appended (scenes store the name, scripts the number): the enum
+  with its name and count, `StrataScriptAudioGroup`, the SDK's `AudioGroup` and the component's `EnumProperty`.
+- **Observing sound:** `AudioSystem::GetVoices` lists every source and one-shot (entity, clip, group, volume, pitch, playing,
   paused, waiting, looping, spatial, position, seconds), and `AudioSystemStats` counts the one-shots played and dropped
   (beyond `c_MaxOneShots`, the oldest is cut off; a clip that waited longer than `c_MaxOneShotClipWait`; a clip that cannot
   play): each drop logs a warning naming the clip and the reason, at most once per clip per second. The editor's
-  `audio.state` (play mode only, `Editor/Commands/AudioCommands.cpp`) reports them with the listener and the master volume,
+  `audio.state` (play mode only, `Editor/Commands/AudioCommands.cpp`) reports them with the listener, the master volume and the groups',
   so tools hear a game without a sound card.
 
 ## Animation

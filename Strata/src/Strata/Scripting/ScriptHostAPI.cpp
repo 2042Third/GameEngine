@@ -1794,6 +1794,79 @@ namespace Strata
 				return output ? output->GetMasterVolume() : 0.0f;
 			});
 		}
+
+		static_assert(static_cast<uint32_t>(AudioGroup::Effects) == StrataScriptAudioGroup_Effects && static_cast<uint32_t>(AudioGroup::Music) == StrataScriptAudioGroup_Music
+			&& c_AudioGroupCount == 2, "StrataScriptAudioGroup and AudioGroup must match");
+
+		// The volume group a script names, reporting a value that is none.
+		std::optional<AudioGroup> ReadAudioGroup(ScriptSystem& system, uint32_t group, const char* function)
+		{
+			if (group < c_AudioGroupCount)
+				return static_cast<AudioGroup>(group);
+			system.ReportProblem(function, fmt::format("{} is not a volume group", group));
+			return std::nullopt;
+		}
+
+		void HostAudioSetGroupVolume(StrataScriptContext* context, uint32_t group, float volume)
+		{
+			HostCallVoid("AudioSetGroupVolume", [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "AudioSetGroupVolume");
+				const std::optional<AudioGroup> audioGroup = system ? ReadAudioGroup(*system, group, "AudioSetGroupVolume") : std::nullopt;
+				if (!audioGroup)
+					return;
+				if (!std::isfinite(volume))
+				{
+					system->ReportProblem("AudioSetGroupVolume", "the volume must be finite");
+					return;
+				}
+				if (IAudioOutput* output = RequireAudioOutput(*system, "AudioSetGroupVolume"))
+					output->SetGroupVolume(*audioGroup, volume);
+			});
+		}
+
+		float HostAudioGetGroupVolume(StrataScriptContext* context, uint32_t group)
+		{
+			return HostCall("AudioGetGroupVolume", 0.0f, [&]()
+			{
+				ScriptSystem* system = ResolveContext(context, "AudioGetGroupVolume");
+				const std::optional<AudioGroup> audioGroup = system ? ReadAudioGroup(*system, group, "AudioGetGroupVolume") : std::nullopt;
+				IAudioOutput* output = audioGroup ? RequireAudioOutput(*system, "AudioGetGroupVolume") : nullptr;
+				return output ? output->GetGroupVolume(*audioGroup) : 0.0f;
+			});
+		}
+
+		bool HostAudioPlayOneShotInGroup(StrataScriptContext* context, StrataScriptAssetHandle clip, const float position[3], float volume, float pitch, uint32_t group)
+		{
+			return HostCall("AudioPlayOneShotInGroup", false, [&]()
+			{
+				constexpr const char* function = "AudioPlayOneShotInGroup";
+				ScriptSystem* system = ResolveContext(context, function);
+				const std::optional<AudioGroup> audioGroup = system ? ReadAudioGroup(*system, group, function) : std::nullopt;
+				IAudioPlayback* audio = audioGroup ? RequireAudio(*system, function) : nullptr;
+				if (!audio || !ValidateOneShot(*system, clip, volume, pitch, function))
+					return false;
+				bool played = false;
+				if (position)
+				{
+					const std::optional<glm::vec3> worldPosition = ReadVector3(*system, position, "position", function);
+					if (!worldPosition)
+						return false;
+					played = audio->PlayOneShotAt(AssetHandle(clip), *worldPosition, volume, pitch, *audioGroup);
+				}
+				else
+				{
+					played = audio->PlayOneShot(AssetHandle(clip), volume, pitch, *audioGroup);
+				}
+				if (!played)
+				{
+					system->ReportProblem(function, fmt::format("clip {} cannot play (it failed to load, or there is no audio output)",
+						AssetHandle(clip).ToString()));
+				}
+				return played;
+			});
+		}
+
 		////////////////////////////////////////////////////////////////////////////////
 		// Game flow
 		////////////////////////////////////////////////////////////////////////////////
@@ -4330,7 +4403,10 @@ namespace Strata
 	X(NavAgentGetState) \
 	X(NavAgentGetPath) \
 	X(GetGameTitle) \
-	X(GetRunningScene)
+	X(GetRunningScene) \
+	X(AudioSetGroupVolume) \
+	X(AudioGetGroupVolume) \
+	X(AudioPlayOneShotInGroup)
 
 		struct HostFunctionEntry
 		{

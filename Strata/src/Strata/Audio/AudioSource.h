@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Strata/Core/Base.h"
+#include "Strata/Scene/AudioGroup.h"
 
 #include <glm/glm.hpp>
 
@@ -38,6 +39,7 @@ namespace Strata
 		float MaxDistance = 500.0f; // Values below MinDistance behave like MinDistance
 		float Rolloff = 1.0f;       // Steepness of the attenuation curve, >= 0
 		AudioAttenuationModel AttenuationModel = AudioAttenuationModel::Inverse;
+		AudioGroup Group = AudioGroup::Effects; // Its volume group (AudioEngine::SetGroupVolume)
 	};
 
 	// A voice that plays an AudioClip with its own volume, pitch, looping and 3D settings. Scene components drive
@@ -82,6 +84,9 @@ namespace Strata
 
 		void SetVolume(float volume);
 		float GetVolume() const { return m_Settings.Volume; }
+		// The volume group the source is mixed into (AudioEngine::SetGroupVolume); it may change while the source plays.
+		void SetGroup(AudioGroup group);
+		AudioGroup GetGroup() const { return m_Settings.Group; }
 		void SetPitch(float pitch);
 		float GetPitch() const { return m_Settings.Pitch; }
 		void SetLooping(bool looping);

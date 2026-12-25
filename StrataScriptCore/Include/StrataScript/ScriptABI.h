@@ -235,6 +235,13 @@ extern "C"
 		StrataScriptWindowMode_Borderless = 2  /* A window covering the display at the desktop's resolution */
 	} StrataScriptWindowMode;
 
+	/* The volume groups of sounds (AudioSetGroupVolume, AudioPlayOneShotInGroup); the engine's AudioGroup values. */
+	typedef enum StrataScriptAudioGroup
+	{
+		StrataScriptAudioGroup_Effects = 0, /* Whatever is not music */
+		StrataScriptAudioGroup_Music = 1
+	} StrataScriptAudioGroup;
+
 	/*
 	 * The game UI's actions (UIIsActionPressed, UIIsActionDown); the engine's UIAction values. They are the input actions of
 	 * the project's map UI (UI/Submit, UI/Cancel, UI/Up...), whose bindings the project and the players may change.
@@ -998,6 +1005,16 @@ extern "C"
 		 */
 		uint64_t (*GetGameTitle)(StrataScriptContext* context, char* buffer, uint64_t capacity);
 		StrataScriptAssetHandle (*GetRunningScene)(StrataScriptContext* context);
+
+		/*
+		 * Volume groups (added after GetRunningScene, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use). `group` is a
+		 * StrataScriptAudioGroup; others are reported. AudioSetGroupVolume and AudioGetGroupVolume: the engine-wide volume of
+		 * every sound of the group, besides the master volume and with its rules (1: unchanged; negative values count as 0).
+		 * AudioPlayOneShotInGroup: AudioPlayOneShot (`position` null) or AudioPlayOneShotAt in a group; theirs is Effects.
+		 */
+		void (*AudioSetGroupVolume)(StrataScriptContext* context, uint32_t group, float volume);
+		float (*AudioGetGroupVolume)(StrataScriptContext* context, uint32_t group);
+		bool (*AudioPlayOneShotInGroup)(StrataScriptContext* context, StrataScriptAssetHandle clip, const float position[3], float volume, float pitch, uint32_t group);
 
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;

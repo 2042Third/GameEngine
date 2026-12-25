@@ -496,7 +496,7 @@ entity are `CharacterState` (`ICharacterControl::GetCharacterState`).
 API; mixing runs on miniaudio's audio thread, or is pulled with `AdvanceNullDevice`/`ReadFrames` without a device).
 `AudioClip` is immutable sound data, decompressed or streamed; `AudioClipAsset` is its asset, `AudioSource` a voice
 with settings, and `AudioSystem` the "Audio" scene system (Play only), which offers the scene service `IAudioPlayback`;
-the module registers the engine service `IAudioOutput` (master volume). Details: DeveloperGuide.md, "Audio".
+the module registers the engine service `IAudioOutput` (the master volume and the groups'). Details: DeveloperGuide.md, "Audio".
 
 **Animation** (`Animation/`). Skeletal animation: the assets `Skeleton` (joint names, parents in topological order, rest
 pose; the cooked `STSK` form), `AnimationClip` (per-joint translation, rotation and scale channels with step, linear and
@@ -1255,7 +1255,7 @@ which means the module is not in the build or its system does not run in this mo
 | `IUIControl`: the game UI's elements (texts, images, colors, interactability, values), the focus, the pointer and the UI actions | `GameUISystem` | script host (`UIElement`, `UI`) |
 
 What outlives scenes is an engine service (`Core/EngineServices.h`): a module registers it in its registration function
-while the composition root runs, e.g. the Audio module's `IAudioOutput` (the master volume, which scripts change in any
+while the composition root runs, e.g. the Audio module's `IAudioOutput` (the master and group volumes, which scripts change in any
 scene, also one that plays without audio). What belongs to the program running a game is provided for as long as it runs
 the game (`EngineServices::ScopedProvider`, which restores the provider it replaced; scopes end in reverse order):
 

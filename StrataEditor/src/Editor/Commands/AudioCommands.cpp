@@ -8,6 +8,7 @@
 #include <Strata/Scene/Scene.h>
 
 #include <optional>
+#include <string>
 #include <utility>
 
 // The audio.* commands: what a running game sounds like, for tools that cannot hear it.
@@ -35,9 +36,9 @@ namespace Strata
 	{
 		registry.Register({ "audio.state",
 			"What the running game plays (play mode only): voices: [{entity (the source's entity; null for one-shots), clip: {handle, path}, "
-			"volume, pitch, playing, paused, waiting (its clip loads), looping, spatial, position, seconds (into the clip)}], oneShots: {playing, "
+			"volume (its own), group (the volume group it follows: Effects or Music), pitch, playing, paused, waiting (its clip loads), looping, spatial, position, seconds (into the clip)}], oneShots: {playing, "
 			"played (since play started), dropped (more than 64 at once, a clip too slow to load or unplayable: each logs a warning)}, listener: "
-			"{entity, position} (null without one) and masterVolume. Works without a sound device.",
+			"{entity, position} (null without one) masterVolume and groupVolumes: {Effects, Music}. Works without a sound device.",
 			ObjectSchema({}),
 			[](EditorContext& context, const nlohmann::json&)
 			{
@@ -54,6 +55,7 @@ namespace Strata
 						{ "entity", voice.Entity.IsValid() ? UUIDToJson(voice.Entity) : nlohmann::json(nullptr) },
 						{ "clip", DescribeClip(context, voice.Clip) },
 						{ "volume", voice.Volume },
+						{ "group", GetAudioGroupName(voice.Group) },
 						{ "pitch", voice.Pitch },
 						{ "playing", voice.Playing },
 						{ "paused", voice.Paused },
@@ -70,11 +72,15 @@ namespace Strata
 					const glm::vec3 position(scene.GetWorldTransform(entity)[3]);
 					listener = { { "entity", UUIDToJson(entity.GetUUID()) }, { "position", { position.x, position.y, position.z } } };
 				}
+				nlohmann::json groupVolumes = nlohmann::json::object();
+				for (size_t index = 0; index < c_AudioGroupCount; index++)
+					groupVolumes[std::string(c_AudioGroupNames[index])] = AudioSystem::GetGroupVolume(static_cast<AudioGroup>(index));
 				return EditorCommandResult::Ok({
 					{ "voices", std::move(voices) },
 					{ "oneShots", { { "playing", stats.OneShotCount }, { "played", stats.OneShotsPlayed }, { "dropped", stats.OneShotsDropped } } },
 					{ "listener", std::move(listener) },
-					{ "masterVolume", AudioSystem::GetMasterVolume() } });
+					{ "masterVolume", AudioSystem::GetMasterVolume() },
+					{ "groupVolumes", std::move(groupVolumes) } });
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 	}
 

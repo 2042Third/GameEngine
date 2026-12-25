@@ -8,6 +8,8 @@
 
 #include <miniaudio.h>
 
+#include <array>
+
 namespace Strata
 {
 
@@ -27,6 +29,7 @@ namespace Strata
 		struct AudioEngineSettings
 		{
 			float MasterVolume = 1.0f;
+			std::array<float, c_AudioGroupCount> GroupVolumes = { 1.0f, 1.0f };
 			bool Paused = false;
 			// miniaudio's listener defaults (right-handed, facing -Z with +Y up) already match the engine's
 			// conventions; Init still applies these values explicitly.
@@ -40,6 +43,8 @@ namespace Strata
 		struct AudioEngineData
 		{
 			ma_engine Engine;
+			// Every voice is mixed into its group's node, whose output carries the group's volume to the final mix.
+			std::array<ma_sound_group, c_AudioGroupCount> Groups;
 			// The listener's world up vector on its way to the thread that mixes: miniaudio stores it without atomics and reads
 			// it while mixing, so only that thread writes it (ApplyPendingWorldUp, after each mixing period).
 			SequenceLockedValue<glm::vec3> WorldUp;
@@ -80,6 +85,46 @@ namespace Strata
 			ma_engine_listener_set_velocity(&engine, c_ListenerIndex, settings.ListenerVelocity.x, settings.ListenerVelocity.y, settings.ListenerVelocity.z);
 		}
 
+		ma_sound_group* GetGroup(AudioEngineData& data, AudioGroup group)
+		{
+			return &data.Groups[static_cast<size_t>(group)];
+		}
+
+		void ReleaseGroups(AudioEngineData& data, size_t count = c_AudioGroupCount)
+		{
+			for (size_t index = 0; index < count; index++)
+				ma_sound_group_uninit(&data.Groups[index]);
+		}
+
+		// The volume of the group's output bus is atomic, like a voice's (AudioVoice::SetVolume).
+		ma_result ApplyGroupVolume(AudioEngineData& data, size_t index)
+		{
+			return ma_node_set_output_bus_volume(&data.Groups[index], 0, s_Settings.GroupVolumes[index]);
+		}
+
+		// Makes the groups' nodes; on failure those already made are released.
+		ma_result InitializeGroups(AudioEngineData& data)
+		{
+			// The groups only add up and scale: their voices are pitched and placed already.
+			constexpr ma_uint32 flags = MA_SOUND_FLAG_NO_PITCH | MA_SOUND_FLAG_NO_SPATIALIZATION;
+			for (size_t index = 0; index < c_AudioGroupCount; index++)
+			{
+				ma_result result = ma_sound_group_init(&data.Engine, flags, nullptr, &data.Groups[index]);
+				if (result != MA_SUCCESS)
+				{
+					ReleaseGroups(data, index);
+					return result;
+				}
+				result = ApplyGroupVolume(data, index);
+				if (result != MA_SUCCESS)
+				{
+					ReleaseGroups(data, index + 1);
+					return result;
+				}
+			}
+			return MA_SUCCESS;
+		}
+
 		// Creates the mixer (with or without an output device), applies the engine settings and starts the device
 		// unless the engine is paused. On failure the engine is left uninitialized.
 		ma_result InitializeEngine(AudioEngineData& data, ma_engine_config config, bool useDevice)
@@ -102,6 +147,12 @@ namespace Strata
 				ma_engine_uninit(&engine);
 				return result;
 			}
+			result = InitializeGroups(data);
+			if (result != MA_SUCCESS)
+			{
+				ma_engine_uninit(&engine);
+				return result;
+			}
 			ApplyListener(engine);
 
 			if (useDevice && !s_Settings.Paused)
@@ -109,6 +160,7 @@ namespace Strata
 				result = ma_engine_start(&engine);
 				if (result != MA_SUCCESS)
 				{
+					ReleaseGroups(data);
 					ma_engine_uninit(&engine);
 					return result;
 				}
@@ -137,6 +189,11 @@ namespace Strata
 				ST_CORE_WARN("AudioEngine: invalid one-shot volume {} or pitch {} for '{}'", volume, pitch, clip->GetDebugName());
 				return false;
 			}
+			if (static_cast<size_t>(settings.Group) >= c_AudioGroupCount)
+			{
+				ST_CORE_WARN("AudioEngine: unknown volume group {} for '{}'", static_cast<uint32_t>(settings.Group), clip->GetDebugName());
+				return false;
+			}
 			settings.Volume = std::max(volume, 0.0f);
 			settings.Pitch = pitch;
 
@@ -149,7 +206,7 @@ namespace Strata
 					oneShots.erase(oneShots.begin());
 			}
 
-			Scope<AudioVoice> voice = AudioVoice::Create(&s_Data->Engine, clip, settings);
+			Scope<AudioVoice> voice = AudioVoice::Create(&s_Data->Engine, GetGroup(*s_Data, settings.Group), clip, settings);
 			if (!voice || !voice->Start())
 				return false;
 
@@ -241,6 +298,7 @@ namespace Strata
 			for (AudioSource* source = s_FirstSource; source; source = source->m_NextSource)
 				source->ReleaseVoice();
 			s_Data->OneShots.clear();
+			ReleaseGroups(*s_Data);
 
 			ma_engine_uninit(&s_Data->Engine);
 			delete s_Data;
@@ -291,6 +349,30 @@ namespace Strata
 	float AudioEngine::GetMasterVolume()
 	{
 		return s_Settings.MasterVolume;
+	}
+
+	void AudioEngine::SetGroupVolume(AudioGroup group, float volume)
+	{
+		const size_t index = static_cast<size_t>(group);
+		if (index >= c_AudioGroupCount || !std::isfinite(volume))
+		{
+			ST_CORE_WARN("AudioEngine::SetGroupVolume: ignoring {}", index >= c_AudioGroupCount ? "an unknown volume group" : "non-finite volume");
+			return;
+		}
+
+		s_Settings.GroupVolumes[index] = std::max(volume, 0.0f);
+		if (!s_Data)
+			return;
+
+		const ma_result result = ApplyGroupVolume(*s_Data, index);
+		if (result != MA_SUCCESS)
+			ST_CORE_ERROR("AudioEngine: failed to set the volume of the {} group ({})", GetAudioGroupName(group), ma_result_description(result));
+	}
+
+	float AudioEngine::GetGroupVolume(AudioGroup group)
+	{
+		const size_t index = static_cast<size_t>(group);
+		return index < c_AudioGroupCount ? s_Settings.GroupVolumes[index] : 0.0f;
 	}
 
 	void AudioEngine::SetPaused(bool paused)
@@ -361,14 +443,15 @@ namespace Strata
 		return glm::vec3(up.x, up.y, up.z);
 	}
 
-	bool AudioEngine::PlayOneShot(const Ref<AudioClip>& clip, float volume, float pitch)
+	bool AudioEngine::PlayOneShot(const Ref<AudioClip>& clip, float volume, float pitch, AudioGroup group)
 	{
 		AudioSourceSettings settings;
+		settings.Group = group;
 		settings.Spatial = false;
 		return StartOneShot(clip, settings, volume, pitch);
 	}
 
-	bool AudioEngine::PlayOneShotAt(const Ref<AudioClip>& clip, const glm::vec3& position, float volume, float pitch)
+	bool AudioEngine::PlayOneShotAt(const Ref<AudioClip>& clip, const glm::vec3& position, float volume, float pitch, AudioGroup group)
 	{
 		if (!AudioUtils::IsFinite(position))
 		{
@@ -379,6 +462,7 @@ namespace Strata
 		AudioSourceSettings settings;
 		settings.Spatial = true;
 		settings.Position = position;
+		settings.Group = group;
 		return StartOneShot(clip, settings, volume, pitch);
 	}
 
@@ -501,7 +585,13 @@ namespace Strata
 	{
 		if (!s_Data || !clip)
 			return nullptr;
-		return AudioVoice::Create(&s_Data->Engine, clip, settings);
+		return AudioVoice::Create(&s_Data->Engine, GetGroup(*s_Data, settings.Group), clip, settings);
+	}
+
+	void AudioEngine::AssignGroup(AudioVoice& voice, AudioGroup group)
+	{
+		if (s_Data)
+			voice.SetGroup(GetGroup(*s_Data, group));
 	}
 
 }

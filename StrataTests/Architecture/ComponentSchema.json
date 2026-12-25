@@ -4634,6 +4634,29 @@
 				},
 				{
 					"AssetFilter": 0,
+					"DisplayName": "Group",
+					"EnumValues": [
+						{
+							"DisplayName": "",
+							"Name": "Effects",
+							"Value": 0
+						},
+						{
+							"DisplayName": "",
+							"Name": "Music",
+							"Value": 1
+						}
+					],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Group",
+					"Speed": 0.0,
+					"Tooltip": "The volume the players set for it: a settings menu can have a slider for the music and one for everything else",
+					"Type": "Enum"
+				},
+				{
+					"AssetFilter": 0,
 					"DisplayName": "Pitch",
 					"EnumValues": [],
 					"Flags": 0,

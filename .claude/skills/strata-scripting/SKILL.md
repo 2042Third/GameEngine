@@ -410,11 +410,14 @@ AudioSource music = GetEntity().GetAudioSource(); // Entity with an AudioSource 
 music.Play();  music.Pause();  music.Stop();  music.Seek(1.5f);  music.IsPlaying();  music.GetPlaybackPosition();
 Audio::PlayOneShot(clip, 0.8f);                    // Fire and forget (UI, pickups); pauses and stops with the scene
 Audio::PlayOneShotAt(clip, position);              // 3D one-shot heard from the listener
+Audio::PlayOneShot(sting, 1.0f, 1.0f, AudioGroup::Music); // Follows the music's volume; Effects is the default
 Audio::SetMasterVolume(0.5f);                      // Game-wide volume option
+Audio::SetGroupVolume(AudioGroup::Music, 0.4f);    // The players' Music slider (Effects: every other sound); GetGroupVolume
 ```
 
 Request clips early (`Assets::RequestLoad(clip)` in `OnCreate`): a one-shot whose clip takes longer than a quarter
-second to load is dropped. Clip, volume, pitch, looping and spatial settings are `AudioSource` properties.
+second to load is dropped. Clip, group (`Music` for the score), volume, pitch, looping and spatial settings are
+`AudioSource` properties.
 
 ### Animation
 

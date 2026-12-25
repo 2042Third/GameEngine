@@ -15,6 +15,8 @@ namespace Strata
 			.Category("Audio")
 			.AssetProperty("Clip", &AudioSourceComponent::Clip, AssetType::AudioClip)
 			.Property("Volume", &AudioSourceComponent::Volume, Slider(0.0f, 4.0f))
+			.EnumProperty("Group", &AudioSourceComponent::Group, { { "Effects", 0 }, { "Music", 1 } },
+				WithTooltip({}, "The volume the players set for it: a settings menu can have a slider for the music and one for everything else"))
 			.Property("Pitch", &AudioSourceComponent::Pitch, Range(0.01f, 8.0f, 0.01f))
 			.Property("Loop", &AudioSourceComponent::Loop)
 			.Property("PlayOnStart", &AudioSourceComponent::PlayOnStart)

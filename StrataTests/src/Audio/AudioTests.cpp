@@ -195,6 +195,56 @@ TEST_SUITE("Audio.Engine")
 		CHECK(AudioEngine::GetMasterVolume() == 0.0f);
 	}
 
+	TEST_CASE("A volume group scales its own voices, those playing included, and no others")
+	{
+		ScopedAudioEngine engine;
+		REQUIRE(engine.Initialized);
+		const Ref<AudioClip> clip = CreateSineClip(1.0f);
+		AudioSource source;
+		REQUIRE(source.SetClip(clip));
+		source.SetLooping(true);
+		source.Play();
+		CHECK(source.GetGroup() == AudioGroup::Effects);
+		const float fullRms = MeasureRms();
+		CHECK(fullRms == doctest::Approx(c_SineRms).epsilon(0.05));
+
+		// The music's volume does not touch an effect, and moving the playing source to the music does.
+		AudioEngine::SetGroupVolume(AudioGroup::Music, 0.25f);
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Music) == 0.25f);
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Effects) == 1.0f);
+		CHECK(MeasureRms() / fullRms == doctest::Approx(1.0f).epsilon(0.03));
+		source.SetGroup(AudioGroup::Music);
+		CHECK(source.IsPlaying());
+		CHECK(MeasureRms() / fullRms == doctest::Approx(0.25f).epsilon(0.03));
+		// Its own volume, its group's and the master volume multiply.
+		source.SetVolume(0.5f);
+		AudioEngine::SetMasterVolume(0.5f);
+		AudioEngine::SetGroupVolume(AudioGroup::Music, 0.5f);
+		CHECK(MeasureRms() / fullRms == doctest::Approx(0.125f).epsilon(0.03));
+		AudioEngine::SetMasterVolume(1.0f);
+		AudioEngine::SetGroupVolume(AudioGroup::Music, 0.0f);
+		CHECK(MeasureRms() == 0.0f);
+
+		// One-shots follow their group too: only the effect is heard.
+		REQUIRE(AudioEngine::PlayOneShot(clip, 1.0f, 1.0f, AudioGroup::Music));
+		CHECK(MeasureRms() == 0.0f);
+		REQUIRE(AudioEngine::PlayOneShot(clip));
+		CHECK(MeasureRms() / fullRms == doctest::Approx(1.0f).epsilon(0.03));
+
+		// Refused values change nothing.
+		AudioEngine::SetGroupVolume(AudioGroup::Effects, std::numeric_limits<float>::quiet_NaN());
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Effects) == 1.0f);
+		AudioEngine::SetGroupVolume(AudioGroup::Effects, -1.0f);
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Effects) == 0.0f);
+		const AudioGroup unknown = static_cast<AudioGroup>(c_AudioGroupCount);
+		AudioEngine::SetGroupVolume(unknown, 0.5f);
+		CHECK(AudioEngine::GetGroupVolume(unknown) == 0.0f);
+		source.SetGroup(unknown);
+		CHECK(source.GetGroup() == AudioGroup::Music);
+		CHECK_FALSE(AudioEngine::PlayOneShot(clip, 1.0f, 1.0f, unknown));
+		CHECK_FALSE(AudioEngine::PlayOneShotAt(clip, glm::vec3(0.0f), 1.0f, 1.0f, unknown));
+	}
+
 	TEST_CASE("Pausing the engine silences the mix and freezes playback")
 	{
 		ScopedAudioEngine engine;
@@ -271,6 +321,7 @@ TEST_SUITE("Audio.Engine")
 	{
 		REQUIRE_FALSE(AudioEngine::IsInitialized());
 		AudioEngine::SetMasterVolume(0.5f);
+		AudioEngine::SetGroupVolume(AudioGroup::Music, 0.5f);
 		AudioEngine::SetPaused(true);
 		AudioEngine::SetListener(glm::vec3(0.0f, 0.0f, -18.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 		CHECK(AudioEngine::GetMasterVolume() == 0.5f);
@@ -291,6 +342,8 @@ TEST_SUITE("Audio.Engine")
 
 			AudioEngine::SetPaused(false);
 			CHECK(ComputeRms(Render(4800)) == doctest::Approx(c_SineRms * 0.5f).epsilon(0.05));
+			source.SetGroup(AudioGroup::Music);
+			CHECK(MeasureRms() == doctest::Approx(c_SineRms * 0.25f).epsilon(0.05));
 
 			// The listener sits at z = -18: a voice at z = -20 is 2 units away, one at z = -38 is 20 units away
 			// (inverse attenuation: gains 0.5 and 0.05). From the origin the ratio would only be about 1.9.
@@ -303,6 +356,7 @@ TEST_SUITE("Audio.Engine")
 		}
 
 		CHECK(AudioEngine::GetMasterVolume() == 1.0f);
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Music) == 1.0f);
 		CHECK_FALSE(AudioEngine::IsPaused());
 	}
 }

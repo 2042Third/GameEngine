@@ -30,6 +30,8 @@ again. Any sample rate and mono or stereo files work: the engine converts them a
 An **Audio Source** component (Add Component > Audio) plays a clip from its entity:
 
 - **Clip**: the clip it plays. Drag one from the Content Browser onto the field.
+- **Group**: which of the players' volume sliders it follows (below): **Music** for the score, **Effects** for everything
+  else.
 - **Volume** (1 is the clip as it is, up to 4) and **Pitch** (1 is the clip's own speed; 2 an octave up and twice as
   fast, 0.5 an octave down).
 - **Loop**: plays again from the start when it ends (music, an engine's hum, a fire's crackle).
@@ -98,20 +100,29 @@ ST_SCRIPT_CLASS(Pickup)
 `Audio::PlayOneShot(clip, volume, pitch)` plays it the same everywhere (interface sounds); `PlayOneShotAt` from a place,
 with the default falloff. Up to 64 one-shots play at once; a 65th cuts the oldest off. Vary the pitch a little (a
 `Random` field's `Range(0.9f, 1.1f)`) for sounds that repeat, such as footsteps, so that they do not sound mechanical.
-The First Person kit's `ImpactSound` script plays a crate's thud as loud as it hits.
+The First Person kit's `ImpactSound` script plays a crate's thud as loud as it hits. A one-shot is an effect; a musical
+sting takes `AudioGroup::Music` as its last argument.
 
 The editor's Pause pauses every sound of the game. A pause menu that sets the time scale to 0 does not stop sound: pause
 or stop the sources your pause menu should silence.
 
 ## The players' volume
 
-`Audio::SetMasterVolume(volume)` sets the volume of everything the game plays (1 is unchanged, 0 silent), for the rest
-of the run: give the players a slider for it in your settings menu. The engine does not keep it between runs, so keep it
-in a save file and set it again when the game starts ([Saving.md](Saving.md)); the First Person kit's settings menu does
-exactly this. In the editor, Stop gives the editor back its own volume.
+Players expect sliders for the whole volume, the music and the effects. Three calls are all they need:
+
+```cpp
+Audio::SetMasterVolume(0.8f);                       // Everything the game plays
+Audio::SetGroupVolume(AudioGroup::Music, 0.5f);     // The sources whose Group is Music
+Audio::SetGroupVolume(AudioGroup::Effects, 1.0f);   // Every other sound
+```
+
+1 is unchanged and 0 silent. A sound is heard at its own volume times its group's times the master volume, and the ones
+playing change at once. The volumes hold for the rest of the run, through every scene. The engine does not keep them
+between runs, so keep them in a save file and set them again when the game starts ([Saving.md](Saving.md)); the First
+Person kit's settings menu does exactly this. In the editor, Stop gives the editor back its own volumes.
 
 ## Testing sound
 
 Tests and agents hear a game without speakers: `audio.state`, while the game plays in the editor, lists every sound
-playing (its clip, entity, volume, position and time), the listener and the master volume. The [editor automation
+playing (its clip, entity, group, volume, position and time), the listener, the master volume and the groups' volumes. The [editor automation
 skill](../../.claude/skills/strata-editor-automation/SKILL.md) has the details.

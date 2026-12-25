@@ -52,6 +52,14 @@ public:
 		Audio::SetMasterVolume(-1.0f);
 		Expect(Audio::GetMasterVolume() == 0.0f, "negative master volumes silence the game");
 		Audio::SetMasterVolume(1.0f);
+
+		Expect(Audio::GetGroupVolume(AudioGroup::Music) == 1.0f && Audio::GetGroupVolume(AudioGroup::Effects) == 1.0f, "groups start unchanged");
+		Audio::SetGroupVolume(AudioGroup::Music, -1.0f);
+		Expect(Audio::GetGroupVolume(AudioGroup::Music) == 0.0f, "negative group volumes silence the group");
+		Audio::SetGroupVolume(AudioGroup::Music, 0.75f);
+		Expect(Near(Audio::GetGroupVolume(AudioGroup::Music), 0.75f) && Audio::GetGroupVolume(AudioGroup::Effects) == 1.0f, "SetGroupVolume");
+		Expect(Audio::PlayOneShot(Clip, 0.5f, 1.0f, AudioGroup::Music), "PlayOneShot in a group");
+		Expect(Audio::PlayOneShotAt(Clip, { 1.0f, 2.0f, 3.0f }, 0.25f, 1.0f, AudioGroup::Music), "PlayOneShotAt in a group");
 	}
 };
 
@@ -102,6 +110,14 @@ public:
 		const float volume = Audio::GetMasterVolume();
 		Audio::SetMasterVolume(c_NaN);
 		Expect(Audio::GetMasterVolume() == volume, "a NaN master volume is ignored");
+
+		Audio::SetGroupVolume(AudioGroup::Music, c_NaN);
+		Expect(Audio::GetGroupVolume(AudioGroup::Music) == 1.0f, "a NaN group volume is ignored");
+		host->AudioSetGroupVolume(context, 7, 0.5f);
+		Expect(host->AudioGetGroupVolume(context, 7) == 0.0f, "a group that does not exist");
+		Expect(!host->AudioPlayOneShotInGroup(context, Clip.ID, nullptr, 1.0f, 1.0f, 7), "a one-shot in a group that does not exist");
+		Expect(!Audio::PlayOneShot(AssetHandle(), 1.0f, 1.0f, AudioGroup::Music), "a null clip in a group");
+		Expect(!Audio::PlayOneShotAt(Clip, { c_NaN, 0.0f, 0.0f }, 1.0f, 1.0f, AudioGroup::Music), "a non-finite position in a group");
 	}
 };
 
@@ -136,11 +152,14 @@ public:
 			Detail::s_Host = &older;
 
 		AudioSource source = GetEntity().GetAudioSource();
-		const bool played = source.Play() || source.IsPlaying() || Audio::PlayOneShot(Clip) || Audio::PlayOneShotAt(Clip, glm::vec3(0.0f));
+		const bool played = source.Play() || source.IsPlaying() || Audio::PlayOneShot(Clip) || Audio::PlayOneShotAt(Clip, glm::vec3(0.0f))
+			|| Audio::PlayOneShot(Clip, 1.0f, 1.0f, AudioGroup::Music);
 		const bool controlled = source.Pause() && source.Stop() && source.Seek(0.05f);
 		const float position = source.GetPlaybackPosition();
 		Audio::SetMasterVolume(0.25f);
 		const float masterVolume = Audio::GetMasterVolume();
+		Audio::SetGroupVolume(AudioGroup::Music, 0.25f);
+		const float musicVolume = Audio::GetGroupVolume(AudioGroup::Music);
 		Detail::s_Host = engine;
 
 		Expect(!played, "nothing plays");
@@ -148,6 +167,7 @@ public:
 		Expect(Mode == 0 ? controlled && Near(position, 0.05f) : !controlled && position == 0.0f, "source control");
 		// The master volume belongs to the engine, not to the scene: only an engine without the functions ignores it.
 		Expect(Mode == 2 ? masterVolume == 1.0f && Audio::GetMasterVolume() == 1.0f : masterVolume == 0.25f, "the master volume");
+		Expect(Mode == 2 ? musicVolume == 1.0f && Audio::GetGroupVolume(AudioGroup::Music) == 1.0f : musicVolume == 0.25f, "the group volume");
 		Audio::SetMasterVolume(1.0f);
 	}
 };

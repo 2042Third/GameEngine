@@ -1519,6 +1519,7 @@
 				"Components": {
 					"AudioSource": {
 						"Clip": "F7A0000000000007",
+						"Group": "Music",
 						"Loop": true,
 						"MaxDistance": 30,
 						"MinDistance": 2,
