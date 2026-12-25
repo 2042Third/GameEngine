@@ -128,8 +128,8 @@ namespace Strata
 			if (cachedKey == key)
 				return true;
 		}
-		const auto [desc, framebuffer] = DescribeScenePipeline(key);
-		return framebuffer && Renderer::GetPipelines().PrepareGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+		nvrhi::IFramebuffer* framebuffer = GetScenePassFramebuffer(key);
+		return framebuffer && Renderer::GetPipelines().PrepareGraphicsPipeline(DescribeScenePipeline(key), framebuffer->getFramebufferInfo());
 	}
 
 	bool SceneRenderer::PrepareMirroredPipeline(const PipelineKey& key)

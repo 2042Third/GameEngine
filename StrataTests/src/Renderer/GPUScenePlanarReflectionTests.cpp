@@ -299,6 +299,44 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		CheckViewUnchanged(gpu, true);
 	}
 
+	TEST_CASE("A mirror's first frame meets materials laid by box projection and glass, with motion vectors, before its view can draw them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		ScopedJobSystem jobs(2, 1);
+		SceneTestAssets assets;
+		Scene scene;
+		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+		postProcess.AntiAliasing = true;
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA; // Its frames have motion vectors, whose shaders a new view does not have
+		AddSun(scene, glm::vec3(-0.4f, -1.0f, -0.6f), 2.0f);
+		MaterialProperties boxes;
+		boxes.UVProjection = MaterialUVProjection::BoxObject;
+		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(boxes), glm::vec3(-0.8f, 0.5f, 0.0f), "Box projected");
+		MaterialProperties glass;
+		glass.Transmission = 1.0f;
+		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(glass), glm::vec3(0.8f, 0.5f, 0.0f), "Glass");
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+		SceneRendererSpecification specification = MirrorSpecification();
+		specification.SpreadLightingUpdates = true;
+		specification.TemporalAntiAliasing = true;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		const SceneCamera camera = LookAt(glm::vec3(0.6f, 2.5f, 4.5f), glm::vec3(0.0f, 0.2f, 0.0f));
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Preparing);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (FindReflection(renderer, mirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline)
+		{
+			REQUIRE(renderer.Render(scene, camera));
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A renderer of moving pictures prepares its mirrors before one shows, and lets them go without waiting")
 	{
 		GPUContext gpu;

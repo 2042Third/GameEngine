@@ -2864,19 +2864,18 @@ namespace Strata
 		// And a frame that begins or ceases to show a plane the prepass's other form.
 		if (m_PlanarSurfaceForms != SurfaceForms::None)
 			PrepareSurfaceTwin(key);
-		const auto [desc, framebuffer] = DescribeScenePipeline(key);
-		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(DescribeScenePipeline(key),
+			GetScenePassFramebuffer(key)->getFramebufferInfo());
 		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
 		m_ScenePipelines.emplace_back(key, pipeline);
 		return pipeline;
 	}
 
-	std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> SceneRenderer::DescribeScenePipeline(const PipelineKey& key)
+	nvrhi::GraphicsPipelineDesc SceneRenderer::DescribeScenePipeline(const PipelineKey& key)
 	{
 		const bool backFacePass = key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
 		const bool localShadowPass = key.PassType == Pass::LocalShadow || key.PassType == Pass::LocalShadowMasked || backFacePass;
 		const bool shadowPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || localShadowPass;
-		const bool selectionMask = key.PassType == Pass::SelectionMask;
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
 		if (localShadowPass)
@@ -3038,12 +3037,30 @@ namespace Strata
 			}
 		}
 
-		nvrhi::IFramebuffer* framebuffer = localShadowPass ? m_LocalShadowFramebuffer.Get() : shadowPass ? m_ShadowFramebuffers[0].Get()
-			: (key.PassType == Pass::Prepass ? (key.Surface ? (key.Velocity ? m_SurfacePrepassFramebuffer.Get() : m_SurfaceStillFramebuffer.Get())
-				: key.Velocity ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get())
-			: (selectionMask ? m_SelectionMaskFramebuffer.Get() : key.PassType == Pass::Wireframe ? m_OverlayFramebuffer.Get()
-			: (key.PassType == Pass::Glass ? (key.Velocity ? m_GlassMotionFramebuffer.Get() : m_GlassFramebuffer.Get()) : m_ForwardFramebuffer.Get())));
-		return { std::move(desc), framebuffer };
+		return desc;
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetScenePassFramebuffer(const PipelineKey& key) const
+	{
+		switch (key.PassType)
+		{
+			case Pass::Prepass:
+				if (key.Surface)
+					return key.Velocity ? m_SurfacePrepassFramebuffer : m_SurfaceStillFramebuffer;
+				return key.Velocity ? m_MotionPrepassFramebuffer : m_PrepassFramebuffer;
+			case Pass::Shadow:
+			case Pass::ShadowMasked:           return m_ShadowFramebuffers[0];
+			case Pass::LocalShadow:
+			case Pass::LocalShadowMasked:
+			case Pass::LocalShadowBack:
+			case Pass::LocalShadowBackMasked:  return m_LocalShadowFramebuffer;
+			case Pass::Glass:                  return key.Velocity ? m_GlassMotionFramebuffer : m_GlassFramebuffer;
+			case Pass::SelectionMask:          return m_SelectionMaskFramebuffer;
+			case Pass::Wireframe:              return m_OverlayFramebuffer;
+			case Pass::Opaque:
+			case Pass::Transparent:            return m_ForwardFramebuffer;
+		}
+		return nullptr;
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache,

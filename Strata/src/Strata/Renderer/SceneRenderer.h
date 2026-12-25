@@ -2181,10 +2181,13 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
-		// A pipeline's description, and the framebuffer whose formats it is made for, from a key as m_ScenePipelines holds it (with
-		// what GetScenePipeline takes from the frame).
-		std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> DescribeScenePipeline(const PipelineKey& key);
-		// Has the pipeline of such a key compiled on a worker; true once it is there.
+		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
+		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
+		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of
+		// a pass whose targets come late come with them.
+		nvrhi::IFramebuffer* GetScenePassFramebuffer(const PipelineKey& key) const;
+		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
+		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
 		bool PrepareScenePipeline(const PipelineKey& key);
 		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
 		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
