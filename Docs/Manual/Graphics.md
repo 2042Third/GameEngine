@@ -59,7 +59,7 @@ what each one costs:
 - **Ambient occlusion samples** set how finely the ambient occlusion that darkens creases and contacts is traced, in
   scenes whose Post Process turns it on: more samples give smoother, truer occlusion for GPU time in the `GPU.AO` stage
   (Medium's 2 x 6 is Strata 0.6.0's). High and Ultra also keep a few smaller copies of the depth, which make them
-  a quarter to a half cheaper at 4K, for 42 MiB more memory there (11 MiB at 1080p).
+  about a quarter cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p).
 - **Sky reflection resolution** is the size of the sky's reflection map: 512 keeps mirror-like reflections of the sky
   sharp at 4K, for 12 MiB more memory (4 MiB at 256, 16 MiB at 512; the physical atmosphere keeps two maps while the sun
   moves). It is filtered only when the sky changes.

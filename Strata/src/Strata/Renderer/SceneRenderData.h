@@ -638,19 +638,34 @@ namespace Strata
 			float MinRadiusPixels;   // max(c_AOMinRadiusFraction * viewport height, 1.5): the radius on screen at least...
 			float MaxRadiusPixels;   // ...and at most c_AOMaxRadiusFraction * viewport height
 			float ThinOccluderDecay; // 1 - 0.9^(6 / StepsPerSide): how far a horizon relaxes toward a lower sample per step
-			uint32_t Padding;
+			float DepthTexelFraction; // c_AODepthTexelFraction
+			// c_AODepthLevels - 1. The shader could hold both constants itself, but NVIDIA's driver then keeps a slower pipeline: with
+			// the last level a parameter it optimizes the pipeline within seconds, and the walk of the First Person sample costs 0.85
+			// to 0.95 ms at 3840x2160 and High instead of 1.18 (RTX 5090, driver 621.01, 2026-12-24).
+			uint32_t LastDepthLevel;
 		};
-		static_assert(sizeof(AOParameters) == 32);
+		static_assert(sizeof(AOParameters) == 36);
 		// Ambient occlusion's radius on screen, as fractions of the viewport's height: a far surface keeps at least 0.3% (6.5
 		// pixels at 2160 rows: distant creases keep a line), a near one at most 12% (259 pixels at 2160 rows; 0.6.0 capped it at
 		// 256 pixels at every size), so its cost and look do not depend on the resolution.
 		constexpr float c_AOMinRadiusFraction = 0.003f;
 		constexpr float c_AOMaxRadiusFraction = 0.12f;
 		constexpr float c_AOMinRadiusPixels = 1.5f;
-		// The levels of the depth GTAO's samples read at High and Ultra (Effects/AODepthMips.comp: the full depth and three coarser
+		// The levels of the depth GTAO's samples read at High and Ultra (Effects/AODepthMips.comp: the full depth and two coarser
 		// ones), and the pixels each way a group of its dispatch covers, to whole multiples of which its size is rounded up.
-		constexpr uint32_t c_AODepthLevels = 4;
+		constexpr uint32_t c_AODepthLevels = 3;
 		constexpr uint32_t c_AODepthGroupSize = 16;
+		// A sample's texel of those levels is at most this fraction of its distance from the pixel: level 1 begins 64 pixels away
+		// and level 2 at 128, so of the largest radius (259 pixels at 2160 rows) the first half of the steps keeps the full depth,
+		// and with it the creases and the thin things near a pixel. A larger fraction is a little faster, but thin things'
+		// occlusion flickers more in motion (Docs/DeveloperGuide.md, "Ambient occlusion").
+		constexpr float c_AODepthTexelFraction = 1.0f / 32.0f;
+		// Whether a view of this many rows has samples far enough from their pixel to read a coarser level (from 523 rows): the
+		// farthest lies at the largest radius, and at most the 1.3 pixels that GTAO.comp keeps from the pixel itself beyond it.
+		constexpr bool ReachesAODepthLevels(uint32_t viewportHeight)
+		{
+			return (c_AOMaxRadiusFraction * static_cast<float>(viewportHeight) + 1.3f) * c_AODepthTexelFraction >= 2.0f;
+		}
 		// The size of the levels' texture for a viewport, and its bytes (R32F).
 		constexpr glm::uvec2 GetAODepthSize(glm::uvec2 viewport)
 		{

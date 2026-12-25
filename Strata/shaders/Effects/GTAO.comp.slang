@@ -31,7 +31,12 @@ struct AOParameters
 	float MinRadiusPixels;   // The radius on screen at least...
 	float MaxRadiusPixels;   // ...and at most this many pixels
 	float ThinOccluderDecay; // How far a horizon relaxes toward a lower sample per step
+#ifdef ST_AO_DEPTH_MIPS
+	float DepthTexelFraction; // A sample's texel is at most this fraction of its distance from the pixel...
+	uint LastDepthLevel;      // ...on this level at the coarsest
+#else
 	uint Padding;
+#endif
 };
 [[vk::push_constant]] ConstantBuffer<AOParameters> u_AO;
 
@@ -45,13 +50,6 @@ float3 ViewPositionFromDepth(float2 uv, float depth)
 }
 
 #ifdef ST_AO_DEPTH_MIPS
-
-static const int c_LastDepthLevel = 3; // RenderData::c_AODepthLevels - 1
-// A sample's texel is at most this fraction of its distance from the pixel: level 1 begins 40 pixels away, 2 at 80, 3 at 160,
-// so of the largest radius (259 pixels at 2160 rows) the first two fifths of High's and Ultra's steps keep the full depth,
-// and with it the creases and thin things near a pixel. Twice the fraction would save another twelfth of the time, and thin
-// things' occlusion would flicker up to twice as much in motion.
-static const float c_TexelsPerPixelAway = 1.0 / 20.0;
 
 // The pixel's part of UpdateHorizon, the same for all of its samples (st_Main sets it).
 static float3 s_Position; // In view space
@@ -164,11 +162,12 @@ void st_Main()
 			float t = (float(step) + jitter) * stepScale;
 			float fraction = t * t + minStep; // Of the radius: denser samples near the pixel
 			int2 offset = int2(round(screenOffset * fraction));
-			int level = clamp(int(floor(log2(radiusPixels * fraction * c_TexelsPerPixelAway))), 0, c_LastDepthLevel);
+			int level = clamp(int(floor(log2(radiusPixels * fraction * u_AO.DepthTexelFraction))), 0, int(u_AO.LastDepthLevel));
 			horizonCos.x = UpdateHorizon(horizonCos.x, lowHorizonCos.x, pixel + offset, level);
 			horizonCos.y = UpdateHorizon(horizonCos.y, lowHorizonCos.y, pixel - offset, level);
 		}
 #else
+		// UpdateHorizon above is this loop's body for the depth's levels (High and Ultra): change both.
 		for (int side = 0; side < 2; side++)
 		{
 			float sideSign = side == 0 ? 1.0 : -1.0;

@@ -4,13 +4,13 @@
 
 #include "Include/Scene.slang"
 
-// The prepass's depth with three coarser levels, for the samples ambient occlusion takes far from their pixel at High and
+// The prepass's depth with two coarser levels, for the samples ambient occlusion takes far from their pixel at High and
 // Ultra (Effects/GTAO.comp with ST_AO_DEPTH_MIPS): neighboring pixels' far samples lie far apart in the full depth and miss
 // the texture cache. Level 0 is the depth as it is, and a texel of each next level the average of the 2x2 below it that lie
 // near the farthest of them. Nearer ones fade out over the effect's own radius at that depth, so an edge's texel belongs to the
 // surface behind: no texel floats between two surfaces that do not occlude each other, where it would darken the one
 // behind. The average is of device depths, which are linear across the screen on a plane: a texel on flat ground lies on
-// the ground, at its own center, whatever the slant. A texel over background is background. One dispatch writes all four
+// the ground, at its own center, whatever the slant. A texel over background is background. One dispatch writes all three
 // levels, a group 16x16 pixels of the depth. The texture's size is the viewport's rounded up to whole groups (what lies past
 // the viewport repeats its last row and column).
 
@@ -18,7 +18,6 @@ Texture2D<float4> u_Depth : register(t8);
 [vk::image_format("r32f")] RWTexture2D<float4> o_Level0 : register(u0);
 [vk::image_format("r32f")] RWTexture2D<float4> o_Level1 : register(u1);
 [vk::image_format("r32f")] RWTexture2D<float4> o_Level2 : register(u2);
-[vk::image_format("r32f")] RWTexture2D<float4> o_Level3 : register(u3);
 
 // RenderData::AOParameters, as Effects/GTAO.comp's.
 struct AOParameters
@@ -30,7 +29,8 @@ struct AOParameters
 	float MinRadiusPixels;
 	float MaxRadiusPixels;
 	float ThinOccluderDecay;
-	uint Padding;
+	float DepthTexelFraction;
+	uint LastDepthLevel;
 };
 [[vk::push_constant]] ConstantBuffer<AOParameters> u_AO;
 
@@ -40,7 +40,7 @@ static const int c_Group = 8; // Threads each way, of 2x2 pixels each
 static const float c_FadeEnd = 0.75;
 static const float c_FadeStart = 0.75 * (1.0 - 0.615);
 
-groupshared float s_Level[c_Group * c_Group]; // The level written last, at the threads that wrote it
+groupshared float s_Level1[c_Group * c_Group]; // Level 1's texels of the group
 
 float LinearDepth(float depth)
 {
@@ -65,13 +65,6 @@ float FilterDepths(float4 depths)
 	return dot(weights, depths) / (weights.x + weights.y + weights.z + weights.w); // The farthest weighs 1
 }
 
-// The next level's texel from the 2x2 threads at `thread`, `step` apart, that hold the level below.
-float FilterLevel(int2 thread, int step)
-{
-	int index = thread.y * c_Group + thread.x;
-	return FilterDepths(float4(s_Level[index], s_Level[index + step], s_Level[index + step * c_Group], s_Level[index + step * c_Group + step]));
-}
-
 [numthreads(8, 8, 1)]
 void main(uint3 dispatchID : SV_DispatchThreadID, uint3 groupThreadID : SV_GroupThreadID)
 {
@@ -88,17 +81,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 groupThreadID : SV_Group
 	o_Level0[pixel + int2(1, 1)] = float4(depths.w);
 	float depth = FilterDepths(depths);
 	o_Level1[texel] = float4(depth);
-	s_Level[index] = depth;
+	s_Level1[index] = depth;
 	GroupMemoryBarrierWithGroupSync();
 
 	if (all((thread & 1) == 0))
-	{
-		depth = FilterLevel(thread, 1);
-		o_Level2[texel >> 1] = float4(depth);
-		s_Level[index] = depth;
-	}
-	GroupMemoryBarrierWithGroupSync();
-
-	if (all((thread & 3) == 0))
-		o_Level3[texel >> 2] = float4(FilterLevel(thread, 2));
+		o_Level2[texel >> 1] = float4(FilterDepths(float4(s_Level1[index], s_Level1[index + 1], s_Level1[index + c_Group], s_Level1[index + c_Group + 1])));
 }

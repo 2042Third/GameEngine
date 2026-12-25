@@ -1799,9 +1799,11 @@ TEST_SUITE("PerfGPU.Renderer")
 
 		// Render100kCubesShadowed4K's scene without a Post Process, so ambient occlusion runs with the component's defaults
 		// (its 1 m radius): Medium's 2 x 6 samples per side (0.6.0's), High's 3 x 8 and Ultra's 4 x 12, which read the
-		// depth's levels. GPU.AO's median is the stage's cost, the levels included: High's is held to its 0.5 ms target and
-		// Ultra's to 0.8 (they measured 0.36 and 0.57 when the levels came; provisional until the reference machine measures
-		// them), Medium's is recorded for the campaign to compare with 0.6.0's.
+		// depth's levels. GPU.AO's median is the stage's cost, the levels included. Most of this view is far away, where the
+		// radius is small, so the levels save little: 0.37 ms at High and 0.58 at Ultra, 0.40 and 0.66 without them (2026-12-24).
+		// The targets lie between the two; the entries are provisional until the next campaign measures them, so they report and
+		// never fail: PerfGPU.Samples' First Person cases hold what the levels save (their AOMedianMs). Medium's is recorded for the campaign
+		// to compare with 0.6.0's.
 		constexpr size_t c_Count = 100'000;
 		constexpr uint32_t c_Width4K = 3840;
 		constexpr uint32_t c_Height4K = 2160;

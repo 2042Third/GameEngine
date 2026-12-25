@@ -252,7 +252,7 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		// reflections': Checkerboard 19.8 MiB at 1920 x 1080 and 79.1 MiB at 3840 x 2160, Spatial 58.0 and 232.0 MiB; the motion
 		// blur's: 24.2 and 96.9 MiB), the reflection probes' cubes (17.0 MiB at 128 per face, 68.0 at 256) and, at High and Ultra,
 		// global illumination's layout (233.3 MiB at every size with the sub-voxel cells a renderer keeps by default; the Ultra
-		// preset's row is High) and ambient occlusion's depth levels (10.6 and 42.0 MiB). Whole MiB, rounded down.
+		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB). Whole MiB, rounded down.
 		CHECK(TextOf(PageKey("Memory1080.Low")) == "66 MiB");
 		CHECK(TextOf(PageKey("Memory1080.Medium")) == "262 MiB");
 		CHECK(TextOf(PageKey("Memory1080.High")) == "863 MiB");
@@ -286,8 +286,8 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK_FALSE(editor.Context().IsSceneModified());
 		CHECK(ColorOf(PageKey("Header.Ultra")) == AccentMuted());
 		// Custom's column keeps showing the stored tuning (two cascades of High's, 512 MiB, with the atlas, the sky's map and the
-		// reflections' and motion blur's targets, the probes' cubes, global illumination and the occlusion's levels), which comes back when Custom is
-		// chosen, and an edit there starts from it, as its tooltip says.
+		// reflections' and motion blur's targets, the probes' cubes, global illumination and the occlusion's levels), which comes
+		// back when Custom is chosen, and an edit there starts from it, as its tooltip says.
 		CHECK(TextOf(PageKey("Memory2160.Custom")) == "1.3 GiB");
 		CHECK(HoverCustomTooltip(editor, "ShadowCascades") == "Editing a value switches to Custom, starting from the Custom values chosen earlier, "
 			"which this column shows");

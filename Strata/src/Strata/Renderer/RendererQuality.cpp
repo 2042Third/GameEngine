@@ -119,7 +119,8 @@ namespace Strata
 		{
 			// The levels of the depth that High's and Ultra's samples read, in a scene whose Post Process asks for the occlusion
 			// (SceneRenderer::EnsureAmbientOcclusionDepth). The two occlusion targets are the same at every quality and not counted.
-			return RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).DepthLevels ? RenderData::GetAODepthBytes(output) : 0;
+			const bool levels = RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).DepthLevels && RenderData::ReachesAODepthLevels(output.y);
+			return levels ? RenderData::GetAODepthBytes(output) : 0;
 		}
 
 		uint64_t ReflectionsBytes(const RendererQualitySettings& settings, glm::uvec2 output)

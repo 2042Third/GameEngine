@@ -1149,7 +1149,7 @@ exercised by it.
 - **The frames people play** are guarded on the First Person Kit at High, with vsync off:
   `PerfGPU.Samples.FirstPersonHighGI4K.*` (its level's global illumination on, 3840 x 2160, fullscreen, so the primary
   display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
-  `GPUBusyMs` (median and 95th percentile) and `WorkMs` (median) over 6 s of the level's own demo, by the time the
+  `GPUBusyMs` (median and 95th percentile), `GPU.AO` and `WorkMs` (medians) over 6 s of the level's own demo, by the time the
   frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
   sun's cascades come faster, and how long the cascades are kept differs from run to run (the message gives
   the share). `Tests::ExportFirstPersonDemo` (`Perf/FirstPersonDemo.h`) exports both games from a copy of the kit with
@@ -7059,7 +7059,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
-| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 11 MiB, 42 MiB at 2160 rows | 11 MiB, 42 MiB at 2160 rows |
+| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -8453,28 +8453,42 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Effects/GTAO.comp` integrates the cosine-weighted visibility over the quality row's slices and steps per side
   (`RendererQualitySettings::AmbientOcclusionQuality`, `RendererQuality::GetAmbientOcclusionSamples`: Low 1 x 4, Medium 2 x 6
   as 0.6.0, High 3 x 8, Ultra 4 x 12; `SceneRendererStats::AmbientOcclusionSamples` reports slices x steps x 2;
-  `SetQuality` changes only the push constants and the depth's levels, below) into the raw target, then `Effects/AODenoise.comp` writes the target the
-  forward pass reads (scene SRV 11). Both targets are of the viewport's size, R16F where stored (else R32F): 2 x 16.6 MiB
-  at 3840x2160, made with the render targets.
+  `SetQuality` changes only the push constants and the depth's levels, below) into the raw target, then
+  `Effects/AODenoise.comp` writes the target the forward pass reads (scene SRV 11). Both targets are of the viewport's size,
+  R16F where stored (else R32F): 2 x 16.6 MiB at 3840x2160, made with the render targets.
 - **The depth's levels** (High and Ultra, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
   the depth texture (the radius reaches 259 pixels at 2160 rows), where neighbors miss the texture cache. So
-  `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and three coarser levels of it in
-  one dispatch, and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`) reads the level whose texel is at most a
-  twentieth of the sample's distance: level 1 from 40 pixels, 2 from 80, 3 from 160. A texel averages what lies near the
-  farthest of the 2x2 below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any
-  slant, an edge's texel belongs to the surface behind, and one over background is background. The samples are the same,
-  never fewer. `GPU.AO` in the First Person sample at 3840x2160 falls from 1.24-1.33 to 0.94-0.97 ms at High and from 1.89-2.04
-  to 1.44-1.48 at Ultra (RTX 5090). One run measured the full depth at 1.81 and 3.15 instead, and others drop by a third in the
-  middle of a still view (the driver probably swaps in a pipeline it optimized in the background), so compare several
-  processes, over the same seconds. At 1080 rows it falls by a quarter, and in the Open World by 5 to 10%. The occlusion
-  stays within 0.003 RMS of the full depth's (0.016 in grass), a third or less of what High and Ultra themselves miss
-  against 16 x 48 samples. **The twentieth is a measured limit:** a tenth saves another
-  twelfth of the time, but thin things' occlusion flickers up to twice as much in motion without TAA
-  (`GPU.SceneRenderer.AmbientOcclusion` holds a fence and thin poles to the full depth's flicker). Low and Medium read the
-  full depth with Strata 0.6.0's instructions, bit for bit. The levels (R32F, the viewport rounded up to 16 pixels) are made
-  by the first frame that needs them and released by `SetQuality`; when they cannot be made the frame says so once and reads
-  the full depth, as `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does for tests. Change a sample's
-  mathematics in both of `GTAO.comp`'s loops.
+  `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and two coarser levels of it in
+  one dispatch (0.03 ms at 3840x2160, 0.01 at 1920x1080), and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`)
+  reads the level whose texel is at most `c_AODepthTexelFraction`, 1/32, of the sample's distance: level 1 from 64 pixels, 2
+  from 128, so the first half of the steps reads the full depth. A texel averages what lies near the farthest of the 2x2
+  below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any slant, an edge's texel
+  belongs to the surface behind, and one over background is background. The samples are the same, never fewer.
+  - **Cost:** `GPU.AO` over the First Person sample's demo at 3840x2160 falls from 1.23-1.32 to 0.84-0.96 ms at High and
+    from 1.90-2.05 to 1.36-1.59 at Ultra, at High from 0.70 to 0.54 at 1440 rows and from 0.34 to 0.30 at 1080, and in the
+    Open World from 0.62 to 0.57 at 2160 rows and from 0.14 to 0.13 at 1080 (RTX 5090, driver 621.01, processes interleaved,
+    2026-12-24). The driver swaps in pipelines it optimized in the background, in some runs in the middle of a still view and
+    in some never (the full depth then costs 1.8 ms), so compare several processes, over the same seconds. **The last level
+    is a push constant for that reason** (`AOParameters::LastDepthLevel`): with it as a constant of the shader the driver
+    never made that swap, and the same demo cost 1.18 ms.
+  - **Picture:** the occlusion stays within 0.0013 RMS of the full depth's, a sixth or less of what High and Ultra themselves
+    miss against 16 x 48 samples. In grass it is 0.01, and one-sided: a blade thinner than a texel partly drops out of the far
+    samples, which leaves the grass 0.002 to 0.003 lighter, never darker.
+  - **The fraction is a measured limit.** In motion without anti-aliasing thin things' occlusion flickers more with coarser
+    texels. In the worst 32-pixel blocks of the yard's strafe at 3840x2160 (`Tests::YardStrafe`: a crate behind a lamp post)
+    the full depth measures 0.55% at High and 0.43% at Ultra, 1/32 0.63 and 0.58, 1/26 0.72 and 0.67, 1/20 0.86 and 0.91, and
+    1/10 1.83 and 1.89; a close view of the fence 0.25% at High and 0.28 with 1/32; per pixel 1/32 adds at most 2%. In the
+    displayed image the yard's worst blocks go from 1.06 to 1.11% without anti-aliasing and from 1.09 to 1.14% with TAA. 1/20
+    would save another ninth to sixth. `GPU.SceneRenderer.AmbientOcclusion` holds the yard, the fence and thin poles to this
+    at both qualities (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra), and
+    `PerfGPU.Samples.FirstPersonHigh*.AOMedianMs` holds the time.
+  - **Memory:** the levels (R32F, the viewport rounded up to 16 pixels) are made by the first frame that needs them (a view of
+    at least 523 rows, `RenderData::ReachesAODepthLevels`: in smaller ones no sample lies 64 pixels away) and released by
+    `SetQuality` and a resize. When they cannot be made the frame counts as degraded, says so once and reads the full depth, as
+    `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does (tests, and `viewport.capture`'s renderer switch of
+    that name); `RefuseAmbientOcclusionDepthLevels` refuses them for tests.
+  - Low and Medium read the full depth with Strata 0.6.0's instructions, bit for bit. **Change a sample's mathematics in both
+    of `GTAO.comp`'s loops** (`UpdateHorizon` for the levels).
 - **No history:** GTAO's slice rotation and step offset come from a fixed 4x4 pattern (the 4x4 ordered-dither order
   `IsLODFadeDrawn` uses, two orders of it), never from the frame, so every 4x4 block of pixels holds the 16 rotations once.
   `AODenoise` (16x16 groups over a 24x24 group-shared tile of occlusion, linear depth and normal) resolves the pattern with

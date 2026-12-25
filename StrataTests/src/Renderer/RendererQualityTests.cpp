@@ -869,9 +869,12 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "Reflections") == 1920ull * 1080 * 28 + halfCopy1080 * 4);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "Reflections") == 0);
 		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
-		// output's size rounded up to 16 pixels and three halvings of it; none below.
-		CHECK(MemoryBytes(high, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540 + 480 * 270) * 4);
-		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "AmbientOcclusionQuality") == (1920ull * 1088 + 960 * 544 + 480 * 272 + 240 * 136) * 4);
+		// output's size rounded up to 16 pixels and two halvings of it; none below, nor in a view of fewer than 523 rows, whose
+		// samples all lie nearer than 64 pixels.
+		CHECK(MemoryBytes(high, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540) * 4);
+		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "AmbientOcclusionQuality") == (1920ull * 1088 + 960 * 544 + 480 * 272) * 4);
+		CHECK(MemoryBytes(high, { 640, 523 }, "AmbientOcclusionQuality") == (640ull * 528 + 320 * 264 + 160 * 132) * 4);
+		CHECK(MemoryBytes(high, { 640, 522 }, "AmbientOcclusionQuality") == 0);
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
 		// Reflection probes, for a view that shows one: 16 slots of six levels and the scratch cube's whole chain, RGBA16F.
