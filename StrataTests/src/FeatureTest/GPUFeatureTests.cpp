@@ -410,6 +410,46 @@ TEST_SUITE("GPU.FeatureTest")
 		const RenderLights& lights = RenderScene::Get(*scene).GetLights();
 		CHECK(lights.GetTransientCount() >= 1);
 		CHECK(lights.GetDroppedTransientCount() == 0);
+
+		// The feature water ripples as time goes on, and only then: seen from close above, without
+		// anti-aliasing, whose jitter moves every frame.
+		for (const auto [entity, postProcess] : scene->GetRegistry().view<PostProcessComponent>().each())
+			postProcess.AntiAliasing = false;
+		const Entity water = scene->FindEntityByName("Feature Water");
+		REQUIRE(water.IsValid());
+		const glm::vec3 middle(scene->GetWorldTransform(water)[3]);
+		SceneRenderer still(ExactSpecification());
+		still.SetViewportSize(c_Height, c_Height);
+		const auto drawWater = [&]()
+		{
+			SceneRenderOptions options;
+			options.PreExposure = 1.0f;
+			REQUIRE(still.Render(*scene, LookAt(middle + glm::vec3(0.0f, 1.5f, 0.1f), middle, 1.0f, 30.0f), nullptr, options));
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(still.GetHDRTexture(), image));
+			return image;
+		};
+		const auto countChanged = [](const ReadbackImage& a, const ReadbackImage& b)
+		{
+			uint32_t changed = 0;
+			for (uint32_t y = 0; y < a.Height; y++)
+			{
+				for (uint32_t x = 0; x < a.Width; x++)
+					changed += std::abs(ReadHalfTexel(a, x, y).y - ReadHalfTexel(b, x, y).y) > 0.005f * ReadHalfTexel(a, x, y).y ? 1u : 0u;
+			}
+			return changed;
+		};
+		for (int frame = 0; frame < 4; frame++)
+			drawWater();
+		const ReadbackImage before = drawWater();
+		const uint32_t atRest = countChanged(before, drawWater());
+		for (int step = 0; step < 6; step++)
+			scene->OnUpdateRuntime(scene->GetFixedTimestep());
+		const uint32_t moved = countChanged(before, drawWater());
+		CAPTURE(atRest);
+		CAPTURE(moved);
+		CHECK(atRest < c_Height * c_Height / 100);
+		CHECK(moved > c_Height * c_Height / 3);
 		scene->OnRuntimeStop();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
