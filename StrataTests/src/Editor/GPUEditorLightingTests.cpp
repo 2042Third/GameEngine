@@ -73,7 +73,7 @@ namespace
 			auto completed = std::make_shared<std::optional<EditorCommandResult>>();
 			Runner.Run(Context, Commands, name, parameters, [completed](const EditorCommandResult& result) { *completed = result; });
 			int frames = 0;
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2); // By the clock: slow machines take many frames
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(10); // By the clock: slow or busy machines take long, and a bake that never ends still fails
 			for (; !*completed && std::chrono::steady_clock::now() < deadline; frames++)
 			{
 				REQUIRE(DeviceFrames->GetDevice().BeginFrame());
