@@ -694,9 +694,8 @@ namespace Strata
 			float MaxRoughness; // PostProcessComponent::ScreenSpaceReflectionsMaxRoughness: rougher surfaces reflect nothing
 			float HistoryScale; // The frame's pre-exposure over the TAA history's (what the trace fetches is the previous frame)
 			uint32_t Frame;     // The TAA history's frame count: which pixel of each 2x2 block traces, and the steps' offset
-			uint32_t Planes;    // 1 when the frame shows planar reflections: nothing traces where they own the pixel
 		};
-		static_assert(sizeof(ScreenReflectionParameters) == 20);
+		static_assert(sizeof(ScreenReflectionParameters) == 16);
 
 		// Effects/ScreenSpaceReflectionsSpatial.comp's push constants (RendererQualitySettings::Reflections Spatial, SpatialHigh).
 		struct SpatialReflectionParameters
@@ -708,9 +707,8 @@ namespace Strata
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
-			uint32_t Planes = 0;        // As ScreenReflectionParameters'
 		};
-		static_assert(sizeof(SpatialReflectionParameters) == 32);
+		static_assert(sizeof(SpatialReflectionParameters) == 28);
 
 		// The planes a frame shows on its surfaces (Effects/PlanarSurfaces.comp; Include/PlanarSurfaces.slang mirrors both).
 		constexpr uint32_t c_MaxPlanarSurfaces = 4;

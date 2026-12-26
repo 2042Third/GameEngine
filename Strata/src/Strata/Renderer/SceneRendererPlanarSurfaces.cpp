@@ -134,16 +134,7 @@ namespace Strata
 		};
 		const bool targets = makeTarget(m_PlanarSurfaceTexture, c_PlanarSurfaceFormat, ".PlanarSurfaces")
 			&& (!moving || makeTarget(m_PlanarMotionTexture, c_PlanarMotionFormat, ".PlanarMotion"));
-		if (!m_PlanarSurfaceBuffer)
-		{
-			m_PlanarSurfaceBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
-				.setByteSize(sizeof(RenderData::PlanarSurfaceBuffer))
-				.setStructStride(sizeof(glm::vec4))
-				.setInitialState(nvrhi::ResourceStates::ShaderResource)
-				.setKeepInitialState(true)
-				.setDebugName(m_Specification.DebugName + ".PlanarSurfaces"));
-		}
-		if (!targets || !m_PlanarSurfaceBuffer || !EnsureSurfaceTarget(m_MotionFrame))
+		if (!targets || !EnsurePlanarSurfaceBuffer() || !EnsureSurfaceTarget(m_MotionFrame))
 		{
 			m_Errors.Report(fmt::format("failed to create the planar reflections' targets for a {}x{} viewport; rendering without them", m_ViewportSize.x,
 				m_ViewportSize.y));
@@ -270,6 +261,20 @@ namespace Strata
 		return data;
 	}
 
+	bool SceneRenderer::EnsurePlanarSurfaceBuffer()
+	{
+		if (!m_PlanarSurfaceBuffer)
+		{
+			m_PlanarSurfaceBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
+				.setByteSize(sizeof(RenderData::PlanarSurfaceBuffer))
+				.setStructStride(sizeof(glm::vec4))
+				.setInitialState(nvrhi::ResourceStates::ShaderResource)
+				.setKeepInitialState(true)
+				.setDebugName(m_Specification.DebugName + ".PlanarSurfaces"));
+		}
+		return m_PlanarSurfaceBuffer != nullptr;
+	}
+
 	bool SceneRenderer::EnsurePictureLevels(PlanarView& planarView, const PlanarReflection& reflection)
 	{
 		const uint32_t width = std::max(1u, (reflection.Size.x + 1) / 2);
@@ -374,7 +379,6 @@ namespace Strata
 		if (!m_PlanarSurfacePipelines[form])
 			CreatePlanarSurfacePipelines(m_TemporalFrame);
 		const uint32_t count = m_PlanarSurfaces.Counts.x;
-		commandList->writeBuffer(m_PlanarSurfaceBuffer, &m_PlanarSurfaces, offsetof(RenderData::PlanarSurfaceBuffer, Planes) + count * sizeof(RenderData::PlanarSurfaceData));
 
 		// The textures change only as planes take other views, or the targets another size.
 		std::array<nvrhi::ITexture*, c_PlanarSetTextures> textures = { m_DepthTexture, m_SurfaceTexture, m_NormalTexture };
@@ -491,7 +495,6 @@ namespace Strata
 		};
 		release(m_PlanarSurfaceTexture);
 		release(m_PlanarMotionTexture);
-		release(m_PlanarSurfaceBuffer);
 		release(m_PlanarSurfaceSet);
 		release(m_PlanarMergeSet);
 		for (nvrhi::BindingSetHandle& set : m_PlanarTemporalSets)

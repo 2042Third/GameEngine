@@ -221,7 +221,7 @@ namespace Strata
 			m_PlanarPipelinesReady = {};
 			m_PlanarDecals = false;
 			m_PlanarSceneId = 0;
-			if (m_PlanarSurfaceTexture || m_PlanarSurfaceBuffer)
+			if (m_PlanarSurfaceTexture)
 			{
 				std::vector<nvrhi::ResourceHandle> released;
 				ReleasePlanarSurfaces(released);

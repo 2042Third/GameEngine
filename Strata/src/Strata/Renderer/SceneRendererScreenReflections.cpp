@@ -52,7 +52,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(24),
 				nvrhi::BindingLayoutItem::Texture_SRV(25),
 				nvrhi::BindingLayoutItem::Texture_SRV(26),
-				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
 				nvrhi::BindingLayoutItem::Sampler(8),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
@@ -88,7 +88,7 @@ namespace Strata
 		reflectionDesc.initialState = nvrhi::ResourceStates::ShaderResource;
 		reflectionDesc.keepInitialState = true;
 		m_ScreenReflectionTexture = m_Device->createTexture(reflectionDesc);
-		if (!EnsureSurfaceTarget(true) || !m_ScreenReflectionTexture || !CreateScreenReflectionSets())
+		if (!EnsureSurfaceTarget(true) || !EnsurePlanarSurfaceBuffer() || !m_ScreenReflectionTexture || !CreateScreenReflectionSets())
 		{
 			// No command list used what was made yet: the next frame that wants them tries again.
 			m_ScreenReflectionTexture = nullptr;
@@ -113,7 +113,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(24, m_VelocityTexture),
 				nvrhi::BindingSetItem::Texture_SRV(25, m_HistoryTextures[index]),
 				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
-				nvrhi::BindingSetItem::Texture_SRV(28, GetTracedPlanarSurfaces()),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(28, m_PlanarSurfaceBuffer),
 				nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 				nvrhi::BindingSetItem::Texture_UAV(0, m_ScreenReflectionTexture),
 				nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
@@ -123,13 +123,7 @@ namespace Strata
 		if (!sets[0] || !sets[1])
 			return false;
 		m_ScreenReflectionSets = std::move(sets);
-		m_TracedPlanarSurfaces = GetTracedPlanarSurfaces();
 		return true;
-	}
-
-	nvrhi::ITexture* SceneRenderer::GetTracedPlanarSurfaces() const
-	{
-		return m_PlanarSurfaceTexture ? m_PlanarSurfaceTexture.Get() : Renderer::GetBlackTexture();
 	}
 
 	bool SceneRenderer::EnsureSurfaceTarget(bool motion)
@@ -187,9 +181,6 @@ namespace Strata
 		// The trace reads the history's newest image, the previous frame's, at its own pre-exposure.
 		parameters.HistoryScale = m_PreExposure / m_HistoryPreExposure;
 		parameters.Frame = m_TemporalFrames;
-		// The planes' target comes and goes with the scene's planes. Without new sets the old one's weights are left alone.
-		const bool planes = m_TracedPlanarSurfaces == GetTracedPlanarSurfaces() || CreateScreenReflectionSets();
-		parameters.Planes = planes && m_PlanarFrame ? 1u : 0u;
 
 		nvrhi::ComputeState state;
 		state.pipeline = m_AreaLightsFrame ? m_ScreenReflectionLightSurfacePipeline : m_ScreenReflectionPipeline;
@@ -215,7 +206,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(25),
 				nvrhi::BindingLayoutItem::Texture_SRV(26),
 				nvrhi::BindingLayoutItem::Texture_SRV(27),
-				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
 				nvrhi::BindingLayoutItem::Sampler(8),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
@@ -276,7 +267,7 @@ namespace Strata
 		nvrhi::BindingSetHandle colorCopySet;
 		nvrhi::BindingSetHandle traceSet;
 		nvrhi::BindingSetHandle resolveSet;
-		if (EnsureSurfaceTarget(true) && traced && resolved && color)
+		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && traced && resolved && color)
 		{
 			// The full-resolution color copy, with the scene-color copy's pipeline (a destination of the source's size).
 			colorCopySet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
@@ -306,7 +297,6 @@ namespace Strata
 		m_ReflectionColorTexture = std::move(color);
 		m_ReflectionColorCopySet = std::move(colorCopySet);
 		m_SpatialReflectionSet = std::move(traceSet);
-		m_TracedPlanarSurfaces = GetTracedPlanarSurfaces();
 		m_ReflectionResolveSet = std::move(resolveSet);
 		m_SpatialReflectionResources = true;
 		m_ReflectionColorRender = 0; // The new copy holds nothing yet
@@ -324,7 +314,7 @@ namespace Strata
 			nvrhi::BindingSetItem::Texture_SRV(25, color),
 			nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
 			nvrhi::BindingSetItem::Texture_SRV(27, m_SceneColorTexture),
-			nvrhi::BindingSetItem::Texture_SRV(28, GetTracedPlanarSurfaces()),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(28, m_PlanarSurfaceBuffer),
 			nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 			nvrhi::BindingSetItem::Texture_UAV(0, traced),
 			nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
@@ -347,19 +337,6 @@ namespace Strata
 		parameters.RefineSteps = steps.RefineSteps;
 		parameters.MaxCandidates = steps.MaxCandidates;
 		parameters.ColorLevels = m_SceneColorTexture->getDesc().mipLevels;
-		// The planes' target comes and goes with the scene's planes. Without a new set the old one's weights are left alone.
-		bool planes = true;
-		if (m_TracedPlanarSurfaces != GetTracedPlanarSurfaces())
-		{
-			nvrhi::BindingSetHandle traceSet = CreateSpatialReflectionSet(m_ReflectionColorTexture, m_TracedReflectionTexture);
-			planes = traceSet != nullptr;
-			if (traceSet)
-			{
-				m_SpatialReflectionSet = std::move(traceSet);
-				m_TracedPlanarSurfaces = GetTracedPlanarSurfaces();
-			}
-		}
-		parameters.Planes = planes && m_PlanarFrame ? 1u : 0u;
 		nvrhi::ComputeState state;
 		state.pipeline = m_AreaLightsFrame ? m_SpatialReflectionLightSurfacePipeline : m_SpatialReflectionPipeline;
 		state.bindings = { m_SpatialReflectionSet };

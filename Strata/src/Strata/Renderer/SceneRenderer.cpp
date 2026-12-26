@@ -4065,6 +4065,8 @@ namespace Strata
 		UploadReflectionProbes(commandList);
 		if (frame.SkyParams.z > 0.0f)
 			UploadRooms(commandList, frame);
+		if (m_PlanarFrame)
+			commandList->writeBuffer(m_PlanarSurfaceBuffer, &m_PlanarSurfaces, offsetof(RenderData::PlanarSurfaceBuffer, Planes) + m_PlanarSurfaces.Counts.x * sizeof(RenderData::PlanarSurfaceData));
 		if (!m_Lights.empty())
 		{
 			commandList->writeBuffer(m_LightBuffer, m_Lights.data(), m_Lights.size() * sizeof(RenderData::LightData));
@@ -4256,7 +4258,12 @@ namespace Strata
 			gpuTimer.Next(gpuStages.Reflections);
 			commandList->beginMarker("Reflections");
 			ConvertReflectionProbes(commandList);
-			// The planes first: nothing is traced where they own the pixel, and what is traced goes below them.
+			if (m_ReflectionFrame && m_SpatialReflectionResources)
+				TraceSpatialReflections(commandList, postProcess);
+			else if (m_ReflectionFrame)
+				TraceScreenReflections(commandList, postProcess);
+			// The planes, then what was traced below them. Not before the traces: with their passes in front, the traces' resolve, whose groups share much
+			// memory, took up to five times as long in some processes (3.1 ms for two planes at 3840x2160 instead of 1.5; RTX 5090, driver 621.01).
 			if (m_PlanarFrame)
 			{
 				gpuTimer.Next(gpuStages.PlanarReflections);
@@ -4265,17 +4272,7 @@ namespace Strata
 					m_Errors.Report("failed to create the planar reflections' binding set; their surfaces are not up to date");
 					degraded = true;
 				}
-				if (m_ReflectionFrame)
-					gpuTimer.Next(gpuStages.Reflections);
-			}
-			if (m_ReflectionFrame && m_SpatialReflectionResources)
-				TraceSpatialReflections(commandList, postProcess);
-			else if (m_ReflectionFrame)
-				TraceScreenReflections(commandList, postProcess);
-			if (m_PlanarFrame && m_ReflectionFrame)
-			{
-				gpuTimer.Next(gpuStages.PlanarReflections);
-				if (!MergeScreenReflections(commandList))
+				if (m_ReflectionFrame && !MergeScreenReflections(commandList))
 				{
 					m_Errors.Report("failed to create the reflections' merge binding set; screen-space reflections do not show beside planar ones");
 					degraded = true;

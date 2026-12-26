@@ -1985,10 +1985,9 @@ namespace Strata
 		bool EnsureSurfaceTarget(bool motion);
 		// The frame's prepass writes the surface target, for the reflections that read it.
 		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
-		// The traces' binding sets, which name the planar reflections' target (GetTracedPlanarSurfaces: black without one).
+		// The traces' binding sets.
 		bool CreateScreenReflectionSets();
 		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* traced);
-		nvrhi::ITexture* GetTracedPlanarSurfaces() const;
 		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
 		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
 		bool PreparePlanarSurfaces(bool atOnce);
@@ -2577,6 +2576,8 @@ namespace Strata
 		// One plane's view at the frame's camera; fills the reflection's camera, size and textures. False when its renderer drew nothing.
 		bool RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
 			const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection);
+		// Makes the buffer of the frame's planes, which the screen-space traces name too, planes or not: it stays with the renderer.
+		bool EnsurePlanarSurfaceBuffer();
 		// Has the targets made that hold a drawn picture's blurred levels, and what writes them. False, reported, without them.
 		bool EnsurePictureLevels(PlanarView& planarView, const PlanarReflection& reflection);
 		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
@@ -3781,7 +3782,6 @@ namespace Strata
 		// Its form that marks light surfaces (ST_PREPASS_LIGHT_SURFACES), drawn in frames with a rect light (m_AreaLightsFrame)
 		nvrhi::ShaderHandle m_PrepassSurfaceAreaPixelShader;
 		nvrhi::ShaderHandle m_PrepassSurfaceStillPixelShader;
-		nvrhi::ITexture* m_TracedPlanarSurfaces = nullptr; // What the traces' sets name as the planar reflections' target
 		nvrhi::BindingLayoutHandle m_ScreenReflectionLayout;
 		nvrhi::ComputePipelineHandle m_ScreenReflectionPipeline;
 		// The traces' forms that leave light surfaces out (ST_SSR_LIGHT_SURFACES), run in frames with a rect light
