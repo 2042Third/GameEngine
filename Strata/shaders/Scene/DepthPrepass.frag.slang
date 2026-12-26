@@ -15,7 +15,7 @@
 // DepthPrepassSurfaceStill.frag, DepthPrepassNoEntityIDsSurfaceStill.frag without) it also writes the surface target screen-space
 // and planar reflections read, after the others: the normal-mapped
 // view-space normal (octahedral), the roughness and the metallic factor, as the forward pass shades them (unlit surfaces:
-// roughness 1, nothing to reflect). With ST_PREPASS_LIGHT_SURFACES too (DepthPrepassSurfaceLightSurfaces.frag,
+// roughness 1 and c_SurfaceUnlitMarker for the metallic factor, nothing to reflect). With ST_PREPASS_LIGHT_SURFACES too (DepthPrepassSurfaceLightSurfaces.frag,
 // DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag: frames with a rect light) the face of an area light
 // (ST_INSTANCE_LIGHT_SURFACE) writes c_SurfaceLightMarker as its metallic factor: the light's own highlight is the panel's
 // reflection, so screen-space reflections send no light from it.
@@ -62,7 +62,7 @@ void st_Main()
 	if (masked)
 		alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, uv).a;
 #ifdef ST_PREPASS_SURFACE
-	float4 surface = float4(0.0, 0.0, 1.0, 0.0);
+	float4 surface = float4(0.0, 0.0, 1.0, c_SurfaceUnlitMarker);
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, false);

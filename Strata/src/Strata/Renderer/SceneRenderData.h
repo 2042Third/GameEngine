@@ -121,11 +121,10 @@ namespace Strata
 			// w its angular radius (0: no disk); rgb its illuminance at the ground in lux, through the atmosphere.
 			glm::vec4 SunDiskDirection;
 			glm::vec4 SunDiskColor;
-			// x: above 0 when the frame has reflections of its own (SRV 18): 1 the traced screen-space ones, 2 planar ones too or alone, whose
-			// planes SRV 23 holds; y: 1 when the forward pass joins global
-			// illumination's field into the diffuse indirect light (the scene asked, the field is used: b3 and SRV 35), z: the
-			// scene's GI intensity (0 to 4); w: the alpha^2 the directional light's disk adds to its highlight's lobe
-			// (GetSunLobeAlpha2; 0 without a directional light).
+			// x: above 0 when the frame has reflections of its own (SRV 18): 1 screen-space or traced ones, 2 planar ones too or alone,
+			// whose planes SRV 23 holds; y: 1 when the forward pass joins global illumination's field into the diffuse indirect light
+			// (the scene asked, the field is used: b3 and SRV 35), z: the scene's GI intensity (0 to 4); w: the alpha^2 the
+			// directional light's disk adds to its highlight's lobe (GetSunLobeAlpha2; 0 without a directional light).
 			glm::vec4 ReflectionParams;
 			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation and
 			// HorizonFade) and a mirrored view leaves out (SceneRenderOptions::LightSources); 0 in every other frame

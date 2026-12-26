@@ -1631,14 +1631,20 @@ namespace Strata
 		m_Stats.HeightFog = true;
 	}
 
-	PostProcessComponent SceneRenderer::GetPostProcessSettings(Scene& scene)
+	entt::entity SceneRenderer::FindPostProcess(Scene& scene)
 	{
 		for (auto [entity, postProcess, world] : scene.GetRegistry().view<PostProcessComponent, WorldTransformComponent>().each())
 		{
 			if (world.ActiveInHierarchy)
-				return postProcess;
+				return entity;
 		}
-		return PostProcessComponent();
+		return entt::null;
+	}
+
+	PostProcessComponent SceneRenderer::GetPostProcessSettings(Scene& scene)
+	{
+		const entt::entity entity = FindPostProcess(scene);
+		return entity == entt::null ? PostProcessComponent() : scene.GetRegistry().get<PostProcessComponent>(entity);
 	}
 
 	void SceneRenderer::ReserveFrameConstantVersions()
@@ -3562,18 +3568,20 @@ namespace Strata
 		const ReflectionsQuality reflectionsQuality = m_Specification.Quality.Reflections;
 		const bool reflectionsAsked = postProcess.ScreenSpaceReflections && reflectionsQuality != ReflectionsQuality::Off;
 		// The traced modes trace once every mesh in reach was met; until then, and on devices without ray queries, they are the spatial ones.
+		// Rays whose light would count nothing (an intensity of 0) are never asked for.
 		m_TracedReflectionsWanted = reflectionsAsked && RendererQuality::IsTracedReflections(reflectionsQuality)
-			&& Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
+			&& postProcess.ScreenSpaceReflectionsIntensity > 0.0f && Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
 		const bool traceReflections = m_TracedReflectionsWanted && m_RayTracingPrograms && PrepareTracedReflectionPipelines() && m_RayTracingScene
-			&& m_RayTracingPause == 0 && m_RayTracingScene->IsReadyFor(renderScene);
+			&& m_RayTracingPause == 0 && IsRaySceneReady() && m_RayTracingScene->IsReadyFor(renderScene);
 		const bool spatialReflectionsWanted = reflectionsAsked && !traceReflections
 			&& RendererQuality::IsSpatialReflections(RendererQuality::GetReflectionsWithoutRays(reflectionsQuality));
 
 		// Motion: the history holds the renderer's previous frame when that frame copied it (its latest frame asked for motion
 		// too) and drew this render scene or the one it is a clone of (the same slots).
-		// Motion blur asks for motion vectors on every frame it is wanted, so the motion history goes on.
+		// Motion blur asks for motion vectors on every frame it is wanted, so the motion history goes on. Traced reflections read
+		// none, but the screen-space ones before them do: with the same prepass, nothing is compiled when the rays take over.
 		const bool motionBlurWanted = options.MotionBlur && !options.HDROutput && postProcess.MotionBlur && postProcess.MotionBlurShutterAngle > 0.0f;
-		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted || m_Lent.Motion;
+		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || traceReflections || motionBlurWanted || m_Lent.Motion;
 		const bool motionHistory = m_MotionFrame && m_MotionRender != 0 && m_MotionRender == m_RenderCount
 			&& (m_Lent.Motion ? m_Lent.MotionHistory : m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
 		bool motionFailed = false;
@@ -4279,7 +4287,7 @@ namespace Strata
 			commandList->beginMarker("Reflections");
 			ConvertReflectionProbes(commandList);
 			if (m_TracedReflectionFrame)
-				TraceReflections(commandList, postProcess);
+				degraded = !TraceReflections(commandList, postProcess) || degraded;
 			else if (m_ReflectionFrame && m_SpatialReflectionResources)
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)

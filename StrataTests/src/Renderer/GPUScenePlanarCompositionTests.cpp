@@ -40,6 +40,15 @@ namespace
 		}
 	}
 
+	void RenderUntilTraced(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options)
+	{
+		REQUIRE(RunFramesUntil(gpu, [&]()
+		{
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+			return renderer.GetStats().TracedReflections;
+		}));
+	}
+
 	// The largest difference in codes over some pixels.
 	int CompareAt(const std::vector<glm::uvec2>& pixels, const ReadbackImage& a, const ReadbackImage& b)
 	{
@@ -88,7 +97,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 		{
 			// Rays keep the same contract: the plane's pixels send none, and beside it they show what the plane does not.
 			const bool rays = RendererQuality::IsTracedReflections(quality);
-			if (rays && !HasRayQueries(gpu))
+			if (rays && !gpu.GetDevice().GetInfo().SupportsRayQuery)
 				continue;
 			CAPTURE(static_cast<int>(quality));
 			CAPTURE(probed);
@@ -207,7 +216,69 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("What a plane leaves since its surface is rough goes to the probes, never to a sharper screen-space reflection")
+	TEST_CASE("Beside a plane that ends at once, traced reflections go on as without it")
+	{
+		// The plane's own pixels send no rays, so what gathers rays beside its edge finds fewer: no seam may show there.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu) || !HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+		postProcess.ScreenSpaceReflections = true;
+		postProcess.ScreenSpaceReflectionsIntensity = 1.0f;
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.2f);
+		AddBoxes(scene, assets);
+		Entity mirror = AddMirror(scene, glm::vec3(-1.5f, 0.0f, 0.0f), c_Flat, glm::vec2(3.0f, 6.0f)); // The left half of the floor
+		mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+		Entity floor = AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(6.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.0f, 5.0f), glm::vec3(0.0f, 0.0f, -0.5f));
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		for (const float roughness : { 0.0f, 0.1f, 0.3f })
+		{
+			CAPTURE(roughness);
+			MaterialProperties properties = PerfectMirror();
+			properties.Roughness = roughness;
+			floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
+			floor.MarkModified<MeshRendererComponent>();
+			const auto render = [&](uint32_t planes)
+			{
+				SceneRendererSpecification specification = MirrorSpecification(planes);
+				specification.Quality.Reflections = ReflectionsQuality::Traced;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_Size, c_Size);
+				RenderUntilTraced(gpu, renderer, scene, camera, options);
+				CHECK(renderer.GetStats().PlanarReflections == planes);
+				return ReadColor(renderer.GetHDRTexture());
+			};
+			const ReadbackImage both = render(1);
+			const ReadbackImage alone = render(0);
+			uint32_t beside = 0;
+			uint32_t apart = 0;
+			float worst = 0.0f;
+			for (float z = -2.4f; z < 2.4f; z += 0.05f)
+			{
+				for (float x = 0.03f; x < 2.9f; x += 0.05f)
+				{
+					const std::optional<glm::uvec2> pixel = FindPixel(camera, glm::vec3(x, 0.0f, z), c_Size, c_Size);
+					if (!pixel)
+						continue;
+					const glm::vec3 difference = glm::abs(glm::vec3(ReadHalfTexel(both, pixel->x, pixel->y) - ReadHalfTexel(alone, pixel->x, pixel->y)));
+					const float largest = std::max({ difference.x, difference.y, difference.z });
+					worst = std::max(worst, largest);
+					(x < 0.3f ? beside : apart) += largest > (x < 0.3f ? 0.1f : 0.002f) ? 1 : 0;
+				}
+			}
+			MESSAGE("roughness ", roughness, ": beside the edge at most ", worst, " differs");
+			CHECK(beside == 0);
+			CHECK(apart == 0);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What a plane leaves since its surface is rough goes to rays as rough as it, else to the probes, never to a sharper reflection")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -233,22 +304,39 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 			properties.Roughness = roughness;
 			floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
 			floor.MarkModified<MeshRendererComponent>();
-			const auto render = [&](uint32_t planes, bool screen)
+			bool sent = false; // Whether the last traced picture's plane left pixels to rays
+			const auto render = [&](uint32_t planes, bool screen, ReflectionsQuality quality = ReflectionsQuality::Spatial)
 			{
+				const bool rays = screen && RendererQuality::IsTracedReflections(quality);
 				SceneRendererSpecification specification = MirrorSpecification(planes);
-				specification.Quality.Reflections = ReflectionsQuality::Spatial;
+				specification.Quality.Reflections = quality;
 				postProcess.ScreenSpaceReflections = screen;
 				SceneRenderer renderer(specification);
 				renderer.SetViewportSize(c_Size, c_Size);
+				if (rays)
+				{
+					RenderUntilTraced(gpu, renderer, scene, camera, options);
+					const ReadbackImage traced = ReadColor(renderer.GetTracedReflectionTexture());
+					const glm::uvec2 middle = *FindPixel(camera, glm::vec3(0.0f, 0.0f, 0.5f), c_Size, c_Size);
+					sent = ReadHalfTexel(traced, middle.x, middle.y).w > 0.0f;
+				}
 				for (int frame = 0; frame < 2; frame++) // The trace reads the frame before
 					REQUIRE(renderer.Render(scene, camera, nullptr, options));
-				CHECK(renderer.GetStats().ScreenSpaceReflections == screen);
+				CHECK(renderer.GetStats().ScreenSpaceReflections == (screen && !rays));
+				CHECK(renderer.GetStats().TracedReflections == rays);
 				CHECK(renderer.GetStats().PlanarReflections == planes);
 				return ReadColor(renderer.GetHDRTexture());
 			};
 			const ReadbackImage plane = render(1, false);
 			CHECK((Compare(render(1, true), plane).Codes == 0) == claimed);
 			CHECK(Compare(render(0, true), render(0, false)).Codes > 5); // The trace finds the boxes on such a floor
+			if (gpu.GetDevice().GetInfo().SupportsRayQuery)
+			{
+				// Rays blur as the surface does, so they take what the plane leaves from the roughness its fade starts at.
+				const bool shares = roughness > 0.35f;
+				CHECK((Compare(render(1, true, ReflectionsQuality::Traced), plane).Codes > 0) == (shares && roughness < 0.65f));
+				CHECK(sent == (shares && roughness < 0.65f));
+			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -386,13 +474,25 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 			{ "a larger view with a history", true, ReflectionsQuality::Checkerboard, true, c_Size + 40 },
 			{ "a smaller view with a history", true, ReflectionsQuality::Checkerboard, true, c_Size - 40 },
 			{ "the reflections go, with a history", true, ReflectionsQuality::Off, true, c_Size - 40 },
+			{ "rays, with a history", true, ReflectionsQuality::Traced, true, c_Size - 40 },
+			{ "rays alone", true, ReflectionsQuality::Traced },
+			{ "more rays, without the plane", false, ReflectionsQuality::TracedHigh },
+			{ "the plane comes back to them", true, ReflectionsQuality::TracedHigh },
+			{ "rays in a larger view", true, ReflectionsQuality::Traced, false, c_Size + 40 },
+			{ "no rays any more", true, ReflectionsQuality::Spatial },
+			{ "rays again", true, ReflectionsQuality::Traced },
+			{ "a history of its own after rays", true, ReflectionsQuality::Checkerboard, true },
 		};
+		const bool rays = gpu.GetDevice().GetInfo().SupportsRayQuery;
 		SceneRendererSpecification specification = MirrorSpecification();
 		specification.TemporalAntiAliasing = true;
 		SceneRenderer living(specification);
 		for (const Step& step : steps)
 		{
 			CAPTURE(std::string(step.What));
+			const bool traces = RendererQuality::IsTracedReflections(step.Reflections);
+			if (traces && !rays)
+				continue;
 			mirror.SetActive(step.Plane);
 			postProcess.AntiAliasing = step.Temporal;
 			postProcess.ScreenSpaceReflections = true;
@@ -406,11 +506,14 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 				SceneRenderOptions options;
 				options.PreExposure = 1.0f;
 				REQUIRE(renderer.Render(scene, camera, nullptr, options)); // The frame of the change
+				if (traces)
+					RenderUntilTraced(gpu, renderer, scene, camera, options);
 				renderer.ResetHistory();
 				for (int frame = 0; frame < (step.Temporal ? 32 : 2); frame++)
 					REQUIRE(renderer.Render(scene, camera, nullptr, options));
 				CHECK(renderer.GetStats().PlanarReflections == (step.Plane ? 1u : 0u));
-				CHECK(renderer.GetStats().ScreenSpaceReflections == (step.Reflections != ReflectionsQuality::Off));
+				CHECK(renderer.GetStats().ScreenSpaceReflections == (step.Reflections != ReflectionsQuality::Off && !traces));
+				CHECK(renderer.GetStats().TracedReflections == traces);
 				CHECK(renderer.GetStats().TemporalAntiAliasing == step.Temporal);
 				return ReadColor(renderer.GetResolvedHDRTexture());
 			};

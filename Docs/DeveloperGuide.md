@@ -11300,30 +11300,51 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   view's frames are the same to the bit, and TAA is not needed.
   - **How rough:** `Traced` reflects surfaces up to roughness 0.5 and fades out over 0.15 above it (`GetTracedShare`; the
     roughness alone decides), `TracedHigh` all. The Post Process's maximum roughness, a limit for sharp screen-space
-    rays, does not count; its switch and its intensity do. 0.5 is where a study of the Outpost ended: two thirds of the
-    light's error that rays can take away lies below it, and above it a pixel's rays cost more and change less.
-  - **Which ray** (`Include/TracedReflections.slang`): up to roughness 0.15 the mirror's, whose neighbors' rays fill the
-    lobe; above it one drawn from the lobe, from 0.3 on from every other pixel (a chessboard, two pixels a thread, so that
-    no thread waits idle), at one of sixteen parts of the lobe by the pixel's place. At most four alpha tests a ray:
-    behind more leaves than that nothing shows.
+    rays, does not count; its switch and its intensity do (an intensity of 0 sends none). 0.5 is where a study of the Outpost
+    ended: two thirds of the light's error that rays can take away lies below it, and above it a pixel's rays cost more and
+    change less. No ray leaves what a planar reflection covers, an unlit surface or a light's own panel (the prepass writes
+    `c_SurfaceUnlitMarker` and `c_SurfaceLightMarker` as their metalness).
+  - **Which ray** (`Include/TracedReflections.slang`): up to roughness 0.2 (`c_MirrorRayRoughness`) the mirror's, one a pixel,
+    whose neighbors' rays fill the lobe: those meet every small thing pixel by pixel. Above it one drawn from the lobe, from
+    every other pixel (a chessboard, two pixels a thread, so that no thread waits idle), at one of sixteen parts of the lobe by
+    the pixel's place and one of sixteen patterns by its block's. The lobe's last 8% (`c_LobeShareTaken`) stay out: its few rays
+    lie far apart. At most four alpha tests a ray: behind more leaves than that nothing shows.
   - **What a hit shows** is `ShadeHit`'s ("Light at a hit"): the sun and its shadow, up to four lamps each with its
     shadow (`c_TracedReflectionLamps`), rect lights, emission, and the light around it, from global illumination's field in
     frames that join it (`TracedReflectionsField.comp`).
   - **The gather** (`Effects/ReflectionGather.comp`) weighs sixteen neighbors by how much light the center's lobe takes
     from the very place a neighbor's ray hit over how densely such rays were drawn, times the plane weight of the
-    screen-space resolve, which then runs on it as it stands. What only one, two or three of the rays met counts at most 4,
-    8 and 16 times the next brightest (`c_MostOverNext`): a bulb seen by few of them would leave flakes, and blots that
-    come and go as the camera moves. The price of no history is that a bare glowing bulb leaves almost no streak on a rough
-    floor; the highlight of the point light in it does ("Lighting").
+    screen-space resolve. On a curved surface the mirror's taps are looked for where its bent image puts them. The gather writes how many
+    pixels wide the lobe is into its alpha.
+  - **The two passes after it** make the lobe smooth: the resolve (`Effects/ReflectionResolve.comp` with
+    `ST_TRACED_REFLECTIONS`) averages 4x4 pixels, whose patterns differ, and `Effects/ReflectionSpread.comp` eight
+    neighbors 1 to 8 pixels away, farther the wider the lobe is: a mirror passes both as it is. The rays' places in the lobe, the
+    gather's step (every ray, or every other one where the lobe is wide) and the resolve's kernel belong together: a step of 3, or a
+    change of `GetReflectionSample` alone, leaves a weave or squares.
+  - **Bright things are held back** (`c_KneeOverSurroundings`): the gather and the resolve average a color c as
+    c / (1 + luminance / knee) and undo it afterwards, the knee 16 times what most of the sixteen rays bring (at least 0.25, for
+    mirror rays 4, of the white that is displayed). A second look, with the knee 18 times that first average (`c_KneeOverAverage`),
+    gives what several rays met its light back. Without it a bulb that one ray of sixteen meets stands as a blot, and dots come and
+    go as the camera moves. It is the price of no history, and it only ever takes light: floors of roughness 0.2 to 0.45 lose 1% to
+    9% of what boxes of a meter throw on them, but bulbs of 8 cm and a luminance of 100 keep 18% of theirs at roughness 0.1, 10% at
+    0.15 and 2% to 5% above, and a sunlit window's sheen on a rough floor stays far too weak. The highlight of the light in a lamp
+    is not reflected light and stays whole ("Lighting"). Judge a change on strips of floor from roughness 0 to 0.5 under a
+    tube of 1,000 and a sunlit window, still and strafing, at the picture's real pre-exposure: a scene exposed for night (its
+    pre-exposure near 1) hides what a sunny one's shows.
   - **While there are no rays** (the scene's structures or the pipelines are still being made, a card without ray tracing,
     `--no-ray-tracing`), `Traced` draws as `Spatial` and `TracedHigh` as `SpatialHigh`, bit for bit
-    (`RendererQuality::GetReflectionsWithoutRays`). `SceneRendererStats::TracedReflectionsPending` says it waits; captures,
-    thumbnails and tests wait for it.
-  - **What is not there yet:** the air between a surface and what it reflects (haze, fog), particles, and what decals
-    paint on the hit. Characters and foliage are, in their pose.
+    (`RendererQuality::GetReflectionsWithoutRays`), with the same prepass, so that nothing is compiled when the rays take
+    over. The view then holds both ways' targets for the few frames until the old ones are released.
+    `SceneRendererStats::TracedReflectionsPending` says it waits; captures, thumbnails and tests wait for it. When the
+    structures fail in the very frame that counts on them, that frame shows the probes and the sky, says it waits, and the
+    next ones draw the stand-in until a new attempt succeeds.
+  - **What is not there yet:** the air between a surface and what it reflects (haze, fog), particles, what decals
+    paint on the hit, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays meet"), and reflections in
+    reflections: a mirror seen in a mirror shows the probes and the sky. Characters and foliage are there, in their pose.
   - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
-    the direct view of the same place, rough floors against the path tracer (nearer than `Spatial`), the fade, small lamps
-    without flakes and the way without rays; the planes' composition and the strafe cases run at `Traced` too.
+    the direct view of the same place (in a room also with global illumination), rough floors and curved metal against the path
+    tracer, the fade, lamps, a tube and the sun's glint without flakes, still and strafing, and with how much of their light is
+    kept, and the way without rays or when they fail; the planes' composition and the strafe cases run at `Traced` too.
     `PerfGPU.Renderer.TracedReflections4KStageGPU` (target 1.8 ms) and `...Grass4KAddedGPU` (what 5,000 cards of grass add
     over screen-space, target 2 ms) are provisional.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,

@@ -73,7 +73,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		}
 	}
 	float3x3 toWorld = (float3x3)(u_Frame.InverseView);
-	float pixelAngle = 2.0 / (abs(u_Frame.Projection[1][1]) * u_Frame.ViewportSize.y);
+	bool orthographic = u_Frame.CameraForward.w > 0.5;
+	float pixelSize = 2.0 / (abs(u_Frame.Projection[1][1]) * u_Frame.ViewportSize.y); // At a distance of one meter; at any without perspective
 	[loop]
 	for (uint index = 0u; index < count; index++)
 	{
@@ -85,9 +86,11 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float3 view = normalize(mul(transpose(toWorld), GetViewVector(position)));
 		float roughness = max(surfaces[index].z, c_MinReflectionRoughness);
 		float distance = length(position);
+		float alpha = roughness * roughness;
 		// The drawn surface lies as far beside the one rays meet as the depth's rounding, the pixel's size and the level of detail allow.
-		float offset = distance * (4.0e-6 + pixelAngle) + u_RayScene.Reach.y;
-		RayCone cone = MakeRayCone(distance * pixelAngle, pixelAngle + 0.5 * roughness * roughness);
+		float pixelWidth = orthographic ? pixelSize : distance * pixelSize;
+		float offset = distance * 4.0e-6 + pixelWidth + u_RayScene.Reach.y;
+		RayCone cone = MakeRayCone(pixelWidth, (orthographic ? 0.0 : pixelSize) + 0.5 * alpha);
 		float rayAlpha = GetRayAlpha(roughness);
 		float3 halfVector = GetReflectionHalfVector(GetReflectionSample(HasLobeRays(roughness) ? ToRayCell(pixel) : pixel), normal, view, rayAlpha);
 		float3 viewDirection = GetReflectionDirection(halfVector, view, geometricNormal);
@@ -100,9 +103,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		{
 			HitSurface met = GetHitSurface(hit, direction, cone);
 			reached = max(hit.Distance, 1.0e-3);
-			// The hit's highlights as wide as the ray's own lobe shows them: a glint that one ray of many meets would be a flake.
+			// The hit's highlights as wide as the surface's own lobe shows them: a glint that one ray of many meets would be a flake.
 			float hitAlpha = met.Roughness * met.Roughness;
-			met.Roughness = min(sqrt(sqrt(hitAlpha * hitAlpha + rayAlpha * rayAlpha)), 1.0);
+			met.Roughness = min(sqrt(sqrt(hitAlpha * hitAlpha + alpha * alpha)), 1.0);
 			// A light's own face sends nothing: the light's highlight is its reflection already.
 			light = (met.InstanceFlags & ST_INSTANCE_LIGHT_SURFACE) != 0u ? float3(0.0)
 				: ShadeHit(met, MakeHitLighting(u_Reflections.LightFlags, u_Reflections.MaxLamps, u_Reflections.ShadowedLamps));

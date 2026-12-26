@@ -132,6 +132,31 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A game whose quality asks for rays its device lacks says so once, with the reason")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		WindowTarget target(gpu.GetNvrhiDevice());
+		Ref<Scene> scene = CreateRef<Scene>("Level");
+		AddNeutralPostProcess(*scene);
+		scene->CreateEntity("Camera").AddComponent<CameraComponent>();
+		GameRenderer renderer;
+		RendererQualitySettings quality;
+		quality.Reflections = ReflectionsQuality::Traced;
+		renderer.SetQualityOverride(quality);
+		const ScopedLogLevel infoLog(LogLevel::Info);
+		const LogCapture log;
+		for (int frame = 0; frame < 3; frame++)
+			REQUIRE(renderer.Render(scene, target.Framebuffer, glm::uvec2(c_Size, c_Size)));
+		const GraphicsDeviceInfo& device = gpu.GetDevice().GetInfo();
+		size_t reports = 0;
+		for (const LogEntry& entry : log.GetEntries())
+			reports += entry.Message == "The graphics quality asks for ray tracing, which this run does without. " + device.RayQueryUnavailable ? 1 : 0;
+		CHECK(reports == (device.SupportsRayQuery ? 0 : 1));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A game's temporal anti-aliasing starts again with each scene it shows and when its camera returns")
 	{
 		GPUContext gpu;

@@ -1638,7 +1638,7 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 			{ StrafeAntiAliasing::TAA, "TAA" } };
 		std::vector<std::pair<ReflectionsQuality, std::string>> reflectionModes = { { ReflectionsQuality::Spatial, "Spatial" },
 			{ ReflectionsQuality::SpatialHigh, "SpatialHigh" } };
-		if (HasRayQueries(gpu)) // Traced reflections hold as still, by the same bounds
+		if (gpu.GetDevice().GetInfo().SupportsRayQuery) // Traced reflections hold as still, by the same bounds
 			reflectionModes.emplace_back(ReflectionsQuality::Traced, "Traced");
 		const double addedMeanBounds[] = { 0.008, 0.005 }; // The sheet's, the wet plane's
 		const auto report = [](const StrafePath& path, const std::string& antiAliasing, const std::string& reflections, const StrafeMeasure& measure)

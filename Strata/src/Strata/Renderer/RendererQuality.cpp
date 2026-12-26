@@ -218,6 +218,7 @@ namespace Strata
 			{ "ContactShadows", true, "GPU.ScreenShadows", nullptr },      // Marches through the mask's own two targets
 			{ "AmbientOcclusionQuality", true, "GPU.AO", &AmbientOcclusionBytes },
 			{ "EnvironmentResolution", true, "", &EnvironmentBytes },      // Filtered only when the sky changes: no stage of its own
+			// A traced one also has the scene's structures kept (GPU.RayScene, GPU.RayCharacters; their memory is the scene's, not the view's).
 			{ "Reflections", true, "GPU.Reflections", &ReflectionsBytes },
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
 			{ "ReflectionProbeResolution", true, "GPU.Reflections", &ReflectionProbeBytes }, // Conversions run in the reflections' stage

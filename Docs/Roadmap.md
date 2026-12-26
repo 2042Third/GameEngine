@@ -1095,6 +1095,10 @@ Open items and deferrals later waves own:
     - `viewport.capture` waits at most 8 frames for its exposure (`c_MaxCaptureExposureFrames`), which a slow device's
       readbacks outlast: it then says `incomplete`. A limit by the clock would hold everywhere.
     - "Sized highlights shimmer no more than points..." compares with a pumping of exactly 0 there and fails by 0.0003.
+    - TAA's history clip (Sharp) is wider by a last bit of each axis' own value, which keeps an edge between two colors of one
+      luminance. Between two nearly gray colors both chromas are near 0 and so is their width: a driver that cuts off
+      half floats may still pull such an edge toward its mean. One width for all axes, from the largest, cures that in a
+      model but leaves more grain in shadows (0.67 of one frame's instead of 0.58; the test allows 0.65).
     - No global illumination runs there: its scenes allow a frame 250 ms (`c_MaxGIFrameMilliseconds`, `GIScenes.cpp`). A
       limit that asks for the device's type would let one short case join.
   - Slang's modules are not yet measured to cost what glslang's did. The lane's GPU-time gate (interleaved A/B captures of
@@ -1293,7 +1297,22 @@ pages named):
   its device with ray tracing only when its project or its player's options ask for it, and the measurement's sweeps like it:
   `RuntimePeakPrivateMemoryAllInView` was at 658 to 668, `PerfGPU.Streaming.RuntimePeakPrivateMemory` went from 652 to 670
   to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the failing run
-  peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known.
+  peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known. No memory metric covers a game
+  that asks for rays (the driver's 76 MB, and 285 MiB of targets at 3840x2160 with traced reflections).
+- Open from wave 11's traced reflections (Docs/DeveloperGuide.md, "Traced reflections"; medians of a pixel's error against
+  the path tracer):
+  - What is far brighter than its surroundings is held back, so that sixteen rays leave no dots. The price: at the wet apron
+    they keep 0.048 to 0.050 against the study's 0.0453 for two thirds of the possible gain (screen-space 0.0654; the bus,
+    0.0571 of 0.0587, keeps them), and bulbs keep 2% to 18% of their light in floors of roughness 0.1 to 0.45. In the First
+    Person room by day a daylight window's sheen on rough concrete is nearly lost: the picture's median error is 0.267
+    against screen-space's 0.228, and 0.511 against 0.393 with global illumination.
+  - Over the 1.8 ms of a 3840x2160 frame: TracedHigh in that room (2.6 ms) and Traced there with global illumination (2.8).
+    The structures' stage reads 0.13 or 0.33 ms for one still view; what it waits for is not known.
+  - A crevice between two things shows a few pixels of sky, because the ray starts past the neighboring face: start it at
+    the surface, offset along the triangle's normal by no more than the depth's error.
+  - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
+    and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,
+    with the preset's own mode as the way without, would end both.
 
 ## Waves
 

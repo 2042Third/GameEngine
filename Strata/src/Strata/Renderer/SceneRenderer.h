@@ -1342,6 +1342,9 @@ namespace Strata
 			m_ResetExposure = true;
 			m_ExposureResetWait = 0.0f;
 		}
+		// The entity whose Post Process a scene is drawn with, the first active one (null without any).
+		static entt::entity FindPostProcess(Scene& scene);
+
 		// Stops of headroom the automatic pre-exposure keeps above the metered exposure (SceneRendererStats::PreExposure).
 		static constexpr int32_t c_PreExposureHeadroomStops = 2;
 		// The pre-exposure stays within 2^-c_MaxPreExposureStops and 2^c_MaxPreExposureStops.
@@ -1998,13 +2001,15 @@ namespace Strata
 		// and resolves the result into the target the forward pass reads (Effects/ReflectionResolve.comp), in GPU.Reflections.
 		void TraceSpatialReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Traced and TracedHigh (Effects/TracedReflections.comp, ReflectionGather.comp): the same for a ray per pixel through the ray
-		// tracing scene, its light gathered over the surface's lobe, then the resolve. Without a color copy. The pipelines are compiled on
-		// workers while the scene gets ready (at once where SceneRendererSpecification::SpreadLightingUpdates is off): true when they are.
+		// tracing scene, its light gathered over the surface's lobe, then the resolve and, where the lobe is wide, a second one
+		// (Effects/ReflectionSpread.comp). Without a color copy. The pipelines are compiled on workers while the scene gets ready (at once
+		// where SceneRendererSpecification::SpreadLightingUpdates is off): true when they are. TraceReflections returns false in a frame
+		// whose structures could not be made after all: it shows the probes and the sky, and the next ones screen-space reflections.
 		bool EnsureReflectionResolvePipeline();
 		bool PrepareTracedReflectionPipelines();
 		bool EnsureTracedReflectionResources();
 		nvrhi::ComputePipelineDesc GetTraceReflectionDesc(size_t form) const;
-		void TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		bool TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Hands every screen-space reflection resource of the viewport's size (both modes', with the color copy's history) to
 		// `released`: with the render targets, and when the quality's Reflections mode changes.
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
@@ -2210,8 +2215,7 @@ namespace Strata
 		static constexpr uint32_t c_FrameConstantVersions = 16;
 		static constexpr uint32_t c_MaxFrameConstantWrites = 2;
 		static_assert(c_MaxFrameConstantWrites <= c_FrameConstantVersions);
-		// The scene's first active post-processing settings, or the defaults.
-		static PostProcessComponent GetPostProcessSettings(Scene& scene);
+		static PostProcessComponent GetPostProcessSettings(Scene& scene); // FindPostProcess's, or the defaults
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
 		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
 		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
@@ -3851,9 +3855,11 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_TraceReflectionLayout;
 		std::array<nvrhi::ComputePipelineHandle, 3> m_TraceReflectionPipelines; // Hits without the field, with it, with its near probes too
 		nvrhi::BindingSetHandle m_TraceReflectionSet;
+		// The passes that make a surface's lobe of its rays: the gather, the resolve and the spread.
 		nvrhi::BindingLayoutHandle m_ReflectionGatherLayout;
-		nvrhi::ComputePipelineHandle m_ReflectionGatherPipeline;
-		nvrhi::BindingSetHandle m_ReflectionGatherSet;
+		nvrhi::BindingLayoutHandle m_ReflectionFilterLayout; // The latter two's
+		std::array<nvrhi::ComputePipelineHandle, 3> m_ReflectionFilterPipelines;
+		std::array<nvrhi::BindingSetHandle, 3> m_ReflectionFilterSets;
 		uint64_t m_ReflectionColorRender = 0;
 		uint64_t m_ReflectionColorSceneId = 0;
 		float m_ReflectionColorPreExposure = 1.0f;

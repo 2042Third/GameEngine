@@ -355,7 +355,7 @@ set_tests_properties(StrataTests.GPU.GlobalIllumination StrataTests.GPU.GlobalIl
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
-	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.SceneRenderer.GlobalIlluminationRays,GPU.SceneRenderer.TracedReflections,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.SceneRenderer.GlobalIlluminationRays,GPU.SceneRenderer.TracedReflections,GPU.Runtime.GameRenderer,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
 # The device as on a graphics card without clip distances, which every driver these tests run on has: planes are not drawn and

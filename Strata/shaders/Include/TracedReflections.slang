@@ -1,17 +1,19 @@
 #ifndef STRATA_TRACED_REFLECTIONS_SLANG
 #define STRATA_TRACED_REFLECTIONS_SLANG
 
-// What the traced reflections' passes share (Effects/TracedReflections.comp, Effects/ReflectionGather.comp): which way a pixel's
-// ray goes. It depends on the pixel's place and surface alone, never on the frame. Everything is in view space.
+// What the traced reflections' passes share (Effects/TracedReflections.comp, ReflectionGather.comp, ReflectionResolve.comp and
+// ReflectionSpread.comp): which way a pixel's ray goes. It depends on the pixel's place and surface alone, never on the frame.
+// Everything is in view space.
 
 #include "Include/Common.slang"
 #include "Include/Scene.slang"
 
-// Surfaces up to the first roughness send the mirror's ray, whose neighbors' rays fill the lobe (on a flat surface they leave
-// side by side); from the second on they send one of the lobe's own, as sixteen pixels together cover it whatever the surface's
-// curvature. Between them the lobe the ray is drawn from widens.
-static const float c_MirrorRayRoughness = 0.15;
-static const float c_LobeRayRoughness = 0.3;
+// Surfaces up to this roughness send the mirror's ray, whose neighbors' rays fill the lobe (on a flat surface they leave side by
+// side); rougher ones send one of the lobe's own, as sixteen pixels together cover it whatever the surface's curvature. Both make
+// the same lobe, so a floor whose roughness varies across the limit shows no line.
+static const float c_MirrorRayRoughness = 0.2;
+static const float c_LobeShareTaken = 0.92; // Of the lobe's light: GetReflectionPlace
+static const float c_ReflectionKnee = 4.0;  // HoldBrightBack's, in pre-exposed luminance (1 is about the displayed white)
 static const float c_MinReflectionRoughness = 0.045; // PBR.slang's lower bound of the perceptual roughness
 // Rays stay this far above the triangle they leave (the sine of the angle): a normal map or the lobe may turn them into it.
 static const float c_LowestReflection = 0.01;
@@ -36,7 +38,7 @@ float GetTracedShare(float roughness, TracedReflectionParameters parameters)
 // The alpha of the lobe a surface's ray is drawn from: 0 for the mirror's ray.
 float GetRayAlpha(float roughness)
 {
-	return roughness * roughness * smoothstep(c_MirrorRayRoughness, c_LobeRayRoughness, roughness);
+	return roughness > c_MirrorRayRoughness ? roughness * roughness : 0.0;
 }
 
 float ReflectionRadicalInverse(uint bits)
@@ -47,7 +49,7 @@ float ReflectionRadicalInverse(uint bits)
 // Whether a surface's rays are the lobe's own rather than the mirror's: then every other pixel sends one, as on a chessboard.
 bool HasLobeRays(float roughness)
 {
-	return roughness > 0.5 * (c_MirrorRayRoughness + c_LobeRayRoughness);
+	return roughness > c_MirrorRayRoughness;
 }
 
 bool SendsLobeRay(int2 pixel)
@@ -66,22 +68,30 @@ int2 FromRayCell(int2 cell)
 	return int2(cell.x - cell.y, cell.x + cell.y);
 }
 
-// Which of the lobe's sixteen parts a cell takes: every 4x4 block holds each once (GTAO.comp's order), and so do any 4x4 cells, also
-// with an odd step between them.
+// Which of sixteen patterns a pixel takes: any 4x4 pixels hold each once (GTAO.comp's order).
 uint GetReflectionStratum(int2 cell)
 {
 	static const uint c_Order[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
 	return c_Order[(uint(cell.y) & 3u) * 4u + (uint(cell.x) & 3u)];
 }
 
+// One of a pattern's sixteen places in the lobe (0 to 1, by the radius' square and around it). Sixteen patterns cover it evenly together:
+// each takes another ring of every sixteenth, turned by the golden ratio's share of a circle. The lobe's far tail stays out: its few rays
+// lie far apart, and each would stand as a blot of its own.
+float2 GetReflectionPlace(uint part, uint pattern)
+{
+	return float2(c_LobeShareTaken * (float(part) + (float(pattern) + 0.5) / 16.0) / 16.0, frac(ReflectionRadicalInverse(part) + float(pattern) * 0.61803399));
+}
+
+// Which of the lobe's sixteen parts a cell takes: any 4x4 cells with one left out between them hold each once, and so do 4x4 side by
+// side from an even place on.
 float2 GetReflectionSample(int2 cell)
 {
-	uint stratum = GetReflectionStratum(cell);
-	// Neighboring blocks take other places within the parts.
-	uint block = ((uint(cell.x) >> 2) & 1u) + ((uint(cell.y) >> 2) & 1u) * 2u;
-	static const uint c_BlockOrder[4] = { 0u, 2u, 3u, 1u };
-	float turn = (float(c_BlockOrder[block]) + 0.5) / 4.0;
-	return float2((float(stratum) + turn) / 16.0, frac(ReflectionRadicalInverse(stratum) + turn / 16.0));
+	uint corner = uint(cell.x & 1) + uint(cell.y & 1) * 2u;
+	uint part = GetReflectionStratum(cell >> 1);
+	part = (part & 12u) | ((part + corner) & 3u);
+	// Neighboring blocks take other places: what several blocks hold together covers the lobe sixteen times as finely.
+	return GetReflectionPlace(part, corner + uint((cell.x >> 3) & 1) * 4u + uint((cell.y >> 3) & 1) * 8u);
 }
 
 // The GGX distribution over its peak.
@@ -90,6 +100,23 @@ float GetLobeShare(float cosine, float alpha)
 	float alpha2 = alpha * alpha;
 	float denominator = cosine * cosine * (alpha2 - 1.0) + 1.0;
 	return alpha2 * alpha2 / max(denominator * denominator, 1.0e-20);
+}
+
+float GetReflectedLuminance(float3 color)
+{
+	return dot(color, float3(0.2126, 0.7152, 0.0722));
+}
+
+// The passes after the gather average pixels with the bright held back and give it back afterwards (c / (1 + luminance / knee)): the edge of
+// something many times as bright as white then moves over a pixel in even steps.
+float3 HoldBrightBack(float3 color)
+{
+	return color / (1.0 + GetReflectedLuminance(color) / c_ReflectionKnee);
+}
+
+float3 GiveBrightBack(float3 color)
+{
+	return color / max(1.0 - GetReflectedLuminance(color) / c_ReflectionKnee, 1.0e-4);
 }
 
 // Which way a ray went (view space) and how densely such rays are drawn, over the most: in 32 bits.

@@ -132,6 +132,7 @@ strata_add_shaders(Strata_Renderer
 		Effects/ReflectionResolve.comp
 		Effects/TracedReflections.comp
 		Effects/ReflectionGather.comp
+		Effects/ReflectionSpread.comp
 		Effects/SceneColorCopy.comp
 		Effects/PlanarPicture.comp
 		Effects/PlanarSurfaces.comp
@@ -250,6 +251,7 @@ strata_add_shaders(Strata_Renderer
 		"Debug/ShadeRays.comp|Debug/ShadeRaysField.comp|ST_RAY_HIT_FIELD"
 		"Debug/ShadeRays.comp|Debug/ShadeRaysFieldNear.comp|ST_RAY_HIT_FIELD,ST_GI_FIELD_NEAR_PROBES"
 		"Effects/PlanarSurfacesMerge.comp|Effects/PlanarSurfacesMergeTraced.comp|ST_TRACED_REFLECTIONS"
+		"Effects/ReflectionResolve.comp|Effects/ReflectionResolveTraced.comp|ST_TRACED_REFLECTIONS"
 		"Effects/TracedReflections.comp|Effects/TracedReflectionsField.comp|ST_RAY_HIT_FIELD"
 		"Effects/TracedReflections.comp|Effects/TracedReflectionsFieldNear.comp|ST_RAY_HIT_FIELD,ST_GI_FIELD_NEAR_PROBES"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDs.frag|ST_NO_ENTITY_IDS"
