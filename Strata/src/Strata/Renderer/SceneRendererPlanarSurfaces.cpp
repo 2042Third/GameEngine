@@ -63,6 +63,7 @@ namespace Strata
 			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
 				movingLayout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(36 + slot));
 			movingLayout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(24));
+			movingLayout.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(66));
 			movingLayout.addItem(nvrhi::BindingLayoutItem::Texture_UAV(1));
 			nvrhi::BindingLayoutDesc mergeLayout;
 			mergeLayout.visibility = nvrhi::ShaderType::Compute;
@@ -393,7 +394,8 @@ namespace Strata
 		}
 		if (m_TemporalFrame)
 			textures.back() = m_VelocityTexture;
-		if (!m_PlanarSurfaceSet || textures != m_PlanarSetBound)
+		nvrhi::IBuffer* materialViews = m_TemporalFrame ? m_MaterialViewBuffer.Get() : nullptr;
+		if (!m_PlanarSurfaceSet || textures != m_PlanarSetBound || materialViews != m_PlanarSetMaterialViews)
 		{
 			nvrhi::BindingSetDesc set;
 			set.bindings = {
@@ -415,6 +417,7 @@ namespace Strata
 				for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
 					set.addItem(nvrhi::BindingSetItem::Texture_SRV(36 + slot, textures[3 + 2 * RenderData::c_MaxPlanarSurfaces + slot]));
 				set.addItem(nvrhi::BindingSetItem::Texture_SRV(24, m_VelocityTexture));
+				set.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(66, materialViews));
 				set.addItem(nvrhi::BindingSetItem::Texture_UAV(1, m_PlanarMotionTexture));
 			}
 			nvrhi::BindingSetHandle created = m_Device->createBindingSet(set, m_PlanarSurfaceLayouts[form]);
@@ -430,6 +433,7 @@ namespace Strata
 			}
 			m_PlanarSurfaceSet = std::move(created);
 			m_PlanarSetBound = textures;
+			m_PlanarSetMaterialViews = materialViews;
 		}
 		for (uint32_t plane = 0; plane < count; plane++)
 			BlurPlanarPicture(commandList, plane);

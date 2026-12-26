@@ -3,6 +3,7 @@
 
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/Material.h"
+#include "Strata/Renderer/MaterialRipples.h"
 #include "Strata/Renderer/TextureTable.h"
 
 #include <algorithm>
@@ -19,7 +20,8 @@ namespace Strata::MaterialGPU
 			| (properties.AlphaMode == MaterialAlphaMode::Mask ? RenderData::c_CullMaterialAlphaMask : 0u)
 			| (properties.AlphaMode == MaterialAlphaMode::Blend || transmissive ? RenderData::c_CullMaterialTransparent : 0u)
 			| (transmissive ? RenderData::c_CullMaterialTransmissive : 0u)
-			| (properties.UVProjection != MaterialUVProjection::Mesh ? RenderData::c_CullMaterialBoxProjected : 0u);
+			| (properties.UVProjection != MaterialUVProjection::Mesh ? RenderData::c_CullMaterialBoxProjected : 0u)
+			| (MaterialRipples::HasRipples(properties) ? RenderData::c_CullMaterialRipples : 0u);
 	}
 
 	uint32_t GetProjectionFlags(MaterialUVProjection projection)
@@ -115,6 +117,7 @@ namespace Strata::MaterialGPU
 			| (properties.DoubleSided ? RenderData::c_MaterialDoubleSided : 0u)
 			| (HasClearcoat(properties) ? RenderData::c_MaterialClearcoat : 0u)
 			| (IsTransmissive(properties) ? RenderData::c_MaterialTransmissive : 0u)
+			| (MaterialRipples::HasRipples(properties) ? RenderData::c_MaterialRipples : 0u)
 			| GetProjectionFlags(properties.UVProjection);
 		data.UVTransform = glm::vec4(properties.UVTiling, properties.UVOffset);
 		data.BaseColorMap = textureIndex(properties.BaseColorMap, TextureTable::c_White, TextureTable::c_White);

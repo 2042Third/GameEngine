@@ -103,6 +103,7 @@ namespace Strata
 			uint64_t TexturesVersion = 0;   // RayTracingScene::FollowTextureLevels: the levels rays read
 			uint64_t GeometryVersion = 0;   // RayTracingScene::GetGeometryVersion: what rays meet, characters in their poses
 			uint64_t LampsVersion = 0;      // Changes with the point, spot and rect lights paths meet
+			float RippleTime = 0.0f;        // The scene's time where a material ripples
 			// The sky's maps, held so that maps made later cannot take their address.
 			std::shared_ptr<const void> Environment;
 			glm::vec4 SunDirection = glm::vec4(0.0f);

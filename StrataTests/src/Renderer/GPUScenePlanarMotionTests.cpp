@@ -113,7 +113,8 @@ namespace
 		std::function<SceneCamera(float)> Camera;                                  // By the seconds since the start
 		std::function<void(Scene&, Entity mirror, Entity surface, float)> Move;    // The mirror or the things before it
 		glm::quat Rotation = c_FacesFront;
-		bool Ripples = false;
+		bool Ripples = false;      // Of a normal map
+		float WaterSpeed = -1.0f;  // Of a breeze's ripples on the material (RippleSpeed), 0 or more; the scenes' time runs with the frames
 	};
 
 	struct SmearErrors
@@ -154,6 +155,12 @@ namespace
 		MaterialProperties polished = PerfectMirror();
 		if (smear.Ripples)
 			polished.NormalMap = AddRipples(assets);
+		if (smear.WaterSpeed >= 0.0f)
+		{
+			polished.Ripples = 0.2f;
+			polished.RippleSize = 2.0f;
+			polished.RippleSpeed = smear.WaterSpeed;
+		}
 		const auto addMirror = [&](Scene& scene)
 		{
 			Entity mirror = AddMirror(scene, glm::vec3(0.0f), smear.Rotation, glm::vec2(16.0f));
@@ -185,8 +192,12 @@ namespace
 		options.PreExposure = 1.0f;
 		float seconds = 0.0f;
 		SceneCamera reflected;
+		scene.OnRuntimeStart();
+		stillScene.OnRuntimeStart();
 		for (uint32_t frame = 0; frame < c_MovingFrames; frame++)
 		{
+			scene.OnUpdateRuntime(Timestep(c_FrameSeconds));
+			stillScene.OnUpdateRuntime(Timestep(c_FrameSeconds));
 			seconds = static_cast<float>(frame) * c_FrameSeconds;
 			move(scene, mirror, surface, seconds);
 			move(openScene, {}, {}, seconds);
@@ -382,6 +393,28 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Motion")
 		// Toward them their own size changes too.
 		const SmearErrors walking = ReportSmear("walking toward a rippled puddle", { .Camera = WalkTowardPuddle, .Rotation = c_Puddle, .Ripples = true }, 1.0f);
 		CHECK(walking.Mirrored <= 1.35 * walking.Direct);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What water's ripples show stays about as sharp in motion, theirs or the camera's, as one frame of it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		// A breeze's ripples bend the picture so far that its texels are the limit, however many frames are gathered; what is asked is that
+		// the history washes no more out: without its waves of a frame ago it takes 1.8 times a single frame's error, a color of everything near.
+		for (const float speed : { 0.0f, 1.0f })
+		{
+			CAPTURE(speed);
+			const std::string water = speed > 0.0f ? "moving water" : "still ripples";
+			const SmearErrors standing = ReportSmear("standing before " + water, { .Camera = StandOverPuddle, .Rotation = c_Puddle, .WaterSpeed = speed }, 1.0f);
+			CHECK(standing.Mirrored <= (speed > 0.0f ? 1.5 : 1.2) * standing.MirroredSingle);
+			const SmearErrors strafing = ReportSmear("strafing past " + water, { .Camera = StrafeOverPuddle, .Rotation = c_Puddle, .WaterSpeed = speed }, 1.0f);
+			CHECK(strafing.Mirrored <= 1.5 * strafing.MirroredSingle);
+			const SmearErrors walking = ReportSmear("walking toward " + water, { .Camera = WalkTowardPuddle, .Rotation = c_Puddle, .WaterSpeed = speed }, 1.0f);
+			CHECK(walking.Mirrored <= 1.5 * walking.MirroredSingle);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

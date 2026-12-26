@@ -1,0 +1,84 @@
+#include "stpch.h"
+#include "Strata/Renderer/MaterialRipples.h"
+
+#include "Strata/Renderer/Material.h"
+
+#include <glm/gtc/constants.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace Strata::MaterialRipples
+{
+
+	namespace
+	{
+
+		// The shortest wave's length is the longest one's over 2 to this.
+		constexpr double c_Octaves = 4.0;
+		// Waves run up to this far to either side of the direction, most of them near it.
+		constexpr double c_SpreadDegrees = 80.0;
+		constexpr double c_Gravity = 9.81;           // m/s^2
+		constexpr double c_SurfaceTension = 7.28e-5; // Water's over its density, m^3/s^2: what drives waves under 2 cm
+		// Fractions that never line up (the golden ratio's and its two-dimensional kin's): no two waves share a length, a way or a start.
+		constexpr double c_GoldenRatio = 0.6180339887498949;
+		constexpr double c_PlasticRatio = 0.7548776662466927;
+		constexpr double c_PlasticRatio2 = 0.5698402909980532;
+
+		double GetFraction(double value)
+		{
+			return value - std::floor(value);
+		}
+
+		// Radians a second a wave of `number` radians a meter turns by, on deep water: long waves run faster, and ripples under 2 cm too
+		// (GetRippleSlopeChange in Include/Ripples.slang).
+		double GetFrequency(double number)
+		{
+			return std::sqrt(c_Gravity * number + c_SurfaceTension * number * number * number);
+		}
+
+		float Sanitize(float value, float least, float most, float otherwise)
+		{
+			return std::isfinite(value) ? std::clamp(value, least, most) : otherwise;
+		}
+
+	}
+
+	bool HasRipples(const MaterialProperties& properties)
+	{
+		return !properties.Unlit && properties.Ripples > 0.0f;
+	}
+
+	Settings GetSettings(const MaterialProperties& properties)
+	{
+		Settings settings;
+		settings.Strength = Sanitize(properties.Ripples, 0.0f, 1.0f, 0.0f);
+		settings.Size = Sanitize(properties.RippleSize, 0.01f, 100.0f, 1.0f);
+		settings.Speed = Sanitize(properties.RippleSpeed, 0.0f, 10.0f, 1.0f);
+		settings.Direction = Sanitize(properties.RippleDirection, -360.0f, 360.0f, 0.0f);
+		return settings;
+	}
+
+	void Build(const Settings& settings, const glm::vec3& cameraPosition, double time, std::span<RenderData::RippleWave, c_WaveCount> waves)
+	{
+		const double fullTurn = glm::two_pi<double>();
+		// Waves of every length are as steep, as the wind leaves them; together they make the strength's slope.
+		const double slope = static_cast<double>(settings.Strength) * c_SteepestSlope * std::sqrt(2.0 / c_WaveCount);
+		for (uint32_t index = 0; index < c_WaveCount; index++)
+		{
+			const double octave = (index + 0.8 * GetFraction(index * c_PlasticRatio)) * c_Octaves / c_WaveCount;
+			const double length = static_cast<double>(settings.Size) * std::exp2(-octave);
+			const double side = 2.0 * GetFraction(0.5 + index * c_GoldenRatio) - 1.0;
+			const double angle = glm::radians(static_cast<double>(settings.Direction) + side * std::sqrt(std::abs(side)) * c_SpreadDegrees);
+			const double number = fullTurn / length;
+			const double x = std::cos(angle) * number;
+			const double z = -std::sin(angle) * number;
+			const double turnsPerSecond = static_cast<double>(settings.Speed) * GetFrequency(number) / fullTurn;
+			const double turns = (x * cameraPosition.x + z * cameraPosition.z) / fullTurn - turnsPerSecond * time + index * c_PlasticRatio2;
+			// Within half a turn of 0, where a float is finest. A camera or a time that is no number leaves the wave where it starts.
+			const double phase = std::isfinite(turns) ? (turns - std::round(turns)) * fullTurn : 0.0;
+			waves[index] = RenderData::RippleWave(static_cast<float>(x), static_cast<float>(z), static_cast<float>(slope / number), static_cast<float>(phase));
+		}
+	}
+
+}

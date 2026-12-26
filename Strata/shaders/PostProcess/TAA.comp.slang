@@ -219,7 +219,7 @@ float GetReflectedShare(int2 pixel, float2 uv, float depth, float3 current, floa
 	float4 viewPoint = mul(u_Frame.InverseProjection, float4(UVToNDC(uv), depth, 1.0));
 	float3 toCamera = u_Frame.CameraForward.w > 0.5 ? float3(0.0, 0.0, 1.0) : normalize(-viewPoint.xyz / viewPoint.w);
 	float grazing = 1.0 - clamp(dot(OctahedralDecode(surface.xy), toCamera), 0.0, 1.0);
-	float reflectance = lerp(0.04, 1.0, clamp(surface.w, 0.0, 1.0));
+	float reflectance = lerp(0.04, 1.0, GetSurfaceMetallic(surface.w));
 	reflectance += (1.0 - reflectance) * grazing * grazing * grazing * grazing * grazing;
 	float reflected = reflectance * (Luminance(reflection.rgb) * exposure + reflection.a * c_Dark);
 	return clamp(reflected / (Luminance(current) * exposure + c_Dark), 0.0, 1.0);
@@ -291,6 +291,10 @@ void st_Main()
 		bool edge = any(nearestPixel != pixel) && !HasReflectedMotion(UnpackHalf2x16(u_ReflectedMotion.Load(int3(nearestPixel, 0)).r));
 		if (!edge && HasReflectedMotion(reflectedMotion) && all((reflectedUV >= float2(0.0))) && all((reflectedUV <= float2(1.0))))
 			share = GetReflectedShare(pixel, uv, depth, current, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure);
+		// What moving ripples showed nowhere a frame ago is this frame's alone, as far as the reflection is what the pixel shows.
+		float unseen = 0.0;
+		if (!edge && IsReflectionLost(reflectedMotion))
+			unseen = GetReflectedShare(pixel, uv, depth, current, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure);
 		if (held || share > 0.0)
 #else
 		if (held)
@@ -342,6 +346,9 @@ void st_Main()
 			// away against a history that never held them) shows from this frame.
 			if (u_Temporal.ReactiveMask != 0u)
 				weight = max(weight, u_Reactive.Load(int3(pixel, 0)).r);
+#ifdef ST_PLANAR_REFLECTIONS
+			weight = max(weight, unseen);
+#endif
 			float currentWeight = weight / (1.0 + Luminance(current) * exposure);
 			float historyWeight = (1.0 - weight) / (1.0 + Luminance(max(history, float3(0.0))) * exposure);
 			result = (current * currentWeight + history * historyWeight) / max(currentWeight + historyWeight, 1e-6);

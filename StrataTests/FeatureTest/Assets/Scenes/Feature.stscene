@@ -7311,6 +7311,37 @@
 			},
 			{
 				"Components": {
+					"MeshRenderer": {
+						"CastShadows": false,
+						"Material": "F7A0000000000018",
+						"Mesh": "0000000000000003"
+					},
+					"Name": {
+						"Name": "Feature Water"
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							3,
+							1,
+							2
+						],
+						"Translation": [
+							-4,
+							0.01,
+							7
+						]
+					}
+				},
+				"ID": "F7E00000000B1A12"
+			},
+			{
+				"Components": {
 					"Decal": {
 						"AffectsColor": true,
 						"AffectsEmission": true,

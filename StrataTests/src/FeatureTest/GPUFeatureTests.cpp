@@ -340,7 +340,7 @@ TEST_SUITE("GPU.FeatureTest")
 		}
 		CHECK(brightest > 1.5f * darkest);
 
-		// And the ground it lies on takes it: with and without the planes the view differs.
+		// And the water it lies on takes it: with and without the planes the view differs.
 		const auto draw = [&](bool planes)
 		{
 			SceneRenderOptions options;

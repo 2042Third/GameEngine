@@ -215,7 +215,7 @@ void EmitViewInstances(GPUProxy proxy, GeometryEntry entry, float fraction, uint
 		uint lod = ChooseLOD(geometrySubmesh, fraction);
 		uint doubleSided = (material & ST_CULL_MATERIAL_DOUBLE_SIDED) != 0u ? 2u : 0u;
 		uint bucket = mirrored | doubleSided | (geometry << 2) | phaseBit
-			| ((material & ST_CULL_MATERIAL_BOX_PROJECTED) != 0u ? ST_CULL_VIEW_BOX_BUCKET : 0u);
+			| ((material & ST_CULL_MATERIAL_VIEW_SPECIALIZED) != 0u ? ST_CULL_VIEW_BOX_BUCKET : 0u);
 		// A changed level cross-fades: both levels are drawn, with complementary masks. The writing pass keeps the state (an
 		// instance is drawn in one phase only, so each frame reads the previous frame's).
 		// Submeshes with one level have nothing to fade (nor any state), as on the CPU path.

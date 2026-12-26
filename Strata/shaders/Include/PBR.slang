@@ -90,6 +90,17 @@ float WidenRoughness(float perceptualRoughness, float3 normalDx, float3 normalDy
 	return sqrt(sqrt(clamp(alpha * alpha + kernel, 0.0, 1.0)));
 }
 
+// The roughness a surface shades with whose material hides slopes the pixel cannot show (AddRipples in Include/MaterialTextures.slang:
+// `hidden`, the mean of their squares): the lobe of `perceptualRoughness` as wide as those slopes spread it, or `widened` (WidenRoughness'
+// of what the pixel does show) where that is wider. Without hidden slopes `widened` to the bit.
+float AddHiddenSlopes(float widened, float perceptualRoughness, float hidden)
+{
+	if (hidden <= 0.0)
+		return widened;
+	float alpha = perceptualRoughness * perceptualRoughness;
+	return max(widened, sqrt(sqrt(min(alpha * alpha + hidden, 1.0))));
+}
+
 // How far below the geometric surface image light may still be reflected: a normal map can turn the reflected vector into
 // the surface, where it would see the surface itself; the fade reaches 0 about 15 degrees below it.
 static const float c_HorizonFadeWidth = 0.25;

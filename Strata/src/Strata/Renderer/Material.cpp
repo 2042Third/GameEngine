@@ -113,7 +113,20 @@ namespace Strata
 						.Color = true })
 				.Property("AttenuationDistance", &MaterialProperties::AttenuationDistance,
 					PropertyOptions { .Tooltip = "World units after which light in a transmissive volume has the attenuation color (0: the volume "
-						"absorbs nothing)", .Min = 0.0f, .Max = c_Unbounded, .Speed = 0.01f });
+						"absorbs nothing)", .Min = 0.0f, .Max = c_Unbounded, .Speed = 0.01f })
+				.Property("Ripples", &MaterialProperties::Ripples,
+					WithTooltip(range(0.0f, 1.0f), "Moving ripples, for water: how steep they are (0: none, 0.1 a quiet pond, 0.3 a breeze, 1 choppy). "
+						"Light and reflections bend with them; the surface itself stays flat. They run while the game does, and stand still in the edited "
+						"scene and while paused. They lie on the world's level plane, so steep surfaces show none"))
+				.Property("RippleSize", &MaterialProperties::RippleSize,
+					PropertyOptions { .Tooltip = "Length of the longest ripples in meters, whatever the entity's scale; shorter ones run among them, down to a "
+						"sixteenth. A puddle 0.3, a pond 1, a lake 2 to 5", .Min = 0.01f, .Max = 100.0f, .Speed = 0.01f })
+				.Property("RippleSpeed", &MaterialProperties::RippleSpeed,
+					PropertyOptions { .Tooltip = "How fast they run, times real water's speed: 1 as waves of their length do (a 1 m wave 1.25 m/s, short ones "
+						"slower), 0 stands still", .Min = 0.0f, .Max = 10.0f, .Speed = 0.01f })
+				.Property("RippleDirection", &MaterialProperties::RippleDirection,
+					PropertyOptions { .Tooltip = "The way the wind drives them, in degrees about the up axis: 0 toward +X (red), 90 toward -Z", .Min = -360.0f,
+						.Max = 360.0f, .Speed = 1.0f });
 
 			// Specular scales the dielectric's reflection only: an unlit material reflects nothing, and a fully metallic one without
 			// a metallic map is all metal.
@@ -129,6 +142,19 @@ namespace Strata
 					if (values.Metallic >= 1.0f && !values.MetallicMap.IsValid())
 						return std::string("A fully metallic surface reflects its base color: Specular scales only what is not metal");
 					return std::string();
+				};
+			}
+			for (PropertyInfo& property : properties)
+			{
+				if (!property.Name.starts_with("Ripple"))
+					continue;
+				const bool amount = property.Name == "Ripples";
+				property.InactiveReason = [amount](const void* material)
+				{
+					const MaterialProperties& values = *static_cast<const MaterialProperties*>(material);
+					if (values.Unlit)
+						return std::string("Unlit materials show no light, nor how ripples bend it");
+					return amount || values.Ripples > 0.0f ? std::string() : std::string("Ripples is 0");
 				};
 			}
 			// A channel has nothing to read without its map.

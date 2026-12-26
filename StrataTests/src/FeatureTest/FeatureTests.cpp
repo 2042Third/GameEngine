@@ -181,6 +181,13 @@ TEST_SUITE("FeatureTest")
 			CHECK(box->GetProperties().UVTiling == glm::vec2(0.5f));
 			CHECK(box->GetProperties().NormalMap == ground->GetProperties().NormalMap);
 		}
+		// The water in the mirror.
+		const Ref<Material> water = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath("Materials/FeatureWater.stmat")));
+		REQUIRE(water);
+		CHECK(water->GetProperties().Ripples == 0.3f);
+		CHECK(water->GetProperties().RippleSize == 0.5f);
+		CHECK(water->GetProperties().RippleSpeed == 1.5f);
+		CHECK(water->GetProperties().RippleDirection == 30.0f);
 		const Ref<Material> panel = std::dynamic_pointer_cast<Material>(manager->LoadAssetSync(manager->FindAssetByPath("Materials/FeatureLightPanel.stmat")));
 		REQUIRE(panel);
 		CHECK(panel->GetProperties().RoughnessMap == mask);

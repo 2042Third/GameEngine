@@ -1096,8 +1096,8 @@ namespace Strata
 		bool Mirrored = false;  // Instances with a mirroring transform: front faces wind clockwise
 		bool Skinned = false;   // Posed skinned instances: the skinned pipelines blend their palettes
 		bool AlphaMask = false; // Shadow batches: alpha-tested casters
-		// Box-projected materials (MaterialUVProjection): the pixel shaders' box specialization. Shadow batches: alpha-tested
-		// casters only (the others run no pixel shader).
+		// Box-projected (MaterialUVProjection) and in the view also rippling materials (MaterialProperties::Ripples): the pixel shaders'
+		// specialization. Shadow batches: alpha-tested casters only (the others run no pixel shader).
 		bool BoxProjected = false;
 		uint32_t Cascade = 0;   // Shadow batches
 		uint32_t FirstInstance = 0; // Into the draw list (SceneRenderer::GetDrawList, GetShadowDrawList)
@@ -1517,8 +1517,8 @@ namespace Strata
 			// probes. GetScenePipeline sets it from the frame, so that High's frames draw with the field forms alone, as before the
 			// near probes.
 			bool NearProbes = false;
-			// Draws of box-projected materials (SceneDrawBatch::BoxProjected): the pixel shader's box specialization
-			// (GetBoxSpecialization), so the others run a shader without the box's code at all.
+			// Draws of box-projected and rippling materials (SceneDrawBatch::BoxProjected): the pixel shader's specialization
+			// (GetMaterialSpecialization), so the others run a shader without the box's code at all.
 			bool BoxProjected = false;
 			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
 			// sets it from the frame, so frames without decals draw with the shaders of before them.
@@ -1526,6 +1526,9 @@ namespace Strata
 			// Every pass that draws meshes in the view of a frame with a clip plane (m_ClipPlane): the vertex shaders that write the
 			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
 			bool Clipped = false;
+			// With BoxProjected, in a scene with a rippling material (RenderSceneGPU::HasRipplingMaterials): the specialization holds the
+			// ripples' code as well. GetScenePipeline sets it from the frame, so box-projected draws of other scenes keep their shaders.
+			bool Ripples = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -2211,8 +2214,9 @@ namespace Strata
 		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
 		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
 		bool PrepareScenePipeline(const PipelineKey& key);
-		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
-		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
+		// A scene pixel shader's form for box-projected materials, and with `ripples` for rippling ones too
+		// (Include/MaterialTextures.slang's c_MaterialForms), made once.
+		nvrhi::IShader* GetMaterialSpecialization(nvrhi::IShader* shader, bool ripples);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
 		nvrhi::IGraphicsPipeline* GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache, nvrhi::IShader* pixelShader,
 			nvrhi::IBindingLayout* layout, const nvrhi::FramebufferInfo& framebufferInfo);
@@ -2310,8 +2314,11 @@ namespace Strata
 		void BuildBatches(std::vector<SortItem>& draws, std::vector<SceneDrawBatch>& outBatches, std::vector<uint32_t>& outDrawList);
 		// Uploads what changed of the draw lists (the render scene's GPU copy uploads the instances, palettes and material data).
 		void UploadSceneData(nvrhi::ICommandList* commandList, bool drawListsRecreated);
-		// The box-world materials' camera offsets for the frame's camera (m_BoxWorldBuffer), where they changed.
-		void UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated);
+		// What the render scene's materials need of this view (m_MaterialViewBuffer), where it changed: the box-world materials' camera
+		// offsets and the rippling ones' waves at a scene time in seconds, `sincePrevious` after the frame motion is measured from. And
+		// how many rows that is.
+		void UploadMaterialViews(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, double time, float sincePrevious, bool bufferRecreated);
+		size_t GetMaterialViewRows() const;
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);
 		// The same of the characters only rays meet: what stands behind the camera shows in a mirror.
@@ -2994,11 +3001,12 @@ namespace Strata
 		bool m_LocalShadowAtlasCleared = false;
 		nvrhi::BufferHandle m_LocalShadowBuffer;      // RenderData::LocalShadowData per slot
 		// Per box-world material of the render scene's mirror (RenderSceneGPU::GetBoxWorldSlots) the camera's offset in its tiles
-		// (RenderData::BoxWorldOffset, scene set SRV 66): the renderer's own, as mirrors are shared by renderers with other
-		// cameras. What the frame worked out, and what the buffer holds.
-		nvrhi::BufferHandle m_BoxWorldBuffer;
-		std::vector<RenderData::BoxWorldOffset> m_BoxWorldBuild;
-		std::vector<RenderData::BoxWorldOffset> m_BoxWorldUploaded;
+		// (RenderData::BoxWorldOffset), then per rippling one (GetRipples) MaterialRipples::c_RowCount rows, in rows of the scene
+		// set's SRV 66: the renderer's own, as mirrors are shared by renderers with other cameras. What the frame worked out, and what
+		// the buffer holds.
+		nvrhi::BufferHandle m_MaterialViewBuffer;
+		std::vector<glm::vec4> m_MaterialViewBuild;
+		std::vector<glm::vec4> m_MaterialViewUploaded;
 		nvrhi::BufferHandle m_ReflectionProbeBuffer;  // RenderData::ReflectionProbeBuffer
 		nvrhi::BufferHandle m_RoomBuffer;             // RenderData::RoomBuffer
 		RoomList m_Rooms;                             // The frame's
@@ -3398,7 +3406,13 @@ namespace Strata
 		std::optional<std::chrono::steady_clock::time_point> m_LastExposureTime;
 
 		std::vector<std::pair<PipelineKey, nvrhi::GraphicsPipelineHandle>> m_ScenePipelines;
-		std::vector<std::pair<nvrhi::IShader*, nvrhi::ShaderHandle>> m_BoxShaders; // GetBoxSpecialization's: per base shader
+		struct MaterialSpecialization
+		{
+			nvrhi::IShader* Base = nullptr;
+			bool Ripples = false;
+			nvrhi::ShaderHandle Shader;
+		};
+		std::vector<MaterialSpecialization> m_MaterialShaders; // GetMaterialSpecialization's
 
 		// Overlays (SceneRenderOptions)
 		nvrhi::ShaderHandle m_GridPixelShader;
@@ -3592,6 +3606,7 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_PlanarMergePipeline;
 		nvrhi::BindingSetHandle m_PlanarSurfaceSet;
 		std::array<nvrhi::ITexture*, c_PlanarSetTextures> m_PlanarSetBound = {};
+		nvrhi::IBuffer* m_PlanarSetMaterialViews = nullptr; // In frames temporal anti-aliasing resolves: the ripples' waves
 		nvrhi::BindingSetHandle m_PlanarMergeSet;
 		nvrhi::ITexture* m_PlanarMergeBound = nullptr;
 		LentView m_Lent;                      // Set around a mirrored view's frame by the renderer it belongs to
@@ -3785,6 +3800,7 @@ namespace Strata
 			glm::vec3 Position = glm::vec3(0.0f);
 		};
 		MotionCamera m_MotionCamera;
+		double m_MotionTime = 0.0; // The scene's then
 		nvrhi::TextureHandle m_VelocityTexture;
 		nvrhi::FramebufferHandle m_MotionPrepassFramebuffer; // The prepass's attachments and the velocity target
 		// Scene/Mesh*Clipped.vert by skinned + 2 * velocity, made by the first pipeline that needs each: a device without clip

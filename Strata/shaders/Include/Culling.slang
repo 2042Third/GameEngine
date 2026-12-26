@@ -24,6 +24,7 @@
 #define ST_CULL_MATERIAL_TRANSPARENT   8u
 #define ST_CULL_MATERIAL_TEXTURED      16u
 #define ST_CULL_MATERIAL_BOX_PROJECTED 64u
+#define ST_CULL_MATERIAL_VIEW_SPECIALIZED 192u // c_CullMaterialViewSpecialized: box-projected or rippling
 
 // GPUProxy::Flags: RenderProxyFlags below this shift, the override material slot plus one above it.
 #define ST_PROXY_OVERRIDE_SHIFT        8u
@@ -41,7 +42,7 @@
 #define ST_CULL_GEOMETRY_SKINNED       2u
 #define ST_CULL_VIEW_BUCKETS           64u
 #define ST_CULL_SECOND_PHASE_BUCKET    16u  // MakeViewBucket's second-phase bit
-#define ST_CULL_VIEW_BOX_BUCKET        32u  // MakeViewBucket's box-projected bit (c_CullViewBoxProjected)
+#define ST_CULL_VIEW_BOX_BUCKET        32u  // MakeViewBucket's box-projected or rippling bit (c_CullViewBoxProjected)
 #define ST_CULL_SHADOW_BUCKETS         128u
 #define ST_CULL_SHADOW_ALPHA_MASK_BUCKET 16u // MakeShadowBucket's alpha-masked bit
 #define ST_CULL_SHADOW_SECOND_PHASE_BUCKET 32u // MakeShadowBucket's second-phase bit

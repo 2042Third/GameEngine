@@ -10,6 +10,7 @@
 #include "Strata/Renderer/LODSelection.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
+#include "Strata/Renderer/MaterialRipples.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
@@ -452,7 +453,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(63),
 			nvrhi::BindingLayoutItem::Texture_SRV(64),
 			nvrhi::BindingLayoutItem::Texture_SRV(65), // The GI's never-black floor: cascade 0's probe bounds (Include/GIField.slang)
-			// The box-world materials' camera offsets (RenderData::BoxWorldOffset, Include/MaterialTextures.slang)
+			// What materials need of the view: camera offsets and ripples (Include/Ripples.slang's u_MaterialViews)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(66),
 			// The frame's decals and their lists per light cluster (Include/Decals.slang; the decal forms of the opaque pass)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(67),
@@ -1233,7 +1234,7 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(58, boundLocalRanges),
 				nvrhi::BindingSetItem::Texture_SRV(59, boundAreaMasks, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture2DArray),
 				nvrhi::BindingSetItem::Texture_SRV(60, boundBackAtlas),
-				nvrhi::BindingSetItem::StructuredBuffer_SRV(66, m_BoxWorldBuffer),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(66, m_MaterialViewBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(67, m_DecalBuffer),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(68, decalClusters),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(1, m_SceneGPU->GetMaterialBuffer()),
@@ -1668,21 +1669,34 @@ namespace Strata
 		m_FrameConstantWrites++;
 	}
 
-	void SceneRenderer::UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated)
+	size_t SceneRenderer::GetMaterialViewRows() const
 	{
-		// The camera's place in each box-world material's tiles, in double (MaterialGPU::GetBoxWorldOffset): written again only
-		// when an entry changed (the camera moved, a material changed) or the buffer is new.
+		return m_SceneGPU->GetBoxWorldSlots().size() + m_SceneGPU->GetRipples().size() * MaterialRipples::c_RowCount;
+	}
+
+	void SceneRenderer::UploadMaterialViews(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, double time, float sincePrevious, bool bufferRecreated)
+	{
+		// The camera's place in each box-world material's tiles (MaterialGPU::GetBoxWorldOffset) and the rippling materials' waves
+		// there at the scene's time, both worked out in double: written again only when a row changed (the camera moved, time went
+		// on, a material changed) or the buffer is new.
 		const std::span<const uint32_t> slots = m_SceneGPU->GetBoxWorldSlots();
-		m_BoxWorldBuild.resize(slots.size());
+		const std::span<const MaterialRipples::Settings> ripples = m_SceneGPU->GetRipples();
+		m_MaterialViewBuild.resize(GetMaterialViewRows());
 		for (size_t index = 0; index < slots.size(); index++)
 		{
 			const RenderData::MaterialData* data = slots[index] != RenderSceneGPU::c_NoBoxWorldSlot ? m_SceneGPU->GetMaterialData(slots[index]) : nullptr;
-			m_BoxWorldBuild[index] = data ? MaterialGPU::GetBoxWorldOffset(cameraPosition, glm::vec2(data->UVTransform)) : RenderData::BoxWorldOffset(0.0f);
+			m_MaterialViewBuild[index] = data ? MaterialGPU::GetBoxWorldOffset(cameraPosition, glm::vec2(data->UVTransform)) : RenderData::BoxWorldOffset(0.0f);
 		}
-		if (m_BoxWorldBuild.empty() || (!bufferRecreated && m_BoxWorldBuild == m_BoxWorldUploaded))
+		for (size_t index = 0; index < ripples.size(); index++)
+		{
+			RenderData::RippleWave* waves = m_MaterialViewBuild.data() + slots.size() + index * MaterialRipples::c_RowCount;
+			MaterialRipples::Build(ripples[index], cameraPosition, time, std::span<RenderData::RippleWave, MaterialRipples::c_WaveCount>(waves, MaterialRipples::c_WaveCount));
+			waves[MaterialRipples::c_WaveCount] = glm::vec4(sincePrevious * ripples[index].Speed, 0.0f, 0.0f, 0.0f);
+		}
+		if (m_MaterialViewBuild.empty() || (!bufferRecreated && m_MaterialViewBuild == m_MaterialViewUploaded))
 			return;
-		commandList->writeBuffer(m_BoxWorldBuffer, m_BoxWorldBuild.data(), m_BoxWorldBuild.size() * sizeof(RenderData::BoxWorldOffset));
-		m_BoxWorldUploaded = m_BoxWorldBuild;
+		commandList->writeBuffer(m_MaterialViewBuffer, m_MaterialViewBuild.data(), m_MaterialViewBuild.size() * sizeof(glm::vec4));
+		m_MaterialViewUploaded = m_MaterialViewBuild;
 	}
 
 	void SceneRenderer::ExecuteFrame(nvrhi::ICommandList* commandList)
@@ -2761,19 +2775,21 @@ namespace Strata
 		return true;
 	}
 
-	nvrhi::IShader* SceneRenderer::GetBoxSpecialization(nvrhi::IShader* shader)
+	nvrhi::IShader* SceneRenderer::GetMaterialSpecialization(nvrhi::IShader* shader, bool ripples)
 	{
-		for (const auto& [base, specialized] : m_BoxShaders)
+		for (const MaterialSpecialization& known : m_MaterialShaders)
 		{
-			if (base == shader)
-				return specialized;
+			if (known.Base == shader && known.Ripples == ripples)
+				return known.Shader;
 		}
-		// Include/MaterialTextures.slang's c_BoxProjectedDraws (specialization constant 0), a 32-bit boolean: the driver drops the
-		// other projection's code from each form, so draws of mesh-projected materials keep the registers they had.
-		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, 1);
+		// Include/MaterialTextures.slang's c_MaterialForms (specialization constant 0): the driver drops what a form does not have, so
+		// that draws of other materials keep the registers they had.
+		constexpr uint32_t c_FormBox = 1;
+		constexpr uint32_t c_FormRipples = 2;
+		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, c_FormBox | (ripples ? c_FormRipples : 0u));
 		nvrhi::ShaderHandle specialized = Renderer::GetPipelines().GetShaderSpecialization(shader, constant);
-		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for box projections", shader->getDesc().debugName);
-		m_BoxShaders.emplace_back(shader, specialized);
+		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for box projections and ripples", shader->getDesc().debugName);
+		m_MaterialShaders.push_back({ shader, ripples, specialized });
 		return specialized;
 	}
 
@@ -2855,6 +2871,9 @@ namespace Strata
 			&& (key.PassType == Pass::Prepass || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
 				|| key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadowMasked
 				|| key.PassType == Pass::LocalShadowBackMasked);
+		// And that with the ripples' code only where a scene has a rippling material and the pass reads normals.
+		key.Ripples = key.BoxProjected && m_SceneGPU->HasRipplingMaterials()
+			&& ((key.PassType == Pass::Prepass && key.Surface) || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass);
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)
@@ -2952,7 +2971,7 @@ namespace Strata
 			case Pass::Wireframe:    desc.PS = m_WireframePixelShader; break;
 		}
 		if (key.BoxProjected)
-			desc.PS = GetBoxSpecialization(desc.PS);
+			desc.PS = GetMaterialSpecialization(desc.PS, key.Ripples);
 		desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout() };
 		if (shadowPass)
 			desc.bindingLayouts.push_back(m_ShadowPushLayout);
@@ -3951,8 +3970,7 @@ namespace Strata
 			&& EnsureBufferCapacity(m_LightBoundsBuffer, m_GPULightsFrame ? m_GPULightRecords : m_LightBounds.size(), sizeof(RenderData::LightBounds), "LightBounds",
 				buffersRecreated, BufferKind::StructuredUAV)
 			&& EnsureBufferCapacity(m_LocalShadowBuffer, m_LocalShadowData.size(), sizeof(RenderData::LocalShadowData), "LocalShadows", buffersRecreated)
-			&& EnsureBufferCapacity(m_BoxWorldBuffer, m_SceneGPU->GetBoxWorldSlots().size(), sizeof(RenderData::BoxWorldOffset), "BoxWorldOffsets",
-				buffersRecreated)
+			&& EnsureBufferCapacity(m_MaterialViewBuffer, GetMaterialViewRows(), sizeof(glm::vec4), "MaterialViews", buffersRecreated)
 			&& EnsureBufferCapacity(m_DecalBuffer, m_FrameDecals.size(), sizeof(RenderData::DecalData), "Decals", buffersRecreated)
 			&& EnsureBufferCapacity(m_DecalBoundsBuffer, m_FrameDecalBounds.size(), sizeof(RenderData::DecalBounds), "DecalBounds", buffersRecreated)
 			// Every cluster's list from the first frame with decals on; frames without decals read none.
@@ -4059,8 +4077,13 @@ namespace Strata
 		// The near probes are read where they ran this frame (GIFieldConstants::NearSize.w: Ultra's, and not pending).
 		m_NearFieldFrame = m_FieldFrame && (m_GIFrame || m_Lent.Field) && m_GIFieldConstants.NearSize.w > 0.0f;
 		m_Stats.GINearProbesShaded = m_NearFieldFrame;
+		frame.TimeParams.y = static_cast<float>(m_SceneGPU->GetBoxWorldSlots().size());
 		WriteFrameConstants(commandList, frame);
-		UploadBoxWorldOffsets(commandList, camera.Position, buffersRecreated);
+		// A scene that began anew, or stood long, has no waves worth following.
+		constexpr double c_LongestStep = 0.25;
+		const double sincePrevious = m_Stats.MotionHistory ? scene.GetTime() - m_MotionTime : 0.0;
+		UploadMaterialViews(commandList, camera.Position, scene.GetTime(), sincePrevious > 0.0 && sincePrevious <= c_LongestStep ? static_cast<float>(sincePrevious) : 0.0f,
+			buffersRecreated);
 		commandList->writeBuffer(m_GIFieldConstantBuffer, &m_GIFieldConstants, sizeof(m_GIFieldConstants));
 		UploadSceneData(commandList, drawListsRecreated);
 		if (!m_LocalShadowData.empty())
@@ -4400,6 +4423,7 @@ namespace Strata
 				commandList->endMarker();
 			}
 			m_MotionCamera = MotionCamera { frame.View, camera.Projection, camera.Position };
+			m_MotionTime = scene.GetTime();
 			if (m_TemporalFrame)
 			{
 				commandList->beginMarker("TAA");

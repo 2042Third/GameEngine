@@ -29,6 +29,7 @@
 #define ST_MATERIAL_TRANSMISSIVE 32u
 #define ST_MATERIAL_BOX_OBJECT   64u // The box projections (Include/MaterialTextures.slang's GetMaterialUV)
 #define ST_MATERIAL_BOX_WORLD    128u
+#define ST_MATERIAL_RIPPLES      256u // Moving ripples (Include/MaterialTextures.slang's AddRipples)
 
 #define ST_INSTANCE_MIRRORED 1u // Negative determinant: winding and tangent handedness are flipped
 #define ST_INSTANCE_SKINNED  2u // Posed: SkinPalette is the first joint matrix of its palette (the skinned pipelines)
@@ -39,6 +40,27 @@
 #define ST_INSTANCE_NO_DECALS 8u
 // The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
 static const float c_SurfaceLightMarker = -1.0;
+
+// A rippling material's pixels name its waves there too (MaterialData::RippleIndex, of the first c_MarkedRipples), for what follows their
+// planar reflections: 2 for each index and 2 more are added to the factor. Read the factor with GetSurfaceMetallic.
+static const uint c_MarkedRipples = 64u;
+
+float MarkRipples(float metallic, uint rippleIndex)
+{
+	return rippleIndex < c_MarkedRipples ? metallic + 2.0 * float(rippleIndex + 1u) : metallic;
+}
+
+bool GetMarkedRipples(float marked, out uint rippleIndex)
+{
+	bool rippling = marked > 1.5;
+	rippleIndex = rippling ? uint(0.5 * marked) - 1u : 0u;
+	return rippling;
+}
+
+float GetSurfaceMetallic(float marked)
+{
+	return marked > 1.5 ? marked - 2.0 * floor(0.5 * marked) : clamp(marked, 0.0, 1.0);
+}
 
 #define ST_LIGHT_POINT 0u
 #define ST_LIGHT_SPOT  1u
@@ -89,7 +111,7 @@ struct FrameConstants
 	uint4 LightCounts;              // x: punctual lights in the light buffer, z: decals in the decal buffer (Include/Decals.slang)
 	uint4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 	float4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
-	float4 TimeParams;                // x: scene time in seconds
+	float4 TimeParams;                // x: scene time in seconds, y: the row of u_MaterialViews the materials' ripples begin at (Include/Ripples.slang)
 	// x: background mip (blur), y: 1 when the environment is the background; the scene's rooms (Include/OutdoorAir.slang), in frames
 	// with haze or fog: z: 1 when the scene has any, w: how near the camera (meters) no ray from it enters one in view
 	float4 SkyParams;
@@ -275,8 +297,8 @@ struct MaterialData
 	float4 Absorption;         // rgb: absorbed per world unit inside a transmissive volume (Beer's law), w: the dielectric's F0 from its IOR
 	uint MetallicMap;
 	uint MapChannels;          // The channel (0 R, 1 G, 2 B, 3 A) of the roughness (bits 0-1), metallic (2-3) and occlusion (4-5) maps
-	uint ProjectionIndex;      // ST_MATERIAL_BOX_WORLD: its entry in u_BoxWorldOffsets (Include/MaterialTextures.slang)
-	uint Padding0;
+	uint ProjectionIndex;      // ST_MATERIAL_BOX_WORLD: its row of u_MaterialViews (Include/MaterialTextures.slang)
+	uint RippleIndex;          // ST_MATERIAL_RIPPLES: its place among the rippling materials there
 };
 
 StructuredBuffer<MaterialData> u_Materials : register(t1);

@@ -58,6 +58,10 @@ TEST_SUITE("Renderer.Material")
 		properties.Thickness = 0.25f;
 		properties.AttenuationColor = { 0.5f, 0.75f, 1.0f };
 		properties.AttenuationDistance = 2.0f;
+		properties.Ripples = 0.25f;
+		properties.RippleSize = 3.0f;
+		properties.RippleSpeed = 0.5f;
+		properties.RippleDirection = -45.0f;
 
 		Ref<Material> source = Material::Create(properties);
 		const std::string text = JsonUtils::Dump(source->Serialize(), 1, '\t');
@@ -87,6 +91,10 @@ TEST_SUITE("Renderer.Material")
 		CHECK(result.Thickness == properties.Thickness);
 		CHECK(result.AttenuationColor == properties.AttenuationColor);
 		CHECK(result.AttenuationDistance == properties.AttenuationDistance);
+		CHECK(result.Ripples == properties.Ripples);
+		CHECK(result.RippleSize == properties.RippleSize);
+		CHECK(result.RippleSpeed == properties.RippleSpeed);
+		CHECK(result.RippleDirection == properties.RippleDirection);
 		CHECK(result.RoughnessChannel == MaterialChannel::R);
 		CHECK(result.MetallicChannel == MaterialChannel::A);
 		CHECK(result.OcclusionChannel == MaterialChannel::G);
@@ -277,7 +285,7 @@ TEST_SUITE("Renderer.Material")
 			{ "Strata", { { "Format", "Material" }, { "Version", 1 } } },
 			{ "Material", {
 				{ "Clearcoat", 2.0f }, { "ClearcoatRoughness", -1.0f }, { "Transmission", 1.5f }, { "IOR", 0.5f }, { "Thickness", -2.0f },
-				{ "AttenuationDistance", -1.0f }, { "Specular", -1.0f }
+				{ "AttenuationDistance", -1.0f }, { "Specular", -1.0f }, { "Ripples", 2.0f }, { "RippleSize", 0.0f }, { "RippleSpeed", -1.0f }
 			} }
 		};
 		std::vector<std::string> warnings;
@@ -292,6 +300,9 @@ TEST_SUITE("Renderer.Material")
 		CHECK(loaded.Thickness == 0.0f);
 		CHECK(loaded.AttenuationDistance == 0.0f);
 		CHECK(loaded.Specular == 0.0f);
+		CHECK(loaded.Ripples == 1.0f);
+		CHECK(loaded.RippleSize > 0.0f);
+		CHECK(loaded.RippleSpeed == 0.0f);
 
 		// Values set in code (an importer, a test) are bounded where the GPU data is built.
 		MaterialProperties outside;
@@ -532,7 +543,7 @@ TEST_SUITE("Renderer.Material")
 	TEST_CASE("Material reflection describes every property")
 	{
 		const std::vector<PropertyInfo>& properties = Material::GetPropertyInfos();
-		CHECK(properties.size() == 35);
+		CHECK(properties.size() == 39);
 		for (const char* name : { "RoughnessMap", "MetallicMap", "ClearcoatMap", "ClearcoatRoughnessMap", "ClearcoatNormalMap", "TransmissionMap" })
 		{
 			const PropertyInfo* map = FindProperty(properties, name);
@@ -541,7 +552,7 @@ TEST_SUITE("Renderer.Material")
 			CHECK(map->AssetFilter == AssetType::Texture);
 		}
 		for (const char* name : { "Clearcoat", "ClearcoatRoughness", "Transmission", "IOR", "Specular", "Thickness", "AttenuationColor",
-			"AttenuationDistance" })
+			"AttenuationDistance", "Ripples", "RippleSize", "RippleSpeed", "RippleDirection" })
 		{
 			const PropertyInfo* property = FindProperty(properties, name);
 			REQUIRE(property);
@@ -583,6 +594,23 @@ TEST_SUITE("Renderer.Material")
 		CHECK(specular->GetInactiveReason(&surface).empty());
 		surface.Unlit = true;
 		CHECK_FALSE(specular->GetInactiveReason(&surface).empty());
+
+		// An unlit surface shows no ripples, and without ripples their size, speed and direction do nothing.
+		const PropertyInfo* ripples = FindProperty(properties, "Ripples");
+		REQUIRE(ripples);
+		CHECK_FALSE(ripples->GetInactiveReason(&surface).empty());
+		surface.Unlit = false;
+		CHECK(ripples->GetInactiveReason(&surface).empty());
+		for (const char* name : { "RippleSize", "RippleSpeed", "RippleDirection" })
+		{
+			CAPTURE(name);
+			const PropertyInfo* property = FindProperty(properties, name);
+			REQUIRE(property);
+			surface.Ripples = 0.0f;
+			CHECK_FALSE(property->GetInactiveReason(&surface).empty());
+			surface.Ripples = 0.5f;
+			CHECK(property->GetInactiveReason(&surface).empty());
+		}
 	}
 
 	TEST_CASE("The CPU sort key orders the box projection with the pipeline state, above the mesh")

@@ -452,6 +452,7 @@ namespace Strata
 		m_MaterialUsesDefault[slot] = 0;
 		m_MaterialComplete[slot] = 0;
 		RenderData::MaterialData data = {};
+		MaterialRipples::Settings ripples;
 		uint32_t flags = 0;
 		if (handle.IsValid() && assets)
 		{
@@ -472,6 +473,7 @@ namespace Strata
 					return loaded && loaded->GetTableIndex() != TextureTable::c_InvalidIndex ? loaded->GetTableIndex() : loadingIndex;
 				});
 				flags = MaterialGPU::GetFlags(material->GetProperties());
+				ripples = MaterialRipples::GetSettings(material->GetProperties());
 				// Complete for decals: its base color map's coverage is known, or never will be (a texture the project does not have,
 				// or one that failed to load), when it draws with the stand-in as meshes do, so a broken decal shows rather than
 				// vanishing without a word.
@@ -498,41 +500,53 @@ namespace Strata
 				}
 			}
 		}
-		SetBoxWorldIndex(slot, data);
+		data.ProjectionIndex = SetListed(m_BoxWorld, slot, (data.Flags & RenderData::c_MaterialBoxWorld) != 0).value_or(0);
+		const uint32_t rippled = m_Ripples.Indices[slot];
+		if (rippled != c_NotListed)
+			m_RippleSettings[rippled] = {};
+		const std::optional<uint32_t> rippleIndex = SetListed(m_Ripples, slot, (data.Flags & RenderData::c_MaterialRipples) != 0);
+		data.RippleIndex = rippleIndex.value_or(0);
+		if (rippleIndex)
+		{
+			m_RippleSettings.resize(m_Ripples.Slots.size());
+			m_RippleSettings[*rippleIndex] = ripples;
+		}
 		m_MaterialData[slot] = data;
 		SetMaterialFlags(slot, flags);
 	}
 
-	void RenderSceneGPU::SetBoxWorldIndex(uint32_t slot, RenderData::MaterialData& data)
+	std::optional<uint32_t> RenderSceneGPU::SetListed(MaterialList& list, uint32_t slot, bool listed)
 	{
-		if (slot >= m_BoxWorldIndices.size())
-			m_BoxWorldIndices.resize(static_cast<size_t>(slot) + 1, c_NotListed);
-		uint32_t& index = m_BoxWorldIndices[slot];
-		const bool boxWorld = (data.Flags & RenderData::c_MaterialBoxWorld) != 0;
-		if (!boxWorld && index == c_NotListed)
-			return;
-		if (!boxWorld)
+		if (slot >= list.Indices.size())
+			list.Indices.resize(static_cast<size_t>(slot) + 1, c_NotListed);
+		uint32_t& index = list.Indices[slot];
+		if (!listed)
 		{
-			m_BoxWorldSlots[index] = c_NoBoxWorldSlot;
-			m_BoxWorldFree.push_back(index);
-			index = c_NotListed;
-			return;
+			if (index != c_NotListed)
+			{
+				list.Slots[index] = c_NoBoxWorldSlot;
+				list.Free.push_back(index);
+				list.Used--;
+				index = c_NotListed;
+			}
+			return std::nullopt;
 		}
 		if (index == c_NotListed)
 		{
-			if (!m_BoxWorldFree.empty())
+			if (!list.Free.empty())
 			{
-				index = m_BoxWorldFree.back();
-				m_BoxWorldFree.pop_back();
-				m_BoxWorldSlots[index] = slot;
+				index = list.Free.back();
+				list.Free.pop_back();
+				list.Slots[index] = slot;
 			}
 			else
 			{
-				index = static_cast<uint32_t>(m_BoxWorldSlots.size());
-				m_BoxWorldSlots.push_back(slot);
+				index = static_cast<uint32_t>(list.Slots.size());
+				list.Slots.push_back(slot);
 			}
+			list.Used++;
 		}
-		data.ProjectionIndex = index;
+		return index;
 	}
 
 	bool RenderSceneGPU::AssetTablesChanged(const RenderScene& renderScene, const Ref<AssetManagerBase>& assets) const
@@ -572,7 +586,8 @@ namespace Strata
 		m_MaterialTextures.resize(materialSlots, GetNoTextures());
 		m_MaterialTexturePositions.resize(materialSlots, std::array<uint32_t, MaterialGPU::c_TextureMapCount> {});
 		m_TransparentPositions.resize(materialSlots, c_NotListed);
-		m_BoxWorldIndices.resize(materialSlots, c_NotListed);
+		m_BoxWorld.Indices.resize(materialSlots, c_NotListed);
+		m_Ripples.Indices.resize(materialSlots, c_NotListed);
 
 		// Another manager (or none) means other objects for every handle; so does a manager that no longer remembers the
 		// changes since the tables were built.

@@ -614,21 +614,24 @@ void st_Main()
 	{
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, true);
 		float metallic = clamp(material.Metallic * maps.Metallic, 0.0, 1.0);
-		float3 shadingNormal = GetShadingNormal(material, uv, v_Normal, v_Tangent, st_FrontFacing);
+		float hiddenSlopes;
+		float3 shadingNormal = GetShadingNormal(material, uv, v_RelativePosition, v_Normal, v_Tangent, st_FrontFacing, hiddenSlopes);
+		float materialRoughness = clamp(material.Roughness * maps.Roughness, 0.0, 1.0);
 #ifdef ST_DECALS
 		metallic = ApplyDecalValue(metallic, decals.Surface.y, decals.Surface.w);
 		shadingNormal = ApplyDecalNormal(shadingNormal, decals.Normal);
 		// The decals' roughness before the widening, which then follows their normals too.
-		float roughness = WidenRoughness(ApplyDecalValue(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), decals.Surface.x, decals.Surface.w),
-			ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z);
+		materialRoughness = ApplyDecalValue(materialRoughness, decals.Surface.x, decals.Surface.w);
+		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z),
+			materialRoughness, hiddenSlopes);
 		// The surface's occlusion stays (the cracks under paint are still there), darkened by the decals' own.
 		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength) * decals.Surface.z;
 #else
 		// Specular anti-aliasing (MaterialParams.z): the lobe widened by the shading normal's change across the pixel. Derivatives
 		// only of the primitive's interpolants and textures, in a branch on its material (the same for a whole quad), before any
 		// discard: both draw paths shade alike.
-		float roughness = WidenRoughness(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
-			u_Frame.MaterialParams.z);
+		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z),
+			materialRoughness, hiddenSlopes);
 		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength);
 #endif
 		ClearcoatData coat;
