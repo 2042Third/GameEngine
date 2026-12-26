@@ -9,10 +9,9 @@ behind a C ABI (crash containment + hot reload).
 This file is the source of truth for how to work on Strata. Read it fully before changing code. How the parts fit
 together is described in [Docs/Architecture.md](Docs/Architecture.md).
 
-It holds the rules every change follows and, for each area, a digest of what must always or never be done there. The
-details are in [Docs/DeveloperGuide.md](Docs/DeveloperGuide.md): read its section for the area you work on before
-changing it (each digest links it; the guide begins with what to read for a component, an asset type, a command...).
-How the two files share the work: checklist item 5.
+It holds the rules every change follows and a digest for each area. Before you change an area, read its section of
+[Docs/DeveloperGuide.md](Docs/DeveloperGuide.md), which has the details (it begins with what to read for a component, an
+asset type, a command...). How the two files share the work: checklist item 5.
 
 ## Golden rules
 
@@ -32,20 +31,22 @@ How the two files share the work: checklist item 5.
 
 ## Repository layout
 
+Details: [Repository layout](Docs/DeveloperGuide.md#repository-layout).
+
 | Path | Contents |
 | --- | --- |
 | `Strata/` | The engine: a static library per layer. `src/Strata/<Module>/` holds the engine modules, `src/Platform/<OS or backend>/` the platform implementations, `shaders/` the Slang sources, `vendor/` the pinned third-party submodules. |
-| `StrataEditor/` | The editor: `src/Editor/` its core without UI (`StrataEditorCore`), `src/UI/`, `src/Panels/` and `EditorLayer` its ImGui interface (`StrataEditorUI`) ([details](Docs/DeveloperGuide.md#repository-layout)). |
-| `StrataRuntime/` | Runtime executable that plays exported games (`GameRuntime`) ([options](Docs/DeveloperGuide.md#repository-layout)). |
+| `StrataEditor/` | The editor: `src/Editor/` its core without UI, the rest of `src/` its ImGui interface. |
+| `StrataRuntime/` | Runtime executable that plays exported games (`GameRuntime`). |
 | `StrataScriptCore/` | Script ABI (C header) and the header-only C++ SDK game scripts are written against. Script modules never link the engine. |
 | `StrataCLI/` | Command-line client for the editor automation API; also an MCP server (`StrataCLI mcp`). |
 | `StrataTests/` | doctest unit tests, test helpers, the feature test project, and the layer table (`Architecture/Layers.json`, `LayeringAllowlist.txt`). |
-| `Samples/` | Sample games made through the editor; open one in place only to change it ([details](Docs/DeveloperGuide.md#samples)). |
+| `Samples/` | Sample games made through the editor; open one in place only to change it. |
 | `Blender/` | Scripts the editor runs in the person's Blender, under GPL-3.0-or-later: never copy code between them and the rest of Strata ([Blender](Docs/DeveloperGuide.md#blender)). |
 | `CMake/` | CMake modules (configurations, compiler options, shader compilation, manifest, the build's git commit). |
-| `Tools/` | Standard-library Python tools: generators whose outputs are committed, perf, lint and CI helpers ([details](Docs/DeveloperGuide.md#repository-layout)). |
-| `Docs/` | `README.md` (index), `DeveloperGuide.md` (this file's details), `Architecture.md`, `Roadmap.md` (update its Status when a wave lands), `Manual/`, `Releases/` ([details](Docs/DeveloperGuide.md#repository-layout)). |
-| `.claude/skills/` | Skills for agents ([list](Docs/DeveloperGuide.md#repository-layout)). |
+| `Tools/` | Standard-library Python tools: generators whose outputs are committed, perf, lint and CI helpers. |
+| `Docs/` | `README.md` (index), `DeveloperGuide.md` (this file's details), `Architecture.md`, `Roadmap.md` (update its Status when a wave lands), `Manual/`, `Releases/`. |
+| `.claude/skills/` | Skills for agents. |
 
 ## Building
 
@@ -82,8 +83,8 @@ through `Application::ReportFatalError` ([Windows subsystem](Docs/DeveloperGuide
 
 **Packages and releases:** a file releases ship gets an install rule and an entry in `StrataEditor.Install`'s layout; a
 release (at every wave's end) first runs the Dist tests and an `-rc1` dry run
-([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)). A guide's links must resolve in the
-repository and in a release: the build (`StrataManual`) and `StrataEditor.Install` check them.
+([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)). Guides' links must
+resolve in the repository and in a release: the build and `StrataEditor.Install` check them.
 
 ## Testing
 
@@ -97,8 +98,8 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 Details: [Testing](Docs/DeveloperGuide.md#testing).
 
 - Unit tests live in `StrataTests/src/<Module>/*Tests.cpp` (doctest), in suites named after the module; a new suite
-  prefix gets a shard (`StrataTests/CoreShards.json`) and corruption sweeps go in `*.Sweep` suites ([Unit
-  tests](Docs/DeveloperGuide.md#unit-tests), [Shards, sweeps and locks](Docs/DeveloperGuide.md#shards-sweeps-and-locks)).
+  prefix gets a shard (`StrataTests/CoreShards.json`) and corruption sweeps go in `*.Sweep` suites
+  ([Shards, sweeps and locks](Docs/DeveloperGuide.md#shards-sweeps-and-locks)).
 - `GPU*` suites (label `gpu`) share one device through `Tests::GPUContext` (never create devices in tests) and end with
   `CHECK(gpu.GetNewErrorCount() == 0)`; exact-pixel tests render with `Tests::ExactSpecification()` and
   `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests)). A renamed GPU
@@ -114,7 +115,7 @@ Details: [Testing](Docs/DeveloperGuide.md#testing).
   (`Tests::CopySampleProject`), never set their environment for a child, depend on no program outside the build and wait
   by the clock or a condition, never frames ([Test rules](Docs/DeveloperGuide.md#test-rules-and-helper-processes)).
   Check that a new regression test fails without its fix.
-- Expectations that differ in Dist say so with `#if defined(ST_DIST)` ([Releases](Docs/DeveloperGuide.md#releases)).
+- Expectations that differ in Dist say so with `#if defined(ST_DIST)`.
 - The **feature test** (golden rule 6, `StrataTests/FeatureTest/`) fails when something registered goes unexercised, a
   feature script fails, or the run logs a warning or error it does not expect ([Feature
   test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
@@ -149,8 +150,7 @@ Formatting (enforced by `.clang-format` and `.editorconfig`):
 Conventions ([details](Docs/DeveloperGuide.md#code-style)):
 
 - `Ref<T>` / `CreateRef<T>()` (shared ownership) and `Scope<T>` / `CreateScope<T>()` (unique ownership).
-- Log with `ST_CORE_*` in engine code and `ST_*` in applications (`ST_CORE_INFO("Loaded {}", path)`). Messages are
-  fmt-formatted.
+- Log with `ST_CORE_*` in engine code and `ST_*` in applications (`ST_CORE_INFO("Loaded {}", path)`).
 - `ST_CORE_ASSERT(condition, "message {}", args)` for programmer errors (compiled out of Dist),
   `ST_CORE_VERIFY` for checks that must stay in shipping builds. Recoverable failures (I/O, bad data,
   user input) return errors (`bool`, `std::optional`, result structs) and log; they never assert.
@@ -191,16 +191,14 @@ Conventions ([details](Docs/DeveloperGuide.md#code-style)):
   `AssetManager`'s static functions.
 - **Layers:** every file under `Strata/src` belongs to a layer of `StrataTests/Architecture/Layers.json` and includes
   across layers only what it allows (`Architecture.Layering`). Never add a `LayeringAllowlist.txt` line or widen
-  `MayInclude` to make a sideways or upward include pass: invert the dependency (an interface below, a registry, a scene
-  or engine service); games link no `Tooling` layer. `ExternalOwners` keeps GLFW, Vulkan and OS headers in their
-  `Platform/` folders.
+  `MayInclude` to make a sideways or upward include pass: invert the dependency (an interface below, a registry, a
+  service). Games link no `Tooling` layer; GLFW, Vulkan and OS headers stay in their `Platform/` folders.
 - **Module registration:** modules extend the engine through registries (components, asset loaders and importers, scene
   systems, settings sections), never through lower layers calling higher ones. A component lives in its module
   (`<Module>/<Module>Components.h`); each module has one `Register<Module>Module`, called only by the composition root,
   `Engine::RegisterBuiltinModules`; scene systems declare their order and are made with `MakeSceneSystemDescriptor<T>`.
 - **Engine modules:** a service a program runs for its whole life is an `EngineModule` (`Core/EngineModule.h`) in its
-  module's folder, listed by the programs that run it; `Application` never calls module code
-  ([details](Docs/DeveloperGuide.md#architecture-rules)).
+  module's folder, listed by the programs that run it; `Application` never calls module code.
 - **Scene caches and the transform contract:** `Scene` caches world transforms, the hierarchy, activity and the name and
   tag indexes, so **code that writes `TransformComponent` fields directly must signal the change**
   (`Entity::MarkModified<TransformComponent>()`, `registry.patch` or `Scene::MarkTransformChanged`), and so must writes
@@ -227,17 +225,16 @@ Details: [Asset pipeline](Docs/DeveloperGuide.md#asset-pipeline).
   `EditorAssetManager::MoveAsset`/`MoveFolder`, delete through `MoveToTrash`, and read folders and referencers from the
   manager's indexes, never from the disk per frame.
 - **Bump an importer's `GetVersion()` whenever its output changes** (cooked textures: `TextureImporter` and
-  `GltfImporter`); importers read files only through `ReadImportSource` and `ReadImportDependency`
+  `GltfImporter`); importers read files only through `ReadImportSource` and `ReadImportDependency`, and make
+  keys from places in a file through `PartNumbers` (`GltfImporter`: `m_Parts->Get`), never the file's index; `.meta` files
+  are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`
   ([Importers](Docs/DeveloperGuide.md#importers): what else they must do).
-- Keys made from places in a source file go through `PartNumbers` (`m_Parts->Get` in `GltfImporter`), never the file's
-  index; `.meta` files are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`
-  ([Importers](Docs/DeveloperGuide.md#importers), "Part numbers").
 - Nothing in the editor waits for a background import: imports are cancelled instead, and editor code re-imports in
   the background. Registering and applying touch no file on the main
   thread.
 - A new document type, or a stored form that references assets, records its references (`AssetDependencies::Scan` or
-  `ImportResult::References`; each valid handle once, never itself: `NormalizeReferences`): pruned exports, delete
-  checks and prefetches follow them ([References and bounds](Docs/DeveloperGuide.md#references-and-bounds)).
+  `ImportResult::References`), which exports, delete checks and prefetches follow
+  ([References and bounds](Docs/DeveloperGuide.md#references-and-bounds)).
 - Scene, prefab and model documents stream: write them with `SceneDocumentWriter`, read them with `SceneDocumentReader`
   and an `EntitySink`, never through a DOM of a whole document.
 - Loaders reject truncated or garbage bytes without crashing, and those of large documents ask
@@ -257,13 +254,11 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
 
 - Only plain C data crosses the ABI: no STL or engine types, no exceptions
   ([ABI rules](Docs/DeveloperGuide.md#abi-rules)).
-- Every call into module code goes through `ScriptModule` (`CrashGuard`), reading module memory only inside guarded
-  calls; host functions wrap their body in `HostCall`, start with `ResolveContext`, report misuse with
-  `ScriptSystem::ReportProblem` and return failure values instead of asserting.
-- Append host functions at the **end** of `StrataScriptHostAPI` and `ST_SCRIPT_HOST_FUNCTIONS` (never insert, reorder
-  or remove; callbacks at the end of `StrataScriptClassDesc`, read only when its `StructSize` covers them), let the SDK
-  check for them (`ST_SCRIPT_DETAIL_HOST_WITH`), and call them from the API test module, a `Scripting.*` test and the
-  feature scripts ([Adding a host function](Docs/DeveloperGuide.md#adding-a-host-function)).
+- Module code is called, and its memory read, only through `ScriptModule` (`CrashGuard`); host functions wrap their body
+  in `HostCall`, start with `ResolveContext`, report misuse with `ScriptSystem::ReportProblem` and never assert.
+- Append host functions and callbacks at the **end** of their struct and list (never insert, reorder or remove), let the
+  SDK check for them, and call them from the API test module, a `Scripting.*` test and the feature scripts
+  ([Adding a host function](Docs/DeveloperGuide.md#adding-a-host-function)).
 - Appending keeps `ST_SCRIPT_ABI_VERSION`; an incompatible change bumps it.
 - Script code never runs while engine state it could invalidate is in use: entity destruction goes through
   `ScriptSystem::DestroyEntity`.
@@ -271,8 +266,8 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
   rebindable controls as input actions
   ([Gameplay API](Docs/DeveloperGuide.md#gameplay-api)).
 - Players' graphics options go through `IGameGraphics`, only `GameGraphicsService` touches `GraphicsOptions.json`, and
-  every quality row has a traits line. An exported game recommends a preset for the player's card while the project keeps
-  the default (`RecommendedQuality`; a new costly row is decided there): read values in effect with `FromEffectiveValue`
+  every quality row has a traits line. What an exported game recommends for the player's card, a new costly row too, is
+  decided in `RecommendedQuality`: read values in effect with `FromEffectiveValue`
   ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
 
 ## Audio
@@ -293,8 +288,8 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
 `Strata/src/Strata/Animation/` ([Animation](Docs/DeveloperGuide.md#animation)).
 
 - Poses are not entities: never create entities per joint or write joint transforms into the scene.
-- Other engine modules reach animation only through scene services (`ISkinningPoses`, `IAnimatorControl`,
-  `IAnimationEventSource`); only the Engine and AssetPipeline layers include Animation.
+- Other engine modules reach animation only through its scene services; only the Engine and
+  AssetPipeline layers include Animation.
 - Evaluation is parallel and deterministic: jobs write only their animator's record; what changes the scene happens on
   the main thread afterwards.
 - Root motion moves entities only in `AnimationSystem::ApplyRootMotion`.
@@ -305,10 +300,9 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
   players together.
 - Clips are matched to the ground with `MatchGroundSpeed`, never by a hand-set Speed, and parameters that fill themselves
   keep what the game set ([Clips, parameters and blends](Docs/DeveloperGuide.md#clips-parameters-and-blends)).
-- A character's first graph comes from `LocomotionStart` (`animgraph.startLocomotion`, the form Make It Walk): new
-  clip-name words go into its table with a case, and names from files enter a graph through `AnimationGraphEdit::MakeName`.
-- What a player's script needs to strafe goes through `PlayerStrafe`; a released sample player that changes gets its hash
-  there ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
+- New clip-name words go into `LocomotionStart`'s table with a case, names from files enter a graph through
+  `AnimationGraphEdit::MakeName`, and a released sample player that changes gets its hash in `PlayerStrafe`
+  ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
 - Clips made outside a model's file live beside it in `<model file>.stkeys`: change them through `ModelClipEdit::Run`,
   their rules only in `ModelClipFile` ([Importers](Docs/DeveloperGuide.md#importers)). Drafted clips are made only by
   `ClipDerivation`, from settings kept there; a measured track follows its clip until its events are edited.
@@ -324,8 +318,7 @@ A world is a persistent scene whose `WorldComponent` names a World asset; its ce
 - Cell membership changes only through `Scene::SetSubSceneOf` and `EditorWorld`; only `EditorWorld` writes cell
   documents, through the `DocumentSaver`. Worlds stay within 20 km of the origin.
 - Scenes that will run load with `SceneLoadOptions::PrepareSystems`; loading work draws from the frame's `SceneWorkBudget`.
-- Physics never leaves a body without collision below its growth limit ([World
-  partition](Docs/DeveloperGuide.md#world-partition)).
+- Physics never leaves a body without collision below its growth limit.
 
 ## Navigation
 
@@ -344,8 +337,8 @@ the module ([Navigation](Docs/DeveloperGuide.md#navigation)).
 The game's UI (canvases, rects, widgets) lives in `Strata/src/Strata/GameUI/`; only the composition root includes the
 module ([Game UI](Docs/DeveloperGuide.md#game-ui)).
 
-- Code that writes UI component fields directly signals the change (`MarkModified`, `registry.patch`; Debug builds
-  check) ([The UI contract](Docs/DeveloperGuide.md#the-ui-contract)).
+- Code that writes UI component fields directly signals the change (`MarkModified`, `registry.patch`)
+  ([The UI contract](Docs/DeveloperGuide.md#the-ui-contract)).
 - The renderer reaches the UI only through `SceneOverlayRegistry` ([The UI pass](Docs/DeveloperGuide.md#the-ui-pass)); UI
   components require `UIRect`.
 - UI input belongs to the "UI" scene system: widgets write with `registry.patch` and report through `IUIEvents`, and
@@ -364,13 +357,12 @@ reaches the application only through `EditorHost`. Details:
   record one undo step per successful mutation ([Command conventions](Docs/DeveloperGuide.md#command-conventions)).
 - Files commands write for clients go through `CommandUtils::ResolveOutputPath`
   ([Output paths](Docs/DeveloperGuide.md#output-paths)).
-- A command that replaces the edited scene starts with `CommandUtils::CheckUnsavedChanges`; UI code passes
-  `force` only once the person answered `EditorShell`'s question, for the changes asked about.
-- Saves never serialize on the main thread (`Editor/DocumentSaver`, `SettingsFileWriter`); commands that replace the
-  scene, close the project or quit wrap their handler in `CommandUtils::AfterSaves`
+- A command that replaces the scene, closes the project or quits starts with `CommandUtils::CheckUnsavedChanges`, its
+  handler in `CommandUtils::AfterSaves`; UI code passes `force` only once the person answered for those changes. Saves
+  never serialize on the main thread (`Editor/DocumentSaver`, `SettingsFileWriter`)
   ([No silent data loss](Docs/DeveloperGuide.md#no-silent-data-loss)).
-- Asset deletes go to the trash and refuse while something uses the asset; steps that change files check them first
-  and fail with the reason when they no longer fit (never overwriting), and asset steps never mark the scene unsaved.
+- Asset deletes go to the trash and refuse while something uses the asset; asset steps check the files first, fail
+  with the reason rather than overwrite, and never mark the scene unsaved.
 - A scene being opened is read-only (`EditorContext::CheckSceneEditable`); code that writes a prefab, syncs its
   instances or records scene undo steps keeps them exact ([Prefab instances](Docs/DeveloperGuide.md#prefab-instances)). A
   prefab is edited alone through `prefab.edit` while the scene waits parked
@@ -447,12 +439,11 @@ reaches the application only through `EditorHost`. Details:
 - The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
   `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows)).
   Every large depth target stays below 1 GiB.
-- Outdoor air (haze, height fog) reaches a shader only through `ApplyOutdoorAir` or `GetOutdoorAir`
-  (`Include/OutdoorAir.slang`), which stop it at rooms; a pass whose rays do not start at the camera gathers every room
+- Outdoor air (haze, height fog) reaches a shader only through `ApplyOutdoorAir` or `GetOutdoorAir`,
+  which stop it at rooms; a pass whose rays do not start at the camera gathers every room
   ([Rooms](Docs/DeveloperGuide.md#rooms)).
 - A room probe (`Room`, `BoxProjection`) lights each place from its baked `RoomLight`: change
-  `ProbeBake::ComputeRoomLight` with `IBL/RoomLight.comp` and `GetRoomLight`
-  ([Reflections](Docs/DeveloperGuide.md#reflections)).
+  `ProbeBake::ComputeRoomLight` with `IBL/RoomLight.comp` and `GetRoomLight`.
 - Point and spot shadows never blink ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
 - A new input of how casters are drawn changes a version the shadow caches compare. What is drawn and requested is
   decided by the CPU path and `Cull.comp`: change both; shading never depends on draw order
