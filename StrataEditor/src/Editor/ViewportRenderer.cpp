@@ -519,7 +519,8 @@ namespace Strata
 					gizmos.VisibilityScene = &RenderScene::Get(*scene);
 					gizmos.Visibility = view.Visibility;
 				}
-				// Mirrors the frame before did not draw have faint outlines; one that is only out of view keeps its own.
+				// Mirrors the frame before did not draw have faint outlines; one that is only out of view keeps its own. A view that draws none
+				// because another one is active (SetPlanarReflections) says nothing of them.
 				m_FaintPlanes.clear();
 				if (m_RenderedScene.lock() == scene)
 				{
@@ -532,6 +533,7 @@ namespace Strata
 					std::sort(m_FaintPlanes.begin(), m_FaintPlanes.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); });
 				}
 				gizmos.FaintPlanes = m_FaintPlanes;
+				gizmos.AllPlanesFaint = RendererQuality::GetPlanarReflectionCount(quality.PlanarReflections) == 0;
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
 				// The selected effects' emitter shapes, and the previewed effects' bounds when the preview shows them (the edited
 				// scene's: in Play the preview does not run).
@@ -587,6 +589,7 @@ namespace Strata
 		if (!m_DebugDraw.IsEmpty())
 			options.DebugShapes = &m_DebugDraw;
 
+		m_ShowedPlanarReflections = options.PlanarReflections && SceneRenderer::ShowsPlanarReflections(options.LightingView);
 		const bool rendered = m_Renderer->Render(*scene, view.Camera, nullptr, options);
 		if (rendered)
 			OnRendered(context, view);
@@ -664,6 +667,7 @@ namespace Strata
 		m_RenderStamp.PlaySession = context.IsPlaying() ? context.GetPlaySession() : 0;
 		m_RenderStamp.FixedSteps = context.GetFixedStepCount();
 		m_RenderStamp.FromScene = view.FromScene;
+		m_ViewPosition = view.Camera.Position;
 	}
 
 	void ViewportRenderer::DrawCellBounds(EditorContext& context, const ViewportView& view)

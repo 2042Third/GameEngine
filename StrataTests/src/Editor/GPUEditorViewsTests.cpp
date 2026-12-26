@@ -28,6 +28,7 @@
 #include <Strata/Asset/RuntimeAssetManager.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/GPUProfiler.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RenderScene.h>
@@ -56,6 +57,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -604,7 +606,17 @@ TEST_SUITE("GPU.Editor.Views")
 		const std::optional<PlanarReflectionReport> report = renderer->FindPlanarReflection(mirror);
 		REQUIRE(report);
 		REQUIRE(report->Milliseconds);
-		CHECK(*report->Milliseconds < *renderer->GetFrameMilliseconds());
+		// The frame's time counts the mirrored view, and the plane's that view and its part of the passes on the surfaces: here all.
+		ViewportRenderer& active = *viewport.GetView(1).GetRenderer();
+		const SceneRenderer* mirrored = active.GetSceneRenderer().FindPlanarRenderer(mirror.GetHandle());
+		REQUIRE(mirrored);
+		REQUIRE(mirrored->GetGPUStats().HasTimes);
+		CHECK(mirrored->GetGPUStats().BusyMs > 0.0f);
+		CHECK(*renderer->GetFrameMilliseconds() == doctest::Approx(active.GetGPUStats().BusyMs + mirrored->GetGPUStats().BusyMs));
+		float surfaces = 0.0f;
+		for (const GPUStageTime& stage : active.GetGPUStats().StageMs)
+			surfaces += stage.Stage == RendererGPUStages::Get().PlanarReflections ? stage.Milliseconds : 0.0f;
+		CHECK(*report->Milliseconds == doctest::Approx(mirrored->GetGPUStats().BusyMs + surfaces));
 		CHECK_FALSE(renderer->FindPlanarReflection(views.Editor.Context().GetEditScene()->FindEntityByName("Ground")));
 		views.Editor.Context().Select(turned.GetUUID());
 		CHECK(views.FramesUntil([&]()
@@ -618,6 +630,33 @@ TEST_SUITE("GPU.Editor.Views")
 			const std::optional<UI::ItemProbe::Item> state = UI::ItemProbe::Find("Inspector.PlanarReflection.State");
 			return state && state->Text.find("Drawn at ") == 0 && state->Text.find(" ms of the frame's ") != std::string::npos;
 		}));
+
+		// The outlines of planes the view does not draw are faint, in the order the gizmos look them up by; one that is only out of view
+		// keeps its own. The lower handles are the later ones of the list the renderer walks.
+		std::vector<Entity> undrawn { turned };
+		for (int index = 0; index < 3; index++)
+		{
+			Entity another = views.Editor.Context().GetEditScene()->CreateEntity("Turned too");
+			another.GetComponent<TransformComponent>() = turned.GetComponent<TransformComponent>();
+			undrawn.push_back(another);
+		}
+		for (size_t index = undrawn.size() - 1; index > 0; index--)
+			undrawn[index].AddComponent<PlanarReflectionComponent>().Size = glm::vec2(2.0f);
+		Entity away = views.Editor.Context().GetEditScene()->CreateEntity("Away");
+		const EditorCamera& camera = viewport.GetView(1).GetCamera();
+		away.GetComponent<TransformComponent>().Translation = camera.GetPosition() - 10.0f * glm::normalize(camera.GetTarget() - camera.GetPosition()) - glm::vec3(0.0f, 20.0f, 0.0f);
+		away.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(2.0f);
+		CHECK(views.FramesUntil([&]() { return std::ranges::equal(active.GetFaintPlanes(), undrawn); }));
+
+		// Mirrors off in the project's quality: said, with the way there.
+		views.Editor.Run("project.setSettings", { { "section", RendererQuality::c_SectionId }, { "value", { { "Preset", "Custom" }, { "PlanarReflections", "Off" } } } });
+		CHECK(views.FramesUntil([&]()
+		{
+			const std::optional<UI::ItemProbe::Item> state = UI::ItemProbe::Find("Inspector.PlanarReflection.State");
+			return state && state->Text == "Not drawn: planar reflections are off in this graphics quality" && UI::ItemProbe::Find("Inspector.PlanarReflection.Quality");
+		}));
+		REQUIRE(views.Editor.Click("Inspector.PlanarReflection.Quality"));
+		CHECK(views.FramesUntil([]() { return UI::ItemProbe::Find("ProjectSettings.Renderer.Quality.Row.PlanarReflections").has_value(); }));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

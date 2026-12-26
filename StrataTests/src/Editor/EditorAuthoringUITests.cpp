@@ -1536,12 +1536,33 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(editor.Get(id).GetComponent<TransformComponent>().Translation == glm::vec3(500.0f, 0.0f, 0.0f));
 		CHECK(editor.Get(id).GetComponent<PlanarReflectionComponent>().Size == glm::vec2(8.0f, 6.0f));
 		REQUIRE(editor.FramesUntil([&]() { return surfaceText().find("'Shiny Floor' is too rough to mirror") == 0; }));
+		// What keeps it from showing comes first, over the values it may name.
+		CHECK(UI::ItemProbe::Find("Inspector.PlanarReflection.Surface")->Max.y <= UI::ItemProbe::Find("Inspector.PlanarReflection.Size.X")->Min.y);
 
+		// The material offered is the surface's in the scene shown, also after the running copy it was judged in is gone.
+		editor.Run("play.start", { { "build", false } });
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const std::optional<UI::ItemProbe::Item> offer = UI::ItemProbe::Find("Inspector.PlanarReflection.UseMirror");
+			return offer && !offer->Enabled;
+		}));
+		editor.Run("play.stop");
+		editor.Frames(2);
 		REQUIRE(editor.Click("Inspector.PlanarReflection.UseMirror"));
 		CHECK(editor.UndoPosition() == steps + 2);
 		CHECK(editor.Get(floor).GetComponent<MeshRendererComponent>().Material == BuiltinAssets::MirrorMaterial);
 		REQUIRE(editor.FramesUntil([&]() { return surfaceText().empty(); }));
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.UseMirror"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.Hint"));
+		// The floor is made longer than its mirror: said plainly, the mirror works.
+		editor.Run("component.set", { { "entity", UUIDToJson(floor) }, { "component", "Transform" }, { "values", { { "Scale", { 12, 1, 6 } } } } });
+		editor.Run("component.set", { { "entity", UUIDToJson(id) }, { "component", "PlanarReflection" }, { "values", { { "Size", { 4, 6 } } } } });
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("Inspector.PlanarReflection.Hint");
+			return hint && hint->Text.find("The surface goes on beyond it") == 0;
+		}));
+		CHECK(surfaceText().empty());
 
 		// Inactive, it says only that; playing, its buttons are off.
 		editor.Get(id).SetActive(false);

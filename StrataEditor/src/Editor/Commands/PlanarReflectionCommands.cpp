@@ -53,18 +53,6 @@ namespace Strata
 			return read;
 		}
 
-		void ApplyFit(Entity entity, const PlanarReflectionFit::Fit& fit)
-		{
-			entity.GetComponent<TransformComponent>() = fit.Local;
-			entity.MarkModified<TransformComponent>();
-			PlanarReflectionComponent& component = entity.GetComponent<PlanarReflectionComponent>();
-			component.Size = fit.Size;
-			// The rectangle ends where the surface does: a fade there would show the probes' light along its edges.
-			if (fit.Exact)
-				component.BlendDistance = 0.0f;
-			entity.MarkModified<PlanarReflectionComponent>();
-		}
-
 		nlohmann::json DescribePlane(Scene& scene, Entity entity, Entity surface)
 		{
 			nlohmann::json value = { { "entity", UUIDToJson(entity.GetUUID()) }, { "fitted", static_cast<bool>(surface) },
@@ -76,8 +64,11 @@ namespace Strata
 				value["normal"] = { plane.Normal.x, plane.Normal.y, plane.Normal.z };
 				value["size"] = { 2.0f * glm::length(plane.HalfX), 2.0f * glm::length(plane.HalfZ) };
 			}
-			const std::string problem = PlanarReflectionFit::Describe(PlanarReflectionFit::JudgeSurface(scene, entity));
-			value["problem"] = problem.empty() ? nlohmann::json(nullptr) : nlohmann::json(problem);
+			const PlanarReflectionFit::SurfaceReport report = PlanarReflectionFit::JudgeSurface(scene, entity);
+			const auto toJson = [](const std::string& text) { return text.empty() ? nlohmann::json(nullptr) : nlohmann::json(text); };
+			value["existing"] = false;
+			value["problem"] = toJson(PlanarReflectionFit::Describe(report));
+			value["hint"] = toJson(PlanarReflectionFit::DescribeEdge(report));
 			return value;
 		}
 
@@ -159,12 +150,13 @@ namespace Strata
 			}
 
 			const Entity parent = plane ? plane.GetParent() : surface;
-			PlanarReflectionFit::Result fit = PlanarReflectionFit::FitToSurface(*scene, surface, parent, choice);
+			const PlanarReflectionComponent component = plane ? plane.GetComponent<PlanarReflectionComponent>() : PlanarReflectionComponent();
+			PlanarReflectionFit::Result fit = PlanarReflectionFit::FitToSurface(*scene, surface, parent, choice, component);
 			if (!fit.Face && !fit.Loading && plane && choice.Direction)
 			{
 				// A plane turned away from every face of the surface it is given takes the nearest.
 				choice.Direction.reset();
-				fit = PlanarReflectionFit::FitToSurface(*scene, surface, parent, choice);
+				fit = PlanarReflectionFit::FitToSurface(*scene, surface, parent, choice, component);
 			}
 			if (fit.Loading)
 				return std::nullopt;
@@ -175,9 +167,16 @@ namespace Strata
 			{
 				SceneEditTransaction transaction(*scene, fmt::format("Fit {} to Surface", SceneEdit::QuoteName(plane.GetName())), {});
 				transaction.Track(plane.GetUUID());
-				ApplyFit(plane, *fit.Face);
+				PlanarReflectionFit::Apply(plane, *fit.Face);
 				nlohmann::json value = DescribePlane(*scene, plane, surface);
 				return FinishEdit(context, transaction, std::move(value));
+			}
+			// A second mirror on the same face would show nothing new and take one of the few that are drawn.
+			if (const Entity existing = PlanarReflectionFit::FindCovering(*scene, surface, *fit.Face))
+			{
+				nlohmann::json value = DescribePlane(*scene, existing, surface);
+				value["existing"] = true;
+				return EditorCommandResult::Ok(std::move(value));
 			}
 			const std::string name = request.Name;
 			SceneEditTransaction transaction(*scene, fmt::format("Create {}", SceneEdit::QuoteName(name)), {});
@@ -189,7 +188,7 @@ namespace Strata
 			if (!request.Named)
 				SceneEdit::MakeNameUnique(*scene, plane);
 			plane.AddComponent<PlanarReflectionComponent>();
-			ApplyFit(plane, *fit.Face);
+			PlanarReflectionFit::Apply(plane, *fit.Face);
 			nlohmann::json value = DescribePlane(*scene, plane, surface);
 			return FinishEdit(context, transaction, std::move(value));
 		}
@@ -212,12 +211,13 @@ namespace Strata
 			"Adds a mirror: a Planar Reflection laid on a flat face of a mesh and as large as the face (a mirror's glass, a floor, a lake's water), as a child of "
 			"the mesh's entity. Which face: with `point` the one nearest it, else the largest; `direction` keeps to faces that look within 60 degrees of it "
 			"([0, 1, 0] for a floor), `viewer` to those turned toward a position. Without `surface` the mesh found within a meter of `point` "
-			"along `direction` (default up) is taken; where there is none, a 10 x 10 m rectangle is put at the point, facing the direction (fitted false). The surface "
-			"needs an opaque, smooth material (roughness 0 to about 0.35; Builtin/Mirror is a perfect one): `problem` says when it shows "
-			"nothing. Each mirror in view draws the scene again (editor.perf's renderStats.planes has each one's state and GPU time); graphics "
+			"along `direction` (default up) is taken; where there is none, a 10 x 10 m rectangle is put at the point, facing the direction (fitted false). A face that "
+			"has a mirror already keeps it: nothing changes and the answer is that one (existing true). The surface needs an opaque, smooth material (roughness 0 to "
+			"about 0.35; metallic 1 for a true mirror, which Builtin/Mirror is): `problem` says when it shows nothing. The reflection ends sharply at the face's edges, but "
+			"where another smooth surface goes on beside it Blend Distance keeps its fade, and where a rougher one does Max Roughness is lowered to leave it out. Each mirror in view draws the scene again (editor.perf's renderStats.planes has each one's state and GPU time); graphics "
 			"quality says how many show at once. Waits while the mesh loads; fails, changing nothing, on an entity without a mesh, a "
-			"character or no face that way, or while playing. One undo step. Returns {entity, fitted, surface, center, normal, size (meters in the world), problem (null or "
-			"what keeps the surface from showing it, and what to do)}.",
+			"character or no face that way, or while playing. One undo step. Returns {entity, fitted, surface, existing, center, normal, size (meters in the world), "
+			"problem (null or what keeps the surface from showing it, and what to do), hint (null or that its surface goes on beyond it)}.",
 			ObjectSchema({ { "surface", EntitySchema("The entity whose mesh to lay it on (with a Mesh Renderer)") },
 				{ "point", Vec3Schema("A world position on or near the face") },
 				{ "direction", Vec3Schema("The way the mirror looks, in the world (any length but 0)") },
@@ -264,7 +264,8 @@ namespace Strata
 
 		registry.Register(MayDefer({ "lighting.fitPlanarReflection",
 			"Fit to Surface: lays a Planar Reflection on the surface it stands at and makes it as large as the surface's flat face: position, "
-			"rotation, scale 1 and Size, and Blend Distance 0 where the face is one plane (the mirror then ends where the surface ends). The surface is the "
+			"rotation, scale 1 and Size. Blend Distance and Max Roughness are fitted too while they are the defaults (or 0, a fit's Blend Distance): no fade where the "
+			"face is one plane and nothing smooth goes on beside it, a lower Max Roughness that leaves a rougher neighbor out; other values stay. The surface is the "
 			"mesh nearest its plane within a meter along its green axis, or `surface`; fit again after the surface was moved or resized. Waits while the mesh loads; fails, "
 			"changing nothing, when there is no surface, or while playing. One undo step, none when it fits already. Returns what lighting.addPlanarReflection "
 			"does.",

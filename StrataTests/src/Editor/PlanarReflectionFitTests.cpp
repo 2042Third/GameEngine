@@ -1,6 +1,8 @@
 #include <doctest/doctest.h>
 
+#include "Animation/SkinnedMeshTestUtils.h"
 #include "Editor/BoxResize.h"
+#include "Editor/CommandTestUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/PlanarReflectionFit.h"
@@ -16,10 +18,13 @@
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/Texture.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -30,6 +35,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -120,6 +126,18 @@ namespace
 		}
 
 		AssetHandle AddMaterial(const MaterialProperties& properties) { return AssetManager::GetActive()->AddMemoryAsset(Material::Create(properties), {}); }
+		AssetHandle AddMaterial(float roughness, float metallic = 0.0f)
+		{
+			MaterialProperties properties;
+			properties.Roughness = roughness;
+			properties.Metallic = metallic;
+			return AddMaterial(properties);
+		}
+		static void Use(Entity entity, AssetHandle material)
+		{
+			entity.GetComponent<MeshRendererComponent>().Material = material;
+			entity.MarkModified<MeshRendererComponent>();
+		}
 	};
 
 	nlohmann::json Json(const glm::vec3& value)
@@ -134,18 +152,24 @@ namespace
 		return plane;
 	}
 
-	// The largest distance from a corner of the entity's rectangle to the nearest of the points: 0 where they are the same four.
-	float GetCornerError(Entity entity, const std::array<glm::vec3, 4>& corners)
+	// The largest distance from a corner of the entity's rectangle to the nearest of the points, and from a point to the nearest
+	// corner: 0 where they are the same four.
+	float GetCornerError(Entity entity, const std::array<glm::vec3, 4>& expected)
 	{
 		const PlanarReflectionOrder::Plane plane = GetPlane(entity);
+		const glm::vec3 center(plane.Center);
+		const std::array<glm::vec3, 4> corners = { center - plane.HalfX - plane.HalfZ, center + plane.HalfX - plane.HalfZ, center + plane.HalfX + plane.HalfZ,
+			center - plane.HalfX + plane.HalfZ };
 		float worst = 0.0f;
-		for (const glm::vec2 side : { glm::vec2(-1.0f, -1.0f), glm::vec2(1.0f, -1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(-1.0f, 1.0f) })
+		for (const auto& [from, to] : { std::pair(&corners, &expected), std::pair(&expected, &corners) })
 		{
-			const glm::vec3 corner = glm::vec3(plane.Center) + plane.HalfX * side.x + plane.HalfZ * side.y;
-			float nearest = std::numeric_limits<float>::max();
-			for (const glm::vec3& expected : corners)
-				nearest = std::min(nearest, glm::distance(corner, expected));
-			worst = std::max(worst, nearest);
+			for (const glm::vec3& corner : *from)
+			{
+				float nearest = std::numeric_limits<float>::max();
+				for (const glm::vec3& other : *to)
+					nearest = std::min(nearest, glm::distance(corner, other));
+				worst = std::max(worst, nearest);
+			}
 		}
 		return worst;
 	}
@@ -206,7 +230,7 @@ TEST_SUITE("Editor.PlanarReflections")
 					CHECK(added["fitted"] == true);
 					CHECK(added["surface"] == UUIDToJson(block.GetUUID()));
 					// The transforms of a scene are floats: a millimeter at 10 km.
-					CHECK(GetCornerError(plane, face) < 3e-3f);
+					CHECK(GetCornerError(plane, face) < (block.GetName() == "Far" ? 3e-3f : 1e-4f));
 					CHECK(plane.GetComponent<TransformComponent>().Scale == glm::vec3(1.0f));
 					CHECK(plane.GetComponent<PlanarReflectionComponent>().BlendDistance == 0.0f);
 					// It mirrors away from the block.
@@ -301,13 +325,26 @@ TEST_SUITE("Editor.PlanarReflections")
 		const nlohmann::json onWall = harness.Run("lighting.addPlanarReflection", { { "point", { 2.0, 2.0, -2.9 } }, { "direction", { 0, 0, 1 } }, { "name", "Glass" } });
 		CHECK(harness.Find(onWall["surface"]).GetName() == "Wall");
 		CHECK(harness.Find(onWall["entity"]).GetName() == "Glass");
-		CHECK(harness.Find(harness.Run("lighting.addPlanarReflection", { { "point", { 2.0, 0.3, 1.0 } } })["entity"]).GetName() == "Planar Reflection (1)");
+		CHECK(onFloor["existing"] == false);
+		// The floor has its mirror: a second would show nothing new, so the first is the answer and nothing changes.
+		const size_t steps = harness.GetSteps();
+		const nlohmann::json again = harness.Run("lighting.addPlanarReflection", { { "point", { -3.0, 0.2, 1.0 } } });
+		CHECK(again["existing"] == true);
+		CHECK(again["entity"] == onFloor["entity"]);
+		CHECK(harness.GetSteps() == steps);
+		// An inactive one, or one that covers a part of the face, is no reason not to make it; the name is counted up.
+		harness.Find(onFloor["entity"]).SetActive(false);
+		const nlohmann::json second = harness.Run("lighting.addPlanarReflection", { { "point", { 2.0, 0.3, 1.0 } } });
+		CHECK(second["existing"] == false);
+		CHECK(harness.Find(second["entity"]).GetName() == "Planar Reflection (1)");
+		harness.Find(second["entity"]).GetComponent<PlanarReflectionComponent>().Size.x *= 0.6f;
+		CHECK(harness.Run("lighting.addPlanarReflection", { { "point", { 2.0, 0.3, 1.0 } } })["existing"] == false);
 
 		const nlohmann::json alone = harness.Run("lighting.addPlanarReflection", { { "point", { 0.0, 40.0, 0.0 } }, { "direction", { 0, 0, 2 } } });
 		CHECK(alone["fitted"] == false);
 		CHECK(alone["surface"].is_null());
 		CHECK(alone["normal"][2].get<float>() == doctest::Approx(1.0f));
-		CHECK(alone["problem"].get<std::string>().find("No surface lies in it") == 0);
+		CHECK(alone["problem"].get<std::string>().find("No surface lies here to show the reflection") == 0);
 		const Entity plane = harness.Find(alone["entity"]);
 		CHECK_FALSE(plane.GetParent());
 		CHECK(plane.GetComponent<PlanarReflectionComponent>().Size == PlanarReflectionComponent().Size);
@@ -347,13 +384,17 @@ TEST_SUITE("Editor.PlanarReflections")
 		Entity wall = harness.Add("Wall", BuiltinAssets::CubeMesh, { 0.0f, 2.0f, -30.0f }, {}, { 12.0f, 4.0f, 1.0f });
 		harness.Run("lighting.fitPlanarReflection", { { "entity", UUIDToJson(mirror.GetUUID()) }, { "surface", UUIDToJson(wall.GetUUID()) } });
 		CHECK(GetCornerError(mirror, GetCubeFace(wall, 1, 1.0f)) < 1e-4f); // The face that looks the plane's way
+		// One that looks away from the only face of the surface it is given takes that face.
+		Entity panel = harness.Add("Panel", BuiltinAssets::PlaneMesh, { 0.0f, 12.0f, 0.0f }, { 180.0f, 0.0f, 0.0f }, glm::vec3(2.0f));
+		const nlohmann::json turned = harness.Run("lighting.fitPlanarReflection", { { "entity", UUIDToJson(mirror.GetUUID()) }, { "surface", UUIDToJson(panel.GetUUID()) } });
+		CHECK(turned["normal"][1].get<float>() == doctest::Approx(-1.0f));
 
 		// Nowhere near a surface: refused, nothing changed.
 		harness.GetScene().SetWorldTransform(mirror, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 50.0f, 0.0f)));
 		const size_t steps = harness.GetSteps();
-		const EditorCommandResult far = harness.Try("lighting.fitPlanarReflection", id);
-		CHECK_FALSE(far.Success);
-		CHECK(far.Error.find("No surface lies within 1 m of 'Mirror'") == 0);
+		const EditorCommandResult alone = harness.Try("lighting.fitPlanarReflection", id);
+		CHECK_FALSE(alone.Success);
+		CHECK(alone.Error.find("No surface lies within 1 m of 'Mirror'") == 0);
 		CHECK(harness.GetSteps() == steps);
 	}
 
@@ -379,6 +420,17 @@ TEST_SUITE("Editor.PlanarReflections")
 		refuse("lighting.addPlanarReflection", { { "surface", idOf(cube) }, { "direction", { 0, 0, 0 } } }, "a direction needs a length");
 		refuse("lighting.addPlanarReflection", { { "point", { 1, 2 } } }, "'point'");
 		refuse("lighting.fitPlanarReflection", { { "entity", idOf(cube) } }, "has no PlanarReflection component");
+		// A character's mesh moves with its bones: no flat face stays where it is. A mirror near one looks past it, too.
+		const AssetHandle tube = AssetManager::GetActive()->AddMemoryAsset(Tests::CreateSkinnedTube(), {});
+		Entity character = harness.Add("Character", tube, { 0.0f, 9.0f, 0.0f });
+		refuse("lighting.addPlanarReflection", { { "surface", idOf(character) } }, "'Character' moves with its bones");
+		CHECK_FALSE(PlanarReflectionFit::IsSurface(harness.GetScene(), character));
+		CHECK_FALSE(PlanarReflectionFit::IsSurface(harness.GetScene(), lost));
+		CHECK_FALSE(PlanarReflectionFit::IsSurface(harness.GetScene(), lamp));
+		CHECK(PlanarReflectionFit::IsSurface(harness.GetScene(), cube));
+		const AABB& bounds = AssetManager::GetAsset<Mesh>(tube)->GetBounds();
+		const glm::vec3 side = character.GetComponent<TransformComponent>().Translation + glm::vec3(bounds.Max.x, bounds.GetCenter().y, bounds.GetCenter().z);
+		CHECK_FALSE(PlanarReflectionFit::FindSurface(harness.GetScene(), side, glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f), glm::vec3(0.0f)));
 		cube.AddComponent<PlanarReflectionComponent>();
 		refuse("lighting.fitPlanarReflection", { { "entity", idOf(cube) }, { "surface", idOf(lamp) } }, "'Lamp' has no Mesh Renderer");
 		CHECK(harness.GetSteps() == 0);
@@ -396,17 +448,13 @@ TEST_SUITE("Editor.PlanarReflections")
 		Entity mirror = harness.Add("Mirror", UUID::Null(), {});
 		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(6.0f);
 		const auto judge = [&]() { return PlanarReflectionFit::JudgeSurface(harness.GetScene(), mirror); };
-		const auto useMaterial = [](Entity entity, AssetHandle material)
-		{
-			entity.GetComponent<MeshRendererComponent>().Material = material;
-			entity.MarkModified<MeshRendererComponent>();
-		};
-		const auto use = [&](const MaterialProperties& properties) { useMaterial(floor, harness.AddMaterial(properties)); };
+		const auto use = [&](const MaterialProperties& properties) { PlaneHarness::Use(floor, harness.AddMaterial(properties)); };
 
 		PlanarReflectionFit::SurfaceReport report = judge();
 		CHECK(report.Problem == Problem::TooRough);
 		CHECK(report.SingleMaterial);
-		CHECK(report.Surface == floor);
+		CHECK(report.Surface == floor.GetUUID());
+		CHECK(report.Name == "Floor");
 		CHECK(PlanarReflectionFit::Describe(report).find("'Floor' is too rough to mirror (roughness 0.5)") == 0);
 
 		MaterialProperties properties;
@@ -415,13 +463,46 @@ TEST_SUITE("Editor.PlanarReflections")
 		CHECK(judge().Problem == Problem::None);
 		CHECK(PlanarReflectionFit::Describe(judge()).empty());
 		// The built-in mirror, which the Inspector offers.
-		useMaterial(floor, BuiltinAssets::MirrorMaterial);
+		PlaneHarness::Use(floor, BuiltinAssets::MirrorMaterial);
 		CHECK(judge().Problem == Problem::None);
-		// Rough by its factor, but a map decides per texel.
+		// A map multiplies the factor: its mean counts, in the channel the material reads. Imported floors nearly all have one.
+		const auto addMap = [](uint8_t red, uint8_t green)
+		{
+			TextureSpecification specification;
+			specification.Format = TextureFormat::RGBA8;
+			TextureMip level { 2, 2, {} };
+			for (int texel = 0; texel < 4; texel++)
+				level.Data.insert(level.Data.end(), { static_cast<uint8_t>(texel % 2 == 0 ? red : 0), green, 0, 255 });
+			TextureMip smallest { 1, 1, { static_cast<uint8_t>(red / 2), green, 0, 255 } };
+			const Ref<Texture> texture = Texture::Create(specification, { level, smallest });
+			REQUIRE(texture);
+			return AssetManager::GetActive()->AddMemoryAsset(texture, {});
+		};
+		properties.Roughness = 1.0f;
+		properties.RoughnessMap = addMap(20, 204);
+		use(properties);
+		report = judge();
+		CHECK(report.Problem == Problem::TooRough);
+		CHECK(report.RoughnessMapped);
+		CHECK(report.Roughness == doctest::Approx(0.8f));
+		CHECK(PlanarReflectionFit::Describe(report).find("(roughness 0.8 on average, by its Roughness Map): lower the material's Roughness, which multiplies the map") != std::string::npos);
+		properties.RoughnessChannel = MaterialChannel::R;
+		use(properties);
+		CHECK(judge().Problem == Problem::None);
+		CHECK(judge().Roughness < 0.1f);
+		properties.RoughnessChannel = MaterialChannel::G;
+		properties.Roughness = 0.3f;
+		use(properties);
+		CHECK(judge().Problem == Problem::None);
+		// A map that is not there leaves the factor, as the renderer does, and so does a material: the default one is drawn.
 		properties.Roughness = 1.0f;
 		properties.RoughnessMap = UUID(0x77);
 		use(properties);
-		CHECK(judge().Problem == Problem::None);
+		CHECK(judge().Problem == Problem::TooRough);
+		PlaneHarness::Use(floor, UUID(0x78));
+		report = judge();
+		CHECK(report.Problem == Problem::TooRough);
+		CHECK(report.Roughness == doctest::Approx(0.5f));
 
 		properties = {};
 		properties.Roughness = 0.05f;
@@ -448,6 +529,17 @@ TEST_SUITE("Editor.PlanarReflections")
 		CHECK(report.Problem == Problem::Tilted);
 		CHECK(report.TiltDegrees == doctest::Approx(20.0f).epsilon(0.01));
 		transform.Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		// Whole up to three quarters of the Thickness (0.05 m), then fading, then nothing.
+		for (const auto& [height, problem] : { std::pair(0.035f, Problem::None), std::pair(0.045f, Problem::Fading), std::pair(-0.045f, Problem::Fading), std::pair(0.06f, Problem::OffPlane) })
+		{
+			CAPTURE(height);
+			transform.Translation.y = height;
+			mirror.MarkModified<TransformComponent>();
+			CHECK(judge().Problem == problem);
+		}
+		transform.Translation.y = 0.045f;
+		mirror.MarkModified<TransformComponent>();
+		CHECK(PlanarReflectionFit::Describe(judge()).find("'Floor' lies 0.045 m behind it, at the end of its Thickness, where the reflection fades out") == 0);
 		transform.Translation.y = 0.4f;
 		mirror.MarkModified<TransformComponent>();
 		report = judge();
@@ -464,17 +556,347 @@ TEST_SUITE("Editor.PlanarReflections")
 		properties.Roughness = 0.9f;
 		use(properties);
 		Entity pool = harness.Add("Pool", BuiltinAssets::PlaneMesh, { 1.5f, 0.001f, 1.5f });
-		useMaterial(pool, BuiltinAssets::MirrorMaterial);
+		PlaneHarness::Use(pool, BuiltinAssets::MirrorMaterial);
 		CHECK(judge().Problem == Problem::None);
 		harness.GetScene().DestroyEntity(pool);
 		CHECK(judge().Problem == Problem::TooRough);
+	}
+
+	TEST_CASE("Of a mesh with several materials one that takes the reflection is enough, and none is offered to replace them all")
+	{
+		PlaneHarness harness("PlanarParts");
+		using Problem = PlanarReflectionFit::SurfaceProblem;
+		// Two halves of a floor, each a submesh with a material of its own.
+		std::vector<glm::vec3> positions;
+		std::vector<uint32_t> indices;
+		std::vector<Submesh> submeshes;
+		for (const float left : { -4.0f, 0.0f })
+		{
+			Submesh part;
+			part.BaseVertex = static_cast<uint32_t>(positions.size());
+			part.VertexCount = 4;
+			part.LODs.push_back({ static_cast<uint32_t>(indices.size()), 6, 0.0f });
+			part.Material = harness.AddMaterial(left < 0.0f ? 0.9f : 0.1f);
+			for (const glm::vec3& corner : { glm::vec3(left, 0.0f, 4.0f), glm::vec3(left + 4.0f, 0.0f, 4.0f), glm::vec3(left + 4.0f, 0.0f, -4.0f), glm::vec3(left, 0.0f, -4.0f) })
+			{
+				positions.push_back(corner);
+				part.Bounds.Expand(corner);
+			}
+			indices.insert(indices.end(), { 0, 1, 2, 0, 2, 3 });
+			submeshes.push_back(part);
+		}
+		std::vector<MeshVertexAttributes> attributes(positions.size());
+		const Ref<Mesh> mesh = Mesh::Create(std::move(positions), std::move(attributes), std::move(indices), std::move(submeshes));
+		REQUIRE(mesh);
+		Entity floor = harness.Add("Parquet", AssetManager::GetActive()->AddMemoryAsset(mesh, {}), {});
+		Entity mirror = harness.Add("Mirror", UUID::Null(), {});
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(6.0f);
+		PlanarReflectionFit::SurfaceReport report = PlanarReflectionFit::JudgeSurface(harness.GetScene(), mirror);
+		CHECK(report.Problem == Problem::None);
+		CHECK(report.Roughness == doctest::Approx(0.1f));
+		CHECK_FALSE(report.SingleMaterial);
+		// Over the rough half alone, that half is judged, not the smooth material beside it.
+		mirror.GetComponent<TransformComponent>().Translation.x = -2.0f;
+		mirror.MarkModified<TransformComponent>();
+		mirror.GetComponent<PlanarReflectionComponent>().Size = glm::vec2(2.0f);
+		report = PlanarReflectionFit::JudgeSurface(harness.GetScene(), mirror);
+		CHECK(report.Problem == Problem::TooRough);
+		CHECK(report.Roughness == doctest::Approx(0.9f));
+		CHECK_FALSE(report.SingleMaterial);
+		// The entity's own material takes the place of both.
+		PlaneHarness::Use(floor, harness.AddMaterial(0.8f));
+		CHECK(PlanarReflectionFit::JudgeSurface(harness.GetScene(), mirror).SingleMaterial);
+	}
+
+	TEST_CASE("A fitted mirror ends sharply where its surface ends, and keeps its fade or leaves the neighbor out where another surface goes on")
+	{
+		PlaneHarness harness("PlanarEdges");
+		const PlanarReflectionComponent defaults;
+		const auto add = [&](Entity surface)
+		{
+			return harness.Run("lighting.addPlanarReflection", { { "surface", UUIDToJson(surface.GetUUID()) }, { "direction", { 0, 1, 0 } } });
+		};
+		const auto componentOf = [&](const nlohmann::json& added) -> PlanarReflectionComponent& { return harness.Find(added["entity"]).GetComponent<PlanarReflectionComponent>(); };
+
+		// Free standing: nothing goes on at its edges.
+		Entity glass = harness.Add("Glass", BuiltinAssets::CubeMesh, { 0.0f, 20.0f, 0.0f }, {}, { 2.0f, 0.1f, 1.0f });
+		PlaneHarness::Use(glass, BuiltinAssets::MirrorMaterial);
+		const nlohmann::json framed = add(glass);
+		CHECK(componentOf(framed).BlendDistance == 0.0f);
+		CHECK(componentOf(framed).MaxRoughness == defaults.MaxRoughness);
+		CHECK(framed["problem"].is_null());
+		CHECK(framed["hint"].is_null());
+
+		// Two tiles of one floor: the reflection of the first ends at the joint, softly, and the answer says so.
+		Entity left = harness.Add("Left Tile", BuiltinAssets::CubeMesh, { -1.01f, -0.5f, 0.0f }, {}, { 2.0f, 1.0f, 2.0f });
+		Entity right = harness.Add("Right Tile", BuiltinAssets::CubeMesh, { 1.01f, -0.5f, 0.0f }, {}, { 2.0f, 1.0f, 2.0f });
+		const AssetHandle polished = harness.AddMaterial(0.1f);
+		PlaneHarness::Use(left, polished);
+		PlaneHarness::Use(right, polished);
+		const nlohmann::json tile = add(left);
+		CHECK(componentOf(tile).BlendDistance == defaults.BlendDistance);
+		CHECK(componentOf(tile).MaxRoughness == defaults.MaxRoughness);
+		REQUIRE(tile["hint"].is_string());
+		CHECK(tile["hint"].get<std::string>().find("The surface goes on beyond it") == 0);
+		// Two tiles as rough as the built-in material: they will be made smooth together, so the same holds.
+		harness.Run("edit.undo");
+		PlaneHarness::Use(left, UUID::Null());
+		PlaneHarness::Use(right, UUID::Null());
+		CHECK(componentOf(add(left)).BlendDistance == defaults.BlendDistance);
+		harness.Run("edit.undo");
+		// The neighbor is rough: the tile's own edge may end sharply.
+		PlaneHarness::Use(left, polished);
+		PlaneHarness::Use(right, harness.AddMaterial(0.9f));
+		const nlohmann::json alone = add(left);
+		CHECK(componentOf(alone).BlendDistance == 0.0f);
+		CHECK(componentOf(alone).MaxRoughness == defaults.MaxRoughness);
+		CHECK(alone["hint"].is_null());
+
+		// A round mirror laid into a satin floor: the rectangle's corners lie on the floor, which would take the reflection at the
+		// default Max Roughness.
+		Entity floor = harness.Add("Satin Floor", BuiltinAssets::CubeMesh, { 0.0f, -0.5f, 20.0f }, {}, { 8.0f, 1.0f, 8.0f });
+		PlaneHarness::Use(floor, harness.AddMaterial(0.35f));
+		Entity disc = harness.Add("Disc", BuiltinAssets::CylinderMesh, { 0.0f, -0.49f, 20.0f }, {}, { 2.0f, 1.0f, 2.0f });
+		PlaneHarness::Use(disc, harness.AddMaterial(0.05f, 1.0f));
+		const nlohmann::json round = add(disc);
+		CHECK(componentOf(round).BlendDistance == defaults.BlendDistance);
+		CHECK(componentOf(round).MaxRoughness < 0.35f);
+		CHECK(componentOf(round).MaxRoughness * 0.7f >= 0.05f); // The disc is shown whole
+		CHECK(round["hint"].is_null());
+		// Fitted again it stays as it is: no step.
+		const size_t steps = harness.GetSteps();
+		harness.Run("lighting.fitPlanarReflection", { { "entity", round["entity"] } });
+		CHECK(harness.GetSteps() == steps);
+		// What the person set is theirs.
+		componentOf(round).BlendDistance = 0.1f;
+		componentOf(round).MaxRoughness = 0.6f;
+		harness.Run("lighting.fitPlanarReflection", { { "entity", round["entity"] } });
+		CHECK(componentOf(round).BlendDistance == 0.1f);
+		CHECK(componentOf(round).MaxRoughness == 0.6f);
+		// Lying on a rough floor instead, a fit's fade is taken back.
+		PlaneHarness::Use(floor, harness.AddMaterial(0.9f));
+		componentOf(round) = defaults;
+		harness.Run("lighting.fitPlanarReflection", { { "entity", round["entity"] } });
+		CHECK(componentOf(round).BlendDistance == 0.0f);
+		CHECK(componentOf(round).MaxRoughness == defaults.MaxRoughness);
+	}
+
+	TEST_CASE("Where nothing lies at a plane's middle, a frame or a hole, the surface around it is found")
+	{
+		PlaneHarness harness("PlanarRing");
+		const glm::vec3 x(1.0f, 0.0f, 0.0f);
+		const glm::vec3 back(0.0f, 0.0f, -1.0f);
+		// Four boards around a hole of 2 x 2 m.
+		const AssetHandle ring = harness.AddQuads({ { { -3.0f, 0.0f, 3.0f }, 6.0f * x, 2.0f * back }, { { -3.0f, 0.0f, -1.0f }, 6.0f * x, 2.0f * back },
+			{ { -3.0f, 0.0f, 1.0f }, 2.0f * x, 2.0f * back }, { { 1.0f, 0.0f, 1.0f }, 2.0f * x, 2.0f * back } });
+		Entity rim = harness.Add("Rim", ring, {});
+		const auto find = [&](const glm::vec3& halfX, const glm::vec3& halfZ)
+			{ return PlanarReflectionFit::FindSurface(harness.GetScene(), glm::vec3(0.0f, 0.2f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), halfX, halfZ); };
+		CHECK_FALSE(find(glm::vec3(0.0f), glm::vec3(0.0f)));
+		const std::optional<PlanarReflectionFit::NearSurface> found = find(glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 3.0f));
+		REQUIRE(found);
+		CHECK(found->Surface == rim);
+		CHECK(found->Height == doctest::Approx(-0.2f));
+		CHECK(found->Point.y == doctest::Approx(0.0f));
+		Entity mirror = harness.Add("Mirror", UUID::Null(), { 0.0f, 0.2f, 0.0f });
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(6.0f);
+		const nlohmann::json fitted = harness.Run("lighting.fitPlanarReflection", { { "entity", UUIDToJson(mirror.GetUUID()) } });
+		CHECK(fitted["surface"] == UUIDToJson(rim.GetUUID()));
+		CHECK(fitted["size"][0].get<float>() == doctest::Approx(6.0f));
+		CHECK(fitted["size"][1].get<float>() == doctest::Approx(6.0f));
+	}
+
+	TEST_CASE("A face of many triangles has the same rectangle as its rim alone")
+	{
+		PlaneHarness harness("PlanarDense");
+		// A turned rectangle of 5 x 2 m in 60 x 60 pieces, and in one.
+		const glm::vec3 along = glm::normalize(glm::vec3(3.0f, 0.0f, 1.0f));
+		const glm::vec3 across = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), along);
+		constexpr int c_Pieces = 60;
+		std::vector<PlaneHarness::Quad> quads;
+		for (int row = 0; row < c_Pieces; row++)
+		{
+			for (int column = 0; column < c_Pieces; column++)
+			{
+				quads.push_back({ along * (5.0f * static_cast<float>(column) / c_Pieces) + across * (2.0f * static_cast<float>(row) / c_Pieces), along * (5.0f / c_Pieces),
+					across * (2.0f / c_Pieces) });
+			}
+		}
+		Entity dense = harness.Add("Dense", harness.AddQuads(quads), {});
+		const nlohmann::json added = harness.Run("lighting.addPlanarReflection", { { "surface", UUIDToJson(dense.GetUUID()) } });
+		CHECK(GetCornerError(harness.Find(added["entity"]), { glm::vec3(0.0f), 5.0f * along, 5.0f * along + 2.0f * across, 2.0f * across }) < 1e-4f);
+		CHECK(harness.Find(added["entity"]).GetComponent<PlanarReflectionComponent>().BlendDistance == 0.0f);
+	}
+
+	TEST_CASE("The commands wait for what is loading, changing nothing, and refuse when what they were asked about is gone by then")
+	{
+		PlaneHarness harness("PlanarWaits");
+		EditorContext& context = harness.Context;
+		const AssetHandle paint = *UUIDFromJson(Tests::RunCommandToCompletion(context, harness.Commands, "material.create",
+			{ { "path", "Materials/Floor.stmat" }, { "properties", { { "Roughness", 0.1 } } } })["asset"]);
+		const auto addFloor = [&]()
+		{
+			Entity floor = harness.Add("Floor", BuiltinAssets::CubeMesh, { 0.0f, -0.5f, 0.0f }, {}, { 8.0f, 1.0f, 6.0f });
+			PlaneHarness::Use(floor, paint);
+			return floor;
+		};
+		Entity floor = addFloor();
+		context.GetUndoStack().Clear();
+		const auto start = [&](std::string_view command, const nlohmann::json& parameters)
+		{
+			context.GetAssetManager()->UnloadAsset(paint);
+			const size_t count = harness.GetScene().GetEntityCount();
+			EditorCommandResult pending = harness.Commands.Execute(context, command, parameters);
+			INFO(pending.Error);
+			REQUIRE(pending.IsPending());
+			CHECK(harness.GetScene().GetEntityCount() == count);
+			CHECK(harness.GetSteps() == 0);
+			return pending;
+		};
+		const nlohmann::json onFloor = { { "surface", UUIDToJson(floor.GetUUID()) }, { "direction", { 0, 1, 0 } } };
+		const auto refused = [&](EditorCommandResult pending, std::string_view reason)
+		{
+			const EditorCommandResult result = Tests::CompleteCommand(context, std::move(pending));
+			CHECK_FALSE(result.Success);
+			CHECK_MESSAGE(result.Error.find(reason) == 0, result.Error);
+		};
+
+		// The status names no problem meanwhile: it would flash at every selection.
+		Entity plane = harness.Add("Mirror", UUID::Null(), { 0.0f, 0.02f, 0.0f });
+		plane.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(4.0f);
+		context.GetUndoStack().Clear();
+		context.GetAssetManager()->UnloadAsset(paint);
+		CHECK(PlanarReflectionFit::JudgeSurface(harness.GetScene(), plane).Problem == PlanarReflectionFit::SurfaceProblem::Loading);
+		CHECK(PlanarReflectionFit::Describe(PlanarReflectionFit::JudgeSurface(harness.GetScene(), plane)).empty());
+
+		const EditorCommandResult added = Tests::CompleteCommand(context, start("lighting.addPlanarReflection", onFloor));
+		REQUIRE_MESSAGE(added.Success, added.Error);
+		CHECK(harness.GetSteps() == 1);
+		CHECK(GetCornerError(harness.Find(added.Value["entity"]), GetCubeFace(floor, 1, 1.0f)) < 1e-4f);
+		CHECK(added.Value["problem"].is_null());
+		harness.Run("edit.undo");
+		context.GetUndoStack().Clear();
+
+		EditorCommandResult fitting = start("lighting.fitPlanarReflection", { { "entity", UUIDToJson(plane.GetUUID()) } });
+		harness.GetScene().DestroyEntity(plane);
+		refused(std::move(fitting), "The planar reflection was deleted before");
+		CHECK(harness.GetSteps() == 0);
+
+		EditorCommandResult adding = start("lighting.addPlanarReflection", onFloor);
+		harness.GetScene().DestroyEntity(floor);
+		refused(std::move(adding), "The surface was deleted before");
+		CHECK(harness.GetSteps() == 0);
+
+		floor = addFloor();
+		adding = start("lighting.addPlanarReflection", { { "surface", UUIDToJson(floor.GetUUID()) } });
+		Tests::RunCommandToCompletion(context, harness.Commands, "play.start", { { "build", false } });
+		refused(std::move(adding), "Play started before");
+		harness.Run("play.stop");
+		CHECK(harness.GetSteps() == 0);
+
+		adding = start("lighting.addPlanarReflection", { { "surface", UUIDToJson(floor.GetUUID()) } });
+		Tests::RunCommandToCompletion(context, harness.Commands, "scene.new", { { "force", true } });
+		refused(std::move(adding), "The scene changed before");
+		CHECK(harness.GetScene().GetRegistry().view<PlanarReflectionComponent>().empty());
+	}
+
+	TEST_CASE("What mirrors only faintly is told by the material and the angle it is seen under")
+	{
+		PlaneHarness harness("PlanarFaint");
+		Entity floor = harness.Add("Paint", BuiltinAssets::CubeMesh, { 0.0f, -0.5f, 0.0f }, {}, { 8.0f, 1.0f, 8.0f });
+		Entity mirror = harness.Add("Mirror", UUID::Null(), {});
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(8.0f);
+		const auto judge = [&](AssetHandle material)
+		{
+			PlaneHarness::Use(floor, material);
+			return PlanarReflectionFit::JudgeSurface(harness.GetScene(), mirror);
+		};
+		// Roughness 0 makes no mirror of a plain material: head-on it reflects 4%.
+		const PlanarReflectionFit::SurfaceReport paint = judge(harness.AddMaterial(0.0f));
+		CHECK(PlanarReflectionFit::Describe(paint).empty());
+		CHECK(PlanarReflectionFit::GetReflectance(paint, 1.0f) == doctest::Approx(0.04f));
+		CHECK(PlanarReflectionFit::GetReflectance(paint, 0.0f) == doctest::Approx(1.0f));
+		CHECK(PlanarReflectionFit::DescribeFaint(paint, 1.0f).find("'Paint' is not metallic, so from here it reflects only 4% of the light") == 0);
+		CHECK(PlanarReflectionFit::DescribeFaint(paint, 0.2f).empty()); // Low over the floor it mirrors well
+		CHECK(PlanarReflectionFit::DescribeFaint(judge(harness.AddMaterial(0.0f, 1.0f)), 1.0f).empty());
+		CHECK(PlanarReflectionFit::DescribeFaint(judge(BuiltinAssets::MirrorMaterial), 1.0f).empty());
+		CHECK(PlanarReflectionFit::DescribeFaint(judge(harness.AddMaterial(0.9f)), 1.0f).empty()); // Its problem is said instead
+	}
+
+	TEST_CASE("The Inspector judges a surface again when something it depends on changed, and after Play starts and stops")
+	{
+		PlaneHarness harness("PlanarWatch");
+		Entity floor = harness.Add("Floor", BuiltinAssets::CubeMesh, { 0.0f, -0.5f, 0.0f }, {}, { 8.0f, 1.0f, 8.0f });
+		Entity mirror = harness.Add("Mirror", UUID::Null(), {});
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(4.0f);
+		harness.Context.GetUndoStack().Clear();
+		const UUID id = mirror.GetUUID();
+		PlanarReflectionWatch watch;
+		double now = 100.0;
+		const auto update = [&](double seconds) -> const PlanarReflectionWatch::Status&
+		{
+			now += seconds;
+			return watch.Update(harness.Context, harness.Context.GetActiveScene()->GetEntityByUUID(id), now);
+		};
+		CHECK(update(0.0).Surface.find("'Floor' is too rough to mirror") == 0);
+		CHECK(watch.GetJudgedCount() == 1);
+		CHECK(update(0.0).OfferMirror);
+		// Nothing changed: nothing is looked at again, however long the entity stays selected.
+		for (int second = 0; second < 20; second++)
+			update(1.0);
+		CHECK(watch.GetJudgedCount() == 1);
+		// A change shows at the next refresh, not before.
+		PlaneHarness::Use(floor, BuiltinAssets::MirrorMaterial);
+		CHECK_FALSE(update(0.0).Surface.empty());
+		CHECK_FALSE(update(PlanarReflectionWatch::c_RefreshSeconds * 0.4).Surface.empty());
+		CHECK(update(5.0).Surface.empty());
+		CHECK(watch.GetJudgedCount() == 2);
+		// An edit shows after half of it.
+		harness.Run("component.set", { { "entity", UUIDToJson(floor.GetUUID()) }, { "component", "MeshRenderer" }, { "values", { { "Material", nullptr } } } });
+		update(5.0);
+		harness.Run("component.set", { { "entity", UUIDToJson(floor.GetUUID()) }, { "component", "MeshRenderer" }, { "values", { { "Material", UUIDToJson(BuiltinAssets::MirrorMaterial) } } } });
+		CHECK_FALSE(update(PlanarReflectionWatch::c_RefreshSeconds * 0.4).Surface.empty());
+		const uint64_t judged = watch.GetJudgedCount();
+		update(PlanarReflectionWatch::c_RefreshSeconds * 0.2);
+		CHECK(watch.GetJudgedCount() <= judged + 1);
+		CHECK(update(5.0).Surface.empty());
+		// The plane's own values count too.
+		harness.GetScene().GetEntityByUUID(id).GetComponent<PlanarReflectionComponent>().MaxRoughness = 0.0f;
+		CHECK_FALSE(update(5.0).Surface.empty());
+		harness.GetScene().GetEntityByUUID(id).GetComponent<PlanarReflectionComponent>().MaxRoughness = 0.5f;
+		PlaneHarness::Use(floor, UUID::Null());
+		CHECK_FALSE(update(5.0).Surface.empty());
+
+		// The running copy has entities with the same ids: what was said of the edited scene's is looked at anew at once, both ways,
+		// and nothing of a scene that is gone is kept (the report once held the running copy's entity).
+		harness.Run("play.start", { { "build", false } });
+		uint64_t before = watch.GetJudgedCount();
+		CHECK(update(0.0).SurfaceReport.Surface == floor.GetUUID());
+		CHECK(watch.GetJudgedCount() == before + 1);
+		harness.Context.GetActiveScene()->DestroyEntity(harness.Context.GetActiveScene()->GetEntityByUUID(floor.GetUUID()));
+		CHECK(update(60.0).SurfaceReport.Problem == PlanarReflectionFit::SurfaceProblem::Missing);
+		harness.Run("play.stop");
+		before = watch.GetJudgedCount();
+		CHECK(update(0.0).SurfaceReport.Surface == floor.GetUUID());
+		CHECK(watch.GetJudgedCount() == before + 1);
+		CHECK(update(0.0).Surface.find("'Floor' is too rough to mirror") == 0);
+
+		// Another entity starts anew, and an inactive one says only that.
+		Entity other = harness.Add("Other", UUID::Null(), { 0.0f, 30.0f, 0.0f });
+		other.AddComponent<PlanarReflectionComponent>();
+		CHECK(watch.Update(harness.Context, other, now).Surface.find("No surface lies here") == 0);
+		other.SetActive(false);
+		const PlanarReflectionWatch::Status& inactive = watch.Update(harness.Context, other, now + 5.0);
+		CHECK(inactive.State == "Not drawn: the entity is inactive");
+		CHECK(inactive.Surface.empty());
+		CHECK_FALSE(inactive.OfferMirror);
 	}
 
 	TEST_CASE("What the Inspector says of a plane: drawn with its cost, or why not")
 	{
 		using State = PlanarReflectionOrder::State;
 		PlanarReflectionStatus::View view;
-		view.Drawn = 1;
+		view.Quality.PlanarReflections = PlanarReflectionsLevel::One;
 		view.Report = PlanarReflectionReport {};
 		const auto describe = [&](State state)
 		{
@@ -507,12 +929,19 @@ TEST_SUITE("Editor.PlanarReflections")
 		}
 		CHECK(describe(State::TooFar).find("(60 m)") != std::string::npos);
 		CHECK(describe(State::OverLimit).find("draws one planar reflection, and another is in view") != std::string::npos);
-		view.Drawn = 2;
+		CHECK(describe(State::OverLimit).find("Graphics Quality's Planar reflections, with Custom") != std::string::npos);
+		view.Quality.PlanarReflections = PlanarReflectionsLevel::TwoFull;
 		CHECK(describe(State::OverLimit).find("draws 2 planar reflections, and others are in view") != std::string::npos);
+		view.Quality.PlanarReflections = PlanarReflectionsLevel::Four; // As many as there are
+		CHECK(describe(State::OverLimit).find("Graphics Quality") == std::string::npos);
 		view.Quality.PlanarReflections = PlanarReflectionsLevel::Off;
 		CHECK(describe(State::Drawn) == "Not drawn: planar reflections are off in this graphics quality");
 		view.Quality.PlanarReflections = PlanarReflectionsLevel::Two;
+		// One the view has not met yet, and a view that looks at none.
+		const std::string preparing = describe(State::Preparing);
 		view.Report.reset();
+		CHECK(PlanarReflectionStatus::DescribeState(view, 60.0f) == preparing);
+		view.Shows = false;
 		CHECK(PlanarReflectionStatus::DescribeState(view, 60.0f) == "Not drawn in this debug view");
 	}
 

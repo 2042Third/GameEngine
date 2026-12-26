@@ -259,6 +259,13 @@ namespace Strata
 		// The scene's planar reflections as the latest Render saw them, and that of one entity (null: the view did not look at it).
 		std::vector<PlanarReflectionReport> GetPlanarReflections() const;
 		std::optional<PlanarReflectionReport> FindPlanarReflection(Entity entity) const;
+		// Whether the latest Render looked at the scene's planar reflections: not in a debug view of values, nor when they are switched
+		// off for the view.
+		bool ShowsPlanarReflections() const { return m_ShowedPlanarReflections; }
+		// The planes the last Render with overlays outlined faintly (sorted by entity handle), as the frame before did not draw them.
+		std::span<const Entity> GetFaintPlanes() const { return m_FaintPlanes; }
+		// Where the camera of the last successful Render stood.
+		const glm::vec3& GetViewPosition() const { return m_ViewPosition; }
 		// The GPU's time for a frame a few frames ago, its mirrored views included. Null until it was timed.
 		std::optional<float> GetFrameMilliseconds() const;
 		// The scene of the last successful Render.
@@ -283,11 +290,13 @@ namespace Strata
 	private:
 		Scope<SceneRenderer> m_Renderer;
 		bool m_PlanarReflections = true;
+		bool m_ShowedPlanarReflections = true;
+		glm::vec3 m_ViewPosition = glm::vec3(0.0f);
 		DebugDraw m_DebugDraw;
 		StreamingView m_StreamingView;
 		CellBoundsOverlay m_CellBounds;
 		std::vector<Entity> m_Outlined;
-		std::vector<Entity> m_FaintPlanes; // Planar reflections the last Render did not draw (its capacity reused)
+		std::vector<Entity> m_FaintPlanes; // Planar reflections the Render before did not draw (its capacity reused)
 		// The tints of a frame with a material's target: the target's first (the first color of an entity wins), then the
 		// debug view's (its capacity reused).
 		std::vector<SceneEntityTint> m_PlacementTints;
