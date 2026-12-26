@@ -283,6 +283,37 @@ namespace Strata
 			}, CommandOrigin { CommandSource::UI });
 		}
 
+		// How far above the surface under it a new lake lies: a puddle's depth, so that the ground does not show through in patches.
+		constexpr float c_WaterDepth = 0.05f;
+
+		// A rippling lake with its own mirror (lighting.addWater), selected once it is there: under the parent at its origin, or level at
+		// the place a preset would rest on.
+		void CreateWater(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
+			const std::optional<EditorPlacement::Surface>& at)
+		{
+			nlohmann::json parameters = nlohmann::json::object();
+			if (parent.IsValid())
+			{
+				parameters["parent"] = UUIDToJson(parent);
+			}
+			else
+			{
+				const EditorPlacement::Surface surface = FindCreateSurface(context, at);
+				parameters["translation"] = { surface.Point.x, surface.Point.y + (surface.Hit ? c_WaterDepth : 0.0f), surface.Point.z };
+			}
+			runner.Run(context, commands, "lighting.addWater", parameters, [&context](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("lighting.addWater: {}", result.Error);
+					return;
+				}
+				if (const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]))
+					context.Select(*id);
+			}, CommandOrigin { CommandSource::UI });
+		}
+
 		// The particle effect presets of the Effects submenu (vfx.addPreset), with their icons.
 		struct EffectPreset
 		{
@@ -649,6 +680,13 @@ namespace Strata
 						drawPreset(plain);
 					items.EndGroup();
 				}
+				const bool canAddWater = context.HasProject() && !context.IsPlaying();
+				const char* water = !context.HasProject() ? "Open a project to add water: its material is an asset of the project"
+					: context.IsPlaying() ? "Stop playing to add water: its reflection is fitted to the edited scene"
+					: "A lake of 20 x 20 m with ripples and a true mirror image. Scale it to any size; Ripples, in its material, says how "
+					  "windy it is. The ripples move once the game plays";
+				if (items.Item(Icons::Waves, "Water", "lake pond pool puddle river sea ocean ripples", water, canAddWater))
+					run([&context, &commands, &runner, parent, at]() { CreateWater(context, commands, runner, parent, at); });
 			}
 
 			// Particle effects from the presets: Fire, Campfire, Smoke, Sparks, Dust and an empty one to start from. The header says only why
