@@ -11,8 +11,8 @@
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Normals : register(t26);  // The triangles' view-space normals (octahedral)
 
-// The line of sight of a picture at a UV: where it comes through the plane, its unit direction from there on, and how far the
-// mirrored camera lies behind that place (0 for a line that never reaches the plane).
+// The line of sight of a picture: where it comes through the plane, its unit direction from there on, and how far the mirrored camera lies
+// behind that place (an orthographic one: the near end of its view; 0 for a line that never reaches the plane).
 struct PictureSight
 {
 	float3 Crossing;
@@ -20,13 +20,27 @@ struct PictureSight
 	float Length;
 };
 
-PictureSight GetPictureSight(PlanarSurfaceData plane, float2 uv)
+// That of a perspective view through a camera-relative place: its camera is this view's, mirrored.
+PictureSight GetSightThrough(PlanarSurfaceData plane, float3 place)
 {
 	PictureSight sight;
+	float3 camera = -2.0 * plane.Plane.w * plane.Plane.xyz;
+	sight.Direction = normalize(place - camera);
+	float rise = dot(sight.Direction, plane.Plane.xyz);
+	sight.Length = rise > 1.0e-5 ? max(plane.Plane.w / rise, 1.0e-3) : 0.0;
+	sight.Crossing = camera + sight.Direction * sight.Length;
+	return sight;
+}
+
+// That at a UV of the picture.
+PictureSight GetPictureSight(PlanarSurfaceData plane, float2 uv)
+{
 	float4 begin = mul(plane.InverseViewProjection, float4(UVToNDC(uv), 1.0, 1.0));
-	float4 end = mul(plane.InverseViewProjection, float4(UVToNDC(uv), 0.0, 1.0)); // w 0 where the view has no far plane
 	float3 origin = begin.xyz / begin.w;
-	sight.Direction = normalize(end.xyz - origin * end.w);
+	if (u_Frame.CameraForward.w <= 0.5)
+		return GetSightThrough(plane, origin);
+	PictureSight sight;
+	sight.Direction = reflect(u_Frame.CameraForward.xyz, plane.Plane.xyz);
 	float rise = dot(sight.Direction, plane.Plane.xyz);
 	sight.Length = rise > 1.0e-5 ? max(-dot(plane.Plane, float4(origin, 1.0)) / rise, 1.0e-3) : 0.0;
 	sight.Crossing = origin + sight.Direction * sight.Length;
