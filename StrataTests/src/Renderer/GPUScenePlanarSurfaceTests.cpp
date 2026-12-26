@@ -173,6 +173,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 			CAPTURE(mode == GPUDrivenMode::Auto);
 			CAPTURE(std::string(RendererQuality::PresetToString(preset)));
 			CAPTURE(entityIDs);
+			gpu.ReleaseFinished(); // The six renderers of the check before, or a software driver holds all of theirs
 			SceneTestAssets assets;
 			TestSkinningPoses poses;
 			Scene scene;
