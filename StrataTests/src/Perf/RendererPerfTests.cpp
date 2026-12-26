@@ -5,6 +5,7 @@
 #include "Perf/RendererPerfUtils.h"
 #include "Perf/SceneGenerators.h"
 #include "Renderer/GIScenes.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "Scene/InterpolationTestUtils.h"
 
@@ -211,8 +212,21 @@ namespace
 		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
 		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
 		specification.Quality.GlobalIllumination = level;
+		const bool traced = RendererQuality::IsTracedGlobalIllumination(level);
+		if (traced && !Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
+		{
+			MESSAGE(key, ": not measured, the device traces no rays");
+			return;
+		}
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		// The structures of a traced level's rays are built from frame to frame.
+		constexpr uint32_t c_MaxStructureFrames = 64;
+		for (uint32_t frame = 0; traced && !renderer.GetStats().RayTracingReady && frame < c_MaxStructureFrames; frame++)
+		{
+			REQUIRE(renderer.Render(scene, camera));
+			RunEmptyFrame(gpu);
+		}
 		// Measured settled, as a still view runs after its first seconds: the voxels written, every bounce in and the history
 		// grown (SceneRendererStats::GlobalIlluminationSettled, within c_GIMaxSettleFrames of the first frame).
 		uint32_t settleFrames = 0;
@@ -225,6 +239,7 @@ namespace
 			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&] { REQUIRE(renderer.Render(scene, camera)); });
 			CHECK(renderer.GetStats().GlobalIllumination);
 			CHECK_FALSE(renderer.GetStats().GlobalIlluminationPending);
+			CHECK(renderer.GetStats().GlobalIlluminationRays == traced);
 			const double giMs = MedianGPUStageMs("GPU.RadianceCascades");
 			const double opaqueMs = MedianGPUStageMs("GPU.Opaque");
 			MESSAGE(key, ": GPU.RadianceCascades ", giMs, " ms, GPU.Opaque ", opaqueMs, " ms median, GPU ", measurement.GPU ? measurement.GPU->MedianMs : 0.0,
@@ -1019,6 +1034,14 @@ TEST_SUITE("PerfGPU.Renderer")
 		// yard 8.09 ms; main's binary 2026-12-15: 6.61 and 6.94 ms).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltra", false, GlobalIlluminationLevel::Ultra);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
+	}
+
+	TEST_CASE("Traced global illumination's cost at 3840x2160")
+	{
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomTraced", false, GlobalIlluminationLevel::HighTraced);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardTraced", true, GlobalIlluminationLevel::HighTraced);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltraTraced", false, GlobalIlluminationLevel::UltraTraced);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIlluminationLowTraced4K", false, GlobalIlluminationLevel::LowTraced);
 	}
 
 	TEST_CASE("Low global illumination's cost at 3840x2160")
