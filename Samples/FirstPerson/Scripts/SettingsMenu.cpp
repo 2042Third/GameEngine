@@ -31,6 +31,12 @@ namespace
 		return source == GraphicsOptionSource::Player || source == GraphicsOptionSource::CommandLine;
 	}
 
+	// Whether the scenes' mirrors, waters and polished floors with a Planar Reflection show it.
+	bool AreMirrorsOn()
+	{
+		return Graphics::Get<std::string>("PlanarReflections") != "Off";
+	}
+
 	// "Graphics: High, recommended for this computer".
 	std::string DescribeGraphics()
 	{
@@ -205,7 +211,13 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		if (value == 0.0f)
 			return;
 		Graphics::SetPreset(*preset);
+		m_BeforeMirrors.reset();
 		SaveGraphics();
+		return;
+	}
+	if (MirrorsToggle.IsValid() && widget == MirrorsToggle)
+	{
+		SetMirrors(value != 0.0f);
 		return;
 	}
 	if (GraphicsRecommended.IsValid() && widget == GraphicsRecommended)
@@ -214,6 +226,7 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 			return;
 		// Without a choice of the player's the game draws with what suits their graphics card.
 		Graphics::Reset("Preset");
+		m_BeforeMirrors.reset();
 		SaveGraphics();
 		return;
 	}
@@ -322,6 +335,8 @@ void SettingsMenu::ShowGraphics()
 	if (GraphicsRecommended.IsValid())
 		GraphicsRecommended.GetUI().SetValue(recommended ? 1.0f : 0.0f);
 	ShowGraphicsDefault();
+	if (MirrorsToggle.IsValid())
+		MirrorsToggle.GetUI().SetValue(AreMirrorsOn() ? 1.0f : 0.0f);
 	const std::optional<QualityPreset> preset = Graphics::GetPreset();
 	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
 	{
@@ -407,12 +422,43 @@ std::optional<QualityPreset> SettingsMenu::GetGraphicsPreset(Entity widget) cons
 	return std::nullopt;
 }
 
+void SettingsMenu::SetMirrors(bool on)
+{
+	if (on == AreMirrorsOn())
+		return;
+	if (!on)
+	{
+		const std::optional<QualityPreset> preset = Graphics::GetPreset();
+		m_BeforeMirrors.reset();
+		if (preset && *preset != QualityPreset::Custom)
+			m_BeforeMirrors = GraphicsChoice { IsGraphicsChosen(), *preset };
+		Graphics::Set("PlanarReflections", "Off");
+	}
+	else if (m_BeforeMirrors)
+	{
+		// The mirrors were all that made the player's quality Custom.
+		if (m_BeforeMirrors->Chosen)
+			Graphics::SetPreset(m_BeforeMirrors->Preset);
+		else
+			Graphics::Reset("Preset");
+		m_BeforeMirrors.reset();
+	}
+	else
+	{
+		Graphics::Reset("PlanarReflections");
+		// Off in the game's own quality too: the player asks for them.
+		if (!AreMirrorsOn())
+			Graphics::Set("PlanarReflections", "One");
+	}
+	SaveGraphics();
+}
+
 void SettingsMenu::SaveGraphics()
 {
 	if (Graphics::Save())
 		GraphicsSaves++;
 	FirstPerson::PlayInterfaceSound(ToggleSound);
-	ShowGraphicsDefault();
+	ShowGraphics();
 	SetStatus(DescribeGraphics());
 }
 
@@ -437,6 +483,7 @@ ST_SCRIPT_CLASS(SettingsMenu)
 	ST_SCRIPT_FIELD(GraphicsMedium);
 	ST_SCRIPT_FIELD(GraphicsHigh);
 	ST_SCRIPT_FIELD(GraphicsUltra);
+	ST_SCRIPT_FIELD(MirrorsToggle);
 	ST_SCRIPT_FIELD(VolumeSlider);
 	ST_SCRIPT_FIELD(MusicSlider);
 	ST_SCRIPT_FIELD(EffectsSlider);
