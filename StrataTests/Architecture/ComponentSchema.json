@@ -1605,7 +1605,7 @@
 					"Name": "Size",
 					"Section": "Mirror",
 					"Speed": 0.05000000074505806,
-					"Tooltip": "Meters along the entity's X and Z axes, times its scale: the outline in the Scene view",
+					"Tooltip": "Meters along the entity's X and Z axes, times its scale and its parents': the outline in the Scene view, whose size in meters the Transform's Dimensions show",
 					"Type": "Vec2"
 				},
 				{
@@ -1631,7 +1631,7 @@
 					"Name": "BlendDistance",
 					"Section": "Mirror",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Meters inside the rectangle's edges over which the reflection fades out; 0 for a framed mirror",
+					"Tooltip": "Meters inside the rectangle's edges over which the reflection fades out; 0 for a framed mirror, whose surface ends there too. Fit to Surface decides it while it is 0.25 or 0",
 					"Type": "Float"
 				},
 				{
@@ -1644,7 +1644,7 @@
 					"Name": "MaxRoughness",
 					"Section": "Surface",
 					"Speed": 0.0,
-					"Tooltip": "Surfaces rougher than this do not take the reflection: they would blur it away. It fades out over the last 30% below",
+					"Tooltip": "Surfaces rougher than this do not take the reflection: they would blur it away. It fades out over the last 30% below. Fit to Surface lowers the default 0.5 where a rougher surface goes on beside the fitted one",
 					"Type": "Float"
 				},
 				{
