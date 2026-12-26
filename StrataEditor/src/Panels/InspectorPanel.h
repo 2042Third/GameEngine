@@ -242,7 +242,7 @@ namespace Strata
 		// The Post Process's reflections line, made again when what it says changes.
 		struct ReflectionsLine
 		{
-			bool Asks = false;              // An inspected Post Process turns Screen Space Reflections on
+			bool Asks = false;              // An inspected Post Process turns Reflections on
 			int32_t Mode = -1;              // ReflectionsQuality of the quality drawn
 			int32_t DrawnPreset = -1;       // The Scene view's latest frame's preset (-1: no frame)
 			int32_t ProjectPreset = -1;

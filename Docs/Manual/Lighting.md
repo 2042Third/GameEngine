@@ -416,7 +416,7 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
 
 ## Screen-space reflections
 
-Probes and the sky reflect a fixed picture. **Screen Space Reflections** (in the **Post Process**) adds what the screen
+Probes and the sky reflect a fixed picture. **Reflections** (in the **Post Process**) adds what the screen
 shows: a polished floor, a pond or a metal plate reflects the characters and things standing on or beside it, and the
 reflections move with them. Each frame the renderer follows the reflected rays across the image and takes the color the
 previous frame showed where a ray meets a surface. How depends on the project's Graphics Quality (its **Reflections**
@@ -433,10 +433,10 @@ the scene itself: see the end of this section.
   in the back's place.
 - Ambient occlusion does not darken what these reflections found (they already see what blocks them); a material's own
   occlusion map still does.
-- **Screen Space Reflections Max Roughness** (0.5): rougher surfaces get none, and they fade out over the last quarter
+- **Reflections Max Roughness** (0.5): rougher surfaces get none, and they fade out over the last quarter
   below it. These reflections are sharp, so keep it low; matte materials (roughness near 1, as most low-poly kits use)
   show none at all.
-- **Screen Space Reflections Intensity** (1): how much they replace the probes' and the sky's reflection.
+- **Reflections Intensity** (1): how much they replace the probes' and the sky's reflection.
 - Transparent surfaces do not get them.
 - At Medium they need TAA (Anti Aliasing Method TAA): with FXAA or without anti-aliasing they are not drawn. Cost there:
   about half a millisecond of GPU time at 1920x1080 on an Apple M2 Max with every surface reflecting, and about 20 MB of
@@ -448,8 +448,10 @@ the scene itself: see the end of this section.
 **On a graphics card with ray tracing** the same switch can do better: **Use Ray Tracing** on the project's Graphics Quality
 page ([Graphics.md](Graphics.md#ray-tracing)). Rays then find what the screen does not show, also behind the camera and the
 backs of things in front of a mirror, lit by the sun and the four strongest lamps there with their shadows, and rougher surfaces blur it as
-their material says. They go up to roughness 0.5 (TracedHigh: to any), whatever the Max Roughness above says; the Intensity
-applies. Haze, fog, particles and decals are not in them. Where a Planar Reflection covers a surface whole, it alone shows;
+their material says. They go up to roughness 0.5, fading out at 0.65 (TracedHigh: to any), whatever the Max Roughness above says; the
+Intensity applies. Haze, fog, particles, decals and what lies behind glass are not in them, and a mirror in a mirror shows the probes and the
+sky. A bare bulb or the sun's glint on metal is dimmer in a rough floor than in life: give a lamp a point or spot light too, whose highlight
+the floor shows whole. Where a Planar Reflection covers a surface whole, it alone shows;
 where it fades out, rays fill in, so no line shows between them.
 
 ## Planar reflections

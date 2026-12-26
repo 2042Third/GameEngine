@@ -17,7 +17,10 @@
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Project/Project.h>
 #include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Runtime/GameGraphicsService.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
@@ -69,6 +72,15 @@ namespace
 		const std::filesystem::path directory = CreateTemporaryDirectory(name) / "Game";
 		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory) }, { "name", "Game" }, { "template", "basic3d" } });
 		editor.Frames(2);
+	}
+
+	// The id of the scene's Post Process, made when it has none.
+	std::string GetPostProcess(HarnessEditor& editor)
+	{
+		Scene& scene = *editor.Context().GetActiveScene();
+		if (const entt::entity entity = SceneRenderer::FindPostProcess(scene); entity != entt::null)
+			return Entity(entity, &scene).GetUUID().ToString();
+		return editor.Run("entity.create", { { "name", "Post" }, { "components", { { "PostProcess", nlohmann::json::object() } } } })["id"].get<std::string>();
 	}
 
 	// Opens Project Settings at Graphics Quality and waits for its table.
@@ -371,14 +383,27 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 			editor.Harness.Frame(layer);
 			editor.Harness.Frame(layer);
 		};
-		// Without ray tracing in the machine there is nothing to offer.
+		// No device: nothing to say. Without ray tracing in the machine it says why, and offers nothing.
 		draw();
 		CHECK_FALSE(IsDrawn(PageKey("Rays")));
+		page.SetTracesRays(false, "No ray tracing: this graphics card lacks it");
+		draw();
+		CHECK(TextOf(PageKey("Rays")) == "No ray tracing: this graphics card lacks it.");
 		CHECK_FALSE(IsDrawn(PageKey("Rays.Use")));
 
+		// The scene asks for its reflections in its Post Process.
+		const std::string post = GetPostProcess(editor);
+		const auto ask = [&](const char* property, bool asks)
+		{
+			editor.Run("component.set", { { "entity", post }, { "component", "PostProcess" }, { "values", { { property, asks } } } });
+			draw();
+		};
 		page.SetTracesRays(true);
-		draw();
+		ask("ScreenSpaceReflections", false);
 		CHECK(TextOf(PageKey("Rays")).find("This graphics card can trace rays") == 0);
+		CHECK(TextOf(PageKey("Rays")).find("asks for no reflections yet") != std::string::npos);
+		ask("ScreenSpaceReflections", true);
+		CHECK(TextOf(PageKey("Rays")).find("asks for no reflections yet") == std::string::npos);
 		CHECK_FALSE(IsDrawn(PageKey("Rays.Stop")));
 		const size_t steps = editor.Context().GetUndoStack().GetCount();
 		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Use"), layer));
@@ -388,9 +413,23 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK((*StoredQuality(editor))["Preset"] == "Custom");
 		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
 		CHECK((*StoredQuality(editor))["GlobalIllumination"] == "HighTraced");
-		CHECK(TextOf(PageKey("Rays")).find("Ray tracing is on: Reflections Traced, Global illumination HighTraced.") == 0);
+		CHECK(TextOf(PageKey("Rays")).find("Ray tracing is on: Reflections Traced, Global illumination HighTraced. Players") == 0);
 		CHECK(ColorOf(PageKey("Header.Custom")) == AccentMuted());
 		CHECK_FALSE(IsDrawn(PageKey("Rays.Use")));
+		CHECK_FALSE(IsDrawn(PageKey("Rays.TurnOnInScene")));
+		// A scene that asks for none: it says that nothing will be seen, and turns them on there.
+		ask("ScreenSpaceReflections", false);
+		CHECK(TextOf(PageKey("Rays")).find("you will not see it: the open scene asks for no reflections") != std::string::npos);
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.TurnOnInScene"), layer));
+		draw();
+		CHECK(editor.Run("entity.get", { { "entity", post } })["components"]["PostProcess"]["ScreenSpaceReflections"] == true);
+		CHECK_FALSE(IsDrawn(PageKey("Rays.TurnOnInScene")));
+		editor.Run("component.remove", { { "entity", post }, { "component", "PostProcess" } });
+		draw();
+		CHECK(TextOf(PageKey("Rays")).find("the open scene has no Post Process") != std::string::npos);
+		CHECK_FALSE(IsDrawn(PageKey("Rays.TurnOnInScene")));
+		editor.Run("edit.undo");
+		draw();
 
 		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Stop"), layer));
 		draw();
@@ -402,10 +441,64 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
 
 		// The project on a machine that traces none: it says what is seen there, and can still turn them off.
-		page.SetTracesRays(false);
+		page.SetTracesRays(false, "Ray tracing is switched off: start without --no-ray-tracing");
 		draw();
-		CHECK(TextOf(PageKey("Rays")).find("this graphics card cannot trace rays") != std::string::npos);
+		CHECK(TextOf(PageKey("Rays")) == "This project uses ray tracing (Reflections Traced, Global illumination HighTraced), which this editor draws without. "
+			"Ray tracing is switched off: start without --no-ray-tracing. Players without ray tracing see the same.");
+		CHECK_FALSE(IsDrawn(PageKey("Rays.TurnOnInScene")));
 		CHECK(IsDrawn(PageKey("Rays.Stop")));
+	}
+
+	TEST_CASE("Use Ray Tracing asks before it writes over Custom values chosen earlier")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityRaysCustom");
+		GraphicsQualityPage page(*editor.Context().GetSettingsRegistry().Find(RendererQuality::c_SectionId));
+		EditorPanelContext panelContext { editor.Context(), editor.Layer->GetCommands(), editor.Layer->GetCommandRunner() };
+		PageLayer layer(page, panelContext);
+		const auto click = [&](const char* item)
+		{
+			REQUIRE(editor.Harness.ClickItem(PageKey(item), layer));
+			editor.Harness.Frame(layer);
+			editor.Harness.Frame(layer);
+		};
+		// Values of someone's, then High chosen: the Custom column still holds them.
+		editor.Run("project.setSettings", { { "section", RendererQuality::c_SectionId }, { "value", { { "Preset", "Custom" }, { "ShadowCascades", 2 } } } });
+		page.SetTracesRays(true);
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		click("Preset.High");
+		const nlohmann::json before = *StoredQuality(editor);
+		REQUIRE(before["ShadowCascades"] == 2);
+
+		click("Rays.Use");
+		CHECK(IsDrawn(PageKey("Rays.Confirm")));
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Use")));
+		CHECK(*StoredQuality(editor) == before);
+		click("Rays.Keep");
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Confirm")));
+		CHECK(*StoredQuality(editor) == before);
+
+		click("Rays.Use");
+		click("Rays.Replace");
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Confirm")));
+		CHECK((*StoredQuality(editor))["Preset"] == "Custom");
+		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
+		CHECK((*StoredQuality(editor))["ShadowCascades"] == RendererQuality::GetPreset(RendererQualityPreset::High).ShadowCascades);
+		// One step gives them back.
+		editor.Run("edit.undo");
+		CHECK(*StoredQuality(editor) == before);
+
+		// Under Custom only the rows of rays change: nothing to ask.
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		click("Preset.Custom");
+		REQUIRE((*StoredQuality(editor))["ShadowCascades"] == 2);
+		click("Rays.Use");
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Confirm")));
+		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
+		CHECK((*StoredQuality(editor))["ShadowCascades"] == 2);
 	}
 
 	TEST_CASE("Rows the presets leave alone appear under Players' choices")
@@ -589,13 +682,13 @@ TEST_SUITE("Editor.UI.Inspector")
 		// Rays on a machine that traces none (here without a graphics device).
 		editor.Run("project.setSettings", { { "section", RendererQuality::c_SectionId }, { "value", { { "Preset", "Custom" }, { "Reflections", "Traced" } } } });
 		editor.Frames(2);
-		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "Screen-space reflections: this graphics card traces no rays (Graphics Quality: Custom)");
+		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "Screen-space reflections: every pixel, in place of rays (Graphics Quality: Custom). No graphics device");
 		preset("Low");
 		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "Screen-space reflections: none (Graphics Quality: Low, Reflections Off)");
 		// A Post Process that does not ask for them.
 		editor.Run("component.set", { { "entity", post }, { "component", "PostProcess" }, { "values", { { "ScreenSpaceReflections", false } } } });
 		editor.Frames(2);
-		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "No screen-space reflections: Screen Space Reflections is off");
+		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "No reflections of what stands around: Reflections is off");
 		// The line sits under the Post Process's many properties, below the Inspector's bottom: scroll it to its end first.
 		// The mouse over the Inspector (at a heading's column, halfway down the window: the heading itself may be below it).
 		const std::optional<UI::ItemProbe::Item> heading = UI::ItemProbe::Find("Inspector.PostProcess.Section.Exposure");

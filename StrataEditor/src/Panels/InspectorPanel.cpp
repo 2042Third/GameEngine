@@ -1801,12 +1801,14 @@ namespace Strata
 
 	void InspectorPanel::DrawReflectionsQuality(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
-		// What the Scene view's latest frame drew with (the editor camera's quality or the game's, as for the sun's line), else
-		// the project's quality.
+		// What the Scene view's latest frame drew with where that is not the project's quality (a preset of the view's own, or the game's
+		// through the scene's camera), else the project's: a view that follows it may be hidden and not have drawn since it changed.
 		EditorContext& context = panelContext.Context;
 		const RendererQualitySettings& project = RendererQuality::GetProjectQuality();
 		const ViewportRenderer* renderer = context.GetViewport().FindRenderer();
-		const SceneRendererStats* stats = renderer && renderer->GetStats().Rendered ? &renderer->GetStats() : nullptr;
+		const bool ownQuality = renderer && renderer->GetStats().Rendered
+			&& (renderer->GetRenderStamp().FromScene || context.GetViewport().GetSettings().Quality != ViewportQuality::Project);
+		const SceneRendererStats* stats = ownQuality ? &renderer->GetStats() : nullptr;
 		const RendererQualitySettings& drawn = stats ? stats->Quality : project;
 		ReflectionsLine line;
 		line.Asks = std::any_of(entities.begin(), entities.end(), [](Entity entity)
@@ -1824,7 +1826,7 @@ namespace Strata
 				: fmt::format("Graphics Quality: {}", projectName);
 			if (!line.Asks)
 			{
-				line.Text = "No screen-space reflections: Screen Space Reflections is off";
+				line.Text = "No reflections of what stands around: Reflections is off";
 			}
 			else
 			{
@@ -1844,8 +1846,16 @@ namespace Strata
 						break;
 					case ReflectionsQuality::Traced:
 					case ReflectionsQuality::TracedHigh:
-						line.Text = line.Rays ? fmt::format("Reflections: rays through the scene{} ({})", drawn.Reflections == ReflectionsQuality::TracedHigh
-							? ", from every surface" : "", source) : fmt::format("Screen-space reflections: this graphics card traces no rays ({})", source);
+						if (line.Rays)
+						{
+							line.Text = fmt::format("Reflections: rays through the scene{} ({}). Reflections Max Roughness changes nothing here",
+								drawn.Reflections == ReflectionsQuality::TracedHigh ? ", from every surface" : "", source);
+						}
+						else
+						{
+							line.Text = fmt::format("Screen-space reflections: every pixel, in place of rays ({}). {}", source, Renderer::IsInitialized()
+								? Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable : std::string("No graphics device"));
+						}
 						break;
 				}
 			}

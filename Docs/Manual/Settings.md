@@ -112,7 +112,7 @@ to find a page or a field), the selected page on the right:
   While the preset is High, an exported game starts each player with what suits their graphics card
   ([What a player starts with](Graphics.md#what-a-player-starts-with)); every other choice is what all players start with.
   On a graphics card with ray tracing the page has a button **Use Ray Tracing** ([Graphics.md](Graphics.md#ray-tracing)):
-  reflections then also show what is not on the screen, and the same button takes it back.
+  reflections then also show what is not on the screen, in scenes that ask for reflections, and a second button takes it back.
   No setting draws below the screen's resolution, and a scene's own settings (its lights, Post Process and sky) are never
   changed: a preset only decides how finely they are drawn, and what costs too much at Low (screen-space reflections,
   motion blur) is left out.

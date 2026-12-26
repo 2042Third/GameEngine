@@ -2162,7 +2162,7 @@
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Screen Space Reflections",
+					"DisplayName": "Reflections",
 					"EnumValues": [],
 					"Flags": 0,
 					"Max": 0.0,
@@ -2170,12 +2170,12 @@
 					"Name": "ScreenSpaceReflections",
 					"Section": "Reflections",
 					"Speed": 0.0,
-					"Tooltip": "Reflections of what the screen shows, found each frame: smooth floors, water and metal reflect what stands near them. At Graphics Quality Medium (Reflections Checkerboard) only with TAA; High and Ultra trace every pixel with or without it. Where they find nothing (off screen, hidden, the sky) the reflection probes and the sky reflect as before",
+					"Tooltip": "Reflections of what the screen shows, found each frame: smooth floors, water and metal reflect what stands near them. At Graphics Quality Medium (Reflections Checkerboard) only with TAA; High and Ultra trace every pixel with or without it. Where they find nothing (off screen, hidden, the sky) the reflection probes and the sky reflect as before. With Reflections at Traced, on graphics cards that trace rays, they show what is not on the screen too",
 					"Type": "Bool"
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Screen Space Reflections Intensity",
+					"DisplayName": "Reflections Intensity",
 					"EnumValues": [],
 					"Flags": 16,
 					"Max": 1.0,
@@ -2183,12 +2183,12 @@
 					"Name": "ScreenSpaceReflectionsIntensity",
 					"Section": "Reflections",
 					"Speed": 0.0,
-					"Tooltip": "How much the screen-space reflections replace the probes' and the sky's reflection where they find something; 1: fully",
+					"Tooltip": "How much these reflections replace the probes' and the sky's where they find something; 1: fully",
 					"Type": "Float"
 				},
 				{
 					"AssetFilter": 0,
-					"DisplayName": "Screen Space Reflections Max Roughness",
+					"DisplayName": "Reflections Max Roughness",
 					"EnumValues": [],
 					"Flags": 16,
 					"Max": 1.0,
@@ -2196,7 +2196,7 @@
 					"Name": "ScreenSpaceReflectionsMaxRoughness",
 					"Section": "Reflections",
 					"Speed": 0.0,
-					"Tooltip": "Surfaces rougher than this get none, and they fade out over the last quarter below it: rough surfaces blur what they reflect, which screen-space reflections do not",
+					"Tooltip": "Surfaces rougher than this get no screen-space reflections, and they fade out over the last quarter below it: rough surfaces blur what they reflect, which these do not. Changes nothing while reflections are traced (Graphics Quality): those blur, and have a limit of their own",
 					"Type": "Float"
 				},
 				{
@@ -5109,6 +5109,64 @@
 					"Name": "SeparationWeight",
 					"Speed": 0.10000000149011612,
 					"Tooltip": "How hard it keeps apart from agents close to it; 0: not at all",
+					"Type": "Float"
+				}
+			]
+		},
+		{
+			"Category": "Navigation",
+			"Description": "A door navigation agents know: the next bake marks the ground its box stands on, and while Open is off agents go round it, or wait in front of it and walk on once it opens. The door's script sets Open. The door's own colliders do not count as walls",
+			"DisplayName": "Nav Door",
+			"Extra": false,
+			"Flags": 0,
+			"Name": "NavDoor",
+			"Properties": [
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Open",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Open",
+					"Speed": 0.0,
+					"Tooltip": "Whether agents may walk through. The game sets it as the door opens and shuts; it takes effect at once, without a bake",
+					"Type": "Bool"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Size",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000.0,
+					"Min": 0.009999999776482582,
+					"Name": "Size",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "The shut door along the entity's axes, as wide as its doorway: meters, times the entity's Scale. Bake again after a change",
+					"Type": "Vec3"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Offset",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 1000000.0,
+					"Min": -1000000.0,
+					"Name": "Offset",
+					"Speed": 0.009999999776482582,
+					"Tooltip": "From the entity's origin to the middle of the door: meters, times the entity's Scale. Bake again after a change",
+					"Type": "Vec3"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Wait Distance",
+					"EnumValues": [],
+					"Flags": 0,
+					"Max": 100.0,
+					"Min": 0.0,
+					"Name": "WaitDistance",
+					"Speed": 0.05000000074505806,
+					"Tooltip": "Meters agents that wait keep from the door: the door's width for one that swings toward them",
 					"Type": "Float"
 				}
 			]
