@@ -994,7 +994,7 @@ namespace Strata
 		VkPhysicalDeviceAccelerationStructureFeaturesKHR enabledStructures = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
 		VkPhysicalDeviceRayQueryFeaturesKHR enabledRayQuery = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
 		VkPhysicalDeviceRayTracingPipelineFeaturesKHR enabledRayPipeline = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_PIPELINE_FEATURES_KHR };
-		m_Info.RayQueryUnavailable = GetRayQueryUnavailableReason(m_Specification.RayTracing, rayTracing);
+		m_Info.RayQueryUnavailable = GetRayQueryUnavailableReason(m_Specification.RayTracing, rayTracing, m_Specification.RayTracingOffReason);
 		m_Info.SupportsRayQuery = m_Info.RayQueryUnavailable.empty();
 		if (m_Info.SupportsRayQuery)
 		{

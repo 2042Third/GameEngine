@@ -18,6 +18,7 @@ namespace Strata
 {
 
 	class IProjectSettings;
+	class ProjectSettingsValues;
 	class SettingsRegistry;
 
 	// The players' graphics options file, <IGameSaves directory>/GraphicsOptions.json:
@@ -58,6 +59,12 @@ namespace Strata
 		// spans must outlive the service).
 		GameGraphicsService(const IProjectSettings* project, IGameSaves* saves, const RendererQuality::OptionModel& model);
 		~GameGraphicsService() override;
+
+		// Whether a session of a game would ask its renderers for rays: the project's rows, or the player's saved choices over them,
+		// under `commandLine` if one is given (no preset traces). Before anything of the game runs, so that a program starts its
+		// graphics device without ray tracing, which costs memory even unused, where nothing asks for it. `stored` as the
+		// manifest holds it, not validated; reads the players' file without a word about its problems (LoadPlayerOptions says them).
+		static bool AsksForRays(const ProjectSettingsValues& stored, IGameSaves& saves, std::optional<RendererQualityPreset> commandLine = std::nullopt);
 
 		GameGraphicsService(const GameGraphicsService&) = delete;
 		GameGraphicsService& operator=(const GameGraphicsService&) = delete;

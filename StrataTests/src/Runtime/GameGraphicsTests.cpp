@@ -132,6 +132,60 @@ namespace
 
 TEST_SUITE("Runtime.GameGraphics")
 {
+	TEST_CASE("A game asks for ray tracing before it starts when its project or its player chose it")
+	{
+		GraphicsProject project("GameGraphicsRays");
+		const auto asks = [&project](std::optional<RendererQualityPreset> commandLine = std::nullopt)
+		{
+			// As the manifest is read before the engine's modules register their sections: stored, not validated.
+			const std::optional<ProjectSettingsValues> stored = ProjectSettingsValues::FromJson(project.Values.ToJson());
+			REQUIRE(stored);
+			CHECK_FALSE(stored->FindSection(RendererQuality::c_SectionId));
+			return GameGraphicsService::AsksForRays(*stored, project.Saves, commandLine);
+		};
+		// Nothing chosen, every preset, and a traced row stored under one, which it does not follow.
+		CHECK_FALSE(asks());
+		for (const char* preset : { "Low", "Medium", "High", "Ultra" })
+		{
+			project.Set({ { "Preset", preset }, { "Reflections", "Traced" }, { "GlobalIllumination", "HighTraced" } });
+			CHECK_FALSE(asks());
+		}
+		project.Set({ { "Preset", "Custom" }, { "Reflections", "Spatial" } });
+		CHECK_FALSE(asks());
+		project.Set({ { "Preset", "Custom" }, { "GlobalIllumination", "HighTraced" } });
+		CHECK(asks());
+		project.Set({ { "Preset", "Custom" }, { "Reflections", "TracedHigh" } });
+		CHECK(asks());
+		// A preset of the command line has none.
+		CHECK_FALSE(asks(RendererQualityPreset::Ultra));
+		// The player leaves the project's rays with a preset...
+		project.WriteFile(GraphicsOptionsFile::Write({ { "Preset", "High" } }, project.GetSection()));
+		CHECK_FALSE(asks());
+		// ...and a file nobody can read decides nothing.
+		project.WriteFile("{ damaged");
+		CHECK(asks());
+
+		// A player's own choice, in a game whose project asks for none: made by the options menu, saved, and in effect from the
+		// next start.
+		project.Set({ { "Preset", "High" } });
+		CHECK_FALSE(asks());
+		{
+			GameGraphicsService service(&project.Values, &project.Saves, &project.Registry);
+			service.LoadPlayerOptions();
+			std::string error;
+			REQUIRE_MESSAGE(service.SetOption("Reflections", "Traced", &error), error);
+			CHECK_FALSE(asks()); // Not saved yet
+			REQUIRE_MESSAGE(service.SaveOptions(&error), error);
+		}
+		CHECK(asks());
+		// The options say so to whoever opens the menu.
+		for (const SettingsField& field : project.GetSection().Fields)
+		{
+			if (field.Name == "Reflections" || field.Name == "GlobalIllumination")
+				CHECK(field.Description.find("next start") != std::string::npos);
+		}
+	}
+
 	TEST_CASE("Without choices the value in effect is the project's, spelled out")
 	{
 		GraphicsProject project("GameGraphicsProject");

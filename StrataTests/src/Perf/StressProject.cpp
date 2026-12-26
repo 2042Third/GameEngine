@@ -968,6 +968,9 @@ namespace Strata::Tests
 		// Like an application: worker and I/O pools with the default sizes.
 		JobSystem::Init();
 		StreamingSweepResult result;
+		// Like the game it stands for: nothing in the stress project asks for rays, so its exported game starts without them
+		// (GameGraphicsService::AsksForRays).
+		GPUContext::SetRayTracing(false);
 		{
 			GPUContext gpu;
 			if (gpu.IsValid())

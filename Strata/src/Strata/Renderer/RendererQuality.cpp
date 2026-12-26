@@ -1012,7 +1012,7 @@ namespace Strata
 				"traced against the scene itself, on graphics cards with ray tracing (on others they draw as Low, High and Ultra): brighter, "
 				"truer rooms, bounce light from lamps and characters and less GPU time, for about 45 MiB more at HighTraced (only where the "
 				"card traces) and the scene's ray tracing structures; light from the sun that turns or objects that move settles a little "
-				"less smoothly.", EnumOptions(c_GlobalIlluminationNames),
+				"less smoothly. A game that started without ray tracing traces from its next start.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			section.Fields.push_back(NumberField("EffectsDensity", "Effects density", "How many particles fire, smoke, sparks and dust make: 1 "
 				"makes all of them, 0.5 (Low) half, which saves GPU time where effects fill the screen; thin smoke and fire look sparser. "

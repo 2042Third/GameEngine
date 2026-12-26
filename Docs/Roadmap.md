@@ -1287,12 +1287,13 @@ pages named):
   no other pass rose as much. The cause is not known; where the driver puts a render target is the first suspect. A
   metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
   its budget in it, the cubes' frames at 3840x2160 stay within theirs.
-- **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
-  device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
-  and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
-  for it at every start, or only when a scene uses it, is to be decided; then measure again:
-  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView` 658 to 668 MB (budget 550), `PerfGPU.Streaming.RuntimePeakPrivateMemory` 652 to 670
-  (650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` 600 to 608 (550). `PeakPrivateMemoryAllResident` is at 648 of 650.
+- **Open, before the next release:** one private memory budget that wave 11's main misses,
+  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`: 579 to 585 MB (budget 550). Three missed theirs, the largest part a
+  device with ray tracing, about 76 MB set aside by the driver whether or not anything is traced. An exported game now starts
+  its device with ray tracing only when its project or its player's options ask for it, and the measurement's sweeps like it:
+  `RuntimePeakPrivateMemoryAllInView` was at 658 to 668, `PerfGPU.Streaming.RuntimePeakPrivateMemory` went from 652 to 670
+  to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the failing run
+  peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known.
 
 ## Waves
 

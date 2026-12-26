@@ -788,12 +788,14 @@ that what works on that card alone shows early.
   streaming's limit): the game started in the stress project's `TopDown` scene
   (`WriteStressTopDownScene`: the world with its camera looking down on all of it), 300 frames with its own budgets,
   every texture at the level its view needs at the end (`MipsBelowWanted` 0), none evicted or loading.
-  Private memory on Windows counts the process's device memory too (`DeviceMB` in the perf log): of the 621 to 640 MB this run
-  peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the graphics card. The test itself reads
-  658 to 668 for the same run, about 30 MB more, for a reason not found: compare a test with a test. A device with ray tracing costs about 76 MB of it (13 MB on the
-  card, the rest set aside by the driver when acceleration structures and ray queries are switched on, before anything is
-  traced; leaving out the ray tracing pipelines NVRHI asks for changes nothing): with `--no-ray-tracing` it peaks at 551 to
-  558 MB.
+  Private memory on Windows counts the process's device memory too (`DeviceMB` in the perf log): with ray tracing on, of
+  the 621 to 640 MB this run peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the
+  graphics card. The test itself read 658 to 668 for the same run, about 30 MB more, for a reason not found: compare a test
+  with a test. A device with ray tracing costs about 76 MB of it (13 MB on the card, the rest set aside by the driver when
+  acceleration structures and ray queries are switched on, before anything is traced; leaving out the ray tracing pipelines
+  NVRHI asks for changes nothing). Nothing in the stress project asks for rays, so its exported game starts without them
+  ("Ray tracing") and so do the sweeps that stand for it: the game with the world in view then peaks at 579 to 585 MB in the
+  test (551 to 558 by hand).
   `Perf.Jobs` (`Perf/JobsPerfTests.cpp`, empty jobs under the application's job system) measures the job system's own
   costs, each a median in microseconds: `SubmitWait` (one `Submit` and `Wait` from the main thread, in batches of 1,000),
   `SubmitMany` (per job of 100,000 submitted, then `WaitAll`), `ParallelForOverhead` (per `ParallelFor` over workers x 64
@@ -11345,8 +11347,14 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   has a way without, and shows `GraphicsDeviceInfo::RayQueryUnavailable`, a sentence for people that says why.
 - **Without it on a card that has it:** `--no-ray-tracing` (the editor, the runtime and exported games, `StrataTests`;
   `GraphicsModuleSpecification::RayTracing`) makes the device as on a card without ray tracing, buffer device addresses
-  included. A device made for a test without it needs a process of its own (`--strata-test-helper=create-graphics-device
-  --no-ray-tracing`): a second device takes the first one's Vulkan entry points over.
+  included. **An exported game starts so by itself** when nothing it could ask would trace: neither the project's quality
+  rows nor the choice its player saved (`GameGraphicsService::AsksForRays`, asked by `StrataRuntime` before the device exists; no
+  preset traces, so `--quality` means none), because a device with ray tracing takes about 76 MB more even when nothing
+  traces ("Perf tests"). A player's first choice of a traced row therefore shows from the game's next start: until then the
+  row draws as its neighbor without rays, `RayQueryUnavailable` holds the reason
+  (`GraphicsModuleSpecification::RayTracingOffReason`), the log says it once and the options' descriptions tell it. The
+  editor always starts with ray tracing. A device made for a test without it needs a process of its own
+  (`--strata-test-helper=create-graphics-device --no-ray-tracing`): a second device takes the first one's Vulkan entry points over.
 - `SV_ClipDistance` (`shaderClipDistance`) is enabled where the device has it (`SupportsClipDistance`; [Clip
   plane](#clip-plane)).
 - **Acceleration structures** (`Renderer/AccelerationStructures`, `Renderer::GetAccelerationStructures`; null without ray

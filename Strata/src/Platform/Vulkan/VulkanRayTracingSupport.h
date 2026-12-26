@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Strata/Renderer/GraphicsDevice.h"
+
 #include <string>
+#include <string_view>
 
 namespace Strata
 {
@@ -28,6 +31,8 @@ namespace Strata
 
 	// Why a device made with this offer has no ray queries, as a sentence for people (GraphicsDeviceInfo::RayQueryUnavailable);
 	// empty when it has them. `wanted` is GraphicsDeviceSpecification::RayTracing.
-	std::string GetRayQueryUnavailableReason(bool wanted, const VulkanRayTracingOffer& offer);
+	// `offReason`, its RayTracingOffReason, is the answer when they were not wanted.
+	std::string GetRayQueryUnavailableReason(bool wanted, const VulkanRayTracingOffer& offer,
+		std::string_view offReason = GraphicsDeviceSpecification().RayTracingOffReason);
 
 }

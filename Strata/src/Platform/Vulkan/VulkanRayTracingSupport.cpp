@@ -6,10 +6,10 @@
 namespace Strata
 {
 
-	std::string GetRayQueryUnavailableReason(bool wanted, const VulkanRayTracingOffer& offer)
+	std::string GetRayQueryUnavailableReason(bool wanted, const VulkanRayTracingOffer& offer, std::string_view offReason)
 	{
 		if (!wanted)
-			return "Ray tracing is switched off: start without --no-ray-tracing";
+			return std::string(offReason);
 		const std::pair<bool, const char*> needed[] = {
 			{ offer.AccelerationStructureExtension, "VK_KHR_acceleration_structure" },
 			{ offer.RayQueryExtension, "VK_KHR_ray_query" },
