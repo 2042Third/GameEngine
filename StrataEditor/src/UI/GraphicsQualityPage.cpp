@@ -46,13 +46,13 @@ namespace Strata
 		constexpr const char* c_ColumnNames[c_Columns] = { "Low", "Medium", "High", "Ultra", "Custom" };
 		constexpr const char* c_ColumnIcons[c_Columns] = { Icons::SignalLow, Icons::SignalMedium, Icons::SignalHigh, Icons::Signal,
 			Icons::SlidersHorizontal };
-		constexpr float c_ColumnWidthInFontSizes = 7.0f;
+		constexpr float c_ColumnWidthInFontSizes = 7.5f;
 		// In a narrow panel the presets' columns give way down to this ("1024", "Fixed" and "0.25" still fit; longer values
 		// wrap), so that the settings' titles keep the width below and wrap at words. Custom's column, whose fields are
-		// edited, gives way only to its own minimum, where its widest combo ("AutoFine" and the arrow) still shows whole: a
+		// edited, gives way only to its own minimum, where its widest combo ("UltraTraced" and the arrow) still shows whole: a
 		// combo cut to "409" would show a wrong value.
 		constexpr float c_MinColumnWidthInFontSizes = 3.0f;
-		constexpr float c_MinCustomWidthInFontSizes = 6.5f;
+		constexpr float c_MinCustomWidthInFontSizes = 7.25f;
 		constexpr float c_MinSettingWidthInFontSizes = 11.0f;
 		// The GPU line's times change every frame: they are formatted again at most this often.
 		constexpr double c_GPULineSeconds = 0.5;

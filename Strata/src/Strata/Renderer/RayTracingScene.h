@@ -148,6 +148,8 @@ namespace Strata
 		nvrhi::IBuffer* GetLightGridBuffer() const { return m_LightGrid; }
 		// The animators of the skinned meshes rays meet, each once: for whoever poses only what is seen (ISkinningPoses::ReportVisible).
 		std::span<const entt::entity> GetAnimators() const { return m_Characters.GetAnimators(); }
+		// The skinned meshes rays meet as of the latest Update, by ascending proxy.
+		std::span<const RenderData::RayCharacter> GetCharacters() const { return m_Characters.GetEntries(); }
 		// The level of detail rays meet of a mesh slot, or -1 when they meet nothing of it.
 		int32_t GetMeshLevel(uint32_t slot) const;
 		const RaySceneStats& GetStats() const { return m_Stats; }

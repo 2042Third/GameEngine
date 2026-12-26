@@ -4,6 +4,7 @@
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
 #include "UI/PropertyWidgets.h"
+#include "UI/RunningDrag.h"
 #include "UI/TransformDimensions.h"
 
 #include <Strata/Core/UUID.h>
@@ -276,6 +277,8 @@ namespace Strata
 		AnimatorStart m_AnimatorStart;
 		// The rotation of several entities being edited, until the widget reports the edit finished.
 		std::optional<RotationAnglesEdit> m_RotationEdit;
+		// The drag of a property row over entities of the running game.
+		UI::RunningDrag m_RunningDrag;
 		struct PendingCommand
 		{
 			std::string Name;

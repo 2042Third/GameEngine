@@ -1,10 +1,12 @@
 #include <doctest/doctest.h>
 
 #include "Renderer/GIScenes.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/AreaLights.h"
 #include "Strata/Renderer/RendererComponents.h"
+#include "Strata/Renderer/RendererQuality.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -615,7 +617,8 @@ TEST_SUITE("GPU.SceneRenderer.AreaLightCornell")
 			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 			renderer->SetViewportSize(c_Size, c_Size);
 			ReadbackImage image;
-			for (uint32_t frame = 1; frame <= 40; frame++)
+			const uint32_t frames = RendererQuality::IsTracedGlobalIllumination(level) ? RenderData::c_GIMaxSettleFrames : 40;
+			for (uint32_t frame = 1; frame <= frames; frame++)
 			{
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, SceneRenderOptions {}));
 				const SceneRendererStats& stats = renderer->GetStats();
@@ -666,6 +669,35 @@ TEST_SUITE("GPU.SceneRenderer.AreaLightCornell")
 		CHECK(withGI.Center > direct.Center);
 		CHECK(withGI.FloorPairs > 50);
 		CHECK(withGI.WallPairs > 10);
+		// Rays light their hits by the light itself and leave the emission of its surface out: the light comes once, as the paths of
+		// the path-traced view bring it.
+		if (HasRayQueries(gpu))
+		{
+			const Reading tracedLight = measure(CornellLight::RectLight, GlobalIlluminationLevel::HighTraced);
+			SceneTestAssets assets;
+			Scene scene;
+			BuildCornellBox(scene, assets, CornellLight::RectLight);
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			SceneRenderOptions options;
+			options.PathTracing.Enabled = true;
+			options.PathTracing.MaxSamples = 1024;
+			for (uint32_t frame = 0; frame < 2 * options.PathTracing.MaxSamples && !renderer.GetStats().PathTracing.Finished; frame++)
+			{
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				RunEmptyFrame(gpu);
+			}
+			REQUIRE(renderer.GetStats().PathTracing.Finished);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			double paths = 0.0;
+			for (uint32_t index = 0; index < 25; index++)
+				paths += Luminance(ReadHalfTexel(image, floorCenter.x - 2 + index % 5, floorCenter.y - 2 + index / 5)) / 25.0;
+			MESSAGE(fmt::format("With rays the floor's center reads {:.2f} ({:+.1f}% of the direct light), by the path-traced view {:.2f} ({:+.1f}%)",
+				tracedLight.Center, 100.0 * (tracedLight.Center / direct.Center - 1.0), paths, 100.0 * (paths / direct.Center - 1.0)));
+			CHECK(tracedLight.Center > direct.Center);
+			CHECK(tracedLight.Center == doctest::Approx(paths).epsilon(0.1));
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

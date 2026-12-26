@@ -131,6 +131,75 @@ float4 ST_GI_GRID(GatherProbes)(SamplerState repeat, float3 biased, float3 posit
 	return sum;
 }
 
+#ifndef ST_GI_FIELD_AMBIENT_CUBE
+// How surely a probe's rays reach a point (0-1): Chebyshev's bound on the depth moments of FieldReduce.comp, blended over the
+// four texels of its tile around the point's direction, cubed so that what little it grants behind a surface vanishes. `probe` is
+// where the textures hold it (GetTexelProbe).
+float ST_GI_GRID(GetRayVisibility)(int3 probe, float3 probePosition, float3 target)
+{
+	float3 toTarget = target - probePosition;
+	float distance = length(toTarget);
+	if (distance <= 1e-5)
+		return 1.0;
+	float2 coordinate = (EncodeOctahedral(toTarget / distance) * 0.5 + 0.5) * float(ST_GI_FIELD_DEPTH_TEXELS - 2) + 0.5;
+	int2 first = clamp(int2(floor(coordinate)), int2(0, 0), int2(ST_GI_FIELD_DEPTH_TEXELS - 2, ST_GI_FIELD_DEPTH_TEXELS - 2));
+	float2 fraction = saturate(coordinate - float2(first));
+	int2 origin = probe.xy * ST_GI_FIELD_DEPTH_TEXELS + first;
+	float visibility = 0.0;
+	[unroll]
+	for (uint corner = 0u; corner < 4u; corner++)
+	{
+		int2 offset = int2(int(corner & 1u), int(corner >> 1));
+		float2 moments = UnpackHalf2x16(ST_GI_GRID_DEPTH.Load(int4(origin + offset, probe.z, 0)));
+		float beyond = max(distance - moments.x, 0.0);
+		float variance = max(moments.y, 1e-4);
+		float bound = variance / (variance + beyond * beyond);
+		float2 weight = select(offset != int2(0, 0), fraction, 1.0 - fraction);
+		visibility += weight.x * weight.y * bound * bound * bound;
+	}
+	return visibility;
+}
+
+// GatherProbes for a point the voxels hide from its probes, by what the probes' rays met (triangles, where they were traced): each
+// probe weighs by its rays' reach to `seen` and by the voxels between it and `open`, a point toward the viewer in open space, so
+// that no probe behind a wall the viewer does not see past takes part.
+float4 ST_GI_GRID(GatherProbesByRays)(SamplerState repeat, float3 biased, float3 position, float3 geometricNormal, float3 shadingNormal, float3 seen,
+	float3 open, out float total)
+{
+	float spacing = ST_GI_GRID_SPACING;
+	int3 grid = ST_GI_GRID_SIZE;
+	float3 coordinate = (biased - ST_GI_GRID_ORIGIN) / spacing - 0.5;
+	int3 base = int3(floor(coordinate));
+	float3 fraction = coordinate - float3(base);
+	float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+	total = 0.0;
+	[loop]
+	for (uint corner = 0u; corner < 8u; corner++)
+	{
+		int3 offset = int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
+		int3 probe = base + offset;
+		if (any(probe < int3(0, 0, 0)) || any(probe >= grid))
+			continue;
+		float4 validity4 = ST_GI_GRID_VALIDITY.Load(int4(probe, 0));
+		float3 probePosition = ST_GI_GRID_ORIGIN + (float3(probe) + 0.5) * spacing + DecodeProbeMove(validity4, spacing);
+		float3 toProbe = probePosition - position;
+		float facing = smoothstep(-0.05, 0.25, dot(toProbe * rsqrt(max(dot(toProbe, toProbe), 1e-8)), geometricNormal));
+		float3 trilinear3 = select(offset != int3(0, 0, 0), fraction, 1.0 - fraction);
+		float weight = trilinear3.x * trilinear3.y * trilinear3.z * facing * validity4.r;
+		if (weight <= 0.0)
+			continue;
+		int3 stored = ST_GI_GRID(GetTexelProbe)(probe);
+		weight *= ST_GI_GRID(GetRayVisibility)(stored, probePosition, seen);
+		if (weight <= 1e-5)
+			continue;
+		weight *= GetFieldTransmittance(repeat, probePosition, open);
+		sum += weight * ST_GI_GRID(ReadProbeIrradiance)(stored, shadingNormal);
+		total += weight;
+	}
+	return sum;
+}
+#endif
+
 // The grid's irradiance over pi at a camera-relative surface point for a shading normal (luminance, times ST_GI_RADIANCE_SCALE),
 // .a the field's weight there (0 outside it, while pending or where no voxel level holds the point). The eight probes around the
 // point moved ST_GI_GRID_NORMAL_BIAS along its geometric normal, each weighted trilinearly, by its validity, by whether it lies in
@@ -166,6 +235,7 @@ float4 ST_GI_GRID(SampleIrradiance)(SamplerState repeat, float3 position, float3
 	float spacing = ST_GI_GRID_SPACING;
 	float3 biased = position + geometricNormal * ST_GI_GRID_NORMAL_BIAS(spacing);
 	float3 seen = biased + viewDirection * ST_GI_GRID_VIEW_BIAS(spacing);
+	float3 drawn = seen;
 	if (pushOut)
 		seen = PushOutOfSolid(repeat, seen);
 	float total;
@@ -227,9 +297,26 @@ float4 ST_GI_GRID(SampleIrradiance)(SamplerState repeat, float3 position, float3
 				float gap = ST_GI_GATHER_GAP_VOXELS * h;
 				float opening = 1.0 - travelled * rsqrt(travelled * travelled + gap * gap);
 				float3 gapLight = exitLight.rgb / max(fallbackTotal, ST_GI_GATHER_MIN_VISIBLE * fallbackReachable) * opening;
+				float gapShare = exitLight.a / fallbackTotal * opening;
+#ifndef ST_GI_FIELD_AMBIENT_CUBE
+				// Traced probes measured their distances against the triangles, and those can tell what the voxels close from what is
+				// closed: a floor just off a sphere that stands on it, which the voxels hide in whole steps (hard-edged teeth, dark on the
+				// light floor the rays give), takes the light of the probes whose rays reach it, if that is more.
+				if (u_GIField.FieldCenter.w > 0.0)
+				{
+					float raysTotal;
+					float4 raysSum = ST_GI_GRID(GatherProbesByRays)(repeat, biased, position, geometricNormal, shadingNormal, drawn, fallbackSeen, raysTotal);
+					float3 raysLight = raysSum.rgb / max(raysTotal, max(minimum, 1e-8));
+					if (GetFieldLuminance(raysLight) > GetFieldLuminance(gapLight))
+					{
+						gapLight = raysLight;
+						gapShare = raysSum.a / max(raysTotal, max(minimum, 1e-8));
+					}
+				}
+#endif
 				float seenShare = total / max(minimum, 1e-8);
 				irradiance += gapLight * (1.0 - seenShare);
-				openShare = lerp(exitLight.a / fallbackTotal * opening, openShare, seenShare);
+				openShare = lerp(gapShare, openShare, seenShare);
 			}
 		}
 	}

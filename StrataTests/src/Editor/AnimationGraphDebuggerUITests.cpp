@@ -195,6 +195,38 @@ TEST_SUITE("Editor.UI.AnimationGraph.Debugger")
 		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
 		editor.Frames(2);
 		CHECK(Parameter(editor, "Speed").Float > before + 0.5f);
+
+		// Cancelled, a drag sends nothing, and the value the game has shows again (a number's row and a vector's).
+		for (const char* name : { "Speed", "Heading" })
+		{
+			CAPTURE(std::string_view(name));
+			const GraphParameterValue kept = Parameter(editor, name);
+			const std::string key = std::string("AnimationGraph.Debugger.Parameter.") + name;
+			const std::string shown = ProbeText(key);
+			REQUIRE(UI::ItemProbe::Find(key));
+			const ImVec2 middle = UI::ItemProbe::Find(key)->GetCenter();
+			editor.Frames(30); // Later than a double click, which would type into the field
+			editor.Harness.MoveMouse(middle);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+			editor.Frames(1);
+			for (int step = 1; step <= 5; step++)
+			{
+				editor.Harness.MoveMouse(ImVec2(middle.x + 20.0f * static_cast<float>(step), middle.y));
+				editor.Frames(1);
+			}
+			CHECK(ProbeText(key) != shown);
+			editor.Harness.SetKey(ImGuiKey_Escape, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Escape, false);
+			CHECK(ProbeText(key) == shown);
+			editor.Harness.MoveMouse(ImVec2(middle.x + 40.0f, middle.y));
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(2);
+			CHECK(ProbeText(key) == shown);
+			CHECK(Parameter(editor, name) == kept);
+		}
 		editor.Run("play.pause", { { "paused", false } });
 
 		// After play stops, the recording stays to be reviewed: its newest update.

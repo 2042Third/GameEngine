@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <span>
 #include <vector>
 
 using namespace Strata;
@@ -363,6 +364,72 @@ TEST_SUITE("GPU.SceneRenderer.Overlays")
 				}
 				CHECK(moved == 0);
 			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("With TAA a selected mesh renderer without a mesh is outlined as nothing, also once its mesh is taken away, on both paths")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		for (const GPUDrivenMode mode : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+		{
+			CAPTURE(mode == GPUDrivenMode::Auto);
+			Scene scene;
+			PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+			postProcess.AntiAliasing = true;
+			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+			// Shadows of a sun and a lamp, whose casters are read by their meshes too.
+			AddSun(scene, glm::normalize(glm::vec3(-0.4f, -1.0f, -0.3f)), 1.0f);
+			AddPointLight(scene, glm::vec3(0.0f, 2.0f, 2.0f), glm::vec3(1.0f), 10.0f, 10.0f).GetComponent<PointLightComponent>().CastShadows = true;
+			const AssetHandle red = assets.AddMaterial(UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }));
+			Entity box = AddMesh(scene, BuiltinAssets::CubeMesh, red, glm::vec3(-0.8f, 0.0f, 0.0f), "Box");
+			Entity other = AddMesh(scene, BuiltinAssets::CubeMesh, red, glm::vec3(0.8f, 0.0f, 0.0f), "Other");
+			// As Add Component leaves it: no mesh and no material.
+			Entity empty = scene.CreateEntity("Empty");
+			empty.AddComponent<MeshRendererComponent>();
+
+			SceneRendererSpecification specification;
+			specification.TextureStreaming = false;
+			specification.GPUDriven = mode;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.5f, 4.0f), glm::vec3(0.0f));
+			SceneRenderOptions options;
+			options.SelectionColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+			options.OutlineWidth = 2;
+			// The outline's pixels in the left and in the right half of the picture.
+			const auto countOutline = [&](std::span<const Entity> selection)
+			{
+				options.SelectedEntities = selection;
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				REQUIRE(renderer.GetStats().TemporalAntiAliasing);
+				CHECK(renderer.GetStats().GPUDriven == (mode == GPUDrivenMode::Auto));
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer.GetOutputTexture(), image));
+				glm::uvec2 pixels(0u);
+				for (uint32_t y = 0; y < c_Size; y++)
+				{
+					for (uint32_t x = 0; x < c_Size; x++)
+						pixels[x < c_Size / 2 ? 0 : 1] += GetPixelRGBA8(image, x, y) == glm::u8vec4(255, 0, 255, 255) ? 1u : 0u;
+				}
+				return pixels;
+			};
+
+			const Entity onlyEmpty[] = { empty };
+			CHECK(countOutline(onlyEmpty) == glm::uvec2(0u));
+			const Entity all[] = { empty, box, other };
+			const glm::uvec2 both = countOutline(all);
+			CHECK(both.x > 40);
+			CHECK(both.y > 40);
+			// The mesh field cleared while the entity is selected.
+			other.GetComponent<MeshRendererComponent>().Mesh = AssetHandle::Null();
+			other.MarkModified<MeshRendererComponent>();
+			const glm::uvec2 cleared = countOutline(all);
+			CHECK(cleared.x > 40);
+			CHECK(cleared.y == 0);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

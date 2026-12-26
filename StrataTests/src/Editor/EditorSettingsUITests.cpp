@@ -495,6 +495,16 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		REQUIRE(editor.Click("ProjectSettings.Export.Add"));
 		editor.Frames(2);
 		CHECK(editor.Context().GetProject()->GetConfig().Export.AlwaysInclude == std::vector<std::string> { "Scenes" });
+		// The refused path stays in the field: once it names something, either Enter key in the field adds it as it is.
+		editor.Run("material.create", { { "path", "Missing/Found.stmat" } });
+		REQUIRE(editor.Click("ProjectSettings.Export.Path"));
+		editor.Harness.SetKey(ImGuiKey_KeypadEnter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_KeypadEnter, false);
+		editor.Frames(2);
+		CHECK(editor.Context().GetProject()->GetConfig().Export.AlwaysInclude == std::vector<std::string> { "Scenes", "Missing" });
+		REQUIRE(editor.Click("ProjectSettings.Export.Remove.1"));
+		editor.Frames(2);
 		REQUIRE(editor.Click("ProjectSettings.Export.Remove.0"));
 		editor.Frames(2);
 		CHECK(editor.Context().GetProject()->GetConfig().Export.AlwaysInclude.empty());

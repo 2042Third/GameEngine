@@ -7,6 +7,7 @@
 #include "UI/AnimationGraphEditor.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -343,6 +344,12 @@ namespace Strata
 						m_EditedParameter = index;
 						m_EditedValue = value;
 					}
+					// A cancelled drag sends nothing: the value the game has shows again.
+					if (UI::FieldDrag::TrackLastItem(values[index].Float))
+					{
+						m_EditedParameter = c_NoParameter;
+						value = values[index];
+					}
 					FinishEdit(context, state, parameter, index);
 					shown = FormatGraphValue(GraphValueType::Float, value, text);
 					break;
@@ -378,14 +385,23 @@ namespace Strata
 					break;
 				}
 				case GraphParameterType::Vector:
+				{
+					const ImGuiID activeBefore = UI::FieldDrag::GetDrawnActiveItem();
 					if (ImGui::DragFloat3("##Value", &value.Vector.x, 0.01f))
 					{
 						m_EditedParameter = index;
 						m_EditedValue = value;
 					}
+					// Three fields: the row is the owner of a drag of any.
+					if (UI::FieldDrag::Track(ImGui::GetID("##Value"), values[index].Vector, activeBefore))
+					{
+						m_EditedParameter = c_NoParameter;
+						value = values[index];
+					}
 					FinishEdit(context, state, parameter, index);
 					shown = FormatGraphValue(GraphValueType::Vector, value, text);
 					break;
+				}
 				case GraphParameterType::Target:
 					shown = FormatGraphValue(GraphValueType::Target, value, text);
 					ImGui::TextUnformatted(shown.data(), shown.data() + shown.size());

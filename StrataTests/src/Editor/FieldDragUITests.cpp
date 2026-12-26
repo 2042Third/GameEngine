@@ -3,6 +3,7 @@
 #include "Editor/HarnessEditor.h"
 
 #include "Editor/EditorContext.h"
+#include "Editor/EditorViewport.h"
 #include "Editor/UndoStack.h"
 #include "TestHelpers.h"
 #include "UI/ItemProbe.h"
@@ -70,11 +71,12 @@ namespace
 			return *item;
 		}
 
-		// Presses the left button in the field's middle and moves the mouse to the right by `pixels`; it stays down.
-		void BeginDrag(std::string_view field, float pixels)
+		// Presses the left button in the field, at this part of its width, and moves the mouse to the right by `pixels`; it stays
+		// down.
+		void BeginDrag(std::string_view field, float pixels, float place = 0.5f)
 		{
 			const UI::ItemProbe::Item item = Probe(field);
-			Start = ImVec2((item.Min.x + item.Max.x) * 0.5f, (item.Min.y + item.Max.y) * 0.5f);
+			Start = ImVec2(item.Min.x + (item.Max.x - item.Min.x) * place, (item.Min.y + item.Max.y) * 0.5f);
 			Harness.MoveMouse(Start);
 			Frames(2);
 			Harness.SetMouseButton(ImGuiMouseButton_Left, true);
@@ -465,6 +467,176 @@ TEST_SUITE("Editor.UI.FieldDrag")
 		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
 		CHECK(editor.Transform(crate).Translation.x > 1.5f);
 		editor.CancelAndRelease(history, [&]() { return editor.Transform(crate).Translation == glm::vec3(1.0f, 2.0f, 3.0f); });
+		editor.Run("play.stop");
+	}
+
+	TEST_CASE("The editor's own settings go back too, and the scene's latest step stays")
+	{
+		// The Scene view's camera and snap steps and the Content Browser's tile size, which have no undo steps: Ctrl+Z and Escape
+		// left their drags going on.
+		FieldDragEditor editor;
+		const std::filesystem::path root = CreateTemporaryDirectory("FieldDragSettings");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(root / "Game") }, { "name", "Game" } });
+		editor.Create("Crate", nlohmann::json::object());
+		editor.Frames(4);
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		REQUIRE_FALSE(history.empty());
+		EditorViewport& viewport = editor.Context().GetViewport();
+		const auto drag = [&](const char* popup, const char* field, const auto& read, float pixels = 30.0f, float place = 0.5f)
+		{
+			CAPTURE(std::string_view(field));
+			if (popup)
+			{
+				REQUIRE(editor.Click(popup));
+				editor.Frames(2);
+			}
+			const auto before = read();
+			editor.BeginDrag(field, pixels, place);
+			CHECK(read() != before);
+			editor.CancelAndRelease(history, [&]() { return read() == before; });
+			// The cancel closed nothing: the field drags again (later than a double click, which would type into it).
+			editor.Frames(30);
+			editor.BeginDrag(field, pixels, place);
+			CHECK(read() != before);
+			editor.PressKey(ImGuiKey_Escape);
+			CHECK(read() == before);
+			editor.Release();
+			CHECK(editor.Context().GetUndoStack().GetHistory() == history);
+			if (popup)
+			{
+				editor.PressKey(ImGuiKey_Escape);
+				CHECK_FALSE(UI::ItemProbe::Find(field));
+			}
+		};
+		drag("Viewport.Camera", "Viewport.Camera.FieldOfView", [&]() { return viewport.GetCamera().GetFOV(); });
+		// The near plane, then the far one, whose three shown digits need a long drag to change.
+		const auto clipPlanes = [&]() { return glm::vec2(viewport.GetCamera().GetNear(), viewport.GetCamera().GetFar()); };
+		drag("Viewport.Camera", "Viewport.Camera.ClipPlanes", clipPlanes, 30.0f, 0.1f);
+		drag("Viewport.Camera", "Viewport.Camera.ClipPlanes", clipPlanes, 200.0f);
+		drag("Viewport.Camera", "Viewport.Camera.FlySpeed", [&]() { return viewport.GetCamera().GetFlySpeed(); });
+		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Move", [&]() { return viewport.GetToolSettings().TranslateSnap; });
+		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Rotate", [&]() { return viewport.GetToolSettings().RotateSnap; });
+		drag("Toolbar.SnapSteps", "Toolbar.SnapStep.Scale", [&]() { return viewport.GetToolSettings().ScaleSnap; });
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		editor.Frames(3);
+		drag(nullptr, "ContentBrowser.TileSize", [&]() { return editor.Probe("ContentBrowser.TileSize").Text; });
+	}
+
+	TEST_CASE("While the game plays, a cancelled drag gives each of several entities its own value back")
+	{
+		FieldDragEditor editor;
+		const UUID low = editor.Create("Low", { { "Transform", { { "Translation", { 1.0, 2.0, 3.0 } }, { "Rotation", { 0.0, 20.0, 0.0 } } } }, { "PointLight", { { "Intensity", 5.0 } } } });
+		const UUID high = editor.Create("High", { { "Transform", { { "Translation", { 7.0, 8.0, 9.0 } }, { "Rotation", { 0.0, 60.0, 0.0 } } } }, { "PointLight", { { "Intensity", 50.0 } } } });
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		editor.Select({ low, high });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const glm::quat rotations[] = { editor.Transform(low).Rotation, editor.Transform(high).Rotation };
+		const auto isAtStart = [&]()
+		{
+			return editor.Transform(low).Translation == glm::vec3(1.0f, 2.0f, 3.0f) && editor.Transform(high).Translation == glm::vec3(7.0f, 8.0f, 9.0f)
+				&& editor.Transform(low).Rotation == rotations[0] && editor.Transform(high).Rotation == rotations[1]
+				&& editor.Get(low).GetComponent<PointLightComponent>().Intensity == 5.0f && editor.Get(high).GetComponent<PointLightComponent>().Intensity == 50.0f;
+		};
+		REQUIRE(isAtStart());
+		for (const char* field : { "Inspector.Transform.Translation.X.Value", "Inspector.Transform.Rotation.Y.Value", "Inspector.PointLight.Intensity" })
+		{
+			CAPTURE(field);
+			editor.BeginDrag(field, 100.0f);
+			CHECK_FALSE(isAtStart());
+			editor.CancelAndRelease(history, isAtStart);
+		}
+		// A drag that ends as an edit is none to go back to: the next one starts from what it left.
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		editor.Release();
+		const float left = editor.Transform(low).Translation.x;
+		CHECK(left > 1.5f);
+		CHECK(editor.Transform(high).Translation.x == left);
+		editor.BeginDrag("Inspector.Transform.Translation.X.Value", 100.0f);
+		editor.CancelAndRelease(history, [&]() { return editor.Transform(low).Translation.x == left && editor.Transform(high).Translation.x == left; });
+		editor.Run("play.stop");
+		CHECK(isAtStart());
+	}
+
+	TEST_CASE("While the game plays, a cancelled drag gives back what it changed when the selection changes under it")
+	{
+		FieldDragEditor editor;
+		const auto create = [&editor](const std::string& name, float x) { return editor.Create(name, { { "Transform", { { "Translation", { x, 0.0, 0.0 } } } } }); };
+		const UUID low = create("Low", 1.0f);
+		const UUID high = create("High", 7.0f);
+		const UUID other = create("Other", 20.0f);
+		constexpr const char* c_Field = "Inspector.Transform.Translation.X.Value";
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		editor.Select({ low, high });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const auto getX = [&editor](UUID id) { return editor.Transform(id).Translation.x; };
+
+		// An agent selects another in place of the second while the mouse holds the field, and the drag goes on.
+		editor.BeginDrag(c_Field, 100.0f);
+		CHECK(getX(high) != 7.0f);
+		editor.Run("selection.set", { { "entities", { UUIDToJson(low), UUIDToJson(other) } } });
+		editor.MoveBy(120.0f);
+		editor.MoveBy(140.0f);
+		CHECK(getX(other) != 20.0f);
+		editor.CancelAndRelease(history, [&]() { return getX(low) == 1.0f && getX(high) == 7.0f && getX(other) == 20.0f; });
+		editor.Run("play.stop");
+
+		// The game destroys the first one, whose value the field showed: the other gets its own back.
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Select({ low, high });
+		editor.BeginDrag(c_Field, 100.0f);
+		CHECK(getX(high) != 7.0f);
+		REQUIRE(editor.Get(low));
+		editor.Context().GetActiveScene()->DestroyEntity(editor.Get(low));
+		editor.MoveBy(110.0f);
+		CHECK_FALSE(editor.Get(low));
+		editor.CancelAndRelease(history, [&]() { return getX(high) == 7.0f; });
+		editor.Run("play.stop");
+	}
+
+	TEST_CASE("While the game plays, a cancelled drag of stretched UI rects gives each its own place back")
+	{
+		FieldDragEditor editor;
+		const nlohmann::json canvas = editor.Run("ui.create", { { "type", "canvas" } });
+		const auto create = [&](const nlohmann::json& position, const nlohmann::json& size)
+		{
+			const nlohmann::json panel = editor.Run("ui.create", { { "type", "panel" }, { "parent", canvas["entity"] } })["entity"];
+			editor.Run("component.set", { { "entity", panel }, { "component", "UIRect" },
+				{ "values", { { "AnchorMin", { 0.0, 0.0 } }, { "AnchorMax", { 1.0, 0.0 } }, { "Position", position }, { "Size", size } } } });
+			return *UUIDFromJson(panel);
+		};
+		const UUID first = create({ 10.0, 20.0 }, { -40.0, 50.0 });
+		const UUID second = create({ 30.0, 90.0 }, { -120.0, 70.0 });
+		editor.Run("play.start");
+		editor.Frames(2);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_Inspector);
+		editor.Select({ first, second });
+		const std::vector<std::string> history = editor.Context().GetUndoStack().GetHistory();
+		const auto isAt = [&](UUID id, const glm::vec2& position, const glm::vec2& size)
+		{
+			const UIRectComponent& rect = editor.Get(id).GetComponent<UIRectComponent>();
+			return rect.Position == position && rect.Size == size;
+		};
+		const auto isAtStart = [&]() { return isAt(first, { 10.0f, 20.0f }, { -40.0f, 50.0f }) && isAt(second, { 30.0f, 90.0f }, { -120.0f, 70.0f }); };
+		REQUIRE(isAtStart());
+		for (const char* field : { "Inspector.UIRect.Left", "Inspector.UIRect.Right", "Inspector.UIRect.PosY", "Inspector.UIRect.Height" })
+		{
+			CAPTURE(field);
+			editor.BeginDrag(field, 60.0f);
+			CHECK_FALSE(isAtStart());
+			editor.CancelAndRelease(history, isAtStart);
+		}
+		// One that ends as an edit is none to go back to.
+		editor.BeginDrag("Inspector.UIRect.PosY", 60.0f);
+		editor.Release();
+		const glm::vec2 left = editor.Get(second).GetComponent<UIRectComponent>().Position;
+		CHECK(left.y != 90.0f);
+		editor.BeginDrag("Inspector.UIRect.PosY", 60.0f);
+		editor.CancelAndRelease(history, [&]() { return isAt(second, left, { -120.0f, 70.0f }); });
 		editor.Run("play.stop");
 	}
 

@@ -11,20 +11,20 @@
 #include "Include/GlobalIllumination.slang"
 #include "Include/Scene.slang"
 
-Texture3D<float4> u_GIMaterial0 : register(t41);
-Texture3D<float4> u_GIMaterial1 : register(t42);
-Texture3D<float4> u_GIMaterial2 : register(t43);
-Texture3D<float4> u_GIMaterial3 : register(t44);
-Texture3D<float4> u_GINormal0 : register(t45);
-Texture3D<float4> u_GINormal1 : register(t46);
-Texture3D<float4> u_GINormal2 : register(t47);
-Texture3D<float4> u_GINormal3 : register(t48);
-Texture3D<float4> u_GIRadiance0 : register(t49);
-Texture3D<float4> u_GIRadiance1 : register(t50);
-Texture3D<float4> u_GIRadiance2 : register(t51);
-Texture3D<float4> u_GIRadiance3 : register(t52);
+Texture3D<float4> u_GIMaterial0 : ST_GI_REGISTER(t, 41, 102);
+Texture3D<float4> u_GIMaterial1 : ST_GI_REGISTER(t, 42, 103);
+Texture3D<float4> u_GIMaterial2 : ST_GI_REGISTER(t, 43, 104);
+Texture3D<float4> u_GIMaterial3 : ST_GI_REGISTER(t, 44, 105);
+Texture3D<float4> u_GINormal0 : ST_GI_REGISTER(t, 45, 106);
+Texture3D<float4> u_GINormal1 : ST_GI_REGISTER(t, 46, 107);
+Texture3D<float4> u_GINormal2 : ST_GI_REGISTER(t, 47, 108);
+Texture3D<float4> u_GINormal3 : ST_GI_REGISTER(t, 48, 109);
+Texture3D<float4> u_GIRadiance0 : ST_GI_REGISTER(t, 49, 110);
+Texture3D<float4> u_GIRadiance1 : ST_GI_REGISTER(t, 50, 111);
+Texture3D<float4> u_GIRadiance2 : ST_GI_REGISTER(t, 51, 112);
+Texture3D<float4> u_GIRadiance3 : ST_GI_REGISTER(t, 52, 113);
 // Trilinear filtering of the toroidal levels (linear filtering, repeating addresses).
-SamplerState u_GIRepeat : register(s12);
+SamplerState u_GIRepeat : ST_GI_REGISTER(s, 12, 12);
 
 // RenderData::GIProbePassParameters.
 struct GIProbePassParameters

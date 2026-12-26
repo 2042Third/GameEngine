@@ -15,9 +15,9 @@
 #include "Include/GIMarch.slang"
 
 // Each probe's eight parents' weights (ProbeWeights.comp: corners 0-3, 4-7) and the parents' rays.
-Texture3D<float4> u_WeightsA : register(t58);
-Texture3D<float4> u_WeightsB : register(t59);
-Texture3D<float4> u_ParentAtlas : register(t60);
+Texture3D<float4> u_WeightsA : ST_GI_REGISTER(t, 58, 92);
+Texture3D<float4> u_WeightsB : ST_GI_REGISTER(t, 59, 93);
+Texture3D<float4> u_ParentAtlas : ST_GI_REGISTER(t, 60, 94);
 
 // The next cascade's merged light along the texel `texel` of an `a`-directions tile: each parent's rays of the texel's directions
 // (one texel, or the mean of the s x s texels a parent tile with s times the directions per axis holds), weighted by the probe's
@@ -40,10 +40,27 @@ float4 MergeParents(uint3 probe, uint2 texel, uint a, out float total)
 		int3 parent = base + int3(int(corner & 1u), int((corner >> 1) & 1u), int((corner >> 2) & 1u));
 		int2 first = parent.xy * int(parentDirections) + int2(texel * children);
 		precise float4 rays = float4(0.0, 0.0, 0.0, 0.0);
+#ifdef ST_GI_RAYS
+		uint passed = 0u;
+		for (uint child = 0u; child < children * children; child++)
+		{
+			float4 ray = u_ParentAtlas.Load(int4(first + int2(int(child % children), int(child / children)), parent.z, 0));
+			if (ray.a < 0.0)
+				continue;
+			rays += ray;
+			passed++;
+		}
+		weight *= float(passed) / float(children * children);
+		if (passed == 0u)
+			continue;
+		sum += weight * rays / float(passed);
+		weightSum += weight;
+#else
 		for (uint child = 0u; child < children * children; child++)
 			rays += u_ParentAtlas.Load(int4(first + int2(int(child % children), int(child / children)), parent.z, 0));
 		sum += weight * rays / float(children * children);
 		weightSum += weight;
+#endif
 	}
 	total = weightSum;
 	precise float4 merged = weightSum < 1e-4 ? float4(0.0, 0.0, 0.0, 0.0) : sum / weightSum;

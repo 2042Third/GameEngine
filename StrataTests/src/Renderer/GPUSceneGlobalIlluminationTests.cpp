@@ -488,7 +488,7 @@ namespace
 
 }
 
-TEST_SUITE("GPU.SceneRenderer.GlobalIllumination")
+TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationVoxels")
 {
 	TEST_CASE("A box voxelizes to its cells")
 	{

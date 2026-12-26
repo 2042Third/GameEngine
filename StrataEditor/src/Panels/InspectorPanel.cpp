@@ -488,6 +488,7 @@ namespace Strata
 		m_MaterialEditor.CommitPending(context.Context);
 		m_SettingsDraft.reset();
 		m_RotationEdit.reset();
+		m_RunningDrag.Reset();
 	}
 
 	bool InspectorPanel::OpenFieldMenu(const PropertyInfo& property)
@@ -1184,7 +1185,8 @@ namespace Strata
 		hovered = OpenFieldMenu(property) || hovered;
 		if (hovered && !result.Changed)
 			HandleFieldShortcuts(context, entities, info, property, shared->Value, shared->Mixed, defaultValue, editable);
-		if (result.Changed)
+		const PropertyInfo* const edited = &property;
+		if (!m_RunningDrag.Follow(context, entities, info, property.Name, { &edited, 1 }, result.Changed, result.Cancelled) && result.Changed)
 		{
 			// Several entities: the components (axes) the edit changed are written, each entity keeps its own others.
 			std::string error;
@@ -1213,6 +1215,7 @@ namespace Strata
 			context.GetUndoStack().BreakMerge();
 			// The next edit reads the entities' angles again, as the fields show them then.
 			m_RotationEdit.reset();
+			m_RunningDrag.Reset();
 		}
 	}
 

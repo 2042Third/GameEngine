@@ -40,6 +40,9 @@ namespace Strata
 		// and the bounces and the field's history settle up to RenderData::c_GIMaxSettleFrames (86) frames after the last of them,
 		// 16 more allowed for those meshes, as captures allow (checked in ProjectThumbnail.cpp).
 		static constexpr uint32_t c_MaxGIFrames = 102;
+		// Frames rendered first while what a traced level's rays meet is loading or its structures are built
+		// (SceneRendererStats::GlobalIlluminationWaitsForRays).
+		static constexpr uint32_t c_MaxRaySceneFrames = 120;
 		// Frames rendered again while spatial screen-space reflections wait for a previous frame's color
 		// (SceneRendererStats::ScreenSpaceReflectionsPending), as captures wait for them: the first makes it, the second reads it.
 		static constexpr uint32_t c_MaxReflectionFrames = 2;
@@ -78,6 +81,7 @@ namespace Strata
 		uint32_t m_TemporalFrames = 0; // Rendered while temporal anti-aliasing settled
 		uint32_t m_ExposureFrames = 0; // Rendered while the pre-exposure settled
 		uint32_t m_GIFrames = 0;       // Rendered while global illumination settled
+		uint32_t m_RaySceneFrames = 0; // Rendered while its rays waited for the scene's structures
 		uint32_t m_ReflectionFrames = 0; // Rendered again while spatial screen-space reflections waited for a previous frame's color
 		bool m_Rendered = false;       // The picture's first frame was rendered (it started the exposure and the cascades' fit again)
 		Scope<TextureReadback> m_Readback;

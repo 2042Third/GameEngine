@@ -193,6 +193,9 @@ TEST_SUITE("Renderer.ReferencePicture")
 		CHECK(asked->Size == glm::uvec2(960, 540));
 		CHECK(asked->Paths == 2048);
 		CHECK(asked->Level == GlobalIlluminationLevel::Low);
+		const std::optional<ReferencePictureSettings> traced = ParseReferencePictureSettings("", "", "", "HighTraced");
+		REQUIRE(traced.has_value());
+		CHECK(traced->Level == GlobalIlluminationLevel::HighTraced);
 		for (const char* size : { "960", "960x", "x540", "0x540", "960x540x2", "-1x540", "960 x 540" })
 		{
 			CAPTURE(size);
