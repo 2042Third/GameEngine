@@ -70,12 +70,6 @@
 			]
 		},
 		{
-			"Reason": "The driver cuts half floats off where it stores them (lp_build_float_to_half) instead of rounding to the nearest. Both colors of the case have one luminance, so the box Sharp clips the history into is almost flat along one axis, and a last bit outside it pulls the 37 pixels beside the edge toward their neighborhood's mean: at most 0.584 for 0.600, steady. With the store rounded, or the box 1/512 wider, the case passes there (Docs/Roadmap.md, \"Second GPU driver\").",
-			"Cases": [
-				"GPU.SceneRenderer.TAA / Under Sharp a still edge settles in eight frames, then stays near the mean and flickers at most half again as Original"
-			]
-		},
-		{
 			"Reason": "The strafe's 99th percentile of flicker is 0.0087 where the sun's shadows and the unshadowed light, the case's bound, are at 0.0083 on this driver.",
 			"Cases": [
 				"GPU.SceneRenderer.AreaShadows / Rect light shadows are still in a still view, follow a turn at once and do not shimmer in a slow strafe"

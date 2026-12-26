@@ -1090,14 +1090,8 @@ Open items and deferrals later waves own:
     without a structure among others, [Ray tracing](DeveloperGuide.md#ray-tracing), fixed in Mesa 26.3.2). What fails or
     does not run there is in `StrataTests/SecondGPU.json`
     with its reasons: 125 of the 910 cases do not run there (115 of them for global illumination, 7 for windows, two
-    long reflection strafes, a bake), six fail, and four follow the machine's speed. AMD's and Intel's drivers have not
+    long reflection strafes, a bake), four fail, and four follow the machine's speed. AMD's and Intel's drivers have not
     run the engine. Open from it:
-    - Sharp's history clip amplifies rounding (`ClipHistoryToVariance` in `TAA.comp`). Between two colors of nearly one
-      luminance its box is almost flat along one axis, and a history a last bit outside it is pulled toward the mean: on
-      a driver that cuts half floats off where it stores them, as lavapipe does, still pixels beside such an edge stay up
-      to 2.5% off their color, steadily (0.584 for 0.600). NVIDIA's driver shows none of it; whether AMD's and Intel's
-      cut off or round is not known. The box widened by 1/512 of its bounds passes all of `GPU.SceneRenderer.TAA` on
-      lavapipe; it needs its pictures and tests on the development card before it lands.
     - `viewport.capture` waits at most 8 frames for its exposure (`c_MaxCaptureExposureFrames`), which a slow device's
       readbacks outlast: it then says `incomplete`. A limit by the clock would hold everywhere.
     - "Sized highlights shimmer no more than points..." compares with a pumping of exactly 0 there and fails by 0.0003.
