@@ -755,8 +755,8 @@ TEST_SUITE("Scene.InactiveProperties")
 		post.AntiAliasingMethod = AntiAliasingMode::TAA;
 		post.ScreenSpaceReflections = false;
 		CHECK(reason("PostProcess", "ScreenSpaceReflections").empty());
-		CHECK(reason("PostProcess", "ScreenSpaceReflectionsIntensity") == "Screen Space Reflections is off");
-		CHECK(reason("PostProcess", "ScreenSpaceReflectionsMaxRoughness") == "Screen Space Reflections is off");
+		CHECK(reason("PostProcess", "ScreenSpaceReflectionsIntensity") == "Reflections is off");
+		CHECK(reason("PostProcess", "ScreenSpaceReflectionsMaxRoughness") == "Reflections is off");
 		post.ScreenSpaceReflections = true;
 		for (const char* property : reflections)
 			CHECK_MESSAGE(reason("PostProcess", property).empty(), property);

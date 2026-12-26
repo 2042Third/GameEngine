@@ -150,6 +150,11 @@ namespace Strata
 						copyTexels += static_cast<uint64_t>(std::max(1u, halfWidth >> level)) * std::max(1u, halfHeight >> level);
 					return pixels * (8 * 3 + 4) + copyTexels * 4;
 				}
+				case ReflectionsQuality::Traced:
+				case ReflectionsQuality::TracedHigh:
+					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved
+					// reflections. The scene's structures, which grow with the scene, are not counted.
+					return pixels * (8 * 4 + 4);
 				default:
 					return 0;
 			}
@@ -213,6 +218,7 @@ namespace Strata
 			{ "ContactShadows", true, "GPU.ScreenShadows", nullptr },      // Marches through the mask's own two targets
 			{ "AmbientOcclusionQuality", true, "GPU.AO", &AmbientOcclusionBytes },
 			{ "EnvironmentResolution", true, "", &EnvironmentBytes },      // Filtered only when the sky changes: no stage of its own
+			// A traced one also has the scene's structures kept (GPU.RayScene, GPU.RayCharacters; their memory is the scene's, not the view's).
 			{ "Reflections", true, "GPU.Reflections", &ReflectionsBytes },
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
 			{ "ReflectionProbeResolution", true, "GPU.Reflections", &ReflectionProbeBytes }, // Conversions run in the reflections' stage
@@ -275,7 +281,8 @@ namespace Strata
 		};
 		constexpr ReflectionsName c_ReflectionsNames[] = { { ReflectionsQuality::Off, "Off", { 24, 6, 1 } },
 			{ ReflectionsQuality::Checkerboard, "Checkerboard", { 24, 6, 1 } }, { ReflectionsQuality::Spatial, "Spatial", { 32, 6, 2 } },
-			{ ReflectionsQuality::SpatialHigh, "SpatialHigh", { 48, 8, 3 } } };
+			{ ReflectionsQuality::SpatialHigh, "SpatialHigh", { 48, 8, 3 } }, { ReflectionsQuality::Traced, "Traced", { 32, 6, 2 } },
+			{ ReflectionsQuality::TracedHigh, "TracedHigh", { 48, 8, 3 } } };
 
 		constexpr ResolutionName c_ResolutionNames[] = { { ShadowMapResolution::Auto, "Auto" }, { ShadowMapResolution::AutoFine, "AutoFine" },
 			{ ShadowMapResolution::Size1024, "1024" }, { ShadowMapResolution::Size2048, "2048" }, { ShadowMapResolution::Size4096, "4096" },
@@ -604,7 +611,7 @@ namespace Strata
 			if (static_cast<uint8_t>(clamped.AmbientOcclusionQuality) > static_cast<uint8_t>(AmbientOcclusionLevel::Ultra))
 				clamped.AmbientOcclusionQuality = medium.AmbientOcclusionQuality;
 			clamped.EnvironmentResolution = clamped.EnvironmentResolution == 512 ? 512 : 256;
-			if (static_cast<uint8_t>(clamped.Reflections) > static_cast<uint8_t>(ReflectionsQuality::SpatialHigh))
+			if (static_cast<uint8_t>(clamped.Reflections) > static_cast<uint8_t>(ReflectionsQuality::TracedHigh))
 				clamped.Reflections = medium.Reflections;
 			if (static_cast<size_t>(clamped.MotionBlurQuality) >= std::size(c_MotionBlurSamplesNames))
 				clamped.MotionBlurQuality = medium.MotionBlurQuality;
@@ -705,22 +712,6 @@ namespace Strata
 			return EnumFromString<GlobalIlluminationLevel>(name, c_GlobalIlluminationNames);
 		}
 
-		bool IsTracedGlobalIllumination(GlobalIlluminationLevel level)
-		{
-			return GetMarchedGlobalIllumination(level) != level;
-		}
-
-		GlobalIlluminationLevel GetMarchedGlobalIllumination(GlobalIlluminationLevel level)
-		{
-			switch (level)
-			{
-				case GlobalIlluminationLevel::LowTraced:   return GlobalIlluminationLevel::Low;
-				case GlobalIlluminationLevel::HighTraced:  return GlobalIlluminationLevel::High;
-				case GlobalIlluminationLevel::UltraTraced: return GlobalIlluminationLevel::Ultra;
-				default:                                   return level;
-			}
-		}
-
 		const char* PlanarReflectionsLevelToString(PlanarReflectionsLevel level)
 		{
 			return EnumToString(level, c_PlanarReflectionsNames);
@@ -748,6 +739,33 @@ namespace Strata
 		float GetPlanarReflectionScale(PlanarReflectionsLevel level)
 		{
 			return level == PlanarReflectionsLevel::TwoFull ? 1.0f : 0.5f;
+		}
+
+		bool IsTracedGlobalIllumination(GlobalIlluminationLevel level)
+		{
+			return GetMarchedGlobalIllumination(level) != level;
+		}
+
+		GlobalIlluminationLevel GetMarchedGlobalIllumination(GlobalIlluminationLevel level)
+		{
+			switch (level)
+			{
+				case GlobalIlluminationLevel::LowTraced:   return GlobalIlluminationLevel::Low;
+				case GlobalIlluminationLevel::HighTraced:  return GlobalIlluminationLevel::High;
+				case GlobalIlluminationLevel::UltraTraced: return GlobalIlluminationLevel::Ultra;
+				default:                                   return level;
+			}
+		}
+
+		GlobalIlluminationLevel GetTracedGlobalIllumination(GlobalIlluminationLevel level)
+		{
+			switch (level)
+			{
+				case GlobalIlluminationLevel::Low:   return GlobalIlluminationLevel::LowTraced;
+				case GlobalIlluminationLevel::High:  return GlobalIlluminationLevel::HighTraced;
+				case GlobalIlluminationLevel::Ultra: return GlobalIlluminationLevel::UltraTraced;
+				default:                             return level;
+			}
 		}
 
 		const char* LocalShadowFilterToString(LocalShadowFilter filter)
@@ -851,6 +869,23 @@ namespace Strata
 			return quality == ReflectionsQuality::Spatial || quality == ReflectionsQuality::SpatialHigh;
 		}
 
+		bool IsTracedReflections(ReflectionsQuality quality)
+		{
+			return quality == ReflectionsQuality::Traced || quality == ReflectionsQuality::TracedHigh;
+		}
+
+		ReflectionsQuality GetReflectionsWithoutRays(ReflectionsQuality quality)
+		{
+			if (quality == ReflectionsQuality::Traced)
+				return ReflectionsQuality::Spatial;
+			return quality == ReflectionsQuality::TracedHigh ? ReflectionsQuality::SpatialHigh : quality;
+		}
+
+		bool UsesRays(const RendererQualitySettings& settings)
+		{
+			return IsTracedReflections(settings.Reflections) || IsTracedGlobalIllumination(settings.GlobalIllumination);
+		}
+
 		uint32_t GetPrefilterSamples(uint32_t size, uint32_t mip)
 		{
 			// At 512 the narrow lobes of levels 1 and 2 (roughness 0.2 and 0.4) need fewer samples: the filtered importance
@@ -952,10 +987,12 @@ namespace Strata
 			std::vector<std::string> reflectionModes;
 			for (const ReflectionsName& entry : c_ReflectionsNames)
 				reflectionModes.emplace_back(entry.Name);
-			section.Fields.push_back(EnumField("Reflections", "Screen-space reflections", "How the screen-space reflections of scenes that use "
-				"them are traced: Off draws none; Checkerboard traces at half resolution and needs TAA; Spatial and SpatialHigh trace every pixel "
-				"at full resolution with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view at "
-				"3840x2160.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
+			section.Fields.push_back(EnumField("Reflections", "Reflections", "How the reflections of scenes whose Post Process has Screen Space "
+				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
+				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
+				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
+				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all. They need a graphics card that traces rays (others show Spatial "
+				"and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
 			section.Fields.push_back(EnumField("MotionBlurQuality", "Motion blur samples", "Samples per pixel of the motion blur, in scenes that "
 				"use it: more samples show less streak noise where things move fast, for more GPU time (Off: no motion blur).",
 				EnumOptions(c_MotionBlurSamplesNames), MotionBlurSamplesToString(high.MotionBlurQuality)));
@@ -978,7 +1015,7 @@ namespace Strata
 				"traced against the scene itself, on graphics cards with ray tracing (on others they draw as Low, High and Ultra): brighter, "
 				"truer rooms, bounce light from lamps and characters and less GPU time, for about 45 MiB more at HighTraced (only where the "
 				"card traces) and the scene's ray tracing structures; light from the sun that turns or objects that move settles a little "
-				"less smoothly.", EnumOptions(c_GlobalIlluminationNames),
+				"less smoothly. A game that started without ray tracing traces from its next start.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			section.Fields.push_back(NumberField("EffectsDensity", "Effects density", "How many particles fire, smoke, sparks and dust make: 1 "
 				"makes all of them, 0.5 (Low) half, which saves GPU time where effects fill the screen; thin smoke and fire look sparser. "
@@ -1142,6 +1179,43 @@ namespace Strata
 			}
 			nlohmann::json result = tuned ? stored : Normalize(stored, model);
 			result["Preset"] = PresetToString(RendererQualityPreset::Custom);
+			return result;
+		}
+
+		nlohmann::json WithRays(const nlohmann::json& value, const OptionModel& model)
+		{
+			nlohmann::json result = Normalize(value, model);
+			if (!model.Section || model.Section->Id != c_SectionId)
+				return result;
+			const RendererQualitySettings settings = FromEffectiveValue(result);
+			if (!IsTracedReflections(settings.Reflections))
+			{
+				result["Reflections"] = ReflectionsQualityToString(settings.Reflections == ReflectionsQuality::SpatialHigh ? ReflectionsQuality::TracedHigh
+					: ReflectionsQuality::Traced);
+			}
+			result["GlobalIllumination"] = GlobalIlluminationLevelToString(GetTracedGlobalIllumination(settings.GlobalIllumination));
+			result["Preset"] = PresetToString(RendererQualityPreset::Custom);
+			return result;
+		}
+
+		nlohmann::json WithoutRays(const nlohmann::json& value, const OptionModel& model)
+		{
+			nlohmann::json result = Normalize(value, model);
+			if (!model.Section || model.Section->Id != c_SectionId)
+				return result;
+			if (!UsesRays(FromEffectiveValue(result)))
+				return result;
+			for (size_t index = 0; model.PresetValues && index < c_RendererQualityPresetCount; index++)
+			{
+				// The rows the presets leave alone stay as they are now.
+				nlohmann::json preset = result;
+				preset["Preset"] = PresetToString(static_cast<RendererQualityPreset>(index));
+				if (HaveSameFollowingRows(result, WithRays(preset, model), model))
+					return Normalize(preset, model);
+			}
+			const RendererQualitySettings settings = FromEffectiveValue(result);
+			result["Reflections"] = ReflectionsQualityToString(GetReflectionsWithoutRays(settings.Reflections));
+			result["GlobalIllumination"] = GlobalIlluminationLevelToString(GetMarchedGlobalIllumination(settings.GlobalIllumination));
 			return result;
 		}
 

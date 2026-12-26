@@ -3111,6 +3111,37 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A capture with traced reflections waits for what rays go through")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(Tests::CreateTemporaryDirectory("ViewportCaptureRays") / "Game") }, { "name", "Game" } });
+		harness.AddScene();
+		harness.Run("entity.create", { { "name", "Floor" }, { "components", { { "Transform", { { "Translation", { 0, -0.5, 0 } }, { "Scale", { 20, 1, 20 } } } },
+			{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::PlaneMesh) } } } } } });
+		const UUID postProcess = harness.Context.GetEditScene()->FindEntityByName("PostProcess").GetUUID();
+		harness.Run("component.set", { { "entity", UUIDToJson(postProcess) }, { "component", "PostProcess" }, { "values", { { "ScreenSpaceReflections", true } } } });
+		harness.Run("project.setSettings", { { "section", "Renderer.Quality" }, { "value", { { "Preset", "Custom" }, { "Reflections", "Traced" } } } });
+		const bool rays = gpu.GetDevice().GetInfo().SupportsRayQuery;
+		// Told not to wait, the first picture shows what stands in for them, and says so (a card without ray tracing has nothing to wait for).
+		nlohmann::json parameters = { { "width", 128 }, { "height", 72 }, { "overlays", false }, { "waitForAssets", false } };
+		nlohmann::json result;
+		harness.Capture(parameters, &result);
+		CHECK(result["renderStats"]["quality"]["Reflections"] == "Traced");
+		CHECK(result["tracedReflectionsPending"] == rays);
+		CHECK(harness.Context.GetViewport().GetCaptureRenderer()->GetStats().ScreenSpaceReflections);
+		parameters.erase("waitForAssets");
+		harness.Capture(parameters, &result);
+		CHECK(result["complete"] == true);
+		CHECK(result["tracedReflectionsPending"] == false);
+		const SceneRendererStats& stats = harness.Context.GetViewport().GetCaptureRenderer()->GetStats();
+		CHECK(stats.TracedReflections == rays);
+		CHECK(stats.ScreenSpaceReflections == !rays);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("viewport.capture shows the lighting views with their statistics")
 	{
 		Tests::GPUContext gpu;

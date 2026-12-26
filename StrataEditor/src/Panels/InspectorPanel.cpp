@@ -41,6 +41,8 @@
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/GraphicsDevice.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -1803,17 +1805,20 @@ namespace Strata
 
 	void InspectorPanel::DrawReflectionsQuality(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
-		// What the Scene view's latest frame drew with (the editor camera's quality or the game's, as for the sun's line), else
-		// the project's quality.
+		// What the Scene view's latest frame drew with where that is not the project's quality (a preset of the view's own, or the game's
+		// through the scene's camera), else the project's: a view that follows it may be hidden and not have drawn since it changed.
 		EditorContext& context = panelContext.Context;
 		const RendererQualitySettings& project = RendererQuality::GetProjectQuality();
 		const ViewportRenderer* renderer = context.GetViewport().FindRenderer();
-		const SceneRendererStats* stats = renderer && renderer->GetStats().Rendered ? &renderer->GetStats() : nullptr;
+		const bool ownQuality = renderer && renderer->GetStats().Rendered
+			&& (renderer->GetRenderStamp().FromScene || context.GetViewport().GetSettings().Quality != ViewportQuality::Project);
+		const SceneRendererStats* stats = ownQuality ? &renderer->GetStats() : nullptr;
 		const RendererQualitySettings& drawn = stats ? stats->Quality : project;
 		ReflectionsLine line;
 		line.Asks = std::any_of(entities.begin(), entities.end(), [](Entity entity)
 			{ return entity.HasComponent<PostProcessComponent>() && entity.GetComponent<PostProcessComponent>().ScreenSpaceReflections; });
 		line.Mode = static_cast<int32_t>(drawn.Reflections);
+		line.Rays = Renderer::IsInitialized() && Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
 		line.DrawnPreset = stats ? static_cast<int32_t>(stats->Quality.Preset) : -1;
 		line.ProjectPreset = static_cast<int32_t>(project.Preset);
 		if (!line.Matches(m_ReflectionsLine) || m_ReflectionsLine.Text.empty())
@@ -1825,7 +1830,7 @@ namespace Strata
 				: fmt::format("Graphics Quality: {}", projectName);
 			if (!line.Asks)
 			{
-				line.Text = "No screen-space reflections: Screen Space Reflections is off";
+				line.Text = "No reflections of what stands around: Reflections is off";
 			}
 			else
 			{
@@ -1843,6 +1848,19 @@ namespace Strata
 					case ReflectionsQuality::SpatialHigh:
 						line.Text = fmt::format("Screen-space reflections: every pixel, longer rays, with any anti-aliasing ({})", source);
 						break;
+					case ReflectionsQuality::Traced:
+					case ReflectionsQuality::TracedHigh:
+						if (line.Rays)
+						{
+							line.Text = fmt::format("Reflections: rays through the scene{} ({}). Reflections Max Roughness changes nothing here",
+								drawn.Reflections == ReflectionsQuality::TracedHigh ? ", from every surface" : "", source);
+						}
+						else
+						{
+							line.Text = fmt::format("Screen-space reflections: every pixel, in place of rays ({}). {}", source, Renderer::IsInitialized()
+								? Renderer::GetGraphicsDevice().GetInfo().RayQueryUnavailable : std::string("No graphics device"));
+						}
+						break;
 				}
 			}
 			m_ReflectionsLine = std::move(line);
@@ -1851,7 +1869,7 @@ namespace Strata
 		ImGui::TextUnformatted(m_ReflectionsLine.Text.c_str());
 		ImGui::PopTextWrapPos();
 		UI::ItemProbe::Record("Inspector.PostProcess.ReflectionsQuality", true, 0, m_ReflectionsLine.Text);
-		if (UI::LinkButton("Inspector.PostProcess.ReflectionsQuality.Open", "Graphics Quality", Icons::ExternalLink, "How screen-space "
+		if (UI::LinkButton("Inspector.PostProcess.ReflectionsQuality.Open", "Graphics Quality", Icons::ExternalLink, "How "
 			"reflections are traced is the project's Reflections row: choose it in Project Settings") && panelContext.Shell)
 		{
 			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId));

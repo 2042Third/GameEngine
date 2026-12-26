@@ -26,7 +26,7 @@ what each one costs:
 | Contact shadow steps | Off | Off | Off | Off |
 | Ambient occlusion samples (slices x steps each side) | 1 x 4 | 2 x 6 | 3 x 8 | 4 x 12 |
 | Sky reflection resolution (per face) | 256 | 256 | 512 | 512 |
-| Screen-space reflections (scenes that use them) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
+| Reflections (scenes whose Post Process asks for them) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
 | Motion blur samples (scenes with motion blur) | Off | 8 | 12 | 16 |
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
 | Planar reflections (scenes with mirrors; how many at once, and their size) | 1, half size | 1, half size | 2, half size | 2, full size |
@@ -77,11 +77,24 @@ what each one costs:
   scene without the component pays nothing. No preset turns them off, because a mirror is part of the scene: **Off** is a choice of
   Custom's, and so are **Three** and **Four** at half the size, for a scene with more mirrors in one view: every further one costs about
   0.5 ms and 200 MiB there (three 2.1 ms, four 2.5), and as much of the processor's time. In the editor mirrors show in the active view only: click the view to see them there.
-- **Screen-space reflections** apply only to scenes whose Post Process turns them on. Medium keeps 0.6.0's half-resolution
+- **Reflections** apply only to scenes whose Post Process turns them on (its **Reflections**): on the screen's own picture, or
+  with rays (below). Of the screen-space ones, Medium keeps 0.6.0's half-resolution
   trace, which needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
   steps), for GPU time in the `GPU.Reflections` stage and memory: 20 MiB at 1920 x 1080 and 79 MiB at 3840 x 2160 at
   Medium, 58 MiB and 232 MiB at High and Ultra. Low turns them off. With them, a scene's look changes with the preset:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
+- **Traced reflections** (the **Reflections** row's **Traced** and **TracedHigh**, set by hand or with the button below: no
+  preset's) send rays through the scene instead of across the screen: wet ground, polished floors and metal then also show
+  what is behind the camera, above the view or hidden behind something else, and nothing ends at the screen's edge. Traced
+  reflects surfaces up to roughness 0.5, TracedHigh every surface. They need a graphics card with ray tracing; on others the
+  same choice draws as Every pixel (TracedHigh: with longer rays). They take about 1.4 ms at 3840 x 2160 (TracedHigh 1.6 to 1.8)
+  and 0.4 ms at 1920 x 1080 outdoors, against 1.0 to 1.2 and 0.3 ms for Every pixel, and 0.1 to 0.3 ms more for keeping the
+  scene ready for rays. In a room of rough concrete TracedHigh takes 2.6 ms, and with global illumination Traced 2.8 ms.
+  Memory is 71 MiB at 1920 x 1080 and 285 MiB at 3840 x 2160, and the scene's ray tracing structures on top. What is not in
+  them: haze and fog between a surface and what it reflects, particles, decals, what lies behind glass, and reflections in
+  reflections (a mirror in a mirror shows the reflection probes and the sky). The brightest small things, a bare bulb or the
+  sun's glint on metal, are dimmer in rough floors than they would be, so that they leave no dots, and so is a bright
+  window's wide sheen on a rough floor: a room of rough concrete can look closer to life with Every pixel.
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
   about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and about 5.2-5.3 ms of GPU time at 3840 x 2160
@@ -117,7 +130,7 @@ what each one costs:
 - **Custom** sets each value yourself: the table's Custom column is editable. Choosing a preset keeps your Custom values
   for later, and the column keeps showing them. Editing it while a preset is chosen switches to Custom, starting from
   the values the column shows: your earlier Custom values, or that preset's when you have none (its tooltip says which).
-- The memory is that of one view, the shadow maps and atlas (with the rect lights' depth ranges over it and their back faces, a second atlas of its size, both made with the first rect light that casts a shadow), the sky's reflection map, the screen-space reflections'
+- The memory is that of one view, the shadow maps and atlas (with the rect lights' depth ranges over it and their back faces, a second atlas of its size, both made with the first rect light that casts a shadow), the sky's reflection map, the reflections'
   and motion blur's targets, the planar reflections' views (as many as the preset draws), the
   ambient occlusion's copies of the depth and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
   exported game one); shadow maps exist only while a light casts shadows, the sky's map only with a sky, the reflections'
@@ -178,9 +191,33 @@ have.
    HighTraced takes about 3 ms less than High.
 2. **Ambient occlusion samples**: 1.1 ms at Medium, 1.8 at High and 3.0 at Ultra at 3840 x 2160, less on smaller
    displays.
-3. **Screen-space reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase.
+3. **Reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase; traced ones 1.4 and more on a card with
+   ray tracing.
 4. **Sun shadow resolution** (with the number of cascades): 0.5 to 0.7 ms at High at 3840 x 2160 while the camera moves,
    and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
+
+## Ray tracing
+
+When your graphics card can trace rays, the **Graphics Quality** page says so, with a button: **Use Ray Tracing** sets
+**Reflections** to Traced, and **Global illumination**, where it is on, to the traced form of its level. They become Custom
+values, one undo step; every other row keeps what it had. If the Custom column still holds values you chose earlier, it asks
+before replacing them. **Stop Using Ray Tracing** goes back: to the preset you came from when nothing else was changed, or
+else to the same rows without rays (its tooltip says which).
+
+**Nothing changes?** A scene decides itself whether it has reflections and global illumination: turn on **Reflections** in its
+**Post Process**. While the open scene asks for none, the page says so and offers **Turn On in This Scene**. Then look at something
+smooth: surfaces rougher than about 0.6 show no traced reflections. If the page says that your card cannot trace rays, or that
+they are switched off, the picture is the one without.
+
+The choice is for every player of the game: all start with these Custom values, also those with a slow card, and no longer with
+what suits theirs ([What a player starts with](#what-a-player-starts-with)). Players without ray tracing draw the same values with
+the reflections High has (Every pixel), and with global illumination without rays: turned on from Low or Medium, that costs them more than
+Low or Medium did. The page shows it on such a card, and `--no-ray-tracing` shows it on yours. In a game for many kinds
+of computers, offer Traced in the game's own options instead and leave the project at High.
+
+An exported game starts ray tracing only when something asks for it, since it takes about 76 MB of memory even unused: your
+project, or the player's saved options. When your game's menu offers a traced choice and the project does not use one, it
+takes effect the next time the player starts the game: say so beside it.
 
 ## Where quality is chosen
 

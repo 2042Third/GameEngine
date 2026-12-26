@@ -5,6 +5,8 @@
 #include <Strata/Core/Layer.h>
 #include <Strata/Core/Log.h>
 #include <Strata/Core/Platform.h>
+#include <Strata/Core/ProjectSettings.h>
+#include <Strata/Core/SaveFiles.h>
 #include <Strata/Core/Version.h>
 #include <Strata/Engine/EntryPoint.h>
 #include <Strata/Project/GameManifest.h>
@@ -17,6 +19,7 @@
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/StagingPool.h>
 #include <Strata/Runtime/FramePerfLog.h>
+#include <Strata/Runtime/GameGraphicsService.h>
 #include <Strata/Runtime/GamePresentation.h>
 #include <Strata/Runtime/GameRenderer.h>
 #include <Strata/Runtime/GameRuntime.h>
@@ -30,6 +33,7 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace Strata
 {
@@ -445,6 +449,16 @@ namespace Strata
 		return ProgramRun::Interactive;
 	}
 
+	// GameGraphicsService::AsksForRays for the game of a manifest, whose saves lie where GameRuntime will look for them.
+	static bool AsksForRays(const GameManifest& manifest, const CommandLine& commandLine)
+	{
+		const std::optional<std::string> directory = commandLine.GetOption("--save-directory");
+		const Scope<SaveDirectory> saves = directory && !directory->empty() ? CreateScope<SaveDirectory>(FileSystem::FromUTF8(*directory))
+			: SaveDirectory::ForGame(manifest.Name);
+		const std::optional<std::string> quality = commandLine.GetOption("--quality");
+		return GameGraphicsService::AsksForRays(manifest.Settings.value_or(ProjectSettingsValues()), *saves, quality ? ParseQuality(*quality) : std::nullopt);
+	}
+
 	std::optional<ApplicationLaunch> CreateApplication(const CommandLine& commandLine)
 	{
 		// Answered before anything starts (no log file, no window, no game looked for), like the editor: the usage, the version,
@@ -510,8 +524,16 @@ namespace Strata
 		}
 		else
 		{
-			specification.Modules.push_back(GraphicsModule::Factory({ .RayTracing = !commandLine.HasFlag("--no-ray-tracing"),
-				.ClipDistances = !commandLine.HasFlag("--no-clip-distances") }));
+			GraphicsModuleSpecification graphics { .RayTracing = !commandLine.HasFlag("--no-ray-tracing"),
+				.ClipDistances = !commandLine.HasFlag("--no-clip-distances") };
+			// Ray tracing takes GPU memory even unused: a game starts with it when its project or its player asks for it.
+			if (graphics.RayTracing && !AsksForRays(*manifest, commandLine))
+			{
+				graphics.RayTracing = false;
+				graphics.RayTracingOffReason = "Ray tracing was not started, since nothing in the game asked for it: a graphics option that does takes "
+					"effect at the game's next start";
+			}
+			specification.Modules.push_back(GraphicsModule::Factory(std::move(graphics)));
 		}
 #if ST_WITH_AUDIO
 		specification.Modules.push_back(AudioModule::Factory({ .NullDevice = specification.Headless }));

@@ -985,7 +985,7 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("The project's picture of a scene with FXAA shows its spatial screen-space reflections")
+	TEST_CASE("The project's picture of a scene with FXAA shows its reflections, spatial and traced")
 	{
 		// At the project's High quality the reflections are Spatial: they read the previous frame's color, which the picture's
 		// first frame and the frame after each wait (which starts the history again) lack. Without TAA nothing else renders the
@@ -1039,6 +1039,19 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		CHECK_FALSE(stats.TemporalAntiAliasing);
 		CHECK(stats.ScreenSpaceReflections);
 		CHECK_FALSE(stats.ScreenSpaceReflectionsPending);
+
+		// With traced ones it waits for what rays go through, never keeping the screen-space ones that stand in for them; a graphics
+		// card without ray tracing has nothing to wait for.
+		run("project.setSettings", { { "section", "Renderer.Quality" }, { "value", { { "Preset", "Custom" }, { "Reflections", "Traced" } } } });
+		scene.CreateEntity("Change");
+		run("scene.save", nlohmann::json::object());
+		REQUIRE(frameUntil([&]() { return !context.GetProjectThumbnail().IsPending(); }));
+		REQUIRE(captureRenderer == context.GetViewport().GetCaptureRenderer());
+		const SceneRendererStats& traced = captureRenderer->GetStats();
+		REQUIRE(traced.Quality.Reflections == ReflectionsQuality::Traced);
+		CHECK_FALSE(traced.TracedReflectionsPending);
+		CHECK(traced.TracedReflections == gpu.GetDevice().GetInfo().SupportsRayQuery);
+		CHECK(traced.ScreenSpaceReflections == !gpu.GetDevice().GetInfo().SupportsRayQuery);
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

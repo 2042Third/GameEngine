@@ -39,6 +39,8 @@
 #define ST_INSTANCE_NO_DECALS 8u
 // The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
 static const float c_SurfaceLightMarker = -1.0;
+// The same of an unlit surface's, which reflects nothing but sends light where it is reflected.
+static const float c_SurfaceUnlitMarker = -0.25;
 
 #define ST_LIGHT_POINT 0u
 #define ST_LIGHT_SPOT  1u
@@ -130,7 +132,7 @@ struct FrameConstants
 	// The atmosphere's sun disk: xyz toward the sun, w its angular radius (0: none); rgb its illuminance at the ground (lux)
 	float4 SunDiskDirection;
 	float4 SunDiskColor;
-	// x: 1 when the frame has planar or screen-space reflections (Forward.frag's u_ScreenReflections, SRV 18); y: 1 when the forward pass
+	// x: 1 when the frame has planar, traced or screen-space reflections (Forward.frag's u_ScreenReflections, SRV 18); y: 1 when the forward pass
 	// joins global illumination's field into the diffuse indirect light (Include/GIField.slang, Include/IndirectLight.slang), z:
 	// the scene's GI intensity; w: the alpha^2 the directional light's disk adds to its highlight's lobe
 	// (RenderData::GetSunLobeAlpha2; Include/PBR.slang).

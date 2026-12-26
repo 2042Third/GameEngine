@@ -101,8 +101,9 @@ Texture2D<float4> u_SceneColor : register(t19);
 #endif
 
 #ifndef ST_FORWARD_TRANSPARENT
-// The frame's own reflections (ReflectionParams.x): its screen-space ones (Effects/ScreenSpaceReflections.comp, at half resolution),
-// or in a frame that shows planes the planar ones with those below them (Effects/PlanarSurfaces.comp, at full resolution): a the
+// The frame's own reflections (ReflectionParams.x): its screen-space ones (Effects/ScreenSpaceReflections.comp, at half resolution, or
+// Effects/ReflectionResolve.comp), its traced ones (Effects/ReflectionSpread.comp), or in a frame that shows planes the planar ones with
+// those below them (Effects/PlanarSurfaces.comp, at full resolution): a the
 // confidence, rgb the reflected luminance, pre-exposed and multiplied by the confidence (sampled bilinearly, a reflection's
 // edge then blends with the light it replaces, not with black). Of the opaque surfaces the prepass drew: transparent surfaces
 // have none.

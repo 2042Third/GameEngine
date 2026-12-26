@@ -127,6 +127,11 @@ float3 ClipHistoryToVariance(float3 history, int2 pixel, int2 size, float exposu
 	float3 deviation = sqrt(max(squares / 9.0 - mean * mean, float3(0.0)));
 	float3 boxLow = max(mean - u_Temporal.ClipWidth * deviation, low);
 	float3 boxHigh = min(mean + u_Temporal.ClipWidth * deviation, high);
+	// Between two colors of nearly one luminance the box is almost flat along an axis, where a history a last bit outside it (half floats,
+	// which some drivers cut off instead of rounding) would be pulled all the way to the mean: it is wider by a few of those bits.
+	float3 rounding = max(abs(low), abs(high)) / 512.0;
+	boxLow -= rounding;
+	boxHigh += rounding;
 	float3 offset = CompressColor(history, exposure) - mean;
 	// Compared with 0, not an epsilon: compressed colors scale exactly with a power-of-two pre-exposure, so the same
 	// components are chosen at every pre-exposure.

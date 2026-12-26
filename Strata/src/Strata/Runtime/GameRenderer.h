@@ -96,6 +96,7 @@ namespace Strata
 		// What the log said last: the preset and its source (none: nothing logged since the override changed).
 		std::optional<RendererQualityPreset> m_LoggedPreset;
 		std::string m_LoggedSource;
+		bool m_LoggedMissingRays = false; // That the quality asks for rays the device does not trace
 	};
 
 }

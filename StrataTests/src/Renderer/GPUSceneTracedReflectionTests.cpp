@@ -1,0 +1,1104 @@
+#include <doctest/doctest.h>
+
+#include "Renderer/GIScenes.h"
+#include "Renderer/PathTracingTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
+#include "Renderer/SceneRendererTestUtils.h"
+#include "Renderer/TAATestUtils.h"
+
+#include <spdlog/fmt/fmt.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <utility>
+#include <vector>
+
+// Traced reflections (RendererQualitySettings::Reflections Traced and TracedHigh: Effects/TracedReflections.comp, ReflectionGather.comp,
+// ReflectionResolveTraced.comp and ReflectionSpread.comp): what they show against what the CPU predicts and the path tracer traces, and
+// what stands in for them.
+
+using namespace Strata;
+using namespace Strata::Tests;
+using namespace Strata::Tests::TAA;
+
+namespace
+{
+
+	constexpr uint32_t c_ViewSize = 160;
+
+	SceneRendererSpecification ReflectionSpecification(const char* name, ReflectionsQuality reflections)
+	{
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.Quality.Reflections = reflections;
+		specification.DebugName = name;
+		return specification;
+	}
+
+	// A floor (20 m, y = 0) that reflects everything, as rough as asked, under a sky of one color.
+	struct FloorScene
+	{
+		Scene Contents;
+		Entity Floor;
+		MaterialProperties Mirror;
+
+		FloorScene(SceneTestAssets& assets, float roughness, const glm::vec3& sky = glm::vec3(0.1f, 0.2f, 0.5f))
+		{
+			LoadAssets(assets);
+			AddNeutralPostProcess(Contents).ScreenSpaceReflections = true;
+			Contents.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap = assets.Add(CreateEnvironmentTexture(sky, sky), "Sky");
+			Mirror.BaseColor = glm::vec4(1.0f);
+			Mirror.Metallic = 1.0f;
+			Mirror.Roughness = roughness;
+			Floor = AddMesh(Contents, BuiltinAssets::PlaneMesh, assets.AddMaterial(Mirror), glm::vec3(0.0f), "Floor");
+			Floor.GetComponent<TransformComponent>().Scale = glm::vec3(20.0f);
+		}
+
+		Entity AddBox(SceneTestAssets& assets, const MaterialProperties& material, const glm::vec3& center, const glm::vec3& size)
+		{
+			Entity box = AddMesh(Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(material), center, "Box");
+			box.GetComponent<TransformComponent>().Scale = size;
+			return box;
+		}
+	};
+
+	// Renders until everything the frame may show is there: the sky's light, and with a traced mode the scene's structures.
+	void Settle(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera)
+	{
+		REQUIRE(RunFramesUntil(gpu, [&]()
+		{
+			REQUIRE(renderer.Render(scene, camera));
+			const SceneRendererStats& stats = renderer.GetStats();
+			return stats.EnvironmentLighting && stats.PendingAssets == 0 && !stats.TracedReflectionsPending;
+		}));
+		// The previous frame's color, which screen-space reflections read.
+		REQUIRE(renderer.Render(scene, camera));
+		REQUIRE(renderer.Render(scene, camera));
+	}
+
+	// Where a ray enters a box (nullopt: it passes it).
+	std::optional<float> FindBox(const glm::vec3& origin, const glm::vec3& direction, const glm::vec3& center, const glm::vec3& size)
+	{
+		float enter = 0.0f;
+		float leave = 1.0e9f;
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const float a = (center[axis] - 0.5f * size[axis] - origin[axis]) / direction[axis];
+			const float b = (center[axis] + 0.5f * size[axis] - origin[axis]) / direction[axis];
+			enter = std::max(enter, std::min(a, b));
+			leave = std::min(leave, std::max(a, b));
+		}
+		return enter < leave ? std::optional<float>(enter) : std::nullopt;
+	}
+
+	// Where the floor's pixels are, and which way the mirror's ray leaves them.
+	struct FloorRay
+	{
+		glm::uvec2 Pixel;
+		glm::vec3 Origin;
+		glm::vec3 Direction;
+	};
+	std::vector<FloorRay> FindFloorRays(const SceneCamera& camera, const std::vector<uint32_t>& ids, uint32_t floor)
+	{
+		std::vector<FloorRay> rays;
+		for (uint32_t y = 0; y < c_ViewSize; y++)
+		{
+			for (uint32_t x = 0; x < c_ViewSize; x++)
+			{
+				if (ids[static_cast<size_t>(y) * c_ViewSize + x] != floor)
+					continue;
+				const PixelRay ray = GetPixelRay(camera, glm::vec2(x, y) + 0.5f, glm::vec2(c_ViewSize));
+				const glm::vec3 place = ray.Origin + ray.Direction * (-ray.Origin.y / ray.Direction.y);
+				rays.push_back({ glm::uvec2(x, y), place, glm::vec3(ray.Direction.x, -ray.Direction.y, ray.Direction.z) });
+			}
+		}
+		return rays;
+	}
+
+	float GetLuminance(const glm::vec3& color)
+	{
+		return glm::dot(color, c_LuminanceWeights);
+	}
+
+	float GetLuminance(const std::vector<glm::vec3>& picture, uint32_t x, uint32_t y)
+	{
+		return GetLuminance(picture[static_cast<size_t>(y) * c_ViewSize + x]);
+	}
+
+	// What a picture shows brighter than the reference does at a pixel and the two around it, over that light (a floor below which nothing
+	// is seen as a flake).
+	struct Flakes
+	{
+		uint32_t Count = 0; // Pixels more than twice as bright
+		uint32_t Lit = 0;   // Pixels of the reference that the lights reach
+		float Worst = 0.0f;
+		double Light = 0.0; // The picture's light over the reference's, what both have without the lights left out
+	};
+	Flakes FindFlakes(const std::vector<glm::vec3>& picture, const std::vector<glm::vec3>& reference, const std::vector<uint32_t>& ids, uint32_t entity, float dark)
+	{
+		Flakes flakes;
+		double shown = 0.0;
+		double expected = 0.0;
+		for (uint32_t y = 2; y + 2 < c_ViewSize; y++)
+		{
+			for (uint32_t x = 2; x + 2 < c_ViewSize; x++)
+			{
+				if (ids[static_cast<size_t>(y) * c_ViewSize + x] != entity)
+					continue;
+				float around = 0.0f;
+				for (uint32_t row = y - 2; row <= y + 2; row++)
+				{
+					for (uint32_t column = x - 2; column <= x + 2; column++)
+						around = std::max(around, GetLuminance(reference, column, row));
+				}
+				const float ratio = GetLuminance(picture, x, y) / std::max(around, dark);
+				flakes.Worst = std::max(flakes.Worst, ratio);
+				flakes.Count += ratio > 2.0f ? 1 : 0;
+				flakes.Lit += GetLuminance(reference, x, y) > 2.0f * dark ? 1 : 0;
+				shown += GetLuminance(picture, x, y) - dark;
+				expected += GetLuminance(reference, x, y) - dark;
+			}
+		}
+		flakes.Light = shown / expected;
+		return flakes;
+	}
+
+	void SetRoughness(SceneTestAssets& assets, FloorScene& scene, float roughness)
+	{
+		scene.Mirror.Roughness = roughness;
+		scene.Floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(scene.Mirror);
+		scene.Floor.MarkModified<MeshRendererComponent>();
+	}
+
+}
+
+TEST_SUITE("GPU.SceneRenderer.TracedReflections")
+{
+	TEST_CASE("A mirror floor shows a box above the view where the CPU predicts, which the screen cannot")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		const glm::vec3 center(0.0f, 6.0f, -4.0f);
+		const glm::vec3 size(3.0f, 2.0f, 2.0f);
+		scene.AddBox(assets, UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }), center, size);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+		for (const auto& [reflections, traces] : { std::pair(ReflectionsQuality::Traced, true), std::pair(ReflectionsQuality::TracedHigh, true),
+				 std::pair(ReflectionsQuality::SpatialHigh, false) })
+		{
+			CAPTURE(static_cast<int>(reflections));
+			SceneRenderer renderer(ReflectionSpecification("OffScreen", reflections));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			CHECK(renderer.GetStats().TracedReflections == traces);
+			CHECK(renderer.GetStats().ScreenSpaceReflections != traces);
+			const std::vector<glm::vec3> image = ReadHDR(renderer.GetHDRTexture());
+			const float exposure = renderer.GetStats().PreExposure;
+			uint32_t boxPixels = 0;
+			uint32_t skyPixels = 0;
+			uint32_t wrong = 0;
+			for (const FloorRay& ray : FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor)))
+			{
+				const glm::vec3 color = image[static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x] / exposure;
+				// 15 cm inside the box's outline, or outside of it: at the outline a pixel holds both.
+				if (FindBox(ray.Origin, ray.Direction, center, size - 0.3f))
+				{
+					boxPixels++;
+					wrong += color.r < 0.95f || color.b > 0.05f ? 1 : 0;
+				}
+				else if (!FindBox(ray.Origin, ray.Direction, center, size + 0.3f))
+				{
+					skyPixels++;
+					CHECK(color.r < 0.15f);
+					CHECK(color.b > 0.4f);
+				}
+			}
+			CHECK(boxPixels > 400);
+			CHECK(skyPixels > 2000);
+			CHECK(wrong == (traces ? 0u : boxPixels));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Without perspective, reflections do not depend on how far away the camera stands")
+	{
+		// A camera without perspective draws the same picture from any distance: rays that start further off the surface, or read textures
+		// more coarsely, the further away it is, would show here.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		// Above the view, and a low one that a ray must not start over.
+		scene.AddBox(assets, UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }), glm::vec3(0.0f, 6.0f, -4.0f), glm::vec3(3.0f, 2.0f, 2.0f));
+		const glm::vec3 low(1.0f, 0.15f, 0.0f);
+		const glm::vec3 lowSize(1.5f, 0.3f, 0.5f);
+		scene.AddBox(assets, UnlitColor({ 0.0f, 1.0f, 0.0f, 1.0f }), low, lowSize);
+		std::vector<glm::vec3> first;
+		for (const float distance : { 8.0f, 60.0f })
+		{
+			CAPTURE(distance);
+			SceneRenderer renderer(ReflectionSpecification("Orthographic", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			const SceneCamera camera = OrthographicLookAt(distance * glm::normalize(glm::vec3(0.0f, 1.0f, 2.0f)), glm::vec3(0.0f), 6.0f);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			uint32_t green = 0;
+			uint32_t wrong = 0;
+			for (const FloorRay& ray : FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor)))
+			{
+				const glm::vec3& color = picture[static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x];
+				if (!FindBox(ray.Origin, ray.Direction, low, lowSize - 0.2f))
+					continue;
+				green++;
+				wrong += color.g < 0.9f || color.r > 0.1f ? 1 : 0;
+			}
+			CHECK(green > 100);
+			CHECK(wrong == 0);
+			if (first.empty())
+			{
+				first = picture;
+				continue;
+			}
+			uint32_t apart = 0;
+			for (size_t pixel = 0; pixel < picture.size(); pixel++)
+				apart += glm::any(glm::greaterThan(glm::abs(picture[pixel] - first[pixel]), glm::vec3(0.02f))) ? 1 : 0;
+			MESSAGE(fmt::format("From {} m, {} pixels differ from the picture at 8 m", distance, apart));
+			CHECK(apart < 100); // Edges: the matrices are rounded elsewhere
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Views of any size are reflected to their last row and column")
+	{
+		// A thread traces two pixels side by side: sizes with an odd number of groups, or part of one, end in a thread of their own.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		// Straight down: the floor fills the picture, and every ray ends at the sky.
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.0f), 1.0f, 40.0f);
+		for (const float roughness : { 0.0f, 0.3f })
+		{
+			SetRoughness(assets, scene, roughness);
+			for (const glm::uvec2 size : { glm::uvec2(72, 64), glm::uvec2(81, 33), glm::uvec2(7, 5) })
+			{
+				CAPTURE(roughness);
+				CAPTURE(size.x);
+				SceneRenderer renderer(ReflectionSpecification("Sizes", ReflectionsQuality::Traced));
+				renderer.SetViewportSize(size.x, size.y);
+				Settle(gpu, renderer, scene.Contents, camera);
+				REQUIRE(renderer.GetStats().TracedReflections);
+				uint32_t wrong = 0;
+				for (const glm::vec4& traced : ReadHDRA(renderer.GetScreenReflectionTexture()))
+					wrong += std::abs(traced.a - 1.0f) > 0.001f || std::abs(traced.b / renderer.GetStats().PreExposure - 0.5f) > 0.01f ? 1 : 0;
+				CHECK(wrong == 0);
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What a mirror shows is lit as the same thing seen directly: lamp, shadow and texture of a wall off the screen")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f, glm::vec3(0.02f));
+		MaterialProperties paint;
+		paint.BaseColor = glm::vec4(0.7f, 0.5f, 0.3f, 1.0f);
+		paint.Roughness = 1.0f;
+		std::vector<uint8_t> tiles;
+		for (int texel = 0; texel < 16; texel++)
+		{
+			const uint8_t tone = (texel + texel / 4) % 2 == 0 ? 255 : 90;
+			AppendPixel(tiles, tone, tone, tone, 255);
+		}
+		paint.BaseColorMap = assets.AddTexture(4, 4, tiles, TextureFormat::RGBA8);
+		scene.AddBox(assets, paint, glm::vec3(0.0f, 7.0f, -4.0f), glm::vec3(12.0f, 8.0f, 0.4f));
+		// A post between the lamp and the wall.
+		scene.AddBox(assets, paint, glm::vec3(1.0f, 6.0f, -2.0f), glm::vec3(0.6f, 8.0f, 0.6f));
+		Entity lamp = scene.Contents.CreateEntity("Lamp");
+		lamp.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 6.0f, 0.0f);
+		PointLightComponent& light = lamp.AddComponent<PointLightComponent>();
+		light.Intensity = 400.0f;
+		light.Range = 30.0f;
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+		SceneRenderer renderer(ReflectionSpecification("Mirrored", ReflectionsQuality::Traced));
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, renderer, scene.Contents, camera);
+		REQUIRE(renderer.GetStats().TracedReflections);
+		const std::vector<FloorRay> rays = FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor));
+		const std::vector<glm::vec3> mirrored = ReadHDR(renderer.GetHDRTexture());
+		// The eye below the floor sees the same rays go on: the floor away, the picture turned over.
+		scene.Floor.SetActive(false);
+		const SceneCamera below = LookAt(glm::vec3(0.0f, -1.5f, 5.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		Settle(gpu, renderer, scene.Contents, below);
+		const std::vector<glm::vec3> direct = ReadHDR(renderer.GetHDRTexture());
+		std::vector<float> apart;
+		uint32_t shadowed = 0;
+		for (const FloorRay& ray : rays)
+		{
+			if (ray.Pixel.x < 2 || ray.Pixel.y < 2 || ray.Pixel.x + 2 >= c_ViewSize || ray.Pixel.y + 2 >= c_ViewSize)
+				continue;
+			const auto at = [&](int x, int y) { return GetLuminance(direct[static_cast<size_t>(c_ViewSize - 1 - ray.Pixel.y + y) * c_ViewSize + ray.Pixel.x + x]); };
+			// Even places alone: the image filters a shadow's edge, one ray meets it sharp.
+			float low = at(0, 0);
+			float high = low;
+			for (int y = -2; y <= 2; y++)
+			{
+				for (int x = -2; x <= 2; x++)
+				{
+					low = std::min(low, at(x, y));
+					high = std::max(high, at(x, y));
+				}
+			}
+			if (high > 1.2f * low)
+				continue;
+			apart.push_back(std::abs(GetLuminance(mirrored[static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x]) / at(0, 0) - 1.0f));
+			shadowed += at(0, 0) < 0.03f * renderer.GetStats().PreExposure ? 1 : 0;
+		}
+		REQUIRE(apart.size() > 3000);
+		CHECK(shadowed > 100);
+		std::sort(apart.begin(), apart.end());
+		MESSAGE(fmt::format("Mirrored against direct over {} pixels ({} in shadow): median {:.4f}, 95th percentile {:.4f}", apart.size(), shadowed,
+			apart[apart.size() / 2], apart[apart.size() * 95 / 100]));
+		CHECK(apart[apart.size() / 2] < 0.01f);
+		CHECK(apart[apart.size() * 95 / 100] < 0.03f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Rough floors blur what they reflect as traced light does, nearer to it than the screen's reflections")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f, glm::vec3(0.05f, 0.1f, 0.2f));
+		scene.AddBox(assets, Glowing(glm::vec3(2.0f, 1.2f, 0.4f)), glm::vec3(-1.5f, 1.2f, -2.0f), glm::vec3(2.0f, 2.4f, 0.4f));
+		scene.AddBox(assets, Glowing(glm::vec3(0.3f, 0.9f, 1.5f)), glm::vec3(1.5f, 0.6f, -1.0f), glm::vec3(1.0f, 1.2f, 1.0f));
+		// One half above the view.
+		scene.AddBox(assets, Glowing(glm::vec3(1.5f, 1.5f, 1.5f)), glm::vec3(0.0f, 6.0f, -4.0f), glm::vec3(12.0f, 1.5f, 0.4f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+		// The rougher, the more of the lobe's light sixteen rays leave to chance: measured 0.04 to 0.17. What
+		// few of them meet counts for less, so a little light is missing: 0.08 of it at most.
+		for (const auto& [roughness, bound] : { std::pair(0.1f, 0.06f), std::pair(0.2f, 0.12f), std::pair(0.3f, 0.14f), std::pair(0.45f, 0.19f) })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			float medians[2] = {};
+			float whole[2] = {};
+			std::vector<glm::vec3> reference;
+			for (const auto& [index, reflections] : { std::pair(0, ReflectionsQuality::Traced), std::pair(1, ReflectionsQuality::Spatial) })
+			{
+				SceneRenderer renderer(ReflectionSpecification("Rough", reflections));
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				Settle(gpu, renderer, scene.Contents, camera);
+				const std::vector<glm::vec3> picture = ReadPicture(renderer);
+				const std::vector<FloorRay> rays = FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor));
+				if (reference.empty())
+					reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(1024));
+				std::vector<float> apart;
+				double sum = 0.0;
+				double expected = 0.0;
+				for (const FloorRay& ray : rays)
+				{
+					const size_t pixel = static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x;
+					apart.push_back(std::abs(GetLuminance(picture[pixel]) / GetLuminance(reference[pixel]) - 1.0f));
+					sum += GetLuminance(picture[pixel]);
+					expected += GetLuminance(reference[pixel]);
+				}
+				REQUIRE(apart.size() > 5000);
+				std::nth_element(apart.begin(), apart.begin() + apart.size() / 2, apart.end());
+				medians[index] = apart[apart.size() / 2];
+				whole[index] = static_cast<float>(sum / expected - 1.0);
+			}
+			MESSAGE(fmt::format("Roughness {}: the median pixel is {:.3f} off traced, {:.3f} screen-space; all light {:+.3f} and {:+.3f}", roughness, medians[0],
+				medians[1], whole[0], whole[1]));
+			CHECK(medians[0] < bound);
+			CHECK(medians[0] < 0.5f * medians[1]);
+			CHECK(std::abs(whole[0]) < 0.1f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Curved metal blurs what stands around it as traced light does, large and small in the view")
+	{
+		// The mirror's rays of a curved surface fan out: its neighbors' alone would leave its lobe in patches.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f, glm::vec3(0.05f, 0.1f, 0.2f));
+		scene.Floor.SetActive(false);
+		scene.AddBox(assets, Glowing(glm::vec3(2.0f, 1.2f, 0.4f)), glm::vec3(-3.0f, 1.0f, 1.5f), glm::vec3(1.0f, 4.0f, 1.0f));
+		scene.AddBox(assets, Glowing(glm::vec3(0.3f, 0.9f, 1.5f)), glm::vec3(3.0f, 0.0f, 2.0f), glm::vec3(0.5f, 3.0f, 2.0f));
+		scene.AddBox(assets, Glowing(glm::vec3(1.5f, 1.5f, 1.5f)), glm::vec3(0.0f, 4.0f, 0.0f), glm::vec3(3.0f, 0.3f, 3.0f));
+		Entity body = AddMesh(scene.Contents, BuiltinAssets::SphereMesh, assets.AddMaterial(scene.Mirror), glm::vec3(0.0f), "Body");
+		struct Shape
+		{
+			const char* What;
+			AssetHandle Mesh;
+			float Distance;
+			float Roughness;
+			float Median;
+			float High; // The 95th percentile
+		};
+		const Shape shapes[] = {
+			{ "a chrome sphere", BuiltinAssets::SphereMesh, 1.6f, 0.05f, 0.01f, 0.6f },
+			{ "a small chrome sphere", BuiltinAssets::SphereMesh, 4.0f, 0.05f, 0.05f, 1.5f },
+			{ "a sphere", BuiltinAssets::SphereMesh, 1.6f, 0.3f, 0.1f, 0.35f },
+			{ "a small sphere", BuiltinAssets::SphereMesh, 4.0f, 0.3f, 0.16f, 1.1f },
+			{ "a rougher sphere", BuiltinAssets::SphereMesh, 1.6f, 0.45f, 0.12f, 0.35f },
+			{ "a cylinder", BuiltinAssets::CylinderMesh, 1.6f, 0.3f, 0.1f, 0.3f },
+			{ "a rougher cylinder", BuiltinAssets::CylinderMesh, 1.6f, 0.45f, 0.12f, 0.3f },
+		};
+		for (const Shape& shape : shapes)
+		{
+			CAPTURE(shape.What);
+			CAPTURE(shape.Roughness);
+			MaterialProperties metal = scene.Mirror;
+			metal.Roughness = shape.Roughness;
+			MeshRendererComponent& renderer = body.GetComponent<MeshRendererComponent>();
+			renderer.Mesh = shape.Mesh;
+			renderer.Material = assets.AddMaterial(metal);
+			body.MarkModified<MeshRendererComponent>();
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.3f, shape.Distance), glm::vec3(0.0f), 1.0f, 45.0f);
+			SceneRenderer drawn(ReflectionSpecification("Curved", ReflectionsQuality::Traced));
+			drawn.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, drawn, scene.Contents, camera);
+			REQUIRE(drawn.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(drawn);
+			const std::vector<uint32_t> ids = ReadIDs(drawn);
+			const std::vector<glm::vec3> reference = TracePicture(gpu, drawn, scene.Contents, camera, PathOptions(1024));
+			std::vector<float> apart;
+			for (uint32_t y = 1; y + 1 < c_ViewSize; y++)
+			{
+				for (uint32_t x = 1; x + 1 < c_ViewSize; x++)
+				{
+					// Not the outline, whose pixels the path tracer averages.
+					bool inside = true;
+					for (int neighbor = 0; neighbor < 9; neighbor++)
+						inside = inside && ids[static_cast<size_t>(y + neighbor / 3 - 1) * c_ViewSize + x + neighbor % 3 - 1] == GetID(body);
+					if (inside)
+						apart.push_back(std::abs(GetLuminance(picture, x, y) / GetLuminance(reference, x, y) - 1.0f));
+				}
+			}
+			REQUIRE(apart.size() > 1000);
+			std::sort(apart.begin(), apart.end());
+			const float median = apart[apart.size() / 2];
+			const float high = apart[apart.size() * 95 / 100];
+			MESSAGE(fmt::format("{} at roughness {}: over {} pixels the median is {:.3f} off, the 95th percentile {:.3f}", shape.What, shape.Roughness, apart.size(), median, high));
+			CHECK(median < shape.Median);
+			CHECK(high < shape.High);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Traced reflects surfaces up to roughness 0.5 and fades out over 0.15, TracedHigh all of them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+		for (const auto& [roughness, share] : { std::pair(0.05f, 1.0f), std::pair(0.45f, 1.0f), std::pair(0.575f, 0.5f), std::pair(0.7f, 0.0f), std::pair(1.0f, 0.0f) })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			for (const ReflectionsQuality reflections : { ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh })
+			{
+				CAPTURE(static_cast<int>(reflections));
+				SceneRenderer renderer(ReflectionSpecification("Limit", reflections));
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				Settle(gpu, renderer, scene.Contents, camera);
+				REQUIRE(renderer.GetStats().TracedReflections);
+				const std::vector<glm::vec4> traced = ReadHDRA(renderer.GetScreenReflectionTexture());
+				const std::vector<FloorRay> rays = FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor));
+				REQUIRE(rays.size() > 5000);
+				const float expected = reflections == ReflectionsQuality::TracedHigh ? 1.0f : share;
+				float furthest = 0.0f;
+				for (const FloorRay& ray : rays)
+					furthest = std::max(furthest, std::abs(traced[static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x].a - expected));
+				CHECK(furthest < 0.02f);
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Small bright lamps leave no flakes on a rough floor, and every frame is the same")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f, glm::vec3(0.02f));
+		// Bulbs of 8 cm, some thousand times as bright as the sky.
+		for (int index = 0; index < 6; index++)
+		{
+			scene.AddBox(assets, Glowing(glm::vec3(100.0f, 70.0f, 40.0f)), glm::vec3(-2.5f + static_cast<float>(index), 1.0f + 0.7f * static_cast<float>(index % 3), -2.0f),
+				glm::vec3(0.08f));
+		}
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+		// The least of the bulbs' reflected light that is kept.
+		for (const auto& [roughness, kept] : { std::pair(0.1f, 0.12), std::pair(0.15f, 0.07), std::pair(0.2f, 0.03), std::pair(0.3f, 0.02), std::pair(0.45f, 0.01) })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			SceneRenderer renderer(ReflectionSpecification("Lamps", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<uint16_t> bits = ReadHDRBits(renderer.GetHDRTexture());
+			for (int frame = 0; frame < 3; frame++)
+			{
+				REQUIRE(renderer.Render(scene.Contents, camera));
+				CHECK(ReadHDRBits(renderer.GetHDRTexture()) == bits);
+			}
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(4096));
+			const Flakes flakes = FindFlakes(picture, reference, ids, GetID(scene.Floor), 0.02f);
+			MESSAGE(fmt::format("Roughness {}: {} flakes, at most {:.2f} times the light around; {} pixels lit by the bulbs; {:.3f} of their light is kept", roughness,
+				flakes.Count, flakes.Worst, flakes.Lit, flakes.Light));
+			CHECK(flakes.Lit > 50);
+			CHECK(flakes.Count == 0);
+			CHECK(flakes.Light > kept);
+			CHECK(flakes.Light < 1.05);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A bright tube's streak in a floor is one, without gaps or copies beside it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f, glm::vec3(0.02f));
+		// A tube of 6 cm, three pixels wide there, that stands on the floor's far side: its streak runs toward the camera down the picture's middle.
+		scene.AddBox(assets, Glowing(glm::vec3(100.0f)), glm::vec3(0.0f, 1.3f, -2.0f), glm::vec3(0.06f, 1.6f, 0.06f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.0f, 0.9f), 1.0f, 25.0f); // As finely as a window of 400 rows
+		for (const float roughness : { 0.08f, 0.15f, 0.19f, 0.21f, 0.3f, 0.45f })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			SceneRenderer renderer(ReflectionSpecification("Tube", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			// Dips along a line: how much darker a pixel is than the brighter ones on both sides of it (as the eye takes light, up to white).
+			const auto findDip = [](const std::vector<float>& line)
+			{
+				float dip = 0.0f;
+				for (size_t place = 1; place + 1 < line.size(); place++)
+				{
+					const float before = *std::max_element(line.begin(), line.begin() + static_cast<std::ptrdiff_t>(place));
+					const float after = *std::max_element(line.begin() + static_cast<std::ptrdiff_t>(place) + 1, line.end());
+					dip = std::max(dip, std::min(before, after) - line[place]);
+				}
+				return dip;
+			};
+			const auto see = [&picture](uint32_t x, uint32_t y) { return std::sqrt(std::min(GetLuminance(picture, x, y), 1.0f)); };
+			float across = 0.0f;
+			std::vector<float> along;
+			uint32_t rows = 0;
+			for (uint32_t y = 0; y < c_ViewSize; y++)
+			{
+				if (ids[static_cast<size_t>(y) * c_ViewSize + c_ViewSize / 2] != GetID(scene.Floor))
+					continue;
+				std::vector<float> row;
+				for (uint32_t x = 0; x < c_ViewSize; x++)
+					row.push_back(see(x, y));
+				across = std::max(across, findDip(row));
+				along.push_back(0.5f * (see(c_ViewSize / 2 - 1, y) + see(c_ViewSize / 2, y)));
+				rows += along.back() > 0.3f ? 1 : 0;
+			}
+			const float gap = findDip(along);
+			MESSAGE(fmt::format("Roughness {}: a streak over {} rows; the deepest dip across it {:.3f}, along it {:.3f}", roughness, rows, across, gap));
+			CHECK(rows > 20);
+			CHECK(across < 0.1f);
+			CHECK(gap < 0.25f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The sun's glint on a chrome ball leaves no dots in a polished floor")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.12f);
+		MaterialProperties chrome = scene.Mirror;
+		chrome.Roughness = 0.05f;
+		AddMesh(scene.Contents, BuiltinAssets::SphereMesh, assets.AddMaterial(chrome), glm::vec3(0.0f, 0.8f, 0.0f), "Ball").GetComponent<TransformComponent>().Scale = glm::vec3(1.4f);
+		Entity sun = scene.Contents.CreateEntity("Sun");
+		sun.AddComponent<DirectionalLightComponent>().Intensity = 8.0f;
+		sun.GetComponent<TransformComponent>().Rotation = glm::quat(glm::vec3(glm::radians(-50.0f), glm::radians(40.0f), 0.0f));
+		for (const float roughness : { 0.12f, 0.19f, 0.25f })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			for (int place = 0; place < 4; place++) // A few centimeters on: dots came and went
+			{
+				CAPTURE(place);
+				const float aside = 0.04f * static_cast<float>(place);
+				const SceneCamera camera = LookAt(glm::vec3(aside, 1.5f, 4.0f), glm::vec3(aside, 0.2f, 0.0f));
+				SceneRenderer renderer(ReflectionSpecification("Glint", ReflectionsQuality::Traced));
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				Settle(gpu, renderer, scene.Contents, camera);
+				REQUIRE(renderer.GetStats().TracedReflections);
+				const std::vector<glm::vec3> picture = ReadPicture(renderer);
+				const std::vector<uint32_t> ids = ReadIDs(renderer);
+				// A dot: brighter than everything two and three pixels around it, by what is seen.
+				uint32_t dots = 0;
+				float strongest = 0.0f;
+				for (uint32_t y = 3; y + 3 < c_ViewSize; y++)
+				{
+					for (uint32_t x = 3; x + 3 < c_ViewSize; x++)
+					{
+						bool floor = true;
+						float around = 0.0f;
+						for (int row = -3; row <= 3; row++)
+						{
+							for (int column = -3; column <= 3; column++)
+							{
+								const size_t pixel = static_cast<size_t>(static_cast<int>(y) + row) * c_ViewSize + static_cast<size_t>(static_cast<int>(x) + column);
+								floor = floor && ids[pixel] == GetID(scene.Floor);
+								if (std::max(std::abs(row), std::abs(column)) == 3)
+									around = std::max(around, GetLuminance(picture[pixel]));
+							}
+						}
+						if (!floor)
+							continue;
+						const float over = std::sqrt(std::min(GetLuminance(picture, x, y), 1.0f)) - std::sqrt(std::min(around, 1.0f));
+						strongest = std::max(strongest, over);
+						dots += over > 0.05f ? 1 : 0;
+					}
+				}
+				MESSAGE(fmt::format("Roughness {}, place {}: {} pixels stand out, by at most {:.3f}", roughness, place, dots, strongest));
+				CHECK(dots <= 9); // One soft spot at most
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Small bright lamps do not blink on a rough floor as the camera strafes, with a history or without")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f, glm::vec3(0.02f));
+		for (int index = 0; index < 6; index++)
+		{
+			scene.AddBox(assets, Glowing(glm::vec3(100.0f, 70.0f, 40.0f)), glm::vec3(-2.5f + static_cast<float>(index), 1.0f + 0.7f * static_cast<float>(index % 3), -2.0f),
+				glm::vec3(0.08f));
+		}
+		PostProcessComponent& post = GetPostProcess(scene.Contents);
+		post.AntiAliasingMethod = AntiAliasingMode::TAA;
+		for (const float roughness : { 0.12f, 0.2f, 0.3f })
+		{
+			SetRoughness(assets, scene, roughness);
+			for (const bool history : { false, true })
+			{
+				CAPTURE(roughness);
+				CAPTURE(history);
+				post.AntiAliasing = history;
+				SceneRendererSpecification specification = ReflectionSpecification("Strafe", ReflectionsQuality::Traced);
+				specification.TemporalAntiAliasing = history;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				const auto lookFrom = [](int frame)
+				{
+					const float aside = 0.01f * static_cast<float>(frame);
+					return LookAt(glm::vec3(aside, 1.5f, 5.0f), glm::vec3(aside, 0.0f, 0.0f));
+				};
+				Settle(gpu, renderer, scene.Contents, lookFrom(0));
+				for (int frame = 0; frame < (history ? 32 : 0); frame++)
+					REQUIRE(renderer.Render(scene.Contents, lookFrom(0)));
+				REQUIRE(renderer.GetStats().TracedReflections);
+				std::vector<glm::vec3> previous;
+				std::vector<uint32_t> previousIDs;
+				double blinks = 0.0; // How far a pixel leaves what the two pixels around it showed the frame before, as the eye takes light
+				float worst = 0.0f;
+				for (int frame = 0; frame <= 24; frame++)
+				{
+					REQUIRE(renderer.Render(scene.Contents, lookFrom(frame)));
+					std::vector<glm::vec3> picture = ReadHDR(renderer.GetResolvedHDRTexture());
+					for (glm::vec3& color : picture)
+						color = glm::vec3(std::sqrt(std::min(GetLuminance(color) / renderer.GetStats().PreExposure, 1.0f)));
+					const std::vector<uint32_t> ids = ReadIDs(renderer);
+					for (uint32_t y = 2; frame > 0 && y + 2 < c_ViewSize; y++)
+					{
+						for (uint32_t x = 2; x + 2 < c_ViewSize; x++)
+						{
+							bool floor = true; // Not the lamps themselves, nor their edges
+							float low = 1.0f;
+							float high = 0.0f;
+							for (uint32_t row = y - 2; row <= y + 2; row++)
+							{
+								for (uint32_t column = x - 2; column <= x + 2; column++)
+								{
+									const size_t pixel = static_cast<size_t>(row) * c_ViewSize + column;
+									floor = floor && ids[pixel] == GetID(scene.Floor) && previousIDs[pixel] == GetID(scene.Floor);
+									low = std::min(low, previous[pixel].r);
+									high = std::max(high, previous[pixel].r);
+								}
+							}
+							if (!floor)
+								continue;
+							const float now = picture[static_cast<size_t>(y) * c_ViewSize + x].r;
+							const float blink = std::max({ now - high, low - now, 0.0f });
+							worst = std::max(worst, blink);
+							blinks += blink;
+						}
+					}
+					previous = std::move(picture);
+					previousIDs = ids;
+				}
+				const double mean = blinks / (24.0 * c_ViewSize * c_ViewSize);
+				MESSAGE(fmt::format("Roughness {}, {}: a pixel blinks by {:.5f} a frame, at most by {:.3f}", roughness, history ? "TAA" : "no anti-aliasing", mean, worst));
+				CHECK(mean < 0.003);
+				CHECK(worst < 0.5f); // The bulbs' sharp mirror images step from pixel to pixel as the bulbs do
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What reflects nothing sends no rays: an intensity of 0, unlit surfaces and a light's own panel")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.0f), 1.0f, 60.0f);
+		Entity sheet = scene.AddBox(assets, UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }), glm::vec3(-0.6f, 0.05f, 0.0f), glm::vec3(1.0f, 0.1f, 1.0f));
+		Entity panel = scene.AddBox(assets, scene.Mirror, glm::vec3(0.6f, 0.05f, 0.0f), glm::vec3(1.0f, 0.1f, 1.0f));
+		panel.AddComponent<LightSurfaceComponent>();
+		Entity light = scene.Contents.CreateEntity("Light");
+		light.AddComponent<RectLightComponent>();
+		light.GetComponent<TransformComponent>().Translation = glm::vec3(0.6f, 0.2f, 0.0f);
+		for (const ReflectionsQuality reflections : { ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh })
+		{
+			for (const float intensity : { 1.0f, 0.5f, 0.0f })
+			{
+				CAPTURE(static_cast<int>(reflections));
+				CAPTURE(intensity);
+				GetPostProcess(scene.Contents).ScreenSpaceReflectionsIntensity = intensity;
+				SceneRenderer renderer(ReflectionSpecification("Nothing", reflections));
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				Settle(gpu, renderer, scene.Contents, camera);
+				CHECK(renderer.GetStats().TracedReflections == (intensity > 0.0f));
+				CHECK_FALSE(renderer.GetStats().TracedReflectionsPending);
+				CHECK(renderer.GetStats().RayTracing == (intensity > 0.0f));
+				const std::vector<glm::vec4> traced = ReadHDRA(renderer.GetScreenReflectionTexture());
+				const std::vector<uint32_t> ids = ReadIDs(renderer);
+				uint32_t counts[3] = {};
+				uint32_t wrong = 0;
+				for (size_t pixel = 0; pixel < ids.size(); pixel++)
+				{
+					const Entity entities[] = { scene.Floor, sheet, panel };
+					for (int index = 0; index < 3; index++)
+					{
+						if (ids[pixel] != GetID(entities[index]))
+							continue;
+						counts[index]++;
+						wrong += std::abs(traced[pixel].a - (index == 0 ? intensity : 0.0f)) > 0.001f ? 1 : 0;
+					}
+				}
+				for (const uint32_t count : counts)
+					CHECK(count > 1000);
+				CHECK(wrong == 0);
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("In a room with global illumination reflections show the light it brings")
+	{
+		// The wall behind the camera in a mirror, against the same wall looked at: without the field at the hits it would miss what bounced.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		BuildGlowingBox(scene, assets, glm::vec3(-2.0f, 0.0f, -2.0f), glm::vec3(2.0f, 3.0f, 2.0f), 0.6f, 1.0f); // Faintly: every level's field takes that
+		MaterialProperties silver;
+		silver.BaseColor = glm::vec4(1.0f);
+		silver.Metallic = 1.0f;
+		silver.Roughness = 0.0f;
+		Entity mirror = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(silver), glm::vec3(0.0f, 1.5f, -1.95f), "Mirror");
+		mirror.GetComponent<TransformComponent>().Scale = glm::vec3(3.0f, 2.0f, 0.1f);
+		PostProcessComponent& post = GetPostProcess(scene);
+		post.ScreenSpaceReflections = true;
+		const glm::uvec2 size(c_ViewSize);
+		const SceneCamera toMirror = MeasureCamera(glm::vec3(0.0f, 1.5f, 0.0f), glm::vec3(0.0f, 1.5f, -2.0f), 60.0f, size);
+		const SceneCamera toWall = MeasureCamera(glm::vec3(0.0f, 1.5f, -1.5f), glm::vec3(0.0f, 1.5f, 2.0f), 80.0f, size);
+		SceneRenderOptions options;
+		options.HDROutput = true;
+		options.PreExposure = 1.0f / 16.0f;
+		float dark = 0.0f; // The mirrored wall's light without global illumination
+		for (const auto& [level, nearProbes] : { std::pair(GlobalIlluminationLevel::Off, false), std::pair(GlobalIlluminationLevel::HighTraced, false),
+				 std::pair(GlobalIlluminationLevel::High, false), std::pair(GlobalIlluminationLevel::UltraTraced, true) })
+		{
+			CAPTURE(static_cast<int>(level));
+			const bool illumination = level != GlobalIlluminationLevel::Off;
+			post.GlobalIllumination = illumination;
+			SceneRendererSpecification specification = ReflectionSpecification("Room", ReflectionsQuality::Traced);
+			specification.Quality.GlobalIllumination = level;
+			specification.GlobalIllumination.VoxelizeTrianglesOnCut = 0;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			const auto draw = [&](const SceneCamera& camera)
+			{
+				REQUIRE(RunFramesUntil(gpu, [&]()
+				{
+					REQUIRE(renderer.Render(scene, camera, nullptr, options));
+					const SceneRendererStats& stats = renderer.GetStats();
+					return stats.PendingAssets == 0 && !stats.TracedReflectionsPending && (!illumination || stats.GlobalIlluminationSettled);
+				}));
+				CHECK(renderer.GetStats().GlobalIllumination == illumination);
+				REQUIRE(renderer.GetStats().TracedReflections);
+				CHECK(renderer.GetStats().GINearProbesShaded == nearProbes);
+				return ReadPicture(renderer);
+			};
+			const std::vector<glm::vec3> wall = draw(toWall);
+			const std::vector<glm::vec3> mirrored = draw(toMirror);
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			std::vector<float> ratios;
+			double sum = 0.0;
+			for (uint32_t y = 0; y < c_ViewSize; y += 3)
+			{
+				for (uint32_t x = 0; x < c_ViewSize; x += 3)
+				{
+					if (ids[static_cast<size_t>(y) * c_ViewSize + x] != GetID(mirror))
+						continue;
+					const PixelRay ray = GetPixelRay(toMirror, glm::vec2(x, y) + 0.5f, glm::vec2(size));
+					const glm::vec3 place = ray.Origin + ray.Direction * ((-1.9f - ray.Origin.z) / ray.Direction.z);
+					const glm::vec3 back(ray.Direction.x, ray.Direction.y, -ray.Direction.z);
+					const glm::vec3 seen = place + back * ((2.0f - place.z) / back.z);
+					if (std::abs(seen.x) > 1.6f || std::abs(seen.y - 1.5f) > 1.1f)
+						continue;
+					const glm::uvec2 pixel = ProjectToPixel(toWall, seen, c_ViewSize, c_ViewSize);
+					ratios.push_back(GetLuminance(mirrored, x, y) / GetLuminance(wall, pixel.x, pixel.y));
+					sum += GetLuminance(mirrored, x, y);
+				}
+			}
+			REQUIRE(ratios.size() > 200);
+			std::sort(ratios.begin(), ratios.end());
+			const float mean = static_cast<float>(sum / static_cast<double>(ratios.size()));
+			MESSAGE(fmt::format("GI level {}: the mirrored wall over the wall itself {:.3f} to {:.3f}, median {:.3f}; {:.2f} nits", static_cast<int>(level),
+				ratios[ratios.size() / 20], ratios[ratios.size() * 19 / 20], ratios[ratios.size() / 2], mean));
+			CHECK(ratios[ratios.size() / 2] == doctest::Approx(1.0f).epsilon(0.05));
+			CHECK(ratios[ratios.size() / 20] > 0.85f);
+			CHECK(ratios[ratios.size() * 19 / 20] < 1.15f);
+			if (!illumination)
+				dark = mean;
+			else
+				CHECK(mean > 1.3f * dark);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A copy of the scene goes on tracing, another scene waits for its own structures")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		scene.AddBox(assets, UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }), glm::vec3(0.0f, 6.0f, -4.0f), glm::vec3(3.0f, 2.0f, 2.0f));
+		FloorScene other(assets, 0.0f);
+		other.AddBox(assets, UnlitColor({ 0.0f, 1.0f, 0.0f, 1.0f }), glm::vec3(0.0f, 6.0f, -4.0f), glm::vec3(3.0f, 2.0f, 2.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, -1.0f, 0.0f));
+		SceneRenderer renderer(ReflectionSpecification("Scenes", ReflectionsQuality::Traced));
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, renderer, scene.Contents, camera);
+		REQUIRE(renderer.GetStats().TracedReflections);
+		const Ref<Scene> copy = Scene::Copy(Ref<Scene>(Ref<void>(), &scene.Contents)); // As Play starts (nobody owns the original here)
+		REQUIRE(copy);
+		REQUIRE(renderer.Render(*copy, camera));
+		CHECK(renderer.GetStats().TracedReflections);
+		REQUIRE(renderer.Render(other.Contents, camera));
+		CHECK_FALSE(renderer.GetStats().TracedReflections);
+		CHECK(renderer.GetStats().TracedReflectionsPending);
+		Settle(gpu, renderer, other.Contents, camera);
+		CHECK(renderer.GetStats().TracedReflections);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("When what rays go through cannot be made, screen-space reflections stand in, the log says so once, and the rays come back")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		using Refusal = SceneRenderer::RayTracingRefusal;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f);
+		scene.AddBox(assets, UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		SceneRenderer neighbor(ReflectionSpecification("Neighbor", ReflectionsQuality::Spatial));
+		neighbor.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, neighbor, scene.Contents, camera);
+		const std::vector<uint16_t> spatial = ReadHDRBits(neighbor.GetHDRTexture());
+		SceneRenderer renderer(ReflectionSpecification("Refused", ReflectionsQuality::Traced));
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, renderer, scene.Contents, camera);
+		REQUIRE(renderer.GetStats().TracedReflections);
+		const std::vector<uint16_t> traced = ReadHDRBits(renderer.GetHDRTexture());
+		CHECK(traced != spatial);
+
+		// Structures that are not ready: the stand-in, and the frame says that it waits.
+		renderer.SetRayTracingRefusal(Refusal::Structures);
+		for (int frame = 0; frame < 3; frame++) // The second reads the color of the first
+			REQUIRE(renderer.Render(scene.Contents, camera));
+		CHECK_FALSE(renderer.GetStats().TracedReflections);
+		CHECK(renderer.GetStats().TracedReflectionsPending);
+		CHECK(renderer.GetStats().ScreenSpaceReflections);
+		CHECK(ReadHDRBits(renderer.GetHDRTexture()) == spatial);
+		renderer.SetRayTracingRefusal(Refusal::None);
+		Settle(gpu, renderer, scene.Contents, camera);
+		CHECK(renderer.GetStats().TracedReflections);
+		CHECK(ReadHDRBits(renderer.GetHDRTexture()) == traced);
+
+		// A scene of rays that fails in the frame that counts on it: that frame shows the sky alone and says that it is not finished.
+		const auto countReflected = [&]()
+		{
+			uint32_t count = 0;
+			for (const glm::vec4& texel : ReadHDRA(renderer.GetScreenReflectionTexture()))
+				count += texel.a > 0.0f ? 1 : 0;
+			return count;
+		};
+		CHECK(countReflected() > 1000);
+		size_t reports = 0;
+		{
+			const LogCapture log;
+			renderer.SetRayTracingRefusal(Refusal::Scene);
+			REQUIRE(renderer.Render(scene.Contents, camera));
+			CHECK_FALSE(renderer.GetStats().TracedReflections);
+			CHECK(renderer.GetStats().TracedReflectionsPending);
+			CHECK(countReflected() == 0);
+			for (int frame = 0; frame < 160; frame++) // Tried again, and refused again
+			{
+				REQUIRE(renderer.Render(scene.Contents, camera));
+				CHECK_FALSE(renderer.GetStats().TracedReflections);
+			}
+			CHECK(renderer.GetStats().ScreenSpaceReflections);
+			CHECK(ReadHDRBits(renderer.GetHDRTexture()) == spatial);
+			for (const LogEntry& entry : log.GetEntries())
+				reports += entry.Level >= LogLevel::Error ? 1 : 0;
+		}
+		CHECK(reports == 1);
+		renderer.SetRayTracingRefusal(Refusal::None);
+		CHECK(RunFramesUntil(gpu, [&]()
+		{
+			REQUIRE(renderer.Render(scene.Contents, camera));
+			return renderer.GetStats().TracedReflections;
+		}));
+		CHECK(ReadHDRBits(renderer.GetHDRTexture()) == traced);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Until the scene's rays are ready, and without ray tracing, a traced mode draws its screen-space neighbor to the bit")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const bool rays = gpu.GetDevice().GetInfo().SupportsRayQuery;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.2f);
+		scene.AddBox(assets, UnlitColor({ 1.0f, 0.0f, 0.0f, 1.0f }), glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(1.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		for (const auto& [traced, spatial] : { std::pair(ReflectionsQuality::Traced, ReflectionsQuality::Spatial),
+				 std::pair(ReflectionsQuality::TracedHigh, ReflectionsQuality::SpatialHigh) })
+		{
+			CAPTURE(static_cast<int>(traced));
+			SceneRenderer renderer(ReflectionSpecification("Fallback", traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			SceneRenderer neighbor(ReflectionSpecification("Neighbor", spatial));
+			neighbor.SetViewportSize(c_ViewSize, c_ViewSize);
+			uint32_t compared = 0;
+			// Side by side from the first frame, while the traced one still says that it waits for its rays: always without a card that has
+			// them, else until its pipelines are compiled and its structures built, however long that takes.
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			while (rays ? std::chrono::steady_clock::now() < deadline : compared < 12)
+			{
+				REQUIRE(renderer.Render(scene.Contents, camera));
+				REQUIRE(neighbor.Render(scene.Contents, camera));
+				CHECK((renderer.GetStats().TracedReflections || renderer.GetStats().TracedReflectionsPending) == rays);
+				if (renderer.GetStats().TracedReflections)
+					break;
+				CHECK(renderer.GetStats().ScreenSpaceReflections == neighbor.GetStats().ScreenSpaceReflections);
+				CHECK(ReadHDRBits(renderer.GetHDRTexture()) == ReadHDRBits(neighbor.GetHDRTexture()));
+				compared++;
+				RunEmptyFrame(gpu);
+			}
+			CHECK(compared > 0);
+			CHECK(renderer.GetStats().TracedReflections == rays);
+		}
+		if (!HasRayQueries(gpu))
+			return;
+
+		// The modes change places, and leave nothing behind.
+		SceneRenderer renderer(ReflectionSpecification("Modes", ReflectionsQuality::Traced));
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, renderer, scene.Contents, camera);
+		CHECK(renderer.GetStats().TracedReflections);
+		REQUIRE(renderer.GetTracedReflectionTexture());
+		const std::vector<uint16_t> bits = ReadHDRBits(renderer.GetHDRTexture());
+		const auto set = [&renderer](ReflectionsQuality reflections)
+		{
+			RendererQualitySettings quality = renderer.GetQuality();
+			quality.Reflections = reflections;
+			return renderer.SetQuality(quality);
+		};
+		CHECK(set(ReflectionsQuality::Off));
+		CHECK(renderer.GetTracedReflectionTexture() == nullptr);
+		CHECK(renderer.GetScreenReflectionTexture() == nullptr);
+		REQUIRE(renderer.Render(scene.Contents, camera));
+		CHECK_FALSE(renderer.GetStats().TracedReflections);
+		CHECK_FALSE(renderer.GetStats().TracedReflectionsPending);
+		CHECK_FALSE(renderer.GetStats().ScreenSpaceReflections);
+		CHECK(set(ReflectionsQuality::Spatial));
+		Settle(gpu, renderer, scene.Contents, camera);
+		CHECK_FALSE(renderer.GetStats().TracedReflections);
+		CHECK(renderer.GetStats().ScreenSpaceReflections);
+		CHECK(set(ReflectionsQuality::Traced));
+		Settle(gpu, renderer, scene.Contents, camera);
+		CHECK(renderer.GetStats().TracedReflections);
+		CHECK(ReadHDRBits(renderer.GetHDRTexture()) == bits);
+		// A scene that asks for no reflections costs nothing.
+		GetPostProcess(scene.Contents).ScreenSpaceReflections = false;
+		REQUIRE(renderer.Render(scene.Contents, camera));
+		CHECK_FALSE(renderer.GetStats().TracedReflections);
+		CHECK_FALSE(renderer.GetStats().TracedReflectionsPending);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}

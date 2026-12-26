@@ -34,6 +34,9 @@ TEST_SUITE("Renderer.RayTracingSupport")
 		CHECK(Everything().HasExtensions());
 		CHECK(GetRayQueryUnavailableReason(true, Everything()).empty());
 		CHECK(GetRayQueryUnavailableReason(false, Everything()) == "Ray tracing is switched off: start without --no-ray-tracing");
+		// An application's own reason, never an empty one, which would say that rays are supported.
+		CHECK(GetRayQueryUnavailableReason(false, Everything(), "Rays are off here") == "Rays are off here");
+		CHECK(GetRayQueryUnavailableReason(false, Everything(), "") == "Ray tracing is switched off: start without --no-ray-tracing");
 		// Switched off comes first: what the device lacks does not matter then.
 		CHECK(GetRayQueryUnavailableReason(false, VulkanRayTracingOffer()) == "Ray tracing is switched off: start without --no-ray-tracing");
 	}

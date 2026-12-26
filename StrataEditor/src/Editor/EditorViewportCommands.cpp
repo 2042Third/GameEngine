@@ -933,8 +933,10 @@ namespace Strata
 			// The path-traced view: until rays meet all the scene has, then until its samples are taken. A scene that keeps changing
 			// (a running game) never gets them.
 			const RaySceneStats& rays = stats.RayScene;
-			const bool raysPending = giRaysPending || (pathTraced && request.WaitForAssets && progress.RaySceneFrames < c_MaxCaptureRaySceneFrames
-				&& (!stats.PathTracing.Shown || rays.MeshesWaiting + rays.MaterialsWaiting + rays.TexturesWaiting > 0));
+			const bool pathsPending = pathTraced && (!stats.PathTracing.Shown || rays.MeshesWaiting + rays.MaterialsWaiting + rays.TexturesWaiting > 0);
+			// Traced reflections likewise: until then the frames show screen-space ones.
+			const bool raysPending = giRaysPending || (request.WaitForAssets && progress.RaySceneFrames < c_MaxCaptureRaySceneFrames
+				&& (pathsPending || stats.TracedReflectionsPending));
 			const bool contentPending = textPending || assetsPending || mipsPending || posesPending || instancesPending || motionPending || lightingPending
 				|| exposurePending || giPending || raysPending;
 			if (pathTraced && !contentPending)
@@ -1150,6 +1152,7 @@ namespace Strata
 						? DescribePathTracing(progress.Stats, progress.TexturesBelowWanted, request.PathSamples) : nlohmann::json()) },
 				{ "renderStats", std::move(progress.RenderStats) },
 				{ "screenSpaceReflectionsPending", progress.Stats.ScreenSpaceReflectionsPending },
+				{ "tracedReflectionsPending", progress.Stats.TracedReflectionsPending },
 				{ "renderer", request.Renderer.ToJson() }
 			};
 			if (!progress.View.Notice.empty())
@@ -1595,6 +1598,7 @@ namespace Strata
 		note(result["previewLighting"].get<bool>() && !result.value("prefabEdit", false), "/previewLighting");
 		note(stats.TemporalAntiAliasing && stats.TemporalFrames < c_TemporalSettleFrames, "/temporalFrames");
 		note(stats.ScreenSpaceReflectionsPending, "/screenSpaceReflectionsPending");
+		note(stats.TracedReflectionsPending, "/tracedReflectionsPending");
 		const nlohmann::json& debugView = result["debugView"];
 		note(debugView.contains("shadows") && !debugView["shadows"]["complete"].get<bool>(), "/debugView/shadows/complete");
 		note(debugView.value("lightingPending", false), "/debugView/lightingPending");
@@ -1914,7 +1918,8 @@ namespace Strata
 			"drawn with an older pose (stalePoses), glyphs that could not be prepared in time (pendingTextGlyphs) and point and spot lights' shadow "
 			"views not drawn (localShadowViewsPending; captures draw them all at once) and reflection probes whose capture was not loaded "
 			"(reflectionProbesPending; waited for as assets are, with waitForAssets; captures convert loaded ones at once), and whether spatial "
-			"screen-space reflections still lacked a previous frame's color (screenSpaceReflectionsPending). Every wait is bounded and the "
+			"screen-space reflections still lacked a previous frame's color (screenSpaceReflectionsPending), and whether screen-space reflections show "
+			"because the scene was not ready for traced ones (tracedReflectionsPending). Every wait is bounded and the "
 			"command succeeds when a bound runs out: complete is true when the picture lacks nothing, else incomplete lists the JSON pointers "
 			"of the result's fields that say what it lacks (\"/pendingAssets\", \"/preExposureSettled\", \"/temporalFrames\" under TAA, "
 			"\"/debugView/shadows/complete\", \"/notice\" when the view fell back to another camera, ...). debugView colors "

@@ -27,6 +27,7 @@ namespace Strata
 		bool TransferQueueUploads = false;
 		// Ray queries where the GPU has them (GraphicsDeviceSpecification::RayTracing; the programs' --no-ray-tracing).
 		bool RayTracing = true;
+		std::string RayTracingOffReason; // Why not (GraphicsDeviceSpecification::RayTracingOffReason, whose text an empty one keeps)
 		// Clip distances likewise (GraphicsDeviceSpecification::ClipDistances; --no-clip-distances).
 		bool ClipDistances = true;
 	};

@@ -88,7 +88,7 @@ namespace
 				 "TAAClipWidth", "TAATransparentWeight", "TAADisocclusionRejection", "TAADisocclusionThreshold", "TAASharpening" })
 			rows[property] = reason;
 		for (const char* property : { "ScreenSpaceReflectionsIntensity", "ScreenSpaceReflectionsMaxRoughness" })
-			rows[property] = "Screen Space Reflections is off";
+			rows[property] = "Reflections is off";
 		return rows;
 	}
 
@@ -1215,8 +1215,8 @@ TEST_SUITE("Editor.Commands")
 		CHECK(values["TAAMotionResponse"] == 0.125);
 		CHECK(values["TAASharpening"] == 0.25);
 		CHECK(postInactive() == nlohmann::json { { "TAAClipWidth", "Only Tight clipping uses it (TAA History Clamp is Range)" },
-			{ "TAADisocclusionThreshold", "TAA Disocclusion Rejection is off" }, { "ScreenSpaceReflectionsIntensity", "Screen Space Reflections is off" },
-			{ "ScreenSpaceReflectionsMaxRoughness", "Screen Space Reflections is off" }, { "MotionBlurShutterAngle", "Motion Blur is off" },
+			{ "TAADisocclusionThreshold", "TAA Disocclusion Rejection is off" }, { "ScreenSpaceReflectionsIntensity", "Reflections is off" },
+			{ "ScreenSpaceReflectionsMaxRoughness", "Reflections is off" }, { "MotionBlurShutterAngle", "Motion Blur is off" },
 			{ "MotionBlurMaxLength", "Motion Blur is off" }, { "ColorLookupIntensity", "No Color Lookup is set" },
 			{ "GlobalIlluminationIntensity", "Global Illumination is off" } });
 		for (const auto& [property, value] : { std::pair<const char*, nlohmann::json> { "TAAHistoryFrames", 40 }, { "TAAHistoryFrames", 1 },

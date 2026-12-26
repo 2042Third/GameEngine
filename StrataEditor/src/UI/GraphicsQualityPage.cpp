@@ -18,8 +18,13 @@
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Project/Project.h>
 #include <Strata/Reflection/Property.h>
+#include <Strata/Renderer/GraphicsDevice.h>
+#include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Runtime/RecommendedQuality.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
 #include <nlohmann/json.hpp>
@@ -62,10 +67,11 @@ namespace Strata
 		constexpr const char* c_Caption = "Every renderer of the project follows this: the editor's views (unless a view chooses its own quality), "
 			"captures and the exported game. Players can change it in the game's options (Graphics). Medium has Strata 0.6.0's costs. Nothing "
 			"here lowers the rendering resolution.";
-		constexpr const char* c_MemoryCaption = "Shadow maps, atlas, the sky's reflection map, the screen-space reflections' and motion blur's "
+		constexpr const char* c_MemoryCaption = "Shadow maps, atlas, the sky's reflection map, the reflections' and motion blur's "
 			"targets and the planar reflections' views, of one view. Each renderer holds its own: the editor's Scene and Game views and its captures, "
 			"the exported game one. Shadow maps exist only while a light casts shadows, the sky's map only with a sky (two under the atmosphere), "
-			"the planar reflections' only in a scene with a Planar Reflection, the others' only while a scene uses them.";
+			"the planar reflections' only in a scene with a Planar Reflection, the others' only while a scene uses them. What rays go through (the "
+			"scene's meshes once more) is the scene's, not counted here.";
 		constexpr const char* c_ChoicesCaption = "The presets leave these alone: the game's look keeps them, and players may turn them off.";
 
 		void Caption(std::string_view text, const ImVec4& color, float width)
@@ -151,6 +157,14 @@ namespace Strata
 
 	struct GraphicsQualityPage::Data
 	{
+		// Whether the open scene's Post Process asks for what the traced rows draw.
+		enum class RaysScene : uint8_t
+		{
+			Asks,
+			AsksNot,
+			NoPostProcess
+		};
+
 		// A row of the table (or of the players' choices).
 		struct Row
 		{
@@ -184,6 +198,15 @@ namespace Strata
 		bool PlayerPlaying = false;
 		std::string PlayerText;
 		std::string StartText; // What the players of an exported game start with (the engine's section only)
+		std::optional<bool> TracesRays; // Whether the graphics card does (it never changes while the editor runs)
+		std::string RaysMissing;        // Why it does not
+		RendererQualitySettings Effective; // The value in effect
+		bool UsesRays = false;             // Whether it asks for rays
+		bool RaysReplaceCustom = false;    // Turning them on would write over Custom values chosen earlier
+		bool ConfirmsRays = false;         // The person is asked about that
+		std::optional<RaysScene> Scene;    // What the open scene asks for, as RaysText was made for
+		std::string RaysText;              // Empty: to be made again
+		std::string RaysTooltip;           // Of the button that turns them on, or off
 
 		std::string GPULine;
 		double GPULineTime = -std::numeric_limits<double>::infinity();
@@ -261,14 +284,29 @@ namespace Strata
 				: fmt::format("High is the default: an exported game starts each player with what suits their graphics card (Low, Medium or High), and "
 					"only cards with {} GiB of memory or more start with global illumination. If your scenes use it, look at them without it too.", c_IlluminationGiB);
 		}
+		if (data.EngineModel)
+		{
+			if (!data.TracesRays && Renderer::IsInitialized())
+			{
+				const GraphicsDeviceInfo& device = Renderer::GetGraphicsDevice().GetInfo();
+				data.TracesRays = device.SupportsRayQuery;
+				data.RaysMissing = device.RayQueryUnavailable;
+			}
+			data.Effective = RendererQuality::FromSectionValue(&data.Value);
+			data.UsesRays = RendererQuality::UsesRays(data.Effective);
+			data.RaysText.clear();
+			data.ConfirmsRays = false;
+		}
 		data.CustomValue = custom ? RendererQuality::Normalize(data.Value, data.Model) : RendererQuality::MakeCustomStart(data.Value, data.Model);
 		data.CustomTooltip.clear();
+		data.RaysReplaceCustom = false;
 		if (!custom)
 		{
 			// Where a switch to Custom starts: the preset's values, unless MakeCustomStart kept an earlier Custom tuning.
 			nlohmann::json presetStart = RendererQuality::Normalize(data.Value, data.Model);
 			presetStart["Preset"] = RendererQuality::PresetToString(RendererQualityPreset::Custom);
-			data.CustomTooltip = data.CustomValue == presetStart
+			data.RaysReplaceCustom = data.CustomValue != presetStart;
+			data.CustomTooltip = !data.RaysReplaceCustom
 				? fmt::format("Editing a value switches to Custom, starting from {}'s values", RendererQuality::PresetToString(data.Preset))
 				: std::string("Editing a value switches to Custom, starting from the Custom values chosen earlier, which this column shows");
 		}
@@ -362,6 +400,7 @@ namespace Strata
 			Caption(data.StartText, colors.TextSecondary, width);
 			UI::ItemProbe::Record(data.Prefix + "Players", true, 0, data.StartText);
 		}
+		DrawRays(context);
 		ImGui::Spacing();
 		DrawTable(context, width);
 		if (data.EngineModel)
@@ -448,6 +487,141 @@ namespace Strata
 			}
 		}
 		DrawPlayerPill("Preset");
+	}
+
+	void GraphicsQualityPage::SetTracesRays(bool traces, std::string missing)
+	{
+		m_Data->TracesRays = traces;
+		m_Data->RaysMissing = std::move(missing);
+		m_Data->Version.reset(); // Read again: the text depends on it
+	}
+
+	void GraphicsQualityPage::FormatRays()
+	{
+		using RaysScene = Data::RaysScene;
+		Data& data = *m_Data;
+		const bool traced = RendererQuality::IsTracedReflections(data.Effective.Reflections);
+		const auto describe = [](const RendererQualitySettings& settings, bool both)
+		{
+			std::string rows;
+			if (both || RendererQuality::IsTracedReflections(settings.Reflections))
+				rows = fmt::format("Reflections {}", RendererQuality::ReflectionsQualityToString(settings.Reflections));
+			if (both || RendererQuality::IsTracedGlobalIllumination(settings.GlobalIllumination))
+			{
+				rows += fmt::format("{}Global illumination {}", rows.empty() ? "" : ", ",
+					RendererQuality::GlobalIlluminationLevelToString(settings.GlobalIllumination));
+			}
+			return rows;
+		};
+		if (!data.TracesRays.value_or(false))
+		{
+			data.RaysText = data.UsesRays ? fmt::format("This project uses ray tracing ({}), which this editor draws without. {}. Players without ray "
+				"tracing see the same.", describe(data.Effective, false), data.RaysMissing) : data.RaysMissing + ".";
+		}
+		else if (!data.UsesRays)
+		{
+			data.RaysText = "This graphics card can trace rays: wet ground, polished floors and metal can then also reflect what is not on the screen.";
+			if (data.Scene != RaysScene::Asks)
+				data.RaysText += " The open scene asks for no reflections yet (Reflections in its Post Process).";
+		}
+		else
+		{
+			data.RaysText = fmt::format("Ray tracing is on: {}", describe(data.Effective, false));
+			if (data.Scene == RaysScene::Asks)
+				data.RaysText += ". Players whose graphics card cannot trace rays draw these rows without rays, and all else as the Custom column says.";
+			else if (data.Scene == RaysScene::NoPostProcess)
+				data.RaysText += ", but you will not see it: the open scene has no Post Process, whose settings ask for it.";
+			else
+				data.RaysText += fmt::format(", but you will not see it: the open scene asks for no {} in its Post Process.", traced ? "reflections" : "global illumination");
+		}
+
+		if (data.UsesRays)
+		{
+			const RendererQualitySettings back = RendererQuality::FromEffectiveValue(RendererQuality::WithoutRays(data.Value, data.Model));
+			data.RaysTooltip = back.Preset == RendererQualityPreset::Custom ? fmt::format("Back to {}; the other Custom values stay", describe(back, true))
+				: fmt::format("Back to the preset {}, whose values these are but for the rays", RendererQuality::PresetToString(back.Preset));
+		}
+		else
+		{
+			data.RaysTooltip = "Sets Reflections to Traced, and Global illumination to its traced level where it is on, as Custom values. Every player then "
+				"starts with these values, also on slow graphics cards. Traced reflections take 0.4 to 0.7 ms more of a fast graphics card's time at "
+				"3840 x 2160, with global illumination more";
+			if (data.Effective.Reflections == ReflectionsQuality::Off || data.Effective.Reflections == ReflectionsQuality::Checkerboard)
+				data.RaysTooltip += ". Players without ray tracing then draw High's screen-space reflections, which cost more than these";
+		}
+	}
+
+	void GraphicsQualityPage::DrawRays(EditorPanelContext& context)
+	{
+		using RaysScene = Data::RaysScene;
+		Data& data = *m_Data;
+		if (!data.EngineModel || (!data.TracesRays.value_or(false) && data.RaysMissing.empty() && !data.UsesRays))
+			return;
+		// Which settings the open scene is drawn with (its first active Post Process, a handful at most), and whether they ask for what is traced.
+		Entity post;
+		RaysScene asked = RaysScene::NoPostProcess;
+		const bool reflections = !data.UsesRays || RendererQuality::IsTracedReflections(data.Effective.Reflections);
+		if (const Ref<Scene>& scene = context.Context.GetActiveScene())
+		{
+			if (const entt::entity entity = SceneRenderer::FindPostProcess(*scene); entity != entt::null)
+			{
+				post = Entity(entity, scene.get());
+				const PostProcessComponent& settings = post.GetComponent<PostProcessComponent>();
+				asked = (reflections ? settings.ScreenSpaceReflections : settings.GlobalIllumination) ? RaysScene::Asks : RaysScene::AsksNot;
+			}
+		}
+		if (data.RaysText.empty() || data.Scene != asked)
+		{
+			data.Scene = asked;
+			FormatRays();
+		}
+
+		const UI::ThemeColors& colors = UI::GetThemeColors();
+		const bool traces = data.TracesRays.value_or(false);
+		ImGui::Spacing();
+		if (!traces && !data.UsesRays)
+		{
+			Caption(data.RaysText, colors.TextSecondary, ImGui::GetContentRegionAvail().x);
+			UI::ItemProbe::Record(data.Prefix + "Rays", true, 0, data.RaysText);
+			return;
+		}
+		if (data.ConfirmsRays)
+		{
+			UI::Banner((data.Prefix + "Rays.Confirm").c_str(), Icons::TriangleAlert, fmt::format("The Custom column holds values chosen earlier. Ray tracing replaces them "
+				"with {}'s and the traced rows.", RendererQuality::PresetToString(data.Preset)), colors.Warning);
+			const bool replace = UI::DialogButton((data.Prefix + "Rays.Replace").c_str(), "Replace My Values");
+			ImGui::SameLine();
+			if (UI::DialogButton((data.Prefix + "Rays.Keep").c_str(), "Keep Them"))
+				data.ConfirmsRays = false;
+			if (replace)
+				Apply(context, { { "section", data.Model.Section->Id }, { "value", RendererQuality::WithRays(data.Value, data.Model) } });
+			return;
+		}
+		UI::Banner((data.Prefix + "Rays").c_str(), Icons::Sparkles, data.RaysText, traces && (!data.UsesRays || asked == RaysScene::Asks) ? colors.Info : colors.Warning);
+		if (!data.UsesRays)
+		{
+			const bool use = UI::DialogButton((data.Prefix + "Rays.Use").c_str(), "Use Ray Tracing");
+			UI::ItemTooltip(data.RaysTooltip);
+			if (use && data.RaysReplaceCustom)
+				data.ConfirmsRays = true;
+			else if (use)
+				Apply(context, { { "section", data.Model.Section->Id }, { "value", RendererQuality::WithRays(data.Value, data.Model) } });
+			return;
+		}
+		if (traces && asked == RaysScene::AsksNot)
+		{
+			if (UI::DialogButton((data.Prefix + "Rays.TurnOnInScene").c_str(), "Turn On in This Scene"))
+			{
+				RunEditorCommand(context.Context, context.Commands, "component.set", { { "entity", post.GetUUID().ToString() }, { "component", "PostProcess" },
+					{ "values", { { reflections ? "ScreenSpaceReflections" : "GlobalIllumination", true } } } });
+			}
+			UI::ItemTooltip(reflections ? "Turns on Reflections in the scene's Post Process" : "Turns on Global Illumination in the scene's Post Process");
+			ImGui::SameLine();
+		}
+		const bool stop = UI::DialogButton((data.Prefix + "Rays.Stop").c_str(), "Stop Using Ray Tracing");
+		UI::ItemTooltip(data.RaysTooltip);
+		if (stop)
+			Apply(context, { { "section", data.Model.Section->Id }, { "value", RendererQuality::WithoutRays(data.Value, data.Model) } });
 	}
 
 	void GraphicsQualityPage::DrawTable(EditorPanelContext& context, float width)

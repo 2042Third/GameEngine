@@ -2,6 +2,7 @@
 #include "Strata/Runtime/GameRenderer.h"
 
 #include "Strata/Math/Math.h"
+#include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
@@ -94,6 +95,13 @@ namespace Strata
 			m_LoggedPreset = quality.Preset;
 			m_LoggedSource = source;
 		}
+		// Traced rows on a device without rays draw as their neighbors: said once, with the reason (another card, or a game that
+		// started without ray tracing since nothing asked for it then).
+		const GraphicsDeviceInfo& device = Renderer::GetGraphicsDevice().GetInfo();
+		const bool misses = RendererQuality::UsesRays(quality) && !device.SupportsRayQuery;
+		if (misses && !m_LoggedMissingRays)
+			ST_CORE_INFO("The graphics quality asks for ray tracing, which this run does without. {}", device.RayQueryUnavailable);
+		m_LoggedMissingRays = misses;
 	}
 
 	bool GameRenderer::Render(const Ref<Scene>& scene, nvrhi::IFramebuffer* target, const glm::uvec2& size)

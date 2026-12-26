@@ -41,6 +41,8 @@ namespace Strata
 			add(*pathTracing);
 		if (m_GIFrame && m_GI->Layout.Rays)
 			add(c_GlobalIlluminationRays);
+		if (m_TracedReflectionsWanted)
+			add(RaySceneSettings {});
 		return settings;
 	}
 

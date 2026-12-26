@@ -355,7 +355,7 @@ set_tests_properties(StrataTests.GPU.GlobalIllumination StrataTests.GPU.GlobalIl
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
-	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.SceneRenderer.GlobalIlluminationRays,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
+	COMMAND StrataTests --test-suite=GPU.Renderer,GPU.Renderer.AccelerationStructures,GPU.SceneRenderer.PathTracing,GPU.SceneRenderer.GlobalIlluminationRays,GPU.SceneRenderer.TracedReflections,GPU.Runtime.GameRenderer,GPU.Editor.Viewport --no-ray-tracing --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU.NoRayTracing PROPERTIES LABELS "gpu")
 # The device as on a graphics card without clip distances, which every driver these tests run on has: planes are not drawn and
@@ -964,15 +964,26 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECTED_OUTPUT=--quality needs a window"
 			-DEXPECTED_RESULT=3 -P "${CMAKE_CURRENT_SOURCE_DIR}/ExpectFailure.cmake")
 	set_tests_properties(StrataRuntime.QualityHeadless PROPERTIES FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
-	# This run also says that games ask for ray tracing without --no-ray-tracing (StrataRuntime.NoRayTracing), and for clip
-	# distances without --no-clip-distances.
+	# This run also says that a game nothing of which asks for ray tracing starts its device without it, and that it asks for
+	# clip distances without --no-clip-distances.
 	add_test(NAME StrataRuntime.Quality
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--quality|ultra"
-			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: "
+			"-DEXPECT=Graphics quality: Ultra (--quality)|Graphics device: |Ray tracing was not started, since nothing in the game asked for it"
 			"-DREJECT=Ray tracing is switched off|Clip distances are switched off"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.Quality PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	# A player who chose traced reflections in such a game gets the device's ray tracing from the next start on (their saved
+	# options, read before anything starts).
+	file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/PlayerRayTracing/GraphicsOptions.json" CONTENT
+		[=[{ "Options": { "Preset": "Custom", "Reflections": "Traced" }, "Section": { "Id": "Renderer.Quality", "Version": 10 }, "Strata": { "Format": "GraphicsOptions", "Version": 1 } }]=]
+		@ONLY)
+	add_test(NAME StrataRuntime.PlayerRayTracing
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--save-directory|${CMAKE_CURRENT_BINARY_DIR}/PlayerRayTracing"
+			"-DEXPECT=Graphics quality: Custom (the player's)" "-DREJECT=Ray tracing was not started"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.PlayerRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says. A run that ends by
 	# itself draws the project's quality on every machine, never the one recommended for this one.
 	add_test(NAME StrataRuntime.NoRayTracing

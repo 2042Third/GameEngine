@@ -20,6 +20,9 @@ namespace Strata::Tests
 		"GI/CascadeRaysNear.comp",
 		"GI/ProbeWeightsNearRays.comp",
 		"GI/ProbeWeightsRays.comp",
+		"Effects/TracedReflections.comp", // Traced reflections (GPU.SceneRenderer.TracedReflections)
+		"Effects/TracedReflectionsField.comp",
+		"Effects/TracedReflectionsFieldNear.comp",
 	};
 
 	inline bool IsRayQueryShader(std::string_view name)

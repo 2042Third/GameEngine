@@ -2303,6 +2303,109 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Traced reflections' cost on 100,000 cubes, and beside 5,000 cards of grass")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		constexpr uint32_t c_Width4K = 3840;
+		constexpr uint32_t c_Height4K = 2160;
+		// The median of GPU.Reflections over the measured frames, once what the rays meet is there.
+		const auto measure = [&](SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, bool traced, const std::string& name)
+		{
+			REQUIRE(RunFramesUntil(gpu, [&]
+			{
+				REQUIRE(renderer.Render(scene, camera));
+				const SceneRendererStats& stats = renderer.GetStats();
+				return traced ? stats.TracedReflections : stats.ScreenSpaceReflections;
+			}));
+			(void)MeasureRender(gpu, renderer, scene, camera, name);
+			CHECK(renderer.GetStats().TracedReflections == traced);
+			const double stage = MedianGPUStageMs("GPU.Reflections");
+			CHECK(stage > 0.0);
+			return stage;
+		};
+		if (!Perf::MeasuresGPU())
+			return;
+		{
+			// The scene and view of SSRSpatial4K, every pixel rough: rays of the lobe from every other one, their hits lit by the sun.
+			constexpr size_t c_Count = 100'000;
+			const float halfExtent = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing * 0.5f;
+			Scene scene("TracedReflectionCubes4K");
+			Perf::AddCameraAndLight(scene, 4.0f * halfExtent);
+			Perf::CreateCubeGrid(scene, c_Count);
+			PostProcessComponent& postProcess = scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+			postProcess.AntiAliasingMethod = AntiAliasingMode::FXAA;
+			postProcess.ScreenSpaceReflections = true;
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.Quality.Reflections = ReflectionsQuality::TracedHigh;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Width4K, c_Height4K);
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.TracedReflections4KStageGPU" }, [&]
+			{
+				return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflections4KStageGPU", measure(renderer, scene, GridView(c_Count), true, "Traced reflections 4K") } };
+			});
+		}
+		{
+			// Cards whose alpha the rays test, where they cost the most: 5,000 on 20 m of wet ground, seen by a person, whose rays
+			// pass them close to the ground.
+			MaterialProperties grass;
+			std::vector<uint8_t> pixels;
+			for (uint32_t y = 0; y < 64; y++)
+			{
+				for (uint32_t x = 0; x < 64; x++)
+				{
+					// Blades that narrow toward the top.
+					const bool blade = std::abs(static_cast<int>(x % 16) - 8) < static_cast<int>(y) / 9;
+					pixels.insert(pixels.end(), { uint8_t(60), uint8_t(110), uint8_t(30), uint8_t(blade ? 255 : 0) });
+				}
+			}
+			grass.BaseColorMap = assets.AddTexture(64, 64, pixels, TextureFormat::RGBA8);
+			grass.AlphaMode = MaterialAlphaMode::Mask;
+			grass.AlphaCutoff = 0.5f;
+			grass.DoubleSided = true;
+			const AssetHandle grassMaterial = assets.AddMaterial(grass);
+			MaterialProperties wet;
+			wet.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
+			wet.Roughness = 0.12f;
+			Scene scene("TracedReflectionGrass4K");
+			scene.CreateEntity("Sun").AddComponent<DirectionalLightComponent>().Intensity = 3.0f;
+			Entity ground = AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(wet), glm::vec3(0.0f), "Ground");
+			ground.GetComponent<TransformComponent>().Scale = glm::vec3(60.0f);
+			for (uint32_t index = 0; index < 5000; index++)
+			{
+				// Spread by the golden ratio and its square's: even, without rows.
+				const glm::vec2 place(glm::fract(static_cast<float>(index) * 0.7548777f), glm::fract(static_cast<float>(index) * 0.5698403f));
+				Entity card = AddMesh(scene, BuiltinAssets::QuadMesh, grassMaterial, glm::vec3(place.x * 20.0f - 10.0f, 0.2f, place.y * 20.0f - 18.0f), "Grass");
+				TransformComponent& transform = card.GetComponent<TransformComponent>();
+				transform.Scale = glm::vec3(0.4f);
+				transform.Rotation = glm::angleAxis(static_cast<float>(index) * 2.4f, glm::vec3(0.0f, 1.0f, 0.0f));
+			}
+			PostProcessComponent& postProcess = scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+			postProcess.AntiAliasingMethod = AntiAliasingMode::FXAA;
+			postProcess.ScreenSpaceReflections = true;
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.6f, 4.0f), glm::vec3(0.0f, 0.3f, -4.0f), 16.0f / 9.0f);
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.TracedReflectionsGrass4KAddedGPU" }, [&]
+			{
+				double stages[2] = {};
+				for (const bool traced : { false, true })
+				{
+					SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+					specification.Quality.Reflections = traced ? ReflectionsQuality::Traced : ReflectionsQuality::Spatial;
+					SceneRenderer renderer(specification);
+					renderer.SetViewportSize(c_Width4K, c_Height4K);
+					stages[traced ? 1 : 0] = measure(renderer, scene, camera, traced, traced ? "Grass, traced" : "Grass, screen-space");
+				}
+				MESSAGE("5,000 cards of grass on wet ground at 3840x2160: GPU.Reflections ", stages[0], " ms screen-space, ", stages[1], " ms traced");
+				return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflectionsGrass4KAddedGPU", stages[1] - stages[0] } };
+			});
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Idle frames of 3,000 streamed textures in view")
 	{
 		GPUContext gpu;

@@ -31,6 +31,8 @@ namespace Strata
 		// Ray queries where the GPU has them (GraphicsDeviceInfo::SupportsRayQuery). False creates the device as on a GPU
 		// without them: neither their extensions nor buffer device addresses (--no-ray-tracing).
 		bool RayTracing = true;
+		// Why RayTracing is false, a sentence for people (GraphicsDeviceInfo::RayQueryUnavailable).
+		std::string RayTracingOffReason = "Ray tracing is switched off: start without --no-ray-tracing";
 		// Clip distances where the GPU has them (GraphicsDeviceInfo::SupportsClipDistance). False creates the device as on a GPU
 		// without them (--no-clip-distances): no renderer draws a planar reflection then.
 		bool ClipDistances = true;

@@ -347,6 +347,7 @@ TEST_SUITE("Editor.Viewport")
 					stats.TemporalFrames = c_TemporalSettleFrames - 1;
 				} },
 			{ "/screenSpaceReflectionsPending", [](nlohmann::json&, SceneRendererStats& stats) { stats.ScreenSpaceReflectionsPending = true; } },
+			{ "/tracedReflectionsPending", [](nlohmann::json&, SceneRendererStats& stats) { stats.TracedReflectionsPending = true; } },
 			{ "/debugView/shadows/complete", [](nlohmann::json& result, SceneRendererStats&) { result["debugView"] = { { "shadows", { { "complete", false } } } }; } },
 			{ "/debugView/lightingPending", [](nlohmann::json& result, SceneRendererStats&) { result["debugView"] = { { "lightingPending", true } }; } },
 			{ "/notice", [](nlohmann::json& result, SceneRendererStats&) { result["notice"] = "The scene has no camera: the editor camera's view"; } } };

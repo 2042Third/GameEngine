@@ -98,16 +98,20 @@ namespace Strata
 		LightSize = 1
 	};
 
-	// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections asks for them; the row scales or turns off what
+	// Reflections of the scene (PostProcessComponent::ScreenSpaceReflections asks for them; the row scales or turns off what
 	// a scene asks): Off; Checkerboard, Strata 0.6.0's trace (half resolution, a pixel of each 2x2 block per frame, the TAA's
 	// history as its color: only with TAA); Spatial and SpatialHigh, every pixel at full resolution with a spatial resolve and
-	// the previous frame's color (with or without TAA). The values never change meaning (the section stores their names).
+	// the previous frame's color (with or without TAA); Traced and TracedHigh, a ray per pixel through the scene itself, which
+	// also reflects what the screen does not show, on graphics cards that trace rays (elsewhere, and until the scene is ready to
+	// trace, they are Spatial and SpatialHigh). The values never change meaning (the section stores their names).
 	enum class ReflectionsQuality : uint8_t
 	{
 		Off = 0,
 		Checkerboard = 1,
 		Spatial = 2,
-		SpatialHigh = 3
+		SpatialHigh = 3,
+		Traced = 4,
+		TracedHigh = 5
 	};
 
 	// What a machine affords of global illumination (the quality row Renderer.Quality.GlobalIllumination; experimental): Off, or
@@ -196,8 +200,8 @@ namespace Strata
 		// is filtered from stays 512): 512 keeps mirror-like reflections of the sky sharp at 4K. Six levels at both sizes, RGBA16F:
 		// 4 MiB at 256, 16 MiB at 512 per set of maps (the atmosphere keeps two).
 		uint32_t EnvironmentResolution = 256;
-		// Screen-space reflections' mode (ReflectionsQuality): Spatial and SpatialHigh add a full-resolution trace, resolve and
-		// color copy (about 150 MiB more than Checkerboard at 3840x2160; DG "Reflections").
+		// The reflections' mode (ReflectionsQuality): Spatial and SpatialHigh add a full-resolution trace, resolve and
+		// color copy (about 150 MiB more than Checkerboard at 3840x2160; DG "Reflections"); Traced and TracedHigh trace rays.
 		ReflectionsQuality Reflections = ReflectionsQuality::Checkerboard;
 		// The motion blur's gather samples, for scenes whose Post Process turns it on (8 at Medium; Off at Low turns it off).
 		MotionBlurSamples MotionBlurQuality = MotionBlurSamples::Samples8;
@@ -265,13 +269,15 @@ namespace Strata
 		// Whether a level's rays are traced by the graphics card, and the level that marches the same layout (a marched one itself).
 		bool IsTracedGlobalIllumination(GlobalIlluminationLevel level);
 		GlobalIlluminationLevel GetMarchedGlobalIllumination(GlobalIlluminationLevel level);
+		// The level that traces the same layout (a traced one and Off themselves).
+		GlobalIlluminationLevel GetTracedGlobalIllumination(GlobalIlluminationLevel level);
 		const char* LocalShadowFilterToString(LocalShadowFilter filter); // "Fixed", "LightSize"
 		std::optional<LocalShadowFilter> LocalShadowFilterFromString(std::string_view name);
 		const char* AmbientOcclusionLevelToString(AmbientOcclusionLevel level); // "Low" ... "Ultra"
 		std::optional<AmbientOcclusionLevel> AmbientOcclusionLevelFromString(std::string_view name);
 		// Slices and steps per side of a level: { 1, 4 }, { 2, 6 }, { 3, 8 }, { 4, 12 }.
 		AmbientOcclusionSamples GetAmbientOcclusionSamples(AmbientOcclusionLevel level);
-		const char* ReflectionsQualityToString(ReflectionsQuality quality); // "Off", "Checkerboard", "Spatial", "SpatialHigh"
+		const char* ReflectionsQualityToString(ReflectionsQuality quality); // "Off", "Checkerboard", "Spatial", "SpatialHigh", "Traced", "TracedHigh"
 		std::optional<ReflectionsQuality> ReflectionsQualityFromString(std::string_view name);
 		const char* PlanarReflectionsLevelToString(PlanarReflectionsLevel level); // "Off", "One", "Two", "TwoFull", "Three", "Four"
 		std::optional<PlanarReflectionsLevel> PlanarReflectionsLevelFromString(std::string_view name);
@@ -281,6 +287,13 @@ namespace Strata
 		ScreenReflectionSteps GetScreenReflectionSteps(ReflectionsQuality quality);
 		// Whether a mode traces every pixel at full resolution with the previous frame's color (Spatial, SpatialHigh).
 		bool IsSpatialReflections(ReflectionsQuality quality);
+		// Whether a mode traces rays through the scene (Traced, TracedHigh), and what a frame that cannot does instead (Spatial,
+		// SpatialHigh; every other mode itself).
+		bool IsTracedReflections(ReflectionsQuality quality);
+		ReflectionsQuality GetReflectionsWithoutRays(ReflectionsQuality quality);
+		// Whether any row asks for rays (a traced Reflections or GlobalIllumination): what a device is made with ray queries for in an
+		// exported game (GameGraphicsService::AsksForRays). A new row that can ask joins here and in WithRays and WithoutRays.
+		bool UsesRays(const RendererQualitySettings& settings);
 		// The samples per texel that filter level `mip` of a prefiltered sky of `size` texels each way (IBL/Prefilter.comp): 512
 		// at every level of 256 (Strata 0.6.0's); at 512, levels 1 and 2 take 128 (their narrow lobes read finer source levels)
 		// and the others 512, so no level costs more than 0.6.0's largest (size^2 x samples).
@@ -351,6 +364,12 @@ namespace Strata
 		// tuning is kept, otherwise they become the values in effect (Normalize). Rows that do not follow the preset keep
 		// their values. Preset becomes "Custom". `value` as for Normalize.
 		nlohmann::json MakeCustomStart(const nlohmann::json& value, const OptionModel& model);
+		// The value in effect as a Custom choice whose rows trace rays where they can: Reflections as TracedHigh for SpatialHigh and
+		// Traced for the rest (Off too: it is what was asked for), GlobalIllumination as the traced level of its own (Off stays:
+		// it is no matter of rays). `value` as for Normalize; the engine's model only (another's comes back normalized).
+		nlohmann::json WithRays(const nlohmann::json& value, const OptionModel& model);
+		// The way back: the named preset whose WithRays the value is, else the value with those rows as they draw without rays.
+		nlohmann::json WithoutRays(const nlohmann::json& value, const OptionModel& model);
 	}
 
 }

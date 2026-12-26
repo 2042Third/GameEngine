@@ -156,6 +156,11 @@ namespace Strata
 		collect(m_TopLevel);
 	}
 
+	bool RayTracingScene::IsReadyFor(const RenderScene& scene) const
+	{
+		return m_Ready && m_SceneId != 0 && (m_SceneId == scene.GetId() || m_SceneId == scene.GetCloneSource());
+	}
+
 	void RayTracingScene::ResetScene()
 	{
 		m_Usage.Reset();

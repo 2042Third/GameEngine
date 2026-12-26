@@ -1090,17 +1090,15 @@ Open items and deferrals later waves own:
     without a structure among others, [Ray tracing](DeveloperGuide.md#ray-tracing), fixed in Mesa 26.3.2). What fails or
     does not run there is in `StrataTests/SecondGPU.json`
     with its reasons: 125 of the 910 cases do not run there (115 of them for global illumination, 7 for windows, two
-    long reflection strafes, a bake), six fail, and four follow the machine's speed. AMD's and Intel's drivers have not
+    long reflection strafes, a bake), four fail, and four follow the machine's speed. AMD's and Intel's drivers have not
     run the engine. Open from it:
-    - Sharp's history clip amplifies rounding (`ClipHistoryToVariance` in `TAA.comp`). Between two colors of nearly one
-      luminance its box is almost flat along one axis, and a history a last bit outside it is pulled toward the mean: on
-      a driver that cuts half floats off where it stores them, as lavapipe does, still pixels beside such an edge stay up
-      to 2.5% off their color, steadily (0.584 for 0.600). NVIDIA's driver shows none of it; whether AMD's and Intel's
-      cut off or round is not known. The box widened by 1/512 of its bounds passes all of `GPU.SceneRenderer.TAA` on
-      lavapipe; it needs its pictures and tests on the development card before it lands.
     - `viewport.capture` waits at most 8 frames for its exposure (`c_MaxCaptureExposureFrames`), which a slow device's
       readbacks outlast: it then says `incomplete`. A limit by the clock would hold everywhere.
     - "Sized highlights shimmer no more than points..." compares with a pumping of exactly 0 there and fails by 0.0003.
+    - TAA's history clip (Sharp) is wider by a last bit of each axis' own value, which keeps an edge between two colors of one
+      luminance. Between two nearly gray colors both chromas are near 0 and so is their width: a driver that cuts off
+      half floats may still pull such an edge toward its mean. One width for all axes, from the largest, cures that in a
+      model but leaves more grain in shadows (0.67 of one frame's instead of 0.58; the test allows 0.65).
     - No global illumination runs there: its scenes allow a frame 250 ms (`c_MaxGIFrameMilliseconds`, `GIScenes.cpp`). A
       limit that asks for the device's type would let one short case join.
   - Slang's modules are not yet measured to cost what glslang's did. The lane's GPU-time gate (interleaved A/B captures of
@@ -1293,12 +1291,28 @@ pages named):
   no other pass rose as much. The cause is not known; where the driver puts a render target is the first suspect. A
   metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
   its budget in it, the cubes' frames at 3840x2160 stay within theirs.
-- **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
-  device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
-  and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
-  for it at every start, or only when a scene uses it, is to be decided; then measure again:
-  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView` 658 to 668 MB (budget 550), `PerfGPU.Streaming.RuntimePeakPrivateMemory` 652 to 670
-  (650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` 600 to 608 (550). `PeakPrivateMemoryAllResident` is at 648 of 650.
+- **Open, before the next release:** one private memory budget that wave 11's main misses,
+  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`: 579 to 585 MB (budget 550). Three missed theirs, the largest part a
+  device with ray tracing, about 76 MB set aside by the driver whether or not anything is traced. An exported game now starts
+  its device with ray tracing only when its project or its player's options ask for it, and the measurement's sweeps like it:
+  `RuntimePeakPrivateMemoryAllInView` was at 658 to 668, `PerfGPU.Streaming.RuntimePeakPrivateMemory` went from 652 to 670
+  to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the failing run
+  peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known. No memory metric covers a game
+  that asks for rays (the driver's 76 MB, and 285 MiB of targets at 3840x2160 with traced reflections).
+- Open from wave 11's traced reflections (Docs/DeveloperGuide.md, "Traced reflections"; medians of a pixel's error against
+  the path tracer):
+  - What is far brighter than its surroundings is held back, so that sixteen rays leave no dots. The price: at the wet apron
+    they keep 0.048 to 0.050 against the study's 0.0453 for two thirds of the possible gain (screen-space 0.0654; the bus,
+    0.0571 of 0.0587, keeps them), and bulbs keep 2% to 18% of their light in floors of roughness 0.1 to 0.45. In the First
+    Person room by day a daylight window's sheen on rough concrete is nearly lost: the picture's median error is 0.267
+    against screen-space's 0.228, and 0.511 against 0.393 with global illumination.
+  - Over the 1.8 ms of a 3840x2160 frame: TracedHigh in that room (2.6 ms) and Traced there with global illumination (2.8).
+    The structures' stage reads 0.13 or 0.33 ms for one still view; what it waits for is not known.
+  - A crevice between two things shows a few pixels of sky, because the ray starts past the neighboring face: start it at
+    the surface, offset along the triangle's normal by no more than the depth's error.
+  - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
+    and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,
+    with the preset's own mode as the way without, would end both.
 
 ## Waves
 

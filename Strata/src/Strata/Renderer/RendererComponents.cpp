@@ -215,7 +215,7 @@ namespace Strata
 		// (RendererQualitySettings::Reflections: Checkerboard does, Spatial does not), which a component cannot know.
 		std::string WithScreenSpaceReflections(const PostProcessComponent& post)
 		{
-			return post.ScreenSpaceReflections ? std::string() : "Screen Space Reflections is off";
+			return post.ScreenSpaceReflections ? std::string() : "Reflections is off";
 		}
 
 		const char* GetPresetName(TemporalAntiAliasingPreset preset)
@@ -680,15 +680,17 @@ namespace Strata
 					"averaging softens. Strong edges are sharpened much less and overshoot is bounded, so halos stay faint. 0 is off"))
 			.Section("Reflections")
 			.Property("ScreenSpaceReflections", &PostProcessComponent::ScreenSpaceReflections,
-				WithTooltip({}, "Reflections of what the screen shows, found each frame: smooth floors, water and metal reflect what stands near "
+				WithTooltip(Named({}, "Reflections"), "Reflections of what the screen shows, found each frame: smooth floors, water and metal reflect what stands near "
 					"them. At Graphics Quality Medium (Reflections Checkerboard) only with TAA; High and Ultra trace every pixel with or without it. "
-					"Where they find nothing (off screen, hidden, the sky) the reflection probes and the sky reflect as before"))
+					"Where they find nothing (off screen, hidden, the sky) the reflection probes and the sky reflect as before. With Reflections at "
+					"Traced, on graphics cards that trace rays, they show what is not on the screen too"))
 			.Property("ScreenSpaceReflectionsIntensity", &PostProcessComponent::ScreenSpaceReflectionsIntensity,
-				WithTooltip(Slider(0.0f, 1.0f), "How much the screen-space reflections replace the probes' and the sky's reflection where they "
-					"find something; 1: fully"))
+				WithTooltip(Named(Slider(0.0f, 1.0f), "Reflections Intensity"), "How much these reflections replace the probes' and the sky's where "
+					"they find something; 1: fully"))
 			.Property("ScreenSpaceReflectionsMaxRoughness", &PostProcessComponent::ScreenSpaceReflectionsMaxRoughness,
-				WithTooltip(Slider(0.0f, 1.0f), "Surfaces rougher than this get none, and they fade out over the last quarter below it: rough "
-					"surfaces blur what they reflect, which screen-space reflections do not"))
+				WithTooltip(Named(Slider(0.0f, 1.0f), "Reflections Max Roughness"), "Surfaces rougher than this get no screen-space reflections, and they "
+					"fade out over the last quarter below it: rough surfaces blur what they reflect, which these do not. Changes nothing while "
+					"reflections are traced (Graphics Quality): those blur, and have a limit of their own"))
 			.Section("Lens")
 			.Property("Vignette", &PostProcessComponent::Vignette,
 				WithTooltip(Slider(0.0f, 1.0f), "Natural darkening toward the image's corners, as a lens's (cos^4 of the field angle): 0 none, 1 a "

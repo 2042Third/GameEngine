@@ -2,7 +2,10 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/BindlessTextureTable.h"
+#include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/PipelineCache.h"
+#include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -29,6 +32,11 @@ namespace Strata
 		// The reflected luminance (pre-exposed, within half floats as the HDR target is) multiplied by the confidence, and the
 		// confidence.
 		constexpr nvrhi::Format c_ScreenReflectionFormat = nvrhi::Format::RGBA16_FLOAT;
+		// How rough a surface may be and still send rays at Traced (TracedHigh: any), and over how much more roughness what the probes and
+		// the sky hold takes over. Wet asphalt and worn metal, which end near 0.55, lie below: a limit of 0.35 cut through both.
+		constexpr float c_TracedReflectionRoughness = 0.5f;
+		constexpr float c_TracedReflectionFade = 0.15f;
+		constexpr uint32_t c_TracedReflectionLamps = 4; // The strongest at each hit, each with its shadow: without it they light through walls
 
 	}
 
@@ -212,29 +220,15 @@ namespace Strata
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
 			};
 			m_SpatialReflectionLayout = Renderer::GetPipelines().GetBindingLayout(traceLayout);
-			nvrhi::BindingLayoutDesc resolveLayout;
-			resolveLayout.visibility = nvrhi::ShaderType::Compute;
-			resolveLayout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(22),
-				nvrhi::BindingLayoutItem::Texture_SRV(23),
-				nvrhi::BindingLayoutItem::Texture_SRV(25),
-				nvrhi::BindingLayoutItem::Texture_SRV(26),
-				nvrhi::BindingLayoutItem::Texture_UAV(0)
-			};
-			m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(resolveLayout);
 			nvrhi::ShaderHandle traceShader = shaders.Get("Effects/ScreenSpaceReflectionsSpatial.comp");
 			nvrhi::ShaderHandle lightSurfaceTraceShader = shaders.Get("Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp");
-			nvrhi::ShaderHandle resolveShader = shaders.Get("Effects/ReflectionResolve.comp");
-			ST_CORE_VERIFY(traceShader && lightSurfaceTraceShader && resolveShader && m_SpatialReflectionLayout && m_ReflectionResolveLayout,
+			ST_CORE_VERIFY(traceShader && lightSurfaceTraceShader && m_SpatialReflectionLayout,
 				"SceneRenderer: the spatial screen-space reflection shaders are missing");
-			m_ReflectionResolvePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(resolveShader)
-				.addBindingLayout(m_ReflectionResolveLayout));
 			m_SpatialReflectionPipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(traceShader)
 				.addBindingLayout(m_SpatialReflectionLayout));
 			m_SpatialReflectionLightSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc()
 				.setComputeShader(lightSurfaceTraceShader).addBindingLayout(m_SpatialReflectionLayout));
-			ST_CORE_VERIFY(m_ReflectionResolvePipeline && m_SpatialReflectionPipeline && m_SpatialReflectionLightSurfacePipeline,
+			ST_CORE_VERIFY(EnsureReflectionResolvePipeline() && m_SpatialReflectionPipeline && m_SpatialReflectionLightSurfacePipeline,
 				"SceneRenderer: failed to create the spatial screen-space reflection pipelines");
 		}
 		if (m_SpatialReflectionSet)
@@ -259,6 +253,12 @@ namespace Strata
 			desc.keepInitialState = true;
 			return m_Device->createTexture(desc);
 		};
+		if (m_TracedReflectionResources)
+		{
+			std::vector<nvrhi::ResourceHandle> released;
+			ReleaseScreenReflections(released);
+			Renderer::ReleaseDeferred(std::move(released));
+		}
 		ST_CORE_ASSERT(!m_ScreenReflectionTexture, "The Checkerboard mode's targets are released before the spatial ones are made");
 		nvrhi::TextureHandle traced = makeTarget(c_ScreenReflectionFormat, ".TracedReflections");
 		nvrhi::TextureHandle resolved = makeTarget(c_ScreenReflectionFormat, ".ScreenReflections");
@@ -359,6 +359,262 @@ namespace Strata
 		commandList->dispatch(groupsX, groupsY, 1);
 	}
 
+	bool SceneRenderer::EnsureReflectionResolvePipeline()
+	{
+		if (!m_ReflectionResolvePipeline)
+		{
+			nvrhi::BindingLayoutDesc layout;
+			layout.visibility = nvrhi::ShaderType::Compute;
+			layout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(25),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::Texture_UAV(0)
+			};
+			m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+			nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get("Effects/ReflectionResolve.comp");
+			ST_CORE_VERIFY(shader && m_ReflectionResolveLayout, "SceneRenderer: the reflections' resolve shader is missing");
+			m_ReflectionResolvePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(shader)
+				.addBindingLayout(m_ReflectionResolveLayout));
+		}
+		return m_ReflectionResolvePipeline != nullptr;
+	}
+
+	nvrhi::ComputePipelineDesc SceneRenderer::GetTraceReflectionDesc(size_t form) const
+	{
+		constexpr const char* c_Shaders[] = { "Effects/TracedReflections.comp", "Effects/TracedReflectionsField.comp", "Effects/TracedReflectionsFieldNear.comp" };
+		nvrhi::ComputePipelineDesc desc;
+		desc.CS = Renderer::GetShaderLibrary().Get(c_Shaders[form]);
+		ST_CORE_VERIFY(desc.CS, "SceneRenderer: shader {} is missing", c_Shaders[form]);
+		desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, m_TraceReflectionLayout };
+		return desc;
+	}
+
+	bool SceneRenderer::PrepareTracedReflectionPipelines()
+	{
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		if (!m_ReflectionGatherLayout)
+		{
+			nvrhi::BindingLayoutDesc traceLayout;
+			traceLayout.visibility = nvrhi::ShaderType::Compute;
+			traceLayout.bindings = {
+				nvrhi::BindingLayoutItem::Texture_SRV(91),
+				nvrhi::BindingLayoutItem::Texture_SRV(92),
+				nvrhi::BindingLayoutItem::Texture_SRV(93),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(94),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(1),
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			m_TraceReflectionLayout = pipelines.GetBindingLayout(traceLayout);
+			nvrhi::BindingLayoutDesc gatherLayout;
+			gatherLayout.visibility = nvrhi::ShaderType::Compute;
+			gatherLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(25),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::Texture_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			m_ReflectionGatherLayout = pipelines.GetBindingLayout(gatherLayout);
+			nvrhi::BindingLayoutDesc filterLayout;
+			filterLayout.visibility = nvrhi::ShaderType::Compute;
+			filterLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(25),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			m_ReflectionFilterLayout = pipelines.GetBindingLayout(filterLayout);
+			ST_CORE_VERIFY(m_TraceReflectionLayout && m_ReflectionGatherLayout && m_ReflectionFilterLayout,
+				"SceneRenderer: failed to create the traced reflections' binding layouts");
+		}
+		if (m_TraceReflectionPipelines[0] && m_ReflectionFilterPipelines.back())
+			return true;
+		// The passes after the trace, in their order.
+		constexpr const char* c_Filters[] = { "Effects/ReflectionGather.comp", "Effects/ReflectionResolveTraced.comp", "Effects/ReflectionSpread.comp" };
+		std::array<nvrhi::ComputePipelineDesc, 3> filters;
+		static_assert(std::size(c_Filters) == std::tuple_size_v<decltype(m_ReflectionFilterPipelines)>);
+		for (size_t index = 0; index < filters.size(); index++)
+		{
+			nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get(c_Filters[index]);
+			ST_CORE_VERIFY(shader, "SceneRenderer: shader {} is missing", c_Filters[index]);
+			filters[index].setComputeShader(shader).addBindingLayout(index == 0 ? m_ReflectionGatherLayout : m_ReflectionFilterLayout);
+		}
+		if (m_Specification.SpreadLightingUpdates)
+		{
+			// The form the frames so far would take with them: a frame that joins global illumination's field takes the first until then.
+			bool ready = pipelines.PrepareComputePipeline(GetTraceReflectionDesc(0));
+			for (const nvrhi::ComputePipelineDesc& filter : filters)
+				ready = pipelines.PrepareComputePipeline(filter) && ready;
+			if (m_FieldFrame)
+				ready = pipelines.PrepareComputePipeline(GetTraceReflectionDesc(m_NearFieldFrame ? 2 : 1)) && ready;
+			// The planes that show join them in another form.
+			if (m_PlanarMergeLayout)
+				ready = pipelines.PrepareComputePipeline(GetPlanarMergeDesc(true)) && ready;
+			if (!ready)
+				return false;
+		}
+		m_TraceReflectionPipelines[0] = pipelines.GetComputePipeline(GetTraceReflectionDesc(0));
+		bool made = m_TraceReflectionPipelines[0] != nullptr;
+		for (size_t index = 0; made && index < filters.size(); index++)
+		{
+			m_ReflectionFilterPipelines[index] = pipelines.GetComputePipeline(filters[index]);
+			made = m_ReflectionFilterPipelines[index] != nullptr;
+		}
+		if (made)
+			return true;
+		m_Errors.Report("failed to create the traced reflections' pipelines (see the previous error); screen-space ones show");
+		return false;
+	}
+
+	bool SceneRenderer::EnsureTracedReflectionResources()
+	{
+		if (m_TracedReflectionResources)
+			return EnsureSurfaceTarget(m_MotionFrame);
+		if (m_ScreenReflectionTexture)
+		{
+			std::vector<nvrhi::ResourceHandle> released;
+			ReleaseScreenReflections(released);
+			Renderer::ReleaseDeferred(std::move(released));
+		}
+		const auto makeTarget = [&](const char* name, nvrhi::Format format = c_ScreenReflectionFormat)
+		{
+			nvrhi::TextureDesc desc;
+			desc.width = m_ViewportSize.x;
+			desc.height = m_ViewportSize.y;
+			desc.format = format;
+			desc.isUAV = true;
+			desc.debugName = m_Specification.DebugName + name;
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			return m_Device->createTexture(desc);
+		};
+		nvrhi::TextureHandle traced = makeTarget(".TracedReflections");
+		nvrhi::TextureHandle rays = makeTarget(".ReflectionRays", nvrhi::Format::R32_UINT);
+		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections");
+		nvrhi::TextureHandle resolved = makeTarget(".ScreenReflections");
+		nvrhi::BindingSetHandle traceSet;
+		std::array<nvrhi::BindingSetHandle, 3> filterSets;
+		if (EnsureSurfaceTarget(m_MotionFrame) && EnsurePlanarSurfaceBuffer() && traced && rays && gathered && resolved)
+		{
+			nvrhi::BindingSetDesc trace;
+			trace.bindings = {
+				nvrhi::BindingSetItem::Texture_SRV(91, m_DepthTexture),
+				nvrhi::BindingSetItem::Texture_SRV(92, m_SurfaceTexture),
+				nvrhi::BindingSetItem::Texture_SRV(93, m_NormalTexture),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(94, m_PlanarSurfaceBuffer),
+				nvrhi::BindingSetItem::Texture_UAV(0, traced),
+				nvrhi::BindingSetItem::Texture_UAV(1, rays),
+				nvrhi::BindingSetItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			traceSet = m_Device->createBindingSet(trace, m_TraceReflectionLayout);
+			nvrhi::BindingSetDesc gather;
+			gather.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+				nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
+				nvrhi::BindingSetItem::Texture_SRV(25, traced),
+				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+				nvrhi::BindingSetItem::Texture_SRV(27, rays),
+				nvrhi::BindingSetItem::Texture_UAV(0, gathered),
+				nvrhi::BindingSetItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			filterSets[0] = m_Device->createBindingSet(gather, m_ReflectionGatherLayout);
+			// The rays' light served the gather: its texture takes what the next pass makes of that.
+			const auto makeFilterSet = [this](nvrhi::ITexture* source, nvrhi::ITexture* target)
+			{
+				nvrhi::BindingSetDesc filter;
+				filter.bindings = {
+					nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+					nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+					nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
+					nvrhi::BindingSetItem::Texture_SRV(25, source),
+					nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+					nvrhi::BindingSetItem::Texture_UAV(0, target),
+					nvrhi::BindingSetItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+				};
+				return m_Device->createBindingSet(filter, m_ReflectionFilterLayout);
+			};
+			filterSets[1] = makeFilterSet(gathered, traced);
+			filterSets[2] = makeFilterSet(traced, resolved);
+		}
+		if (!traceSet || !filterSets[0] || !filterSets[1] || !filterSets[2])
+		{
+			m_Errors.Report(fmt::format("failed to create the traced reflections' targets for a {}x{} viewport; rendering without them", m_ViewportSize.x, m_ViewportSize.y));
+			return false;
+		}
+		m_TracedReflectionTexture = std::move(traced);
+		m_ReflectionRayTexture = std::move(rays);
+		m_GatheredReflectionTexture = std::move(gathered);
+		m_ScreenReflectionTexture = std::move(resolved);
+		m_TraceReflectionSet = std::move(traceSet);
+		m_ReflectionFilterSets = std::move(filterSets);
+		m_TracedReflectionResources = true;
+		return true;
+	}
+
+	bool SceneRenderer::TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings)
+	{
+		ST_PROFILE_FUNCTION();
+		constexpr uint32_t c_GroupSize = 8;
+		// Asked for before the frame's structures were built: when they could not be, its surfaces take the probes and the sky.
+		if (!m_RayTracingFrame || !IsRaySceneReady())
+		{
+			commandList->clearTextureFloat(m_ScreenReflectionTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+			m_Stats.TracedReflections = false;
+			m_Stats.TracedReflectionsPending = true;
+			return false;
+		}
+		RenderData::TracedReflectionParameters parameters;
+		parameters.Intensity = std::isfinite(settings.ScreenSpaceReflectionsIntensity) ? std::clamp(settings.ScreenSpaceReflectionsIntensity, 0.0f, 1.0f) : 0.0f;
+		parameters.MaxRoughness = m_Specification.Quality.Reflections == ReflectionsQuality::TracedHigh ? 1.0f : c_TracedReflectionRoughness;
+		parameters.RoughnessFade = c_TracedReflectionFade;
+		parameters.Reach = RaySceneSettings().Reach;
+		parameters.LightFlags = RenderData::c_HitLightSun | RenderData::c_HitLightSunShadow | RenderData::c_HitLightEmission | RenderData::c_HitLightIndirect
+			| RenderData::c_HitLightSpecular;
+		parameters.MaxLamps = c_TracedReflectionLamps;
+		parameters.ShadowedLamps = c_TracedReflectionLamps;
+		// Hits read global illumination's field where the frame joins it, once that form's pipeline is there.
+		size_t form = m_NearFieldFrame ? 2 : m_FieldFrame ? 1 : 0;
+		if (!m_TraceReflectionPipelines[form])
+		{
+			PipelineCache& pipelines = Renderer::GetPipelines();
+			const nvrhi::ComputePipelineDesc desc = GetTraceReflectionDesc(form);
+			if (!m_Specification.SpreadLightingUpdates || pipelines.PrepareComputePipeline(desc))
+				m_TraceReflectionPipelines[form] = pipelines.GetComputePipeline(desc);
+			if (!m_TraceReflectionPipelines[form])
+				form = 0;
+		}
+		const uint32_t groupsX = (m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize;
+		const uint32_t groupsY = (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize;
+		nvrhi::ComputeState state;
+		state.pipeline = m_TraceReflectionPipelines[form];
+		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable(), m_RayTracingScene->GetBindingSet(), m_TraceReflectionSet };
+		commandList->setComputeState(state);
+		commandList->setPushConstants(&parameters, sizeof(parameters));
+		commandList->dispatch((groupsX + 1) / 2, groupsY, 1); // Two pixels a thread
+
+		for (size_t index = 0; index < m_ReflectionFilterPipelines.size(); index++)
+		{
+			nvrhi::ComputeState filter;
+			filter.pipeline = m_ReflectionFilterPipelines[index];
+			filter.bindings = { m_ReflectionFilterSets[index] };
+			commandList->setComputeState(filter);
+			commandList->setPushConstants(&parameters, sizeof(parameters));
+			commandList->dispatch(groupsX, groupsY, 1);
+		}
+		return true;
+	}
+
 	void SceneRenderer::ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released)
 	{
 		auto release = [&released](auto& handle)
@@ -387,6 +643,12 @@ namespace Strata
 		release(m_ReflectionResolveSet);
 		m_SpatialReflectionResources = false;
 		m_ReflectionColorRender = 0;
+		release(m_ReflectionRayTexture);
+		release(m_GatheredReflectionTexture);
+		release(m_TraceReflectionSet);
+		for (nvrhi::BindingSetHandle& set : m_ReflectionFilterSets)
+			release(set);
+		m_TracedReflectionResources = false;
 	}
 
 }

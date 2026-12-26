@@ -27,6 +27,7 @@ namespace Strata
 	class AssetResolveCache;
 	class GPUPassTimer;
 	class MeshAccelerationStructures;
+	class RenderScene;
 	class RenderSceneGPU;
 	struct ProxyVisibilityFilter;
 	struct SceneCamera;
@@ -132,6 +133,8 @@ namespace Strata
 		// what traces keeps its way without rays. Meshes and characters that come later do not take it back; those that cannot
 		// be traced (failed, without triangles, characters beyond the nearest) do not hold it up.
 		bool IsReady() const { return m_Ready; }
+		// Whether it was for this render scene, or the one it is a clone of: before the frame's Update.
+		bool IsReadyFor(const RenderScene& scene) const;
 		// Changes with every change of the triangles rays meet of any mesh (another level of detail, one that arrived or went)
 		// or character (another pose too).
 		uint64_t GetGeometryVersion() const { return m_GeometryVersion; }

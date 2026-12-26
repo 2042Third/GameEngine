@@ -100,7 +100,7 @@ namespace Strata
 			};
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			m_PlanarSurfaceShaders = { shaders.Get("Effects/PlanarSurfaces.comp"), shaders.Get("Effects/PlanarSurfacesMotion.comp") };
-			m_PlanarMergeShader = shaders.Get("Effects/PlanarSurfacesMerge.comp");
+			m_PlanarMergeShaders = { shaders.Get("Effects/PlanarSurfacesMerge.comp"), shaders.Get("Effects/PlanarSurfacesMergeTraced.comp") };
 			m_PlanarTemporalShader = shaders.Get("PostProcess/TAAPlanar.comp");
 			m_PlanarPictureShaders = { shaders.Get("Effects/PlanarPicture.comp"), shaders.Get("Effects/PlanarPictureDownsample.comp") };
 			m_PlanarPictureLayouts = { pipelines.GetBindingLayout(pictureLayout), pipelines.GetBindingLayout(levelLayout) };
@@ -111,7 +111,7 @@ namespace Strata
 			for (const uint32_t slot : { 27u, 28u, 29u })
 				temporalLayout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(slot));
 			m_PlanarTemporalLayout = pipelines.GetBindingLayout(temporalLayout);
-			ST_CORE_VERIFY(m_PlanarSurfaceShaders[0] && m_PlanarSurfaceShaders[1] && m_PlanarMergeShader && m_PlanarTemporalShader && m_PlanarSurfaceLayouts[0]
+			ST_CORE_VERIFY(m_PlanarSurfaceShaders[0] && m_PlanarSurfaceShaders[1] && m_PlanarMergeShaders[0] && m_PlanarMergeShaders[1] && m_PlanarTemporalShader && m_PlanarSurfaceLayouts[0]
 				&& m_PlanarSurfaceLayouts[1] && m_PlanarMergeLayout && m_PlanarTemporalLayout && m_PlanarPictureShaders[0] && m_PlanarPictureShaders[1]
 				&& m_PlanarPictureLayouts[0] && m_PlanarPictureLayouts[1],
 				"SceneRenderer: the planar reflections' shaders are missing");
@@ -149,7 +149,8 @@ namespace Strata
 			ready = pipelines.PrepareComputePipeline(GetPlanarPictureDesc(false)) && ready;
 			ready = pipelines.PrepareComputePipeline(GetPlanarPictureDesc(true)) && ready;
 			ready = pipelines.PrepareComputePipeline(GetClippedDenoiseDesc()) && ready; // The mirrored views' own: the occlusion by the mirror's surface
-			ready = pipelines.PrepareComputePipeline(GetPlanarMergeDesc()) && ready;
+			ready = pipelines.PrepareComputePipeline(GetPlanarMergeDesc(false)) && ready;
+			ready = (!m_TracedReflectionsWanted || pipelines.PrepareComputePipeline(GetPlanarMergeDesc(true))) && ready;
 			ready = (!moving || pipelines.PrepareComputePipeline(GetPlanarTemporalDesc())) && ready;
 			if (!ready)
 				return false;
@@ -190,9 +191,9 @@ namespace Strata
 		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarTemporalShader).addBindingLayout(m_PlanarTemporalLayout);
 	}
 
-	nvrhi::ComputePipelineDesc SceneRenderer::GetPlanarMergeDesc() const
+	nvrhi::ComputePipelineDesc SceneRenderer::GetPlanarMergeDesc(bool traced) const
 	{
-		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarMergeShader).addBindingLayout(m_PlanarMergeLayout);
+		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarMergeShaders[traced ? 1 : 0]).addBindingLayout(m_PlanarMergeLayout);
 	}
 
 	nvrhi::ComputePipelineDesc SceneRenderer::GetPlanarPictureDesc(bool downsample) const
@@ -206,11 +207,10 @@ namespace Strata
 		PipelineCache& pipelines = Renderer::GetPipelines();
 		nvrhi::ComputePipelineHandle& pipeline = m_PlanarSurfacePipelines[moving ? 1 : 0];
 		pipeline = pipelines.GetComputePipeline(GetPlanarSurfaceDesc(moving));
-		m_PlanarMergePipeline = pipelines.GetComputePipeline(GetPlanarMergeDesc());
 		m_PlanarPicturePipelines = { pipelines.GetComputePipeline(GetPlanarPictureDesc(false)), pipelines.GetComputePipeline(GetPlanarPictureDesc(true)) };
 		if (moving)
 			m_PlanarTemporalPipeline = pipelines.GetComputePipeline(GetPlanarTemporalDesc());
-		ST_CORE_VERIFY(pipeline && m_PlanarMergePipeline && m_PlanarPicturePipelines[0] && m_PlanarPicturePipelines[1] && (!moving || m_PlanarTemporalPipeline), "SceneRenderer: failed to create the planar reflections' pipelines");
+		ST_CORE_VERIFY(pipeline && m_PlanarPicturePipelines[0] && m_PlanarPicturePipelines[1] && (!moving || m_PlanarTemporalPipeline), "SceneRenderer: failed to create the planar reflections' pipelines");
 	}
 
 	RenderData::PlanarSurfaceData SceneRenderer::GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component,
@@ -462,8 +462,13 @@ namespace Strata
 			m_PlanarMergeSet = std::move(created);
 			m_PlanarMergeBound = m_ScreenReflectionTexture;
 		}
+		nvrhi::ComputePipelineHandle& pipeline = m_PlanarMergePipelines[m_TracedReflectionFrame ? 1 : 0];
+		if (!pipeline)
+			pipeline = Renderer::GetPipelines().GetComputePipeline(GetPlanarMergeDesc(m_TracedReflectionFrame));
+		if (!pipeline)
+			return false;
 		nvrhi::ComputeState state;
-		state.pipeline = m_PlanarMergePipeline;
+		state.pipeline = pipeline;
 		state.bindings = { m_PlanarMergeSet };
 		commandList->setComputeState(state);
 		commandList->dispatch((m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize, (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize, 1);

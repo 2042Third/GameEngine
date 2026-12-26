@@ -429,6 +429,22 @@ namespace Strata
 
 	GameGraphicsService::~GameGraphicsService() = default;
 
+	bool GameGraphicsService::AsksForRays(const ProjectSettingsValues& stored, IGameSaves& saves, std::optional<RendererQualityPreset> commandLine)
+	{
+		// The engine's modules, which register the section, start after this is asked.
+		SettingsRegistry registry;
+		if (!registry.Register(RendererQuality::MakeSection()))
+			return false;
+		ProjectSettingsValues project = stored;
+		project.Validate(registry);
+		GameGraphicsService service(&project, &saves, &registry);
+		service.SetCommandLinePreset(commandLine);
+		service.m_Data->Refresh();
+		service.m_Data->Player = service.ReadSavedOptions();
+		service.m_Data->Recompute(true);
+		return RendererQuality::UsesRays(service.GetQuality());
+	}
+
 	void GameGraphicsService::SetCommandLinePreset(std::optional<RendererQualityPreset> preset)
 	{
 		if (preset == RendererQualityPreset::Custom)

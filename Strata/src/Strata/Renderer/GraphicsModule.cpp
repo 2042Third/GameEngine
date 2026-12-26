@@ -34,6 +34,8 @@ namespace Strata
 		deviceSpecification.Headless = m_Window == nullptr;
 		deviceSpecification.PresentationWindow = m_Window;
 		deviceSpecification.RayTracing = m_Specification.RayTracing;
+		if (!m_Specification.RayTracingOffReason.empty())
+			deviceSpecification.RayTracingOffReason = m_Specification.RayTracingOffReason;
 		deviceSpecification.ClipDistances = m_Specification.ClipDistances;
 #if defined(ST_DEBUG)
 		deviceSpecification.EnableValidation = m_Specification.Validation.value_or(true);
