@@ -193,6 +193,30 @@ TEST_SUITE("Editor.UI.AddMenu")
 		CHECK(menu.GetSelectedName() == "Kept");
 	}
 
+	TEST_CASE("A mirror, water and a wet floor are found by those names, and the item is off while the game plays")
+	{
+		AddMenu menu;
+		HarnessEditor& editor = menu.Editor;
+		for (const char* const text : { "mirror", "water", "wet floor" })
+		{
+			CAPTURE(text);
+			menu.Open();
+			menu.Type(text);
+			CHECK(menu.Has("Create.Planar Reflection"));
+			CHECK_FALSE(menu.Has("Create.Point Light"));
+			menu.Press(ImGuiKey_Escape);
+			editor.Frames(1);
+		}
+		editor.RunToCompletion("play.start", { { "build", false } });
+		editor.Frames(2);
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		editor.Frames(2);
+		REQUIRE(menu.Has("Create.Planar Reflection"));
+		CHECK_FALSE(UI::ItemProbe::Find("Create.Planar Reflection")->Enabled);
+		menu.Press(ImGuiKey_Escape);
+		editor.Run("play.stop");
+	}
+
 	TEST_CASE("Typing over an open submenu lists its items, a click adds one, and the mouse takes the highlight only by moving")
 	{
 		AddMenu menu;

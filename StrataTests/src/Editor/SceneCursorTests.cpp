@@ -929,7 +929,7 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
 	}
 
-	TEST_CASE("Create > Planar Reflection lies on the face under the mouse, or on the selected mesh, and is selected")
+	TEST_CASE("Create > Planar Reflection lies on the face under the mouse, else on the selected mesh, and is selected")
 	{
 		CursorRig rig;
 		EditorContext& context = rig.GetContext();
@@ -946,12 +946,27 @@ TEST_SUITE("Editor.UI.Shaping")
 		const nlohmann::json floor = box("Floor", { -3.0f, -0.2f, -3.0f }, { 3.0f, 0.0f, 3.0f });
 		const nlohmann::json wall = box("North", { -3.0f, 0.0f, -3.2f }, { 3.0f, 3.0f, -3.0f });
 		const glm::vec3 eye = room + glm::vec3(0.0f, 2.0f, 8.0f);
-		const glm::vec3 look = room + glm::vec3(0.0f, 1.0f, -3.0f);
+		const glm::vec3 look = room + glm::vec3(0.0f, 1.0f, 0.0f);
 		editor.Run("camera.set", { { "position", { eye.x, eye.y, eye.z } }, { "target", { look.x, look.y, look.z } } });
-		const auto create = [&](const glm::vec3& point)
+		constexpr size_t c_NoStep = 0;
+		// Runs the item of the open menu to its end, which may take frames; what it made or found is selected.
+		const auto finish = [&](size_t steps)
+		{
+			const size_t before = context.GetUndoStack().GetPosition();
+			rig.ClickMenuItem("Create.Planar Reflection");
+			REQUIRE(editor.FramesUntil([&]() { return editor.Layer->GetCommandRunner().GetPendingCount() == 0; }));
+			CHECK(context.GetUndoStack().GetPosition() == before + steps);
+			const Entity plane = context.GetPrimarySelection();
+			REQUIRE(plane);
+			REQUIRE(plane.HasComponent<PlanarReflectionComponent>());
+			PlanarReflectionOrder::Plane shape;
+			REQUIRE(PlanarReflectionOrder::MakePlane(plane.GetScene()->GetWorldTransform(plane), plane.GetComponent<PlanarReflectionComponent>().Size, shape));
+			REQUIRE(plane.GetParent());
+			return std::make_pair(UUIDToJson(plane.GetParent().GetUUID()), shape);
+		};
+		const auto create = [&](const glm::vec3& point, size_t steps = 1)
 		{
 			editor.Frames(2);
-			const size_t before = context.GetUndoStack().GetPosition();
 			rig.MoveMouse(rig.ToScreen(point));
 			// Shift+A, as in Blender: a right click over a selected entity opens the entity's menu.
 			editor.Harness.SetKey(ImGuiMod_Shift, true);
@@ -960,16 +975,7 @@ TEST_SUITE("Editor.UI.Shaping")
 			editor.Harness.SetKey(ImGuiKey_A, false);
 			editor.Harness.SetKey(ImGuiMod_Shift, false);
 			editor.Frames(2);
-			rig.ClickMenuItem("Create.Planar Reflection");
-			editor.Frames(2);
-			CHECK(context.GetUndoStack().GetPosition() == before + 1);
-			const Entity plane = context.GetPrimarySelection();
-			REQUIRE(plane);
-			REQUIRE(plane.HasComponent<PlanarReflectionComponent>());
-			PlanarReflectionOrder::Plane shape;
-			REQUIRE(PlanarReflectionOrder::MakePlane(plane.GetScene()->GetWorldTransform(plane), plane.GetComponent<PlanarReflectionComponent>().Size, shape));
-			REQUIRE(plane.GetParent());
-			return std::make_pair(UUIDToJson(plane.GetParent().GetUUID()), shape);
+			return finish(steps);
 		};
 
 		// Nothing selected: the floor under the mouse, whole.
@@ -980,17 +986,56 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(glm::length(floorPlane.HalfX) == doctest::Approx(3.0f));
 		CHECK(glm::length(floorPlane.HalfZ) == doctest::Approx(3.0f));
 		CHECK(glm::vec3(floorPlane.Center).y == doctest::Approx(room.y));
-		// The wall selected: its large face toward the camera, wherever the mouse is.
+		const UUID first = context.GetPrimarySelection().GetUUID();
+		// The wall selected and the mouse on the floor: the surface pointed at is meant. It has its mirror, which is selected again.
 		editor.Run("selection.set", { { "entities", { wall } } });
-		const auto [onWall, wallPlane] = create(room + glm::vec3(1.0f, 0.0f, 0.0f));
-		CHECK(onWall == wall);
-		CHECK(wallPlane.Normal.z > 0.999f);
-		CHECK(glm::vec3(wallPlane.Center).z == doctest::Approx(room.z - 3.0f));
-		// The floor selected and the mouse on its near edge, which is narrow: that face.
-		editor.Run("selection.set", { { "entities", { floor } } });
+		create(room + glm::vec3(-1.0f, 0.0f, 0.5f), c_NoStep);
+		CHECK(context.GetPrimarySelection().GetUUID() == first);
+		REQUIRE_FALSE(context.GetNotifications().GetActive().empty());
+		CHECK(context.GetNotifications().GetActive().back().Title == "Already a Planar Reflection");
+		// The mouse on the floor's near edge, which is narrow: that face.
 		const auto [onEdge, edgePlane] = create(room + glm::vec3(0.2f, -0.1f, 3.0f));
 		CHECK(onEdge == floor);
 		CHECK(edgePlane.Normal.z > 0.999f);
+		// Over the sky, nothing selected: the surface under the middle of the view, not a rectangle in the air.
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		create(room + glm::vec3(0.0f, 5.0f, -3.0f), c_NoStep);
+		CHECK(context.GetPrimarySelection().GetUUID() == first);
+
+		// From the Hierarchy no surface is pointed at: the selected mesh, its large face toward the camera.
+		editor.Run("selection.set", { { "entities", { wall } } });
+		editor.Frames(2);
+		REQUIRE(editor.Click("Hierarchy.Create"));
+		editor.Frames(2);
+		const auto [onWall, wallPlane] = finish(1);
+		CHECK(onWall == wall);
+		CHECK(wallPlane.Normal.z > 0.999f);
+		CHECK(glm::vec3(wallPlane.Center).z == doctest::Approx(room.z - 3.0f));
+
+		// Create Child: on the mesh whose menu it is; under an entity without one a rectangle of the default size.
+		const nlohmann::json table = box("Table", { -1.0f, 0.0f, -1.0f }, { 1.0f, 0.8f, 1.0f });
+		const nlohmann::json group = editor.Run("entity.create", { { "name", "Group" } })["id"];
+		const auto createChild = [&](const nlohmann::json& parent)
+		{
+			editor.Run("selection.set", { { "entities", { parent } } });
+			editor.Frames(2);
+			rig.MoveMouse(rig.ToScreen(room + glm::vec3(2.0f, 0.0f, 1.0f)));
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+			editor.Frames(1);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+			editor.Frames(2);
+			rig.ClickMenuItem("ViewportMenu.CreateChild");
+			REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Create.Planar Reflection").has_value(); }));
+			return finish(1);
+		};
+		const auto [onTable, tablePlane] = createChild(table);
+		CHECK(onTable == table);
+		CHECK(glm::vec3(tablePlane.Center).y >= room.y);
+		CHECK(glm::length(tablePlane.HalfX) == doctest::Approx(1.0f));
+		const auto [inGroup, groupPlane] = createChild(group);
+		CHECK(inGroup == group);
+		CHECK(context.GetPrimarySelection().GetComponent<PlanarReflectionComponent>().Size == PlanarReflectionComponent().Size);
+		CHECK(glm::length(groupPlane.HalfX) == doctest::Approx(5.0f));
 	}
 
 	TEST_CASE("The view's right click makes a Room Probe a meter off the wall under the mouse; playing disables it")

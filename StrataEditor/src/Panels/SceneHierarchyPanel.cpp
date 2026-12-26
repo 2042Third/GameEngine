@@ -5,6 +5,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNotifications.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
 #include "Editor/EditorWorld.h"
@@ -223,44 +224,39 @@ namespace Strata
 		}
 
 		// A Planar Reflection on a flat face and as large as it (lighting.addPlanarReflection, which takes frames while the mesh loads), then
-		// selected: on the parent's mesh, else on the selected mesh (the face under the mouse where the menu was opened over it, else the largest
-		// turned toward the camera), else on the surface a preset would rest on. A parent without a mesh gets one of the default size.
+		// selected: on the parent's mesh, else on the surface the menu was opened over, else on the selected mesh (its largest face turned
+		// toward the camera), else on the surface a preset would rest on. A parent without a mesh gets one of the default size.
 		void CreatePlanarReflection(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
 			const std::optional<EditorPlacement::Surface>& at)
 		{
 			const auto toJson = [](const glm::vec3& value) { return nlohmann::json { value.x, value.y, value.z }; };
-			const auto hasMesh = [](Entity entity)
-			{
-				const MeshRendererComponent* renderer = entity ? entity.TryGetComponent<MeshRendererComponent>() : nullptr;
-				return renderer && renderer->Mesh.IsValid();
-			};
 			Scene& scene = *context.GetActiveScene();
 			nlohmann::json parameters = nlohmann::json::object();
 			const Entity under = parent.IsValid() ? scene.GetEntityByUUID(parent) : Entity();
-			if (parent.IsValid() && !hasMesh(under))
+			if (parent.IsValid() && !PlanarReflectionFit::IsSurface(scene, under))
 			{
 				CreatePreset(context, commands, EntityPreset { Icons::MirrorRectangular, "Planar Reflection", "Planar Reflection",
 					{ { "PlanarReflection", nlohmann::json::object() } } }, parent);
 				return;
 			}
-			const Entity surface = under ? under : context.GetPrimarySelection();
-			if (hasMesh(surface))
+			const std::optional<PlanarReflectionFit::NearSurface> pointed = at && at->Hit
+				? PlanarReflectionFit::FindSurface(scene, at->Point, at->Normal, glm::vec3(0.0f), glm::vec3(0.0f)) : std::nullopt;
+			const Entity selected = context.GetPrimarySelection();
+			if (under || (!pointed && PlanarReflectionFit::IsSurface(scene, selected)))
 			{
-				parameters["surface"] = UUIDToJson(surface.GetUUID());
+				parameters["surface"] = UUIDToJson((under ? under : selected).GetUUID());
 				parameters["viewer"] = toJson(context.GetViewport().GetCamera().GetPosition());
-				if (at && !under)
-				{
-					const std::optional<PlanarReflectionFit::NearSurface> pointed = PlanarReflectionFit::FindSurface(scene, at->Point, at->Normal, glm::vec3(0.0f), glm::vec3(0.0f));
-					if (pointed && pointed->Surface == surface)
-					{
-						parameters["point"] = toJson(at->Point);
-						parameters["direction"] = toJson(at->Normal);
-					}
-				}
+			}
+			else if (pointed)
+			{
+				parameters["surface"] = UUIDToJson(pointed->Surface.GetUUID());
+				parameters["point"] = toJson(pointed->Point);
+				parameters["direction"] = toJson(pointed->Normal);
 			}
 			else
 			{
-				const EditorPlacement::Surface place = FindCreateSurface(context, at);
+				// Over nothing (the sky) `at` is a place in the air.
+				const EditorPlacement::Surface place = FindCreateSurface(context, at && at->Hit ? at : std::nullopt);
 				parameters["point"] = toJson(place.Point);
 				parameters["direction"] = toJson(place.Normal);
 			}
@@ -272,8 +268,18 @@ namespace Strata
 						ST_ERROR("lighting.addPlanarReflection: {}", result.Error);
 					return;
 				}
-				if (const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]))
-					context.Select(*id);
+				const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]);
+				if (!id)
+					return;
+				context.Select(*id);
+				if (result.Value["existing"] == nlohmann::json(true))
+				{
+					const Entity existing = context.GetActiveScene()->GetEntityByUUID(*id);
+					EditorNotification notification;
+					notification.Title = "Already a Planar Reflection";
+					notification.Message = fmt::format("'{}' lies on this surface: it is selected now", existing ? existing.GetName() : std::string("Planar Reflection"));
+					context.GetNotifications().Post(std::move(notification));
+				}
 			}, CommandOrigin { CommandSource::UI });
 		}
 
@@ -629,8 +635,8 @@ namespace Strata
 				if (std::string_view(preset.Label) == c_LastLightPreset)
 				{
 					const char* tooltip = context.IsPlaying() ? "Stop playing to add a Planar Reflection: it is fitted to the edited scene"
-						: "A true mirror image on a flat, smooth surface: a mirror, a polished floor, a lake. It is laid on the selected mesh, "
-						  "else on the one under the mouse, as large as its flat face";
+						: "A true mirror image on a flat, smooth surface: a mirror, a polished floor, a lake. It is laid on the surface under the "
+						  "mouse, else on the selected mesh, as large as the flat face, and moves with it";
 					if (items.Item(Icons::MirrorRectangular, "Planar Reflection", "mirror water lake wet floor glass", tooltip, !context.IsPlaying()))
 						run([&context, &commands, &runner, parent, at]() { CreatePlanarReflection(context, commands, runner, parent, at); });
 				}
