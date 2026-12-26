@@ -121,22 +121,25 @@ namespace Strata
 			// w its angular radius (0: no disk); rgb its illuminance at the ground in lux, through the atmosphere.
 			glm::vec4 SunDiskDirection;
 			glm::vec4 SunDiskColor;
-			// x: 1 when the frame traced screen-space reflections (SRV 18 holds them); y: 1 when the forward pass joins global
+			// x: above 0 when the frame has reflections of its own (SRV 18): 1 the traced screen-space ones, 2 planar ones too or alone, whose
+			// planes SRV 23 holds; y: 1 when the forward pass joins global
 			// illumination's field into the diffuse indirect light (the scene asked, the field is used: b3 and SRV 35), z: the
 			// scene's GI intensity (0 to 4); w: the alpha^2 the directional light's disk adds to its highlight's lobe
 			// (GetSunLobeAlpha2; 0 without a directional light).
 			glm::vec4 ReflectionParams;
 			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation and
-			// HorizonFade); 0 in every other frame
+			// HorizonFade) and a mirrored view leaves out (SceneRenderOptions::LightSources); 0 in every other frame
 			glm::uvec4 CaptureSwitches;
 			// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane), camera-relative: xyz its unit normal, w the camera's
-			// signed distance from it. Read by the ST_CLIP_PLANE vertex shaders alone; 0 in every other frame.
+			// signed distance from it. The ST_CLIP_PLANE vertex shaders cut at it and the outdoor air begins at it
+			// (Include/OutdoorAir.slang); 0 in every other frame.
 			glm::vec4 ClipPlane;
 		};
 		static_assert(sizeof(FrameConstants) == 8 * 64 + 29 * 16);
 		// FrameConstants::CaptureSwitches.x (Include/Scene.slang's ST_CAPTURE_*).
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;
+		constexpr uint32_t c_CaptureNoLightFaces = 4u;
 
 		// The alpha^2 the forward pass adds to a directional light's specular lobe for its disk (ReflectionParams.w): a disk of
 		// angular diameter `degrees` spans the half maximum of a GGX lobe of alpha tan(radius) / c_LobeHalfMaximum (the reflected
@@ -646,8 +649,9 @@ namespace Strata
 			// the last level a parameter it optimizes the pipeline within seconds, and the walk of the First Person sample costs 0.85
 			// to 0.95 ms at 3840x2160 and High instead of 1.18 (RTX 5090, driver 621.01, 2026-12-24).
 			uint32_t LastDepthLevel;
+			float MostVisibility; // The most a pixel writes before the denoiser: 1, or above it where the denoiser holds the mean to 1
 		};
-		static_assert(sizeof(AOParameters) == 36);
+		static_assert(sizeof(AOParameters) == 40);
 		// Ambient occlusion's radius on screen, as fractions of the viewport's height: a far surface keeps at least 0.3% (6.5
 		// pixels at 2160 rows: distant creases keep a line), a near one at most 12% (259 pixels at 2160 rows; 0.6.0 capped it at
 		// 256 pixels at every size), so its cost and look do not depend on the resolution.
@@ -703,9 +707,40 @@ namespace Strata
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
-			uint32_t Padding = 0;
 		};
-		static_assert(sizeof(SpatialReflectionParameters) == 32);
+		static_assert(sizeof(SpatialReflectionParameters) == 28);
+
+		// The planes a frame shows on its surfaces (Effects/PlanarSurfaces.comp; Include/PlanarSurfaces.slang mirrors both).
+		constexpr uint32_t c_MaxPlanarSurfaces = 4;
+		struct PlanarSurfaceData
+		{
+			glm::mat4 ViewProjection;        // A position relative to the view's camera to the clip space of the mirrored picture
+			glm::mat4 InverseViewProjection; // And back
+			glm::vec4 Plane;  // xyz: the unit normal, w: the camera's signed distance
+			glm::vec4 RowX;   // A camera-relative point (w 1) times it: between two opposite edges of the rectangle, -1 to 1
+			glm::vec4 RowZ;
+			glm::vec4 Limits; // PlanarReflectionComponent's x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion
+			glm::vec4 Size;   // xy: the picture's texels, zw: 1 / size
+			glm::vec4 Shown;  // x: PlanarReflection::Fade, y: 1 when the picture has motion vectors that say where it was a frame ago,
+			                  // z: the levels of the blurred picture (0: none)
+			// Of a picture with motion vectors: a position by the plane (relative to this frame's camera) to the clip space of the
+			// previous frame's view, by where the plane was then, and that frame's camera seen from the plane as it is.
+			glm::mat4 PreviousViewProjection;
+			glm::vec4 PreviousCamera;
+		};
+		static_assert(sizeof(PlanarSurfaceData) == 304);
+		struct PlanarSurfaceBuffer
+		{
+			glm::uvec4 Counts = glm::uvec4(0u); // x: the planes, the most important last
+			PlanarSurfaceData Planes[c_MaxPlanarSurfaces];
+		};
+		static_assert(sizeof(PlanarSurfaceBuffer) == 16 + c_MaxPlanarSurfaces * sizeof(PlanarSurfaceData));
+		constexpr float c_NoReflectedMotion = 1000.0f; // Include/PlanarMotion.slang's ST_NO_REFLECTED_MOTION
+		// Effects/PlanarPicture.comp's push constants.
+		struct PlanarPictureParameters
+		{
+			uint32_t Plane; // Of PlanarSurfaceBuffer::Planes
+		};
 
 		// Overlay/Grid.frag
 		struct GridParameters

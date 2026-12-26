@@ -31,11 +31,13 @@ struct AOParameters
 	float MinRadiusPixels;   // The radius on screen at least...
 	float MaxRadiusPixels;   // ...and at most this many pixels
 	float ThinOccluderDecay; // How far a horizon relaxes toward a lower sample per step
-#ifdef ST_AO_DEPTH_MIPS
-	float DepthTexelFraction; // A sample's texel is at most this fraction of its distance from the pixel...
+	float DepthTexelFraction; // With ST_AO_DEPTH_MIPS: a sample's texel is at most this fraction of its distance from the pixel...
 	uint LastDepthLevel;      // ...on this level at the coarsest
-#else
-	uint Padding;
+#ifndef ST_AO_DEPTH_MIPS
+	// The largest visibility a pixel may write. A few slices find more than 1 for some turns of the pattern and less for others where a
+	// surface is seen at a slant, so a pixel held to 1 (every view's own) makes the denoised mean of open surfaces too dark; mirrored
+	// views, which make do with the fewest slices, hold the mean to 1 instead (Effects/AODenoise.comp).
+	float MostVisibility;
 #endif
 };
 [[vk::push_constant]] ConstantBuffer<AOParameters> u_AO;
@@ -207,7 +209,11 @@ void st_Main()
 		visibility += projectedLength * 0.25 * (arc0 + arc1);
 	}
 
+#ifdef ST_AO_DEPTH_MIPS
 	float ao = clamp(visibility / float(u_AO.SliceCount), 0.0, 1.0);
+#else
+	float ao = clamp(visibility / float(u_AO.SliceCount), 0.0, u_AO.MostVisibility);
+#endif
 	o_AmbientOcclusion[pixel] = float4(pow(ao, u_AO.Intensity));
 }
 

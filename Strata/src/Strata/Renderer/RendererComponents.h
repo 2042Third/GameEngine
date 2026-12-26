@@ -250,13 +250,13 @@ namespace Strata
 	// axis), whose surfaces reflect the whole scene, drawn once more from the mirrored camera: polished walls, still water, wet
 	// floors. It is no surface itself: the opaque surfaces that lie in the rectangle within Thickness of it take its picture, by
 	// their own material. Each plane in view costs a view of the scene, so a renderer draws the few that matter most
-	// (SceneRendererSpecification::MaxPlanarReflections, PlanarReflectionOrder; DeveloperGuide "Planar reflections").
+	// (PlanarReflectionsLevel, PlanarReflectionOrder; DeveloperGuide "Planar reflections").
 	struct PlanarReflectionComponent
 	{
 		glm::vec2 Size = { 10.0f, 10.0f }; // Meters along the entity's X and Z
 		float Thickness = 0.05f;           // Meters from the plane within which surfaces take the reflection
 		float BlendDistance = 0.25f;       // Meters inside the rectangle's edges over which it fades out (0: a framed mirror)
-		float Resolution = 1.0f;           // Multiplies the renderer's PlanarReflectionScale (the picture never exceeds the view)
+		float Resolution = 1.0f;           // Multiplies the quality's share of the view's size (the picture never exceeds the view)
 		float MaxRoughness = 0.5f;         // Rougher surfaces keep the reflection they have without it
 		float Distortion = 1.0f;           // How much of the surfaces' normal maps bends it
 		float MaxDistance = 100.0f;        // Meters from the camera where it has faded out, over the last fifth (its cost ends there)

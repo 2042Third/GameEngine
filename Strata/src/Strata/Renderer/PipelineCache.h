@@ -20,7 +20,7 @@ namespace Strata
 	// their address. What is made stays until the renderer shuts down, also when its renderer goes: another often follows that needs
 	// the same (a project opened again, a thumbnail, a mirror that comes back).
 	//
-	// Main thread only. PrepareGraphicsPipeline alone compiles on a worker, whose job touches nothing but the device.
+	// Main thread only. The Prepare functions alone compile on a worker, whose job touches nothing but the device.
 	class PipelineCache
 	{
 	public:
@@ -43,6 +43,8 @@ namespace Strata
 		// Has the pipeline compiled on a worker, unless it is there or on its way. True once GetGraphicsPipeline returns without
 		// compiling or waiting (also after a failure: GetGraphicsPipeline then tries once more and reports it).
 		bool PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo);
+		// The same for GetComputePipeline.
+		bool PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc);
 
 		// What was created since the start, for tests and the pictures of what a renderer costs: requests a cached object answered
 		// are not counted.
@@ -55,7 +57,7 @@ namespace Strata
 			uint32_t ShaderSpecializations = 0;
 		};
 		const Counts& GetCreatedCounts() const { return m_Created; }
-		// PrepareGraphicsPipeline's calls since the start, whatever answered them: whether something prepared at all.
+		// The two Prepare functions' calls since the start, whatever answered them: whether something prepared at all.
 		uint64_t GetPrepareRequestCount() const { return m_PrepareRequests; }
 
 		// Whether two pipelines of these descriptions are the same (exposed for tests: a field this misses would hand a pass
@@ -68,6 +70,13 @@ namespace Strata
 			nvrhi::GraphicsPipelineDesc Desc; // Holds its shaders and layouts, so that their addresses stay theirs
 			nvrhi::FramebufferInfo Framebuffer;
 			Ref<nvrhi::GraphicsPipelineHandle> Pipeline; // Written by the job until it completed
+			JobHandle Job;
+		};
+
+		struct ComputeEntry
+		{
+			nvrhi::ComputePipelineDesc Desc;
+			Ref<nvrhi::ComputePipelineHandle> Pipeline; // Written by the job until it completed
 			JobHandle Job;
 		};
 
@@ -86,12 +95,13 @@ namespace Strata
 		};
 
 		GraphicsEntry* FindGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo);
+		ComputeEntry* FindCompute(const nvrhi::ComputePipelineDesc& desc);
 
 		nvrhi::IDevice* m_Device;
 		// Searched from the front: a few hundred entries told apart by their first pointers, and renderers keep what they were
 		// given, so a frame that needs nothing new never searches.
 		std::vector<GraphicsEntry> m_GraphicsPipelines;
-		std::vector<std::pair<nvrhi::ComputePipelineDesc, nvrhi::ComputePipelineHandle>> m_ComputePipelines;
+		std::vector<ComputeEntry> m_ComputePipelines;
 		std::vector<std::pair<nvrhi::BindingLayoutDesc, nvrhi::BindingLayoutHandle>> m_BindingLayouts;
 		std::vector<InputLayoutEntry> m_InputLayouts;
 		std::vector<SpecializationEntry> m_Specializations;

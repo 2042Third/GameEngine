@@ -74,16 +74,16 @@ OutdoorRay MakeOutdoorRay(float3 start, float3 direction, float distance)
 	return ray;
 }
 
-// Finds the rooms a new ray crosses.
+// Finds the rooms a new ray crosses (one whose walk may begin past its start: Position).
 void FindRooms(inout OutdoorRay ray)
 {
 	uint count = min(u_Rooms[0].RoomCounts.x, ST_MAX_ROOMS);
 	for (uint room = 0u; room < count; room++)
 	{
 		float2 span = GetRoomSpan(room, ray.Start, ray.Direction);
-		if (span.x <= 0.0 && span.y >= ray.End)
+		if (span.x <= ray.Position && span.y >= ray.End)
 		{
-			// All of it lies in this room, as what a camera in a room sees does: nothing to walk.
+			// All of it that is left to walk lies in this room, as what a camera in a room sees does.
 			ray.Position = ray.End;
 			return;
 		}

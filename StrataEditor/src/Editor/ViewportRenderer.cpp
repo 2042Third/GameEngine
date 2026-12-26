@@ -391,6 +391,7 @@ namespace Strata
 			specification.GlobalIllumination.VoxelizeTrianglesPerFrame = 0;
 			specification.GlobalIllumination.VoxelizeTrianglesOnCut = 0;
 		}
+		specification.MaxPlanarReflections = SceneRendererSpecification::c_MaxPlanarReflections; // As many as the quality says
 		switches.Apply(specification);
 		m_Renderer = CreateScope<SceneRenderer>(specification);
 	}
@@ -475,6 +476,7 @@ namespace Strata
 		options.MotionBlur = !m_SingleImages && view.FromScene && context.IsPlaying();
 		// Depth of field is a lens's, not a moment's: views and captures through a scene camera show it, playing or not.
 		options.Lens = view.Lens;
+		options.PlanarReflections = m_PlanarReflections;
 		// A capture taken again is the same picture: its film grain keeps one pattern.
 		if (m_SingleImages)
 			options.GrainSeed = 0;

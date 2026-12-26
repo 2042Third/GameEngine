@@ -295,9 +295,14 @@ TEST_SUITE("Renderer.PlanarReflectionOrder")
 			CHECK(mirror.Quality.MaxShadowedLocalLights == view.Quality.MaxShadowedLocalLights);
 			CHECK(mirror.HDROutputOnly);
 			// A half-size picture's pixels are twice the view's as they are: the errors double only as the picture grows to its size.
-			CHECK(view.PlanarReflectionScale == 0.5f);
-			CHECK(mirror.Quality.LODErrorPixels == view.Quality.LODErrorPixels);
-			CHECK(mirror.Quality.MinProjectedPixels == std::max(view.Quality.MinProjectedPixels, 1.0f));
+			const float detail = preset == RendererQualityPreset::Ultra ? 2.0f : 1.0f;
+			CHECK(view.GetPlanarReflectionScale() == 0.5f * detail);
+			CHECK(mirror.Quality.LODErrorPixels == detail * view.Quality.LODErrorPixels);
+			CHECK(mirror.Quality.MinProjectedPixels == std::max(view.Quality.MinProjectedPixels, detail));
+			// The quality says how many planes show, up to the renderer's own limit.
+			CHECK(view.GetPlanarReflectionLimit() == (preset == RendererQualityPreset::Low || preset == RendererQualityPreset::Medium ? 1u : 2u));
+			CHECK(mirror.GetPlanarReflectionLimit() == 0);
+			CHECK(SceneRendererSpecification().GetPlanarReflectionLimit() == 0);
 			const RendererQualitySettings whole = SceneRendererSpecification::GetReflectionQuality(view.Quality, 1.0f);
 			CHECK(whole.LODErrorPixels == 2.0f * view.Quality.LODErrorPixels);
 			CHECK(whole.MinProjectedPixels == std::max(view.Quality.MinProjectedPixels, 2.0f));

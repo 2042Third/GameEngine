@@ -113,12 +113,6 @@ namespace Strata
 			return reason;
 		}
 
-		// How a planar reflection lies on the surfaces in its plane, before the forward pass composes any.
-		std::string NoSurfaceShowsPlanes(const PlanarReflectionComponent&)
-		{
-			return "Being built: surfaces do not show the reflection yet";
-		}
-
 		// The options shown under another name than the stored one's.
 		PropertyOptions Named(PropertyOptions options, std::string displayName)
 		{
@@ -563,11 +557,12 @@ namespace Strata
 
 		const float priorityRange = static_cast<float>(PlanarReflectionComponent::c_PriorityRange);
 		ComponentRegistry::Register<PlanarReflectionComponent>("PlanarReflection")
-			.DisplayName("Planar Reflection (in progress)")
+			.DisplayName("Planar Reflection")
 			.Category("Rendering")
 			.Description("A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a "
-				"polished wall, still water, a wet floor). It mirrors on its +Y side (the green axis); lay it on the surface. Each one in view "
-				"draws the scene once more. Being built: surfaces do not show it yet")
+				"polished wall, a wet floor, still water with an opaque material). It mirrors on its +Y side (the green axis). Each one in view "
+				"draws the scene once more; the graphics quality says how many show at once (Planar reflections). Nothing shows? Put it on the "
+				"surface's face, not in its middle; the material must be opaque and smoother than Max Roughness")
 			.Section("Mirror")
 			.Property("Size", &PlanarReflectionComponent::Size, { .Tooltip = "Meters along the entity's X and Z axes, times its scale: the outline "
 				"in the Scene view", .Flags = PropertyFlags::HorizontalAxes, .Min = PlanarReflectionComponent::c_MinSize, .Max = c_Unbounded, .Speed = 0.05f })
@@ -577,19 +572,18 @@ namespace Strata
 				"rectangle's edges over which the reflection fades out; 0 for a framed mirror"))
 			.Section("Surface")
 			.Property("MaxRoughness", &PlanarReflectionComponent::MaxRoughness, WithTooltip(Slider(0.0f, 1.0f), "Surfaces rougher than this do not take "
-				"the reflection: they would blur it away"))
+				"the reflection: they would blur it away. It fades out over the last 30% below"))
 			.Property("Distortion", &PlanarReflectionComponent::Distortion, WithTooltip(Range(0.0f, 10.0f, 0.01f), "How strongly the surfaces' normal "
 				"maps bend the reflection (ripples on water): 1 as the normals say, 0 a flat mirror"))
 			.Section("Cost")
 			.Property("Resolution", &PlanarReflectionComponent::Resolution, WithTooltip(Range(PlanarReflectionComponent::c_MinResolution,
-				PlanarReflectionComponent::c_MaxResolution, 0.01f), "Multiplies the reflection's resolution, half the view's each way: 2 is sharp and "
-				"costs most, 0.5 is enough for rough floors. The image itself is never drawn at another resolution"))
+				PlanarReflectionComponent::c_MaxResolution, 0.01f), "Multiplies the reflection's resolution, half the view's each way (all of it at Ultra): below Ultra a "
+				"mirror you stand in front of is soft, and 2 makes it sharp and costs most; 0.5 is enough for rough floors. The image itself is never drawn at another resolution"))
 			.Property("MaxDistance", &PlanarReflectionComponent::MaxDistance, WithTooltip(Range(0.0f, c_Unbounded, 0.5f), "Meters from the camera where "
 				"the reflection has faded out, over the last fifth; beyond it the plane costs nothing"))
 			.Property("DrawEffects", &PlanarReflectionComponent::DrawEffects, WithTooltip({}, "Particle effects (fire, smoke) show in the reflection"))
 			.Property("Priority", &PlanarReflectionComponent::Priority, WithTooltip(Range(-priorityRange, priorityRange, 0.1f), "When more planes are in "
 				"view than are drawn, the higher priority wins (then the larger on screen)"));
-		SetInactiveReasons<PlanarReflectionComponent>({ "Thickness", "BlendDistance", "MaxRoughness", "Distortion" }, &NoSurfaceShowsPlanes);
 
 		ComponentRegistry::Register<PostProcessComponent>("PostProcess")
 			.DisplayName("Post Process")

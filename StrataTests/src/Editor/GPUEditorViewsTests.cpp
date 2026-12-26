@@ -549,6 +549,36 @@ TEST_SUITE("GPU.Editor.Views")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Of the quad's views only the active one draws a mirror's reflection")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: no clip distances");
+			return;
+		}
+		ViewsEditor views(gpu, "ViewsMirror");
+		EditorViewport& viewport = views.Editor.Context().GetViewport();
+		views.Editor.Run("viewport.setLayout", { { "layout", "quad" }, { "activeView", 1 } });
+		// Over the floor, wide enough that the Top view (2) and the perspective one (1) both see its face.
+		Entity mirror = views.Editor.Context().GetEditScene()->CreateEntity("Mirror");
+		mirror.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.01f, 0.0f);
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(20.0f);
+		const auto draws = [&](uint32_t slot)
+		{
+			ViewportRenderer* renderer = viewport.GetView(slot).GetRenderer();
+			return renderer && renderer->GetSceneRenderer().GetStats().PlanarReflections > 0;
+		};
+		for (const uint32_t active : { 1u, 2u, 1u })
+		{
+			CAPTURE(active);
+			views.Editor.Run("viewport.setLayout", { { "activeView", active } });
+			CHECK(views.FramesUntil([&]() { return draws(active) && !draws(3 - active) && !draws(3) && !draws(4); }));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A click in the quad's Top view picks what it shows there, and a click where it shows nothing clears")
 	{
 		GPUContext gpu;

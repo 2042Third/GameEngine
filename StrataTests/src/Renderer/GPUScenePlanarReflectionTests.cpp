@@ -87,6 +87,125 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	// `temporal`: its frames have motion vectors, for which the passes have forms of their own.
+	void CheckPreparation(GPUContext& gpu, bool temporal)
+	{
+		ScopedJobSystem jobs(2, 1); // The pipelines compile beside the frames, as in a program
+		SceneTestAssets assets;
+		TestSkinningPoses poses;
+		Scene scene;
+		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat, false);
+		GetPostProcess(scene).AntiAliasing = temporal;
+		GetPostProcess(scene).AntiAliasingMethod = AntiAliasingMode::TAA;
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+		// Decals far below: the scene has some, and neither view does.
+		Entity decal = scene.CreateEntity("Decal");
+		decal.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -200.0f, 0.0f);
+		decal.AddComponent<DecalComponent>().Material = assets.AddMaterial(MaterialProperties {});
+		const glm::vec3 eye(0.6f, 2.5f, 4.5f);
+		// The view of the scene in which the mirror is behind the camera's back is one from below it.
+		const SceneCamera away = LookAt(glm::vec3(0.6f, -2.0f, 6.0f), glm::vec3(0.0f, 0.5f, 0.0f));
+		const SceneCamera toward = LookAt(eye, glm::vec3(0.0f, 0.2f, 0.0f));
+		SceneRendererSpecification specification = MirrorSpecification();
+		specification.SpreadLightingUpdates = true;
+		specification.TemporalAntiAliasing = temporal;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+
+		// The first frame shows the mirror while its view is still being prepared.
+		const uint64_t requests = Renderer::GetPipelines().GetPrepareRequestCount();
+		REQUIRE(renderer.Render(scene, toward));
+		const PipelineCache::Counts first = Renderer::GetPipelines().GetCreatedCounts();
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Preparing);
+		CHECK(renderer.GetStats().PlanarReflections == 0);
+		// Turned away, it goes on; what the view needs is there once the mirror shows.
+		const auto inAMinute = []() { return std::chrono::steady_clock::now() + std::chrono::seconds(60); };
+		auto deadline = inAMinute();
+		while (!renderer.ArePlanarReflectionsReady() && std::chrono::steady_clock::now() < deadline)
+		{
+			REQUIRE(renderer.Render(scene, away));
+			CHECK(FindReflection(renderer, mirror).State == PlanarState::BehindMirror);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(renderer.ArePlanarReflectionsReady());
+		const PipelineCache::Counts before = Renderer::GetPipelines().GetCreatedCounts();
+		// The mirrored view's renderer adds the clipped forms of the scene's pipelines; the first frame asked for every compute pass.
+		MESSAGE("pipelines made for the mirrored view: ", before.GraphicsPipelines - first.GraphicsPipelines, " graphics, ",
+			before.ComputePipelines - first.ComputePipelines, " compute");
+		CHECK(before.ComputePipelines == first.ComputePipelines);
+		CHECK(Renderer::GetPipelines().GetPrepareRequestCount() > requests);
+		REQUIRE(renderer.Render(scene, toward));
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+		CHECK(renderer.GetStats().TemporalAntiAliasing == temporal);
+		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == before.GraphicsPipelines);
+		CHECK(Renderer::GetPipelines().GetCreatedCounts().ComputePipelines == before.ComputePipelines);
+
+		// A decal comes into the mirror: once another renderer has compiled the ordinary forms that lay it, nothing is missing.
+		decal.GetComponent<TransformComponent>().Translation = glm::vec3(-1.2f, 0.8f, -0.8f);
+		decal.MarkModified<TransformComponent>();
+		specification.MaxPlanarReflections = 0;
+		SceneRenderer plain(specification);
+		plain.SetViewportSize(c_Size, c_Size);
+		REQUIRE(plain.Render(scene, toward));
+		REQUIRE(plain.GetStats().DecalShading);
+		const PipelineCache::Counts withDecals = Renderer::GetPipelines().GetCreatedCounts();
+		REQUIRE(renderer.Render(scene, toward));
+		CHECK(renderer.GetStats().DecalShading);
+		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == withDecals.GraphicsPipelines);
+
+		// Turned away and back, the plane finds its view as it left it.
+		nvrhi::ITexture* picture = FindReflection(renderer, mirror).Color;
+		REQUIRE(renderer.Render(scene, away));
+		REQUIRE(renderer.Render(scene, toward));
+		CHECK(FindReflection(renderer, mirror).Color == picture);
+
+		// A hidden view lets its targets go, its mirrors' too, and shows the mirror again in its next frame.
+		renderer.SetViewportSize(0, 0);
+		CHECK_FALSE(renderer.Render(scene, toward));
+		renderer.SetViewportSize(c_Size, c_Size);
+		REQUIRE(renderer.Render(scene, toward));
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+
+		// The last plane gone, the view goes once the GPU has finished with it, without a wait for the device, and one that comes back
+		// is drawn again.
+		CHECK(renderer.GetStats().PlanarViews == 1);
+		CHECK(renderer.GetStats().RetiredPlanarViews == 0);
+		const uint64_t waits = gpu.GetDevice().GetCounters().IdleWaits;
+		scene.DestroyEntity(mirror);
+		REQUIRE(renderer.Render(scene, toward));
+		CHECK(renderer.GetPlanarReflections().empty());
+		CHECK(renderer.ArePlanarReflectionsReady());
+		CHECK(renderer.GetStats().PlanarViews == 0);
+		CHECK(renderer.GetStats().RetiredPlanarViews == 1);
+		gpu.GetNvrhiDevice()->waitForIdle(); // The test's own, past the counter
+		REQUIRE(renderer.Render(scene, toward));
+		CHECK(renderer.GetStats().RetiredPlanarViews == 0);
+		CHECK(gpu.GetDevice().GetCounters().IdleWaits == waits);
+		deadline = inAMinute();
+		mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+		do
+		{
+			REQUIRE(renderer.Render(scene, toward));
+		} while (FindReflection(renderer, mirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline);
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+
+		// Another scene (a level after its loading screen) draws with other pipelines: its mirror waits for a frame of it.
+		Scene next;
+		AddNeutralPostProcess(next);
+		const Entity nextMirror = AddMirror(next, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+		REQUIRE(renderer.Render(next, toward));
+		CHECK(FindReflection(renderer, nextMirror).State == PlanarState::Preparing);
+		CHECK_FALSE(renderer.ArePlanarReflectionsReady());
+		deadline = inAMinute();
+		do
+		{
+			REQUIRE(renderer.Render(next, toward));
+		} while (FindReflection(renderer, nextMirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline);
+		CHECK(FindReflection(renderer, nextMirror).State == PlanarState::Drawn);
+		scene.UnregisterService<ISkinningPoses>(poses);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 }
 
 TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
@@ -241,6 +360,25 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		CHECK(renderer.GetStats().PlanarReflections == 1);
 		CHECK(FindReflection(renderer, lesser).Color == nullptr);
 
+		// The quality has its say in how many, the renderer's limit above it, and a frame may ask for none.
+		RendererQualitySettings quality = MirrorSpecification().Quality;
+		quality.PlanarReflections = PlanarReflectionsLevel::Off;
+		renderer.SetQuality(quality);
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(renderer.GetStats().PlanarReflections == 0);
+		CHECK(renderer.FindPlanarRenderer(greater.GetHandle()) == nullptr);
+		quality.PlanarReflections = PlanarReflectionsLevel::Two;
+		renderer.SetQuality(quality);
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(renderer.GetStats().PlanarReflections == 1);
+		SceneRenderOptions without;
+		without.PlanarReflections = false;
+		REQUIRE(renderer.Render(scene, camera, nullptr, without));
+		CHECK(renderer.GetStats().PlanarReflections == 0);
+		CHECK(renderer.FindPlanarRenderer(greater.GetHandle()) == nullptr);
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(FindReflection(renderer, greater).State == PlanarState::Drawn);
+
 		// The smaller by its priority, and the larger one's texture is taken over: one view serves one plane at a time.
 		lesser.GetComponent<PlanarReflectionComponent>().Priority = 1;
 		REQUIRE(renderer.Render(scene, camera));
@@ -280,121 +418,103 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		CheckViewUnchanged(gpu, true);
 	}
 
+	TEST_CASE("A mirror's first frame meets materials laid by box projection and glass, with motion vectors, before its view can draw them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		ScopedJobSystem jobs(2, 1);
+		SceneTestAssets assets;
+		Scene scene;
+		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+		postProcess.AntiAliasing = true;
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA; // Its frames have motion vectors, whose shaders a new view does not have
+		AddSun(scene, glm::vec3(-0.4f, -1.0f, -0.6f), 2.0f);
+		MaterialProperties boxes;
+		boxes.UVProjection = MaterialUVProjection::BoxObject;
+		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(boxes), glm::vec3(-0.8f, 0.5f, 0.0f), "Box projected");
+		MaterialProperties glass;
+		glass.Transmission = 1.0f;
+		AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(glass), glm::vec3(0.8f, 0.5f, 0.0f), "Glass");
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+		SceneRendererSpecification specification = MirrorSpecification();
+		specification.SpreadLightingUpdates = true;
+		specification.TemporalAntiAliasing = true;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		const SceneCamera camera = LookAt(glm::vec3(0.6f, 2.5f, 4.5f), glm::vec3(0.0f, 0.2f, 0.0f));
+		REQUIRE(renderer.Render(scene, camera));
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Preparing);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (FindReflection(renderer, mirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline)
+		{
+			REQUIRE(renderer.Render(scene, camera));
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A renderer of moving pictures prepares its mirrors before one shows, and lets them go without waiting")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		if (SkipWithoutClipDistances(gpu))
 			return;
-		ScopedJobSystem jobs(2, 1); // The pipelines compile beside the frames, as in a program
-		SceneTestAssets assets;
-		TestSkinningPoses poses;
-		Scene scene;
-		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat, false);
-		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
-		// Decals far below: the scene has some, and neither view does.
-		Entity decal = scene.CreateEntity("Decal");
-		decal.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, -200.0f, 0.0f);
-		decal.AddComponent<DecalComponent>().Material = assets.AddMaterial(MaterialProperties {});
-		const glm::vec3 eye(0.6f, 2.5f, 4.5f);
-		// The view of the scene in which the mirror is behind the camera's back is one from below it.
-		const SceneCamera away = LookAt(glm::vec3(0.6f, -2.0f, 6.0f), glm::vec3(0.0f, 0.5f, 0.0f));
-		const SceneCamera toward = LookAt(eye, glm::vec3(0.0f, 0.2f, 0.0f));
-		SceneRendererSpecification specification = MirrorSpecification();
-		specification.SpreadLightingUpdates = true;
-		SceneRenderer renderer(specification);
-		renderer.SetViewportSize(c_Size, c_Size);
+		CheckPreparation(gpu, false);
+	}
 
-		// The first frame shows the mirror while its view is still being prepared.
-		const uint64_t requests = Renderer::GetPipelines().GetPrepareRequestCount();
-		REQUIRE(renderer.Render(scene, toward));
-		const PipelineCache::Counts first = Renderer::GetPipelines().GetCreatedCounts();
-		CHECK(FindReflection(renderer, mirror).State == PlanarState::Preparing);
-		CHECK(renderer.GetStats().PlanarReflections == 0);
-		// Turned away, it goes on; what the view needs is there once the mirror shows.
-		const auto inAMinute = []() { return std::chrono::steady_clock::now() + std::chrono::seconds(60); };
-		auto deadline = inAMinute();
-		while (!renderer.ArePlanarReflectionsReady() && std::chrono::steady_clock::now() < deadline)
+	TEST_CASE("A renderer with temporal anti-aliasing prepares its mirrors, their motion vectors' forms too, before one shows")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		CheckPreparation(gpu, true);
+	}
+
+	TEST_CASE("A mirror that comes once anti-aliasing has changed is drawn all the same")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		ScopedJobSystem jobs(2, 1);
+		for (const bool temporalFirst : { true, false })
 		{
-			REQUIRE(renderer.Render(scene, away));
-			CHECK(FindReflection(renderer, mirror).State == PlanarState::BehindMirror);
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			CAPTURE(temporalFirst);
+			// The pipelines of the frames before, of the prepass and the glass with motion vectors or without, are the renderer's still.
+			SceneTestAssets assets;
+			Scene scene;
+			PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+			postProcess.AntiAliasing = temporalFirst;
+			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+			AddSun(scene, glm::vec3(-0.4f, -1.0f, -0.6f), 2.0f);
+			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(MaterialProperties {}), glm::vec3(-0.8f, 0.5f, 0.0f), "Cube");
+			MaterialProperties glass;
+			glass.Transmission = 1.0f;
+			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(glass), glm::vec3(0.8f, 0.5f, 0.0f), "Glass");
+			SceneRendererSpecification specification = MirrorSpecification();
+			specification.SpreadLightingUpdates = true;
+			specification.TemporalAntiAliasing = true;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			const SceneCamera camera = LookAt(glm::vec3(0.6f, 2.5f, 4.5f), glm::vec3(0.0f, 0.2f, 0.0f));
+			for (int frame = 0; frame < 3; frame++)
+				REQUIRE(renderer.Render(scene, camera));
+			CHECK(renderer.GetStats().TemporalAntiAliasing == temporalFirst);
+			postProcess.AntiAliasing = !temporalFirst;
+			Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			do
+			{
+				REQUIRE(renderer.Render(scene, camera));
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			} while (FindReflection(renderer, mirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline);
+			CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
+			CHECK(renderer.GetStats().TemporalAntiAliasing == !temporalFirst);
 		}
-		REQUIRE(renderer.ArePlanarReflectionsReady());
-		const PipelineCache::Counts before = Renderer::GetPipelines().GetCreatedCounts();
-		// The mirrored view's renderer adds the clipped forms of the scene's pipelines, none of its own compute passes.
-		MESSAGE("pipelines made for the mirrored view: ", before.GraphicsPipelines - first.GraphicsPipelines, " graphics, ",
-			before.ComputePipelines - first.ComputePipelines, " compute");
-		CHECK(before.ComputePipelines == first.ComputePipelines);
-		CHECK(Renderer::GetPipelines().GetPrepareRequestCount() > requests);
-		REQUIRE(renderer.Render(scene, toward));
-		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
-		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == before.GraphicsPipelines);
-		CHECK(Renderer::GetPipelines().GetCreatedCounts().ComputePipelines == before.ComputePipelines);
-
-		// A decal comes into the mirror: once another renderer has compiled the ordinary forms that lay it, nothing is missing.
-		decal.GetComponent<TransformComponent>().Translation = glm::vec3(-1.2f, 0.8f, -0.8f);
-		decal.MarkModified<TransformComponent>();
-		specification.MaxPlanarReflections = 0;
-		SceneRenderer plain(specification);
-		plain.SetViewportSize(c_Size, c_Size);
-		REQUIRE(plain.Render(scene, toward));
-		REQUIRE(plain.GetStats().DecalShading);
-		const PipelineCache::Counts withDecals = Renderer::GetPipelines().GetCreatedCounts();
-		REQUIRE(renderer.Render(scene, toward));
-		CHECK(renderer.GetStats().DecalShading);
-		CHECK(Renderer::GetPipelines().GetCreatedCounts().GraphicsPipelines == withDecals.GraphicsPipelines);
-
-		// Turned away and back, the plane finds its view as it left it.
-		nvrhi::ITexture* picture = FindReflection(renderer, mirror).Color;
-		REQUIRE(renderer.Render(scene, away));
-		REQUIRE(renderer.Render(scene, toward));
-		CHECK(FindReflection(renderer, mirror).Color == picture);
-
-		// A hidden view lets its targets go, its mirrors' too, and shows the mirror again in its next frame.
-		renderer.SetViewportSize(0, 0);
-		CHECK_FALSE(renderer.Render(scene, toward));
-		renderer.SetViewportSize(c_Size, c_Size);
-		REQUIRE(renderer.Render(scene, toward));
-		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
-
-		// The last plane gone, the view goes once the GPU has finished with it, without a wait for the device, and one that comes back
-		// is drawn again.
-		CHECK(renderer.GetStats().PlanarViews == 1);
-		CHECK(renderer.GetStats().RetiredPlanarViews == 0);
-		const uint64_t waits = gpu.GetDevice().GetCounters().IdleWaits;
-		scene.DestroyEntity(mirror);
-		REQUIRE(renderer.Render(scene, toward));
-		CHECK(renderer.GetPlanarReflections().empty());
-		CHECK(renderer.ArePlanarReflectionsReady());
-		CHECK(renderer.GetStats().PlanarViews == 0);
-		CHECK(renderer.GetStats().RetiredPlanarViews == 1);
-		gpu.GetNvrhiDevice()->waitForIdle(); // The test's own, past the counter
-		REQUIRE(renderer.Render(scene, toward));
-		CHECK(renderer.GetStats().RetiredPlanarViews == 0);
-		CHECK(gpu.GetDevice().GetCounters().IdleWaits == waits);
-		deadline = inAMinute();
-		mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
-		do
-		{
-			REQUIRE(renderer.Render(scene, toward));
-		} while (FindReflection(renderer, mirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline);
-		CHECK(FindReflection(renderer, mirror).State == PlanarState::Drawn);
-
-		// Another scene (a level after its loading screen) draws with other pipelines: its mirror waits for a frame of it.
-		Scene next;
-		AddNeutralPostProcess(next);
-		const Entity nextMirror = AddMirror(next, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
-		REQUIRE(renderer.Render(next, toward));
-		CHECK(FindReflection(renderer, nextMirror).State == PlanarState::Preparing);
-		CHECK_FALSE(renderer.ArePlanarReflectionsReady());
-		deadline = inAMinute();
-		do
-		{
-			REQUIRE(renderer.Render(next, toward));
-		} while (FindReflection(renderer, nextMirror).State != PlanarState::Drawn && std::chrono::steady_clock::now() < deadline);
-		CHECK(FindReflection(renderer, nextMirror).State == PlanarState::Drawn);
-		scene.UnregisterService<ISkinningPoses>(poses);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -473,6 +593,27 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 				CHECK(own * 1024.0f > 1.0f);
 				CHECK(seen == doctest::Approx(own).epsilon(0.06));
 			}
+
+			// A perfect mirror there shows the picture and none of the field's own reflections.
+			mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+			Entity surface = AddMirrorSurface(assets, scene, glm::vec3(0.0f, 2.75f, 3.5f), facesBack, glm::vec2(5.5f));
+			specification.EntityIDs = true;
+			SceneRenderer reflecting(specification);
+			settle(reflecting, camera);
+			const ReadbackImage picture = ReadColor(FindReflection(reflecting, mirror).Color);
+			const ReadbackImage image = ReadColor(reflecting.GetHDRTexture());
+			const std::vector<glm::uvec2> pixels = FindPixels(reflecting, surface);
+			CHECK(pixels.size() > 4000);
+			int codes = 0;
+			for (const glm::uvec2& pixel : pixels)
+			{
+				for (int channel = 0; channel < 3; channel++)
+				{
+					codes = std::max(codes, std::abs(GetCode(ReadHalfTexel(image, pixel.x, pixel.y)[channel] * 16.0f)
+						- GetCode(ReadHalfTexel(picture, c_Size - 1 - pixel.x, pixel.y)[channel] * 16.0f)));
+				}
+			}
+			CHECK(codes <= 1);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

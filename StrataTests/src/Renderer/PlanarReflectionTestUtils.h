@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 // Helpers of the tests that draw mirrors (GPU.SceneRenderer.PlanarReflections).
@@ -22,6 +23,7 @@ namespace Strata::Tests
 		SceneRendererSpecification specification = ExactSpecification();
 		specification.MaxPlanarReflections = planes;
 		specification.PlanarReflectionScale = 1.0f;
+		specification.Quality.PlanarReflections = PlanarReflectionsLevel::TwoFull;
 		specification.SpreadLightingUpdates = false;
 		specification.FadeLevelsOfDetail = false;
 		return specification;
@@ -176,6 +178,61 @@ namespace Strata::Tests
 		for (Entity entity : hidden)
 			entity.GetComponent<MeshRendererComponent>().CastShadows = false;
 		return hidden;
+	}
+
+	// The picture a view of its own gives of what a drawn plane saw.
+	inline ReadbackImage RenderDirect(const SceneRendererSpecification& view, Scene& scene, const PlanarReflection& reflection, SceneRenderOptions options)
+	{
+		SceneRenderer direct(SceneRendererSpecification::ForReflection(view));
+		direct.SetViewportSize(reflection.Size.x, reflection.Size.y);
+		options.HDROutput = true;
+		options.ClipPlane = SceneClipPlane { .Point = reflection.Plane.Center + glm::dvec3(reflection.Plane.Normal) * PlanarReflectionOrder::GetClipOffset(reflection.Plane),
+			.Normal = reflection.Plane.Normal };
+		options.LightSources = false;
+		REQUIRE(direct.Render(scene, reflection.Camera, nullptr, options));
+		return ReadColor(direct.GetHDRTexture());
+	}
+
+	// A surface that reflects everything unchanged.
+	inline MaterialProperties PerfectMirror()
+	{
+		MaterialProperties properties;
+		properties.BaseColor = glm::vec4(1.0f);
+		properties.Metallic = 1.0f;
+		properties.Roughness = 0.0f;
+		return properties;
+	}
+
+	// A flat perfect mirror for a plane to lie on.
+	inline Entity AddMirrorSurface(SceneTestAssets& assets, Scene& scene, const glm::vec3& position, const glm::quat& rotation, const glm::vec2& size)
+	{
+		Entity surface = AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(PerfectMirror()), position, "Surface");
+		TransformComponent& transform = surface.GetComponent<TransformComponent>();
+		transform.Rotation = rotation;
+		transform.Scale = glm::vec3(size.x, 1.0f, size.y);
+		surface.GetComponent<MeshRendererComponent>().CastShadows = false;
+		return surface;
+	}
+
+	// The pixels in which the renderer's latest frame shows an entity with nothing blended over it.
+	inline std::vector<glm::uvec2> FindPixels(SceneRenderer& renderer, Entity entity)
+	{
+		ReadbackImage ids;
+		REQUIRE(Renderer::ReadTexture(renderer.GetEntityIDTexture(), ids));
+		REQUIRE(ids.BytesPerPixel == sizeof(uint32_t));
+		const ReadbackImage color = ReadColor(renderer.GetHDRTexture());
+		std::vector<glm::uvec2> pixels;
+		for (uint32_t y = 0; y < ids.Height; y++)
+		{
+			for (uint32_t x = 0; x < ids.Width; x++)
+			{
+				uint32_t id = 0;
+				std::memcpy(&id, ids.Pixels.data() + (static_cast<size_t>(y) * ids.Width + x) * sizeof(id), sizeof(id));
+				if (id == static_cast<uint32_t>(entity.GetHandle()) + 1 && ReadHalfTexel(color, x, y).w == 1.0f)
+					pixels.emplace_back(x, y);
+			}
+		}
+		return pixels;
 	}
 
 	inline bool SkipWithoutClipDistances(GPUContext& gpu)

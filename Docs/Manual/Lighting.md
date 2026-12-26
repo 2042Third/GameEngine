@@ -444,6 +444,24 @@ and need TAA to smooth them; at **Low** there are none.
 - The first frame of a view has nothing to reflect from yet: reflections appear from the second frame on (captures wait
   for it).
 
+## Planar reflections
+
+A **Planar Reflection** makes a flat surface show its whole reflection, also of what is behind the camera or beside the view: a wall mirror, a
+polished or wet floor, still water with an opaque material. Create an empty entity, add the component (typing "mirror" into **Add Component**
+finds it) and put it on the surface's face, its green axis pointing out of the mirror. **Size** is the rectangle's, times the entity's
+scale. Every surface that lies in the rectangle takes the reflection, blurred by its own roughness and bent by its normal map; nothing on
+the material changes.
+
+- **Nothing shows?** The rectangle has to lie on the surface's face, within its **Thickness** (0.05 m), not in the middle of the floor's block;
+  the material has to be opaque and smoother than **Max Roughness** (0.5; the reflection fades out over the last 30% below it).
+- **Cover the whole floor**, or let the rectangle end at a wall or where the material changes: beyond it the floor takes its light from the
+  probes, the sky or screen-space reflections, whose color and sharpness differ. **Blend Distance** softens the edge; set it to 0 for a mirror
+  with a frame.
+- **At most two show at once** in a view (one at Low and Medium), the highest **Priority** first: [Graphics.md](Graphics.md) says what they cost.
+- **A mirror you stand in front of looks soft** below the Ultra preset, which draws it at half the view's size: set **Resolution** to 2 for that
+  one. Rough floors do not need it.
+- A lamp shows as its bulb in a mirror. A light without any bulb or fixture shows nothing there, as it does when you look at it.
+
 ## Materials that keep their energy
 
 A rough metal scatters the light it receives between the tiny facets of its surface before it leaves; Strata counts that

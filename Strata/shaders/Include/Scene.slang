@@ -130,21 +130,23 @@ struct FrameConstants
 	// The atmosphere's sun disk: xyz toward the sun, w its angular radius (0: none); rgb its illuminance at the ground (lux)
 	float4 SunDiskDirection;
 	float4 SunDiskColor;
-	// x: 1 when the frame traced screen-space reflections (Forward.frag's u_ScreenReflections, SRV 18); y: 1 when the forward pass
+	// x: 1 when the frame has planar or screen-space reflections (Forward.frag's u_ScreenReflections, SRV 18); y: 1 when the forward pass
 	// joins global illumination's field into the diffuse indirect light (Include/GIField.slang, Include/IndirectLight.slang), z:
 	// the scene's GI intensity; w: the alpha^2 the directional light's disk adds to its highlight's lobe
 	// (RenderData::GetSunLobeAlpha2; Include/PBR.slang).
 	float4 ReflectionParams;
-	// x: what a capture turned off (ST_CAPTURE_*: SceneRendererSpecification's SpecularEnergyCompensation and HorizonFade); 0 in
-	// every other frame
+	// x: what a capture turned off (ST_CAPTURE_*: SceneRendererSpecification's SpecularEnergyCompensation and HorizonFade) and a
+	// mirrored view leaves out (the faces of its lights, SceneRenderOptions::LightSources); 0 in every other frame
 	uint4 CaptureSwitches;
 	// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane): what lies on its negative side is cut off. xyz: its unit
-	// normal, w: the camera's signed distance from it, so that dot(xyz, p) + w is the distance of a camera-relative point. Only the
-	// vertex shaders' ST_CLIP_PLANE variants read it; 0 in every other frame.
+	// normal, w: the camera's signed distance from it, so that dot(xyz, p) + w is the distance of a camera-relative point. The
+	// vertex shaders' ST_CLIP_PLANE variants cut at it, and the outdoor air begins at it (Include/OutdoorAir.slang); 0 in every
+	// other frame.
 	float4 ClipPlane;
 };
 #define ST_CAPTURE_NO_SPECULAR_ENERGY 1u
 #define ST_CAPTURE_NO_HORIZON_FADE    2u
+#define ST_CAPTURE_NO_LIGHT_FACES     4u
 
 ConstantBuffer<FrameConstants> u_Frame : register(b0);
 

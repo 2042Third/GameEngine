@@ -345,12 +345,17 @@ namespace Strata
 		// first frame is complete).
 		GlobalIlluminationSettings GlobalIllumination;
 
-		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws at most this many of the
-		// scene's planes, the most important in view (PlanarReflectionOrder), each as one more view of the scene by a renderer of its
-		// own (ForReflection), PlanarReflectionScale of the viewport's size each way. 0: none, and a frame costs nothing for them.
+		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws the most
+		// important of the scene's planes in view (PlanarReflectionOrder), as many as the quality says (PlanarReflectionsLevel) but at
+		// most this many, each as one more view of the scene by a renderer of its own (ForReflection). 0 (the default: tests, tools,
+		// thumbnails and bakes): none, and a frame costs nothing for them. The programs' views ask for c_MaxPlanarReflections.
+		// PlanarReflectionScale: the pictures' size, of the viewport's each way; 0: as the quality says.
 		uint32_t MaxPlanarReflections = 0;
-		float PlanarReflectionScale = 0.5f;
+		float PlanarReflectionScale = 0.0f;
 		static constexpr uint32_t c_MaxPlanarReflections = 4;
+		// The two with the quality's say.
+		uint32_t GetPlanarReflectionLimit() const;
+		float GetPlanarReflectionScale() const;
 
 		// Every frame asks for its HDR image alone (SceneRenderOptions::HDROutput): the targets of what follows it (bloom, tone
 		// mapping) are not made, and a frame that asks for more is refused.
@@ -561,8 +566,16 @@ namespace Strata
 		// The frame starts at this plane: surfaces, transparent ones and particles are cut off behind it, exactly, and what lies
 		// behind it is culled, while the lights there and the shadows cast from there stay (a mirrored view's scene: what stands
 		// behind the mirror must not show in it). World-space text and canvases, which a frame with HDROutput does not draw, are not
-		// cut. Needs GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
+		// cut. The outdoor air (haze, height fog) begins at the plane too, its distances still measured from the camera. Needs
+		// GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
 		std::optional<SceneClipPlane> ClipPlane;
+		// The faces of the scene's lights show: the atmosphere's sun disk, and the glow of area lights' surfaces
+		// (LightSurfaceComponent), which are black without. Off in a mirrored view: a light's highlight on the mirror is its face's
+		// reflection already.
+		bool LightSources = true;
+		// The scene's planar reflections are drawn where the renderer has them (SceneRendererSpecification::MaxPlanarReflections). Off, the
+		// frame shows their surfaces with the other reflections, and the memory they take goes.
+		bool PlanarReflections = true;
 		// The modules' effects (particles) are drawn. Off, no effect pass runs in the frame, as in a ProbeCapture.
 		bool DrawEffects = true;
 		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay
@@ -683,13 +696,24 @@ namespace Strata
 		// Drawn planes: the camera that saw the reflection and what it saw, in Size texels: luminance in nits times the frame's
 		// pre-exposure (RGBA16F) and depth (reversed-Z). A point the plane shows at (u, v) of Camera's view of the scene (without the
 		// frame's own jitter) lies at (1 - u, v) + Jitter / Size of them: in frames temporal anti-aliasing resolves the picture is
-		// jittered too, by Jitter of its own texels (+y down), so that the history gathers what a single picture this small cannot
-		// hold. The textures are valid until the renderer's next frame.
+		// jittered too, by Jitter of its own texels (+y down): the frame's own offset, turned left to right as the picture is. At the
+		// view's size each pixel then finds its sample at a texel's center, and a smaller picture gives the history what a single one
+		// cannot hold. The textures are valid until the renderer's next frame.
 		SceneCamera Camera;
 		glm::vec2 Jitter = glm::vec2(0.0f);
 		glm::uvec2 Size = glm::uvec2(0);
 		nvrhi::ITexture* Color = nullptr;
 		nvrhi::ITexture* Depth = nullptr;
+		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), BlurredLevels levels of each
+		// from half the picture's size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is.
+		// They are written as the frame shows the plane.
+		nvrhi::ITexture* Blurred = nullptr;
+		nvrhi::ITexture* Nearness = nullptr;
+		uint32_t BlurredLevels = 0;
+		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
+		// velocity target); null otherwise. PreviousPlane is where the plane was then.
+		nvrhi::ITexture* Motion = nullptr;
+		PlanarReflectionOrder::Plane PreviousPlane;
 	};
 
 	struct SceneRendererStats
@@ -1949,10 +1973,12 @@ namespace Strata
 		// Releases one set of cubes (through Renderer::ReleaseDeferred: frames in flight may sample them) and empties it.
 		static void ReleaseReflectionProbeState(std::optional<ReflectionProbeState>& state);
 		// The prepass's framebuffer of the frame: with the velocity target in a frame with motion vectors, and the surface target
-		// in one with screen-space reflections.
+		// in one with screen-space or planar reflections.
 		nvrhi::IFramebuffer* GetPrepassFramebuffer() const
 		{
-			return m_ReflectionFrame ? m_SurfacePrepassFramebuffer.Get() : m_MotionFrame ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get();
+			if (IsSurfaceFrame())
+				return m_MotionFrame ? m_SurfacePrepassFramebuffer.Get() : m_SurfaceStillFramebuffer.Get();
+			return m_MotionFrame ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get();
 		}
 		// Screen-space reflections' targets, their prepass framebuffer, the trace's layout, pipeline and binding sets (per history
 		// texture), made by the first frame that traces them; false (reported) when they cannot be created. Checkerboard
@@ -1970,10 +1996,39 @@ namespace Strata
 		// Hands every screen-space reflection resource of the viewport's size (both modes', with the color copy's history) to
 		// `released`: with the render targets, and when the quality's Reflections mode changes.
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
+		// The surface target and the prepass framebuffer that writes it, with the velocity target or without; made once.
+		bool EnsureSurfaceTarget(bool motion);
+		// The frame's prepass writes the surface target, for the reflections that read it.
+		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
+		// The traces' binding sets.
+		bool CreateScreenReflectionSets();
+		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* traced);
+		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
+		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
+		bool PreparePlanarSurfaces(bool atOnce);
+		// Has the prepass's other form compiled: with the surface target for one without, and the other way around.
+		bool PrepareSurfaceTwin(const PipelineKey& key);
+		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc(bool moving) const;
+		nvrhi::ComputePipelineDesc GetPlanarTemporalDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarMergeDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarPictureDesc(bool downsample) const;
+		void CreatePlanarSurfacePipelines(bool moving);
+		// The binding set of the resolve that follows the reflected images, reading the history's texture `index`.
+		nvrhi::IBindingSet* GetPlanarTemporalSet(uint32_t index);
+		// What the pass needs of a drawn plane in a frame of `camera`.
+		RenderData::PlanarSurfaceData GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component, const SceneCamera& camera) const;
+		// Lays the frame's planes (m_PlanarSurfaces) on the surfaces that take them, and what the screen-space trace found below them.
+		bool ComposePlanarSurfaces(nvrhi::ICommandList* commandList);
+		// Writes the levels rough surfaces read of a picture (PlanarReflection::Blurred), the frame's `plane`-th.
+		void BlurPlanarPicture(nvrhi::ICommandList* commandList, uint32_t plane);
+		bool MergeScreenReflections(nvrhi::ICommandList* commandList);
+		void ReleasePlanarSurfaces(std::vector<nvrhi::ResourceHandle>& released);
 		// What the scene binding sets bind at SRV 18: the reflections' target once made, else a black texture.
 		nvrhi::ITexture* GetBoundScreenReflections() const;
 		// The scene-color copy, its layout, pipeline and binding sets (one per level), made by the first frame that draws a
 		// transmissive surface; false (reported) when they cannot be created.
+		void CreateSceneColorLayout();
+		nvrhi::ComputePipelineDesc GetSceneColorDesc() const;
 		bool EnsureSceneColorResources();
 		// Copies the HDR image (the opaque surfaces and the sky) into the scene-color copy's levels (Effects/SceneColorCopy.comp,
 		// in GPU.Transparent), before the glass that reads it; in frames that copy for spatial reflections
@@ -1987,6 +2042,11 @@ namespace Strata
 		// target with its prepass framebuffer; with `keepContents` a buffer that grows keeps what it held (copied at the frame's
 		// start, RecordMotionGrowth). False (logged) when they cannot be created.
 		bool EnsureMotionResources(bool keepContents);
+		// Its shaders, the velocity target and the framebuffers that write it.
+		bool EnsureMotionTargets();
+		// The buffers of the previous frame's instances and joints the scene's binding sets name.
+		nvrhi::IBuffer* GetBoundPreviousInstances() const;
+		nvrhi::IBuffer* GetBoundPreviousPalette() const;
 		void RecordMotionGrowth(nvrhi::ICommandList* commandList);
 		// After the frame's draws: copies into the motion history what the scene's GPU copy wrote since the renderer's previous
 		// frame, or all of it with `full`.
@@ -2041,6 +2101,8 @@ namespace Strata
 		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
 		nvrhi::BindingSetHandle CreateAmbientOcclusionSet(nvrhi::ITexture* input, nvrhi::ITexture* output);
 		bool EnsureAmbientOcclusionDepth();
+		// The denoiser's form for frames with a clip plane (m_ClipPlane), whose surface occludes though the frame leaves it out.
+		nvrhi::ComputePipelineDesc GetClippedDenoiseDesc() const;
 		void ReleaseAmbientOcclusionTargets(std::vector<nvrhi::ResourceHandle>& released);
 		void ReleaseAmbientOcclusionDepth(std::vector<nvrhi::ResourceHandle>& released);
 		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
@@ -2139,10 +2201,13 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
-		// A pipeline's description, and the framebuffer whose formats it is made for, from a key as m_ScenePipelines holds it (with
-		// what GetScenePipeline takes from the frame).
-		std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> DescribeScenePipeline(const PipelineKey& key);
-		// Has the pipeline of such a key compiled on a worker; true once it is there.
+		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
+		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
+		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of
+		// a pass whose targets come late come with them.
+		nvrhi::IFramebuffer* GetScenePassFramebuffer(const PipelineKey& key) const;
+		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
+		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
 		bool PrepareScenePipeline(const PipelineKey& key);
 		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
 		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
@@ -2460,7 +2525,14 @@ namespace Strata
 			Scope<SceneRenderer> Renderer;
 			entt::entity Entity = entt::null;
 			uint64_t DrawnRender = 0; // This renderer's GetRenderCount after the latest frame it was drawn for
+			uint64_t MadeRender = 0;  // And after the frame that made its targets for its first picture, which the next frame draws
 			float Weight = 1.0f;      // The part of the plane's Fade that goes by time
+			PlanarReflectionOrder::Plane Plane; // Where the plane was in that frame
+			// PlanarReflection::Blurred and Nearness, and the binding set that writes each of their levels, with what the first reads.
+			nvrhi::TextureHandle Blurred;
+			nvrhi::TextureHandle Nearness;
+			std::vector<nvrhi::BindingSetHandle> LevelSets;
+			std::array<nvrhi::ITexture*, 4> LevelsBound = {};
 		};
 		// One whose planes have gone, until the GPU has finished with it: destroying a renderer waits for the device otherwise.
 		struct RetiredPlanarView
@@ -2479,6 +2551,8 @@ namespace Strata
 		// What the view a mirrored view belongs to lends it for a frame.
 		struct LentView
 		{
+			// The frame is a mirrored view's: its GPU time is the planar reflections'.
+			bool Mirrored = false;
 			std::optional<LentField> Field;
 			// The computed sky of its previous frame (EnvironmentMaps): never written by the borrower (BorrowEnvironment).
 			Ref<const EnvironmentMaps> Environment;
@@ -2487,6 +2561,12 @@ namespace Strata
 			bool Temporal = false;
 			glm::vec2 Jitter = glm::vec2(0.0f);
 			float NoiseTurn = 0.0f;
+			// Its frame has motion vectors, and so has the borrower's: against the view's previous frame, whose instances and joints the
+			// view still holds, and the borrower's own previous camera. MotionHistory: both are of the frame before this one.
+			bool Motion = false;
+			bool MotionHistory = false;
+			nvrhi::IBuffer* PreviousInstances = nullptr;
+			nvrhi::IBuffer* PreviousPalette = nullptr;
 		};
 		// What RenderPlanarReflections works with, kept so that frames allocate nothing.
 		struct PlanarCandidate
@@ -2511,9 +2591,15 @@ namespace Strata
 		// One plane's view at the frame's camera; fills the reflection's camera, size and textures. False when its renderer drew nothing.
 		bool RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
 			const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection);
+		// Makes the buffer of the frame's planes, which the screen-space traces name too, planes or not: it stays with the renderer.
+		bool EnsurePlanarSurfaceBuffer();
+		// Has the targets made that hold a drawn picture's blurred levels, and what writes them. False, reported, without them.
+		bool EnsurePictureLevels(PlanarView& planarView, const PlanarReflection& reflection);
 		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
 		// `decals`: the scene has some.
 		bool EnsurePlanarViews(uint32_t count, bool decals);
+		// Whether a view can draw in this frame: it has targets, and not only just for its first picture.
+		bool CanDrawPlanarView(const PlanarView& view) const;
 		// Has what a mirrored view draws with where this renderer draws with `key` compiled; true once it is there.
 		bool PrepareMirroredPipeline(const PipelineKey& key);
 		// The view of a plane, or one no plane of `shown` holds, of `size` texels if one is; null while every view is taken.
@@ -3145,6 +3231,7 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_AODepthPipeline;
 		nvrhi::ComputePipelineHandle m_GTAOLevelsPipeline;
 		nvrhi::ComputePipelineHandle m_AODenoisePipeline;
+		nvrhi::ComputePipelineHandle m_AODenoiseClippedPipeline; // GetClippedDenoiseDesc, made by the first such frame
 
 		// Post-processing (SceneRendererPost.cpp; the temporal history's own post sets below belong to the TAA's resources)
 		nvrhi::BindingLayoutHandle m_TonemapBindingLayout;
@@ -3447,14 +3534,64 @@ namespace Strata
 		std::vector<PlanarView> m_PlanarViews;
 		std::vector<RetiredPlanarView> m_RetiredPlanarViews;
 		uint64_t m_PlanarSceneId = 0;     // RenderScene::GetId of the scene whose planes the views are for (0: none)
-		uint64_t m_PlanarSceneRender = 0; // m_RenderCount before its first frame with planes
-		bool m_PlanarPipelinesReady = false;
+		// By whether a frame has motion vectors, as its pipelines are others then: m_RenderCount before that scene's first such frame with
+		// planes (nothing is known of what it draws with before), and whether the mirrored views have theirs.
+		std::array<std::optional<uint64_t>, 2> m_PlanarFormRenders;
+		std::array<bool, 2> m_PlanarPipelinesReady = {};
 		bool m_PlanarDecals = false; // The mirrored views' pipelines are prepared in the forms with decals too
 		bool m_PlanarReflectionsReady = true; // Every view's renderer has drawn a frame
 		uint32_t m_PlanarPendingAssets = 0; // What the frame's mirrored views still load
 		PlanarScratch m_PlanarScratch;
 		std::vector<entt::entity> m_PlanarWaiting; // Planes the latest frame showed without their reflections
 		std::optional<std::chrono::steady_clock::time_point> m_LastPlanarFadeTime;
+		// Their surfaces (SceneRendererPlanarSurfaces.cpp): the frame shows a plane, what the pass knows of its planes and their
+		// pictures in the same order, the target the forward pass reads (rgb the reflected light times the weight, a the weight), and
+		// the pipelines and binding sets of the pass and the merge, with the textures these name.
+		struct PlanarPicture
+		{
+			nvrhi::ITexture* Color = nullptr;
+			nvrhi::ITexture* Depth = nullptr;
+			nvrhi::ITexture* Motion = nullptr; // Null in a frame without motion vectors
+			nvrhi::ITexture* Blurred = nullptr; // PlanarReflection::Blurred
+			nvrhi::ITexture* Nearness = nullptr;
+			size_t View = 0; // Of m_PlanarViews
+		};
+		// The prepass's pipelines compiled in both forms, with the surface target and without: for frames with motion vectors or for
+		// those without.
+		enum class SurfaceForms : uint8_t
+		{
+			None,
+			Still,
+			Moving
+		};
+		static constexpr size_t c_PlanarSetTextures = 4 + 5 * RenderData::c_MaxPlanarSurfaces;
+		bool m_PlanarFrame = false;
+		RenderData::PlanarSurfaceBuffer m_PlanarSurfaces;
+		std::array<PlanarPicture, RenderData::c_MaxPlanarSurfaces> m_PlanarPictures;
+		SurfaceForms m_PlanarSurfaceForms = SurfaceForms::None;
+		nvrhi::TextureHandle m_PlanarSurfaceTexture;
+		nvrhi::BufferHandle m_PlanarSurfaceBuffer;
+		// In frames temporal anti-aliasing resolves the pass writes where each pixel's reflected image was a frame ago too, and the
+		// resolve's form that follows it takes the plain one's place: [1] of the pass's shaders, layouts and pipelines.
+		nvrhi::TextureHandle m_PlanarMotionTexture;
+		std::array<nvrhi::ShaderHandle, 2> m_PlanarSurfaceShaders;
+		nvrhi::ShaderHandle m_PlanarMergeShader;
+		nvrhi::ShaderHandle m_PlanarTemporalShader;
+		// The levels of a picture that rough surfaces read: from the picture, and [1] from the level above.
+		std::array<nvrhi::ShaderHandle, 2> m_PlanarPictureShaders;
+		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarPictureLayouts;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_PlanarPicturePipelines;
+		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarSurfaceLayouts;
+		nvrhi::BindingLayoutHandle m_PlanarMergeLayout;
+		nvrhi::BindingLayoutHandle m_PlanarTemporalLayout;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_PlanarSurfacePipelines;
+		nvrhi::ComputePipelineHandle m_PlanarTemporalPipeline;
+		std::array<nvrhi::BindingSetHandle, 2> m_PlanarTemporalSets; // By the history texture read, as m_TemporalResolveSets
+		nvrhi::ComputePipelineHandle m_PlanarMergePipeline;
+		nvrhi::BindingSetHandle m_PlanarSurfaceSet;
+		std::array<nvrhi::ITexture*, c_PlanarSetTextures> m_PlanarSetBound = {};
+		nvrhi::BindingSetHandle m_PlanarMergeSet;
+		nvrhi::ITexture* m_PlanarMergeBound = nullptr;
 		LentView m_Lent;                      // Set around a mirrored view's frame by the renderer it belongs to
 		bool m_EnvironmentBorrowed = false;   // m_Environment is a lent one: another renderer writes its maps
 		bool m_SceneGoesOn = false;           // The frame before drew this frame's render scene, or the one it is a clone of
@@ -3664,9 +3801,11 @@ namespace Strata
 		nvrhi::TextureHandle m_SurfaceTexture;
 		nvrhi::TextureHandle m_ScreenReflectionTexture;
 		nvrhi::FramebufferHandle m_SurfacePrepassFramebuffer;
+		nvrhi::FramebufferHandle m_SurfaceStillFramebuffer; // Without the velocity target: planar reflections in frames without motion vectors
 		nvrhi::ShaderHandle m_PrepassSurfacePixelShader;
 		// Its form that marks light surfaces (ST_PREPASS_LIGHT_SURFACES), drawn in frames with a rect light (m_AreaLightsFrame)
 		nvrhi::ShaderHandle m_PrepassSurfaceAreaPixelShader;
+		nvrhi::ShaderHandle m_PrepassSurfaceStillPixelShader;
 		nvrhi::BindingLayoutHandle m_ScreenReflectionLayout;
 		nvrhi::ComputePipelineHandle m_ScreenReflectionPipeline;
 		// The traces' forms that leave light surfaces out (ST_SSR_LIGHT_SURFACES), run in frames with a rect light
@@ -3697,6 +3836,7 @@ namespace Strata
 		// storage formats), the copy's pipeline and its binding sets, one per level, and the texture the scene binding sets name.
 		nvrhi::TextureHandle m_SceneColorTexture;
 		nvrhi::Format m_SceneColorFormat = nvrhi::Format::RGBA16_FLOAT;
+		nvrhi::ShaderHandle m_SceneColorShader;
 		nvrhi::BindingLayoutHandle m_SceneColorLayout;
 		nvrhi::ComputePipelineHandle m_SceneColorPipeline;
 		std::vector<nvrhi::BindingSetHandle> m_SceneColorSets;

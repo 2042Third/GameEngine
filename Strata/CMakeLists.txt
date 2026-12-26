@@ -131,6 +131,9 @@ strata_add_shaders(Strata_Renderer
 		Effects/ScreenSpaceReflectionsSpatial.comp
 		Effects/ReflectionResolve.comp
 		Effects/SceneColorCopy.comp
+		Effects/PlanarPicture.comp
+		Effects/PlanarSurfaces.comp
+		Effects/PlanarSurfacesMerge.comp
 		Effects/ScreenShadows.frag
 		Effects/ContactShadows.frag
 		Effects/ScreenShadowsBlur.frag
@@ -250,6 +253,11 @@ strata_add_shaders(Strata_Renderer
 		"Scene/DepthPrepass.frag|Scene/SelectionMask.frag|ST_SELECTION_MASK"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurface.frag|ST_VELOCITY,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurface.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE"
+		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceStill.frag|ST_PREPASS_SURFACE"
+		"Effects/PlanarPicture.comp|Effects/PlanarPictureDownsample.comp|ST_DOWNSAMPLE"
+		"Effects/PlanarSurfaces.comp|Effects/PlanarSurfacesMotion.comp|ST_PLANAR_MOTION"
+		"PostProcess/TAA.comp|PostProcess/TAAPlanar.comp|ST_PLANAR_REFLECTIONS"
+		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceStill.frag|ST_NO_ENTITY_IDS,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceLightSurfaces.frag|ST_VELOCITY,ST_PREPASS_SURFACE,ST_PREPASS_LIGHT_SURFACES"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE,ST_PREPASS_LIGHT_SURFACES"
 		"Overlay/Outline.frag|Overlay/OutlineMask.frag|ST_OUTLINE_MASK"
@@ -277,6 +285,8 @@ strata_add_shaders(Strata_Renderer
 		"Effects/GTAO.comp|Effects/GTAODepthMipsHalf.comp|ST_AO_DEPTH_MIPS,ST_AO_HALF"
 		"Scene/Skybox.frag|Scene/SkyboxAtmosphere.frag|ST_ATMOSPHERE"
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"
+		"Effects/AODenoise.comp|Effects/AODenoiseClipped.comp|ST_CLIP_PLANE"
+		"Effects/AODenoise.comp|Effects/AODenoiseClippedHalf.comp|ST_CLIP_PLANE,ST_AO_HALF"
 		"Effects/SceneColorCopy.comp|Effects/SceneColorCopyFallback.comp|ST_SCENE_COLOR_FALLBACK"
 		"PostProcess/FXAA.frag|PostProcess/FXAAWideSubpixel.frag|ST_FXAA_WIDE_SUBPIXEL"
 		"GI/ProbeValidity.comp|GI/ProbeValidityNear.comp|ST_GI_NEAR_PASS"

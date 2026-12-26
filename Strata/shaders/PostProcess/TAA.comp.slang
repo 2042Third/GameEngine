@@ -2,6 +2,9 @@
 
 #include "Include/Exposure.slang"
 #include "Include/Motion.slang"
+#ifdef ST_PLANAR_REFLECTIONS
+#include "Include/PlanarMotion.slang"
+#endif
 
 // Temporal anti-aliasing's resolve (SceneRenderer, in GPU.TAA): blends the frame's jittered HDR image with the renderer's
 // history of earlier frames into the history's other texture. The history is fetched where the pixel's surface was in the
@@ -13,6 +16,9 @@
 // current frame's weight is the largest of CurrentWeight (1 / the frames in the history: the frames after a reset are
 // averaged evenly), MinWeight and a weight growing with the motion's length in pixels; a pixel whose surface was outside the
 // previous frame (or, with disocclusion rejection, hidden in it) takes the current frame alone.
+// The ST_PLANAR_REFLECTIONS form (frames that show planar reflections) also fetches the history where the pixel's reflected image was
+// (Effects/PlanarSurfaces.comp's motion), and follows the one of the two, the surface or its reflection, that the pixel's light comes
+// from and the history fits.
 // The settings (TemporalAntiAliasingSettings) choose further terms, each in a branch on a push constant. The history's alpha
 // holds the pixel's signed view distance (whatever the settings), which the next frame's resolve may compare with.
 
@@ -25,6 +31,11 @@ StructuredBuffer<float> u_Exposure : register(t26);
 // The effects' reactive mask (SceneEffect.h): how much of the pixel the current frame alone should show (additive particles).
 Texture2D<float4> u_Reactive : register(t30);
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_History : register(u0);
+#ifdef ST_PLANAR_REFLECTIONS
+Texture2D<float4> u_PlanarReflections : register(t27);
+Texture2D<uint4> u_ReflectedMotion : register(t28);
+Texture2D<float4> u_Surface : register(t29);
+#endif
 
 struct TemporalParameters
 {
@@ -195,6 +206,40 @@ float3 SampleHistory(float2 uv, out float2 f)
 	return max(color, float3(0.0));
 }
 
+#ifdef ST_PLANAR_REFLECTIONS
+// About how much of the pixel's light is the planar reflection: what the surface reflects of it at this angle (its color is not known:
+// a metal counts as white), of the light the pixel has.
+float GetReflectedShare(int2 pixel, float2 uv, float depth, float3 current, float exposure)
+{
+	static const float c_Dark = 0.01; // Exposed luminance: below it what a mirror shows and what covers it look alike
+	float4 reflection = u_PlanarReflections.Load(int3(pixel, 0));
+	if (reflection.a <= 0.0 || depth <= 0.0)
+		return 0.0;
+	float4 surface = u_Surface.Load(int3(pixel, 0));
+	float4 viewPoint = mul(u_Frame.InverseProjection, float4(UVToNDC(uv), depth, 1.0));
+	float3 toCamera = u_Frame.CameraForward.w > 0.5 ? float3(0.0, 0.0, 1.0) : normalize(-viewPoint.xyz / viewPoint.w);
+	float grazing = 1.0 - clamp(dot(OctahedralDecode(surface.xy), toCamera), 0.0, 1.0);
+	float reflectance = lerp(0.04, 1.0, clamp(surface.w, 0.0, 1.0));
+	reflectance += (1.0 - reflectance) * grazing * grazing * grazing * grazing * grazing;
+	float reflected = reflectance * (Luminance(reflection.rgb) * exposure + reflection.a * c_Dark);
+	return clamp(reflected / (Luminance(current) * exposure + c_Dark), 0.0, 1.0);
+}
+
+// How much of the history to take from where the reflection was: all of it where the pixel's light is the reflection, and where both
+// have a part of it more of the history that is closer to this frame.
+float GetReflectionFollow(float share, float3 surfaceHistory, float3 reflectedHistory, float3 current, float exposure)
+{
+	static const float c_Noise = 0.02; // Differences below it are the samples' own
+	float3 compressed = CompressColor(current, exposure);
+	float surfaceError = share * (length(CompressColor(surfaceHistory, exposure) - compressed) + c_Noise);
+	float reflectedError = (1.0 - share) * (length(CompressColor(reflectedHistory, exposure) - compressed) + c_Noise);
+	// Squared, so that a pixel which is nearly all surface, or nearly all reflection, keeps the sharp history of that one.
+	surfaceError *= surfaceError;
+	reflectedError *= reflectedError;
+	return surfaceError / max(surfaceError + reflectedError, 1e-9);
+}
+#endif
+
 void st_Main()
 {
 	int2 pixel = int2(st_GlobalInvocationID.xy);
@@ -237,13 +282,37 @@ void st_Main()
 		float2 previousUV = uv - motion;
 		// Outside the previous frame, or uncovered since (disocclusion rejection): the current frame alone.
 		bool inside = all((previousUV >= float2(0.0))) && all((previousUV <= float2(1.0)));
-		if (inside && !(u_Temporal.DisocclusionThreshold > 0.0 && IsDisoccluded(previousUV, nearestPixel, nearestDepth)))
+		bool held = inside && !(u_Temporal.DisocclusionThreshold > 0.0 && IsDisoccluded(previousUV, nearestPixel, nearestDepth));
+#ifdef ST_PLANAR_REFLECTIONS
+		float2 reflectedMotion = UnpackHalf2x16(u_ReflectedMotion.Load(int3(pixel, 0)).r);
+		float2 reflectedUV = uv - reflectedMotion;
+		float share = 0.0;
+		// Along the edge of a thing before the mirror the pixel goes with the thing, whose soft edge the history holds.
+		bool edge = any(nearestPixel != pixel) && !HasReflectedMotion(UnpackHalf2x16(u_ReflectedMotion.Load(int3(nearestPixel, 0)).r));
+		if (!edge && HasReflectedMotion(reflectedMotion) && all((reflectedUV >= float2(0.0))) && all((reflectedUV <= float2(1.0))))
+			share = GetReflectedShare(pixel, uv, depth, current, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure);
+		if (held || share > 0.0)
+#else
+		if (held)
+#endif
 		{
 			// A still pixel reads its own texel; otherwise the filter reads the history between texels by `fraction`.
 			float2 fraction = float2(0.0);
 			float3 history = (all(motion == float2(0.0)) ? u_History.Load(int3(pixel, 0)).rgb : SampleHistory(previousUV, fraction)) * u_Temporal.HistoryScale;
 			// The luminance weights' exposure: of exposed values.
 			float exposure = u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure;
+#ifdef ST_PLANAR_REFLECTIONS
+			if (share > 0.0)
+			{
+				float2 reflectedFraction = float2(0.0);
+				float3 reflectedHistory = (all(reflectedMotion == float2(0.0)) ? u_History.Load(int3(pixel, 0)).rgb
+					: SampleHistory(reflectedUV, reflectedFraction)) * u_Temporal.HistoryScale;
+				float follow = held ? GetReflectionFollow(share, history, reflectedHistory, current, exposure) : 1.0;
+				history = lerp(history, reflectedHistory, follow);
+				fraction = lerp(fraction, reflectedFraction, follow);
+				motion = lerp(motion, reflectedMotion, follow);
+			}
+#endif
 			// The reactive mask's coverage: from variance clipping's fetches when it runs (negative: still to be found).
 			float coverage = -1.0;
 			if (u_Temporal.ClampMode == 1u)

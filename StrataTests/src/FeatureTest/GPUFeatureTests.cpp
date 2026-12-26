@@ -77,6 +77,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(quality.EnvironmentResolution == 256);
 		CHECK(quality.GlobalIllumination == GlobalIlluminationLevel::Low);
 		CHECK(quality.EffectsDensity == 0.75f);
+		CHECK(quality.PlanarReflections == PlanarReflectionsLevel::TwoFull);
 
 		SceneRenderer renderer;
 		renderer.SetViewportSize(c_Width, c_Height);
@@ -303,7 +304,7 @@ TEST_SUITE("GPU.FeatureTest")
 		const SceneCamera camera = LookAt(center + normal * 3.0f + glm::normalize(glm::vec3(world[0])) * 0.8f, center,
 			static_cast<float>(c_Width) / static_cast<float>(c_Height));
 		SceneRendererSpecification specification;
-		specification.MaxPlanarReflections = 1; // No program asks for a mirror yet
+		specification.MaxPlanarReflections = SceneRendererSpecification::c_MaxPlanarReflections; // As the programs do
 		specification.SpreadLightingUpdates = false;
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Width, c_Height);
@@ -338,6 +339,30 @@ TEST_SUITE("GPU.FeatureTest")
 			}
 		}
 		CHECK(brightest > 1.5f * darkest);
+
+		// And the ground it lies on takes it: with and without the planes the view differs.
+		const auto draw = [&](bool planes)
+		{
+			SceneRenderOptions options;
+			options.PreExposure = 1.0f;
+			options.PlanarReflections = planes;
+			for (uint32_t frame = 0; frame < 4; frame++)
+				REQUIRE(renderer.Render(*scene, camera, nullptr, options));
+			CHECK(renderer.GetStats().PlanarReflections == (planes ? 1u : 0u));
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			return image;
+		};
+		const ReadbackImage with = draw(true);
+		const ReadbackImage without = draw(false);
+		uint32_t changed = 0;
+		for (uint32_t y = 0; y < with.Height; y++)
+		{
+			for (uint32_t x = 0; x < with.Width; x++)
+				changed += std::abs(ReadHalfTexel(with, x, y).y - ReadHalfTexel(without, x, y).y) > 0.02f * ReadHalfTexel(without, x, y).y ? 1u : 0u;
+		}
+		CAPTURE(changed);
+		CHECK(changed > 500);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

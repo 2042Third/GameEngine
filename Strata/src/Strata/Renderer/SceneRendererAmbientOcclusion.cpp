@@ -78,6 +78,15 @@ namespace Strata
 			"SceneRenderer: failed to create the ambient occlusion resources");
 	}
 
+	nvrhi::ComputePipelineDesc SceneRenderer::GetClippedDenoiseDesc() const
+	{
+		nvrhi::ComputePipelineDesc desc;
+		desc.CS = Renderer::GetShaderLibrary().Get(m_AOFormat == c_AOFormat ? "Effects/AODenoiseClippedHalf.comp" : "Effects/AODenoiseClipped.comp");
+		desc.bindingLayouts = { m_AOBindingLayout };
+		ST_CORE_VERIFY(desc.CS, "SceneRenderer: the ambient occlusion's shader for clipped views is missing");
+		return desc;
+	}
+
 	bool SceneRenderer::CreateAmbientOcclusionTargets(uint32_t width, uint32_t height)
 	{
 		const std::string& name = m_Specification.DebugName;
@@ -204,6 +213,8 @@ namespace Strata
 		parameters.ThinOccluderDecay = 1.0f - std::pow(0.9f, 6.0f / static_cast<float>(samples.StepsPerSide));
 		parameters.DepthTexelFraction = RenderData::c_AODepthTexelFraction;
 		parameters.LastDepthLevel = RenderData::c_AODepthLevels - 1;
+		constexpr float c_ClippedVisibility = 4.0f; // More than any slice finds
+		parameters.MostVisibility = m_ClipPlane ? c_ClippedVisibility : 1.0f;
 		m_Stats.AmbientOcclusionSamples = samples.Slices * samples.StepsPerSide * 2;
 
 		nvrhi::ComputeState state;
@@ -224,7 +235,12 @@ namespace Strata
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch(DispatchGroups(m_ViewportSize.x, c_GTAOGroupSize), DispatchGroups(m_ViewportSize.y, c_GTAOGroupSize), 1);
 
-		state.pipeline = m_AODenoisePipeline;
+		if (m_ClipPlane && !m_AODenoiseClippedPipeline)
+		{
+			m_AODenoiseClippedPipeline = Renderer::GetPipelines().GetComputePipeline(GetClippedDenoiseDesc());
+			ST_CORE_VERIFY(m_AODenoiseClippedPipeline, "SceneRenderer: failed to create the ambient occlusion's pipeline for clipped views");
+		}
+		state.pipeline = m_ClipPlane ? m_AODenoiseClippedPipeline : m_AODenoisePipeline;
 		state.bindings = { m_AODenoiseBindingSet };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));

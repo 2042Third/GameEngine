@@ -54,6 +54,9 @@ namespace Strata
 		// The characters of the ray tracing scene (RayTracingCharacters): their skinning and their structures' refits and builds, in
 		// the midst of RayScene, in frames in which any of them moved
 		FrameStageID RayCharacters = c_InvalidFrameStage;
+		// Planar reflections: every pass of their mirrored views (GPUPassTimer::CountAs) and the passes that lay the pictures on the
+		// surfaces (SceneRendererPlanarSurfaces.cpp)
+		FrameStageID PlanarReflections = c_InvalidFrameStage;
 
 		static const RendererGPUStages& Get();
 	};
@@ -130,7 +133,8 @@ namespace Strata
 		// Used by GPUPassTimer: writes a timestamp into the open slot (c_NoTimestamp when there is none, or it is full), and
 		// adds an interval between two of its timestamps to the slot (and to `record`).
 		uint32_t WriteTimestamp(nvrhi::ICommandList* commandList);
-		void AddInterval(FrameStageID stage, uint32_t begin, uint32_t end, GPUTimerRecord* record);
+		// With `countedAs` the frame's sums count it as that stage, the record as its own.
+		void AddInterval(FrameStageID stage, uint32_t begin, uint32_t end, GPUTimerRecord* record, FrameStageID countedAs = c_InvalidFrameStage);
 		// The serial of the open slot (0 without one).
 		uint64_t GetOpenSlot() const;
 
@@ -206,6 +210,9 @@ namespace Strata
 		GPUPassTimer(const GPUPassTimer&) = delete;
 		GPUPassTimer& operator=(const GPUPassTimer&) = delete;
 
+		// The frame's sums (the frame profiler's stages) count every pass, the current one included, as `stage`: the frames of a
+		// renderer that works for a part of another's. Its record keeps the passes' own stages.
+		void CountAs(FrameStageID stage) { m_CountedAs = stage; }
 		// Ends the current stage and starts `stage` (the same timestamp ends one and starts the other).
 		void Next(FrameStageID stage);
 		// Ends the current stage; the timer then does nothing more.
@@ -216,6 +223,7 @@ namespace Strata
 		nvrhi::ICommandList* m_CommandList = nullptr;
 		GPUTimerRecord* m_Record = nullptr;
 		FrameStageID m_Stage = c_InvalidFrameStage;
+		FrameStageID m_CountedAs = c_InvalidFrameStage;
 		uint32_t m_Begin = GPUProfiler::c_NoTimestamp;
 		uint64_t m_Slot = 0;
 	};

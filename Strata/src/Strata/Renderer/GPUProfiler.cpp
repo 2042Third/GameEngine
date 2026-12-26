@@ -70,6 +70,7 @@ namespace Strata
 			stages.RayQueries = RegisterGPUStage("GPU.RayQueries");
 			stages.PathTracing = RegisterGPUStage("GPU.PathTracing");
 			stages.RayCharacters = RegisterGPUStage("GPU.RayCharacters");
+			stages.PlanarReflections = RegisterGPUStage("GPU.PlanarReflections");
 			return stages;
 		}();
 		return s_Stages;
@@ -299,13 +300,15 @@ namespace Strata
 		return index;
 	}
 
-	void GPUProfiler::AddInterval(FrameStageID stage, uint32_t begin, uint32_t end, GPUTimerRecord* record)
+	void GPUProfiler::AddInterval(FrameStageID stage, uint32_t begin, uint32_t end, GPUTimerRecord* record, FrameStageID countedAs)
 	{
 		if (m_OpenSlot >= m_Slots.size() || begin == c_NoTimestamp || end == c_NoTimestamp || stage == c_InvalidFrameStage)
 			return;
 		Slot& slot = m_Slots[m_OpenSlot];
 		const GPUTimedInterval interval { stage, begin, end };
 		slot.Intervals.push_back(interval);
+		if (countedAs != c_InvalidFrameStage)
+			slot.Intervals.back().Stage = countedAs;
 		if (record)
 		{
 			if (record->Slot != slot.Serial)
@@ -381,7 +384,7 @@ namespace Strata
 		const uint32_t boundary = m_Profiler->WriteTimestamp(m_CommandList);
 		// A frame boundary between the two timestamps (the slot changed) leaves the interval out.
 		if (m_Profiler->GetOpenSlot() == m_Slot)
-			m_Profiler->AddInterval(m_Stage, m_Begin, boundary, m_Record);
+			m_Profiler->AddInterval(m_Stage, m_Begin, boundary, m_Record, m_CountedAs);
 		m_Slot = m_Profiler->GetOpenSlot();
 		m_Begin = boundary;
 		m_Stage = stage;
@@ -393,7 +396,7 @@ namespace Strata
 			return;
 		const uint32_t end = m_Profiler->WriteTimestamp(m_CommandList);
 		if (m_Profiler->GetOpenSlot() == m_Slot)
-			m_Profiler->AddInterval(m_Stage, m_Begin, end, m_Record);
+			m_Profiler->AddInterval(m_Stage, m_Begin, end, m_Record, m_CountedAs);
 		m_Profiler = nullptr;
 	}
 

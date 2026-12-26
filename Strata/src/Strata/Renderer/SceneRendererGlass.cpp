@@ -37,24 +37,34 @@ namespace Strata
 		return m_SceneColorTexture ? m_SceneColorTexture.Get() : Renderer::GetBlackTexture();
 	}
 
+	void SceneRenderer::CreateSceneColorLayout()
+	{
+		if (m_SceneColorLayout)
+			return;
+		const bool extended = m_Specification.ExtendedStorageFormats && Renderer::GetGraphicsDevice().GetInfo().SupportsExtendedStorageFormats;
+		m_SceneColorFormat = extended ? c_SceneColorFormat : c_SceneColorFallbackFormat;
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Compute;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::Texture_SRV(0),
+			nvrhi::BindingLayoutItem::Texture_UAV(0)
+		};
+		m_SceneColorLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		m_SceneColorShader = Renderer::GetShaderLibrary().Get(extended ? "Effects/SceneColorCopy.comp" : "Effects/SceneColorCopyFallback.comp");
+		ST_CORE_VERIFY(m_SceneColorShader && m_SceneColorLayout, "SceneRenderer: the scene-color copy shader is missing");
+	}
+
+	nvrhi::ComputePipelineDesc SceneRenderer::GetSceneColorDesc() const
+	{
+		return nvrhi::ComputePipelineDesc().setComputeShader(m_SceneColorShader).addBindingLayout(m_SceneColorLayout);
+	}
+
 	bool SceneRenderer::EnsureSceneColorResources()
 	{
 		if (!m_SceneColorPipeline)
 		{
-			const bool extended = m_Specification.ExtendedStorageFormats && Renderer::GetGraphicsDevice().GetInfo().SupportsExtendedStorageFormats;
-			m_SceneColorFormat = extended ? c_SceneColorFormat : c_SceneColorFallbackFormat;
-			nvrhi::BindingLayoutDesc layout;
-			layout.visibility = nvrhi::ShaderType::Compute;
-			layout.bindings = {
-				nvrhi::BindingLayoutItem::Texture_SRV(0),
-				nvrhi::BindingLayoutItem::Texture_UAV(0)
-			};
-			m_SceneColorLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = Renderer::GetShaderLibrary().Get(extended ? "Effects/SceneColorCopy.comp" : "Effects/SceneColorCopyFallback.comp");
-			desc.bindingLayouts = { m_SceneColorLayout };
-			ST_CORE_VERIFY(desc.CS && m_SceneColorLayout, "SceneRenderer: the scene-color copy shader is missing");
-			m_SceneColorPipeline = Renderer::GetPipelines().GetComputePipeline(desc);
+			CreateSceneColorLayout();
+			m_SceneColorPipeline = Renderer::GetPipelines().GetComputePipeline(GetSceneColorDesc());
 			ST_CORE_VERIFY(m_SceneColorPipeline, "SceneRenderer: failed to create the scene-color copy pipeline");
 		}
 		if (m_SceneColorTexture)

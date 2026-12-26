@@ -426,6 +426,7 @@ namespace Strata
 			// The motion history's instances and joint matrices (SceneRenderOptions::MotionVectors): the previous frame's.
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(20),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(21),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(23), // The planes the frame shows (RenderData::PlanarSurfaceBuffer, Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(27),          // The atmosphere's sky-view table (Include/Atmosphere.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(28),          // The sun's screen-space shadow mask (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(29),          // Aerial perspective's volume (Include/AerialPerspective.slang)
@@ -1176,9 +1177,8 @@ namespace Strata
 		nvrhi::ITexture* localShadowRanges = m_LocalShadowRanges ? m_LocalShadowRanges.Get() : m_DummyLocalShadowRanges.Get();
 		nvrhi::ITexture* areaShadowMasks = m_AreaShadowMaskArray ? m_AreaShadowMaskArray.Get() : m_DummyAreaShadowMasks.Get();
 		nvrhi::ITexture* localShadowBackAtlas = m_LocalShadowBackAtlas ? m_LocalShadowBackAtlas.Get() : m_DummyLocalShadowAtlas.Get();
-		// Without a motion history the scene's own buffers stand in (nothing reads them then).
-		nvrhi::IBuffer* previousInstances = m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer();
-		nvrhi::IBuffer* previousPalette = m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer();
+		nvrhi::IBuffer* previousInstances = GetBoundPreviousInstances();
+		nvrhi::IBuffer* previousPalette = GetBoundPreviousPalette();
 		nvrhi::ITexture* skyView = GetBoundSkyView();
 		nvrhi::ITexture* aerialVolume = GetBoundAerialVolume();
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
@@ -1208,6 +1208,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(19, sceneColor),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(20, previousInstances),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(21, previousPalette),
+				// Read only in frames that show planes, which is when SRV 18 changes too.
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(23, m_PlanarFrame ? m_PlanarSurfaceBuffer : m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(27, skyView),
 				nvrhi::BindingSetItem::Texture_SRV(28, boundMask),
 				nvrhi::BindingSetItem::Texture_SRV(29, aerialVolume, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
@@ -1315,7 +1317,22 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::EnsureMotionResources(bool keepContents)
+	nvrhi::IBuffer* SceneRenderer::GetBoundPreviousInstances() const
+	{
+		if (m_Lent.PreviousInstances)
+			return m_Lent.PreviousInstances;
+		// Without a motion history the scene's own buffers stand in (nothing reads them then).
+		return m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer();
+	}
+
+	nvrhi::IBuffer* SceneRenderer::GetBoundPreviousPalette() const
+	{
+		if (m_Lent.PreviousPalette)
+			return m_Lent.PreviousPalette;
+		return m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer();
+	}
+
+	bool SceneRenderer::EnsureMotionTargets()
 	{
 		if (!m_MotionCopyPipeline)
 		{
@@ -1383,6 +1400,15 @@ namespace Strata
 				return false;
 			}
 		}
+		return true;
+	}
+
+	bool SceneRenderer::EnsureMotionResources(bool keepContents)
+	{
+		if (!EnsureMotionTargets())
+			return false;
+		if (m_Lent.Motion)
+			return true; // The history is the view's
 		if (!keepContents)
 		{
 			m_GrownPreviousInstances = nullptr;
@@ -1886,8 +1912,10 @@ namespace Strata
 		}
 		m_HistoryPreExposure = m_PreExposure;
 		nvrhi::ComputeState state;
-		state.pipeline = m_TemporalPipeline;
-		state.bindings = { m_TemporalResolveSets[m_HistoryIndex] };
+		// Where the frame shows planes the resolve follows their images; without a binding set for it (reported) the surfaces alone.
+		nvrhi::IBindingSet* planar = m_PlanarFrame ? GetPlanarTemporalSet(m_HistoryIndex) : nullptr;
+		state.pipeline = planar ? m_PlanarTemporalPipeline : m_TemporalPipeline;
+		state.bindings = { planar ? planar : m_TemporalResolveSets[m_HistoryIndex].Get() };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch(DispatchGroups(m_ViewportSize.x), DispatchGroups(m_ViewportSize.y), 1);
@@ -2602,6 +2630,7 @@ namespace Strata
 		m_LightingStatsIrradiance = nullptr;
 		// Screen-space reflections' targets (made again by the next frame that traces them).
 		ReleaseScreenReflections(released);
+		ReleasePlanarSurfaces(released);
 		// The scene-color copy (made again by the next frame that draws glass).
 		release(m_SceneColorTexture);
 		for (nvrhi::BindingSetHandle& set : m_SceneColorSets)
@@ -2812,7 +2841,7 @@ namespace Strata
 		// the surface target the form that marks light surfaces.
 		PipelineKey key = requested;
 		key.AreaLights = m_AreaLightsFrame && (key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
-			|| (key.PassType == Pass::Prepass && key.Surface));
+			|| (key.PassType == Pass::Prepass && key.Surface && key.Velocity));
 		// Those with the field's gather of a frame whose near probes are in use take its near twins.
 		key.NearProbes = m_NearFieldFrame && key.Field;
 		// The opaque pass of a frame with decals in view takes the forms that lay them.
@@ -2835,19 +2864,21 @@ namespace Strata
 		// A mirrored view needs its form of the pipeline next: compiled on a worker beside this one.
 		if (!m_PlanarViews.empty() && IsMirroredPass(key.PassType))
 			PrepareMirroredPipeline(key);
-		const auto [desc, framebuffer] = DescribeScenePipeline(key);
-		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
+		// And a frame that begins or ceases to show a plane the prepass's other form.
+		if (m_PlanarSurfaceForms != SurfaceForms::None)
+			PrepareSurfaceTwin(key);
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(DescribeScenePipeline(key),
+			GetScenePassFramebuffer(key)->getFramebufferInfo());
 		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
 		m_ScenePipelines.emplace_back(key, pipeline);
 		return pipeline;
 	}
 
-	std::pair<nvrhi::GraphicsPipelineDesc, nvrhi::IFramebuffer*> SceneRenderer::DescribeScenePipeline(const PipelineKey& key)
+	nvrhi::GraphicsPipelineDesc SceneRenderer::DescribeScenePipeline(const PipelineKey& key)
 	{
 		const bool backFacePass = key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
 		const bool localShadowPass = key.PassType == Pass::LocalShadow || key.PassType == Pass::LocalShadowMasked || backFacePass;
 		const bool shadowPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || localShadowPass;
-		const bool selectionMask = key.PassType == Pass::SelectionMask;
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
 		if (localShadowPass)
@@ -2884,7 +2915,9 @@ namespace Strata
 		switch (key.PassType)
 		{
 			case Pass::Prepass:
-				if (key.Surface)
+				if (key.Surface && !key.Velocity)
+					desc.PS = m_PrepassSurfaceStillPixelShader;
+				else if (key.Surface)
 					desc.PS = key.AreaLights ? m_PrepassSurfaceAreaPixelShader : m_PrepassSurfacePixelShader;
 				else
 					desc.PS = key.Velocity ? m_PrepassVelocityPixelShader : m_PrepassPixelShader;
@@ -3007,11 +3040,30 @@ namespace Strata
 			}
 		}
 
-		nvrhi::IFramebuffer* framebuffer = localShadowPass ? m_LocalShadowFramebuffer.Get() : shadowPass ? m_ShadowFramebuffers[0].Get()
-			: (key.PassType == Pass::Prepass ? (key.Surface ? m_SurfacePrepassFramebuffer.Get() : key.Velocity ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get())
-			: (selectionMask ? m_SelectionMaskFramebuffer.Get() : key.PassType == Pass::Wireframe ? m_OverlayFramebuffer.Get()
-			: (key.PassType == Pass::Glass ? (key.Velocity ? m_GlassMotionFramebuffer.Get() : m_GlassFramebuffer.Get()) : m_ForwardFramebuffer.Get())));
-		return { std::move(desc), framebuffer };
+		return desc;
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetScenePassFramebuffer(const PipelineKey& key) const
+	{
+		switch (key.PassType)
+		{
+			case Pass::Prepass:
+				if (key.Surface)
+					return key.Velocity ? m_SurfacePrepassFramebuffer : m_SurfaceStillFramebuffer;
+				return key.Velocity ? m_MotionPrepassFramebuffer : m_PrepassFramebuffer;
+			case Pass::Shadow:
+			case Pass::ShadowMasked:           return m_ShadowFramebuffers[0];
+			case Pass::LocalShadow:
+			case Pass::LocalShadowMasked:
+			case Pass::LocalShadowBack:
+			case Pass::LocalShadowBackMasked:  return m_LocalShadowFramebuffer;
+			case Pass::Glass:                  return key.Velocity ? m_GlassMotionFramebuffer : m_GlassFramebuffer;
+			case Pass::SelectionMask:          return m_SelectionMaskFramebuffer;
+			case Pass::Wireframe:              return m_OverlayFramebuffer;
+			case Pass::Opaque:
+			case Pass::Transparent:            return m_ForwardFramebuffer;
+		}
+		return nullptr;
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache,
@@ -3232,7 +3284,7 @@ namespace Strata
 		}
 		// Blended transparent surfaces have no EQUAL test to agree with and write no motion: the plain shaders.
 		const bool velocity = m_MotionFrame && pass != Pass::Transparent;
-		const bool surface = m_ReflectionFrame && pass == Pass::Prepass;
+		const bool surface = IsSurfaceFrame() && pass == Pass::Prepass;
 		const bool field = m_FieldFrame && (pass == Pass::Opaque || pass == Pass::Transparent);
 		DrawBuckets(commandList, state, drawn, firstArgument,
 			[pass, velocity, surface, field](const SceneDrawBatch& batch)
@@ -3515,9 +3567,9 @@ namespace Strata
 		// too) and drew this render scene or the one it is a clone of (the same slots).
 		// Motion blur asks for motion vectors on every frame it is wanted, so the motion history goes on.
 		const bool motionBlurWanted = options.MotionBlur && !options.HDROutput && postProcess.MotionBlur && postProcess.MotionBlurShutterAngle > 0.0f;
-		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted;
+		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted || m_Lent.Motion;
 		const bool motionHistory = m_MotionFrame && m_MotionRender != 0 && m_MotionRender == m_RenderCount
-			&& (m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
+			&& (m_Lent.Motion ? m_Lent.MotionHistory : m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
 		bool motionFailed = false;
 		if (m_MotionFrame)
 		{
@@ -3664,9 +3716,12 @@ namespace Strata
 			const glm::dvec3 offset = glm::dvec3(camera.Position) - glm::dvec3(m_MotionCamera.Position);
 			frame.PreviousViewProjection = glm::mat4(glm::dmat4(m_MotionCamera.Projection) * glm::dmat4(m_MotionCamera.RelativeView)
 				* glm::translate(glm::dmat4(1.0), offset));
+			// A mirrored view's motion vectors leave its offset out: both ends of them have this frame's.
+			if (m_Lent.Temporal)
+				frame.PreviousViewProjection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * frame.PreviousViewProjection;
 		}
 		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
-		frame.ReflectionParams = glm::vec4(m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+		frame.ReflectionParams = glm::vec4(m_PlanarFrame ? 2.0f : m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);
 		frame.CameraForward = glm::vec4(glm::length(forward) > 1e-6f ? glm::normalize(forward) : glm::vec3(0.0f, 0.0f, -1.0f), camera.Orthographic ? 1.0f : 0.0f);
@@ -3872,7 +3927,8 @@ namespace Strata
 			m_Specification.SpecularAntiAliasing ? 1.0f : 0.0f, options.ProbeCapture ? 1.0f : 0.0f);
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
-			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade), 0u, 0u, 0u);
+			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade)
+			| (options.LightSources ? 0u : RenderData::c_CaptureNoLightFaces), 0u, 0u, 0u);
 		frame.ClipPlane = m_ClipPlane.value_or(glm::vec4(0.0f));
 
 		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMaps != GetBoundShadowMaps()
@@ -3882,8 +3938,7 @@ namespace Strata
 			|| m_BoundAreaShadowMasks != (m_AreaShadowMaskArray ? m_AreaShadowMaskArray.Get() : m_DummyAreaShadowMasks.Get())
 			|| m_BoundLocalShadowBackAtlas != (m_LocalShadowBackAtlas ? m_LocalShadowBackAtlas.Get() : m_DummyLocalShadowAtlas.Get())
 			|| m_BoundSceneGPUVersion != m_SceneGPU->GetBufferVersion()
-			|| m_BoundPreviousInstances != (m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer())
-			|| m_BoundPreviousPalette != (m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer());
+			|| m_BoundPreviousInstances != GetBoundPreviousInstances() || m_BoundPreviousPalette != GetBoundPreviousPalette();
 		bool drawListsRecreated = false;
 		bool cullRecreated = false;
 		const bool buffersReady = (!m_GPUDrivenFrame || EnsureCullBuffers(cullRecreated))
@@ -3945,12 +4000,14 @@ namespace Strata
 		// The GPU's time per pass: each stage runs from its first command to the next stage's.
 		const RendererGPUStages& gpuStages = RendererGPUStages::Get();
 		GPUPassTimer gpuTimer(commandList, gpuStages.Setup, &BeginGPURecord());
+		if (m_Lent.Mirrored)
+			gpuTimer.CountAs(gpuStages.PlanarReflections); // The view's own stages stay the view's
 		if (m_GrownPreviousInstances || m_GrownPreviousPalette)
 			RecordMotionGrowth(commandList);
 		if (!UpdateEnvironment(scene, preview, frame, commandList))
 			degraded = true; // The atmosphere's tables could not be made (reported); the scene has no environment
-		if (options.ProbeCapture)
-			frame.SunDiskDirection.w = 0.0f; // No disk in a probe's capture (SceneRenderOptions::ProbeCapture)
+		if (options.ProbeCapture || !options.LightSources)
+			frame.SunDiskDirection.w = 0.0f; // No disk in a probe's capture or a mirrored view (SceneRenderOptions)
 		SetHeightFog(scene, camera, frame);
 		if (!SetAerialPerspective(camera, frame))
 			degraded = true; // Reported; the frame is drawn without the haze
@@ -4011,6 +4068,8 @@ namespace Strata
 		UploadReflectionProbes(commandList);
 		if (frame.SkyParams.z > 0.0f)
 			UploadRooms(commandList, frame);
+		if (m_PlanarFrame)
+			commandList->writeBuffer(m_PlanarSurfaceBuffer, &m_PlanarSurfaces, offsetof(RenderData::PlanarSurfaceBuffer, Planes) + m_PlanarSurfaces.Counts.x * sizeof(RenderData::PlanarSurfaceData));
 		if (!m_Lights.empty())
 		{
 			commandList->writeBuffer(m_LightBuffer, m_Lights.data(), m_Lights.size() * sizeof(RenderData::LightData));
@@ -4197,7 +4256,7 @@ namespace Strata
 			}
 			commandList->endMarker();
 		}
-		if (!m_ReflectionProbeConversions.empty() || m_ReflectionFrame)
+		if (!m_ReflectionProbeConversions.empty() || m_ReflectionFrame || m_PlanarFrame)
 		{
 			gpuTimer.Next(gpuStages.Reflections);
 			commandList->beginMarker("Reflections");
@@ -4206,6 +4265,22 @@ namespace Strata
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)
 				TraceScreenReflections(commandList, postProcess);
+			// The planes, then what was traced below them. Not before the traces: with their passes in front, the traces' resolve, whose groups share much
+			// memory, took up to five times as long in some processes (3.1 ms for two planes at 3840x2160 instead of 1.5; RTX 5090, driver 621.01).
+			if (m_PlanarFrame)
+			{
+				gpuTimer.Next(gpuStages.PlanarReflections);
+				if (!ComposePlanarSurfaces(commandList))
+				{
+					m_Errors.Report("failed to create the planar reflections' binding set; their surfaces are not up to date");
+					degraded = true;
+				}
+				if (m_ReflectionFrame && !MergeScreenReflections(commandList))
+				{
+					m_Errors.Report("failed to create the reflections' merge binding set; screen-space reflections do not show beside planar ones");
+					degraded = true;
+				}
+			}
 			commandList->endMarker();
 		}
 		// The effects' compute work, with the depth, the light clusters, the shadows and the GI field ready.
@@ -4313,10 +4388,17 @@ namespace Strata
 		// After every pass that reads the history: it now holds this frame for the next.
 		if (m_MotionFrame)
 		{
-			gpuTimer.Next(gpuStages.TAA);
-			commandList->beginMarker("MotionCopy");
-			RecordMotionCopy(commandList, renderScene, !motionHistory);
-			commandList->endMarker();
+			if (m_Lent.Motion)
+			{
+				m_MotionRender = m_RenderCount + 1; // The view keeps the instances; the camera is its own
+			}
+			else
+			{
+				gpuTimer.Next(gpuStages.TAA);
+				commandList->beginMarker("MotionCopy");
+				RecordMotionCopy(commandList, renderScene, !motionHistory);
+				commandList->endMarker();
+			}
 			m_MotionCamera = MotionCamera { frame.View, camera.Projection, camera.Position };
 			if (m_TemporalFrame)
 			{

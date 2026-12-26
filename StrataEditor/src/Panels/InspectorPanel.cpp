@@ -1428,16 +1428,22 @@ namespace Strata
 		UI::SearchField("Inspector.AddComponent.Search", m_ComponentFilter);
 		const std::string filter = StringUtils::ToLower(m_ComponentFilter);
 
-		// Grouped by category, in registration order within each: those that some selected entity lacks.
+		// Grouped by category, in registration order within each: those that some selected entity lacks. A word that is in no name finds
+		// what a description says ("mirror").
 		std::map<std::string, std::vector<const ComponentInfo*>> categories;
+		std::map<std::string, std::vector<const ComponentInfo*>> described;
 		for (const ComponentInfo* info : ComponentRegistry::GetAll())
 		{
 			if (!info->IsAddable() || HasComponentOnAll(entities, *info))
 				continue;
-			if (!filter.empty() && StringUtils::ToLower(info->DisplayName).find(filter) == std::string::npos)
-				continue;
-			categories[info->Category.empty() ? "General" : info->Category].push_back(info);
+			const std::string category = info->Category.empty() ? "General" : info->Category;
+			if (filter.empty() || StringUtils::ToLower(info->DisplayName).find(filter) != std::string::npos)
+				categories[category].push_back(info);
+			else if (StringUtils::ToLower(info->Description).find(filter) != std::string::npos)
+				described[category].push_back(info);
 		}
+		if (categories.empty())
+			categories = std::move(described);
 
 		for (const auto& [category, infos] : categories)
 		{
@@ -1445,7 +1451,9 @@ namespace Strata
 			for (const ComponentInfo* info : infos)
 			{
 				const std::string label = fmt::format("{}  {}", UI::GetComponentIcon(*info), info->DisplayName);
-				if (ImGui::Selectable(label.c_str()))
+				const bool chosen = ImGui::Selectable(label.c_str());
+				UI::ItemProbe::Record("Inspector.AddComponent." + info->Name);
+				if (chosen)
 				{
 					RunEditorCommand(context, commands, "component.add", { { "entities", ToJson(entities) }, { "component", info->Name } });
 					ImGui::CloseCurrentPopup();

@@ -12,7 +12,9 @@
 // Medium). One dispatch of 16x16 groups: each loads the 24x24 tile around its pixels (raw occlusion, linear depth
 // and normal) into group-shared memory, resolves rows then columns for the 20x20 pixels its blur reads, and blurs rows then
 // columns into its 16x16. Background pixels (depth 0) write 1 and weigh nothing. With ST_AO_HALF (registered as
-// Effects/AODenoiseHalf.comp) it writes a half-precision target.
+// Effects/AODenoiseHalf.comp) it writes a half-precision target. With ST_CLIP_PLANE (Effects/AODenoiseClipped.comp and
+// AODenoiseClippedHalf.comp, mirrored views) it adds the occlusion by the mirror's own surface, which such a view leaves out: things
+// that touch the mirror are then as dark at their foot in it as beside it.
 
 Texture2D<float4> u_Depth : register(t8);
 Texture2D<float4> u_Normals : register(t9);
@@ -21,6 +23,19 @@ Texture2D<float4> u_Input : register(t10);
 [vk::image_format("r16f")] RWTexture2D<float4> o_Output : register(u0);
 #else
 [vk::image_format("r32f")] RWTexture2D<float4> o_Output : register(u0);
+#endif
+
+#ifdef ST_CLIP_PLANE
+struct AOParameters // What GTAO.comp calls so, as far as the plane needs it
+{
+	float Radius;
+	float Intensity;
+	uint SliceCount;
+	uint StepsPerSide;
+	float MinRadiusPixels;
+	float MaxRadiusPixels;
+};
+[[vk::push_constant]] ConstantBuffer<AOParameters> u_AO;
 #endif
 
 static const int c_Group = 16;
@@ -88,6 +103,46 @@ float ResolveAlong(int2 center, bool alongRows)
 	}
 	return sum / weightSum; // The center weighs 1
 }
+
+#ifdef ST_CLIP_PLANE
+// What of a pixel's cosine-weighted hemisphere the plane the view starts at leaves open. From a point at height h over a plane that counts
+// up to a distance, it takes a cap of directions around the way down, whose projection above the surface's horizon has a closed form
+// (J. Snyder, "Area Light Sources for Real-Time Graphics", 1996). GTAO.comp finds less than all of a floor before a wall: its few steps
+// a side pass over most of what is close, and what is farther counts less. The mirror has to agree with it, so the distance and the share
+// are what GTAO.comp gives a wall on a floor (GPU.SceneRenderer.PlanarReflections.Surfaces compares the two).
+float GetPlaneVisibility(int2 pixel, float depth, float3 viewNormal)
+{
+	float2 ndc = UVToNDC((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw);
+	float4 view = mul(u_Frame.InverseProjection, float4(ndc, depth, 1.0));
+	float3 position = view.xyz / view.w;
+	float pixelsPerUnit = u_Frame.Projection[1][1] * 0.5 * u_Frame.ViewportSize.y;
+	if (u_Frame.CameraForward.w < 0.5)
+		pixelsPerUnit /= max(-position.z, 1e-4);
+	float radius = clamp(u_AO.Radius * pixelsPerUnit, u_AO.MinRadiusPixels, u_AO.MaxRadiusPixels) / pixelsPerUnit;
+
+	float height = dot(u_Frame.ClipPlane.xyz, mul((float3x3)(u_Frame.InverseView), position)) + u_Frame.ClipPlane.w;
+	static const float c_Reach = 0.65; // Of the radius
+	static const float c_Found = 0.55; // Of what the plane covers
+	float cosCap = max(height, 0.0) / (c_Reach * radius);
+	if (cosCap >= 1.0)
+		return 1.0;
+	cosCap = max(cosCap, 1e-3);
+	float sinCap2 = 1.0 - cosCap * cosCap;
+	float sinCap = sqrt(sinCap2);
+	float facing = -dot(u_Frame.ClipPlane.xyz, mul((float3x3)(u_Frame.InverseView), viewNormal));
+	if (facing <= -sinCap)
+		return 1.0; // All of the cap under the horizon
+	float covered = facing * sinCap2; // All of it above
+	if (facing < sinCap)
+	{
+		float cut = sqrt(max(sinCap2 - facing * facing, 0.0));
+		float tangent = cosCap / sinCap;
+		covered = (facing * sinCap2 * acos(clamp(-facing * tangent / sqrt(max(1.0 - facing * facing, 1e-6)), -1.0, 1.0)) - cut * cosCap
+			+ atan2(cut, cosCap)) / PI;
+	}
+	return pow(clamp(1.0 - c_Found * covered, 0.0, 1.0), u_AO.Intensity);
+}
+#endif
 
 void st_Main()
 {
@@ -168,7 +223,11 @@ void st_Main()
 		sum += s_BlurredRows[(center.y + offset - 2) * c_Group + center.x - c_TileBorder] * weight;
 		weightSum += weight;
 	}
-	o_Output[pixel] = float4(weightSum > 0.0 ? sum / weightSum : 1.0);
+	float result = weightSum > 0.0 ? sum / weightSum : 1.0;
+#ifdef ST_CLIP_PLANE
+	result = min(result, 1.0) * GetPlaneVisibility(pixel, u_Depth.Load(int3(pixel, 0)).r, s_NormalDepth[TileIndex(center.x, center.y)].xyz);
+#endif
+	o_Output[pixel] = float4(result);
 }
 
 // --- Entry point ---
