@@ -388,6 +388,52 @@ TEST_SUITE("Editor.UI.Shaping")
 		}
 	}
 
+	TEST_CASE("What is flat has four handles, those along its sides: a planar reflection's drag moves its edge, one undo step, and so a Plane's")
+	{
+		ResizeRig rig;
+		HarnessEditor& editor = rig.GetEditor();
+		const glm::vec3 center = rig.GetCenter();
+		const nlohmann::json at = { { "Translation", { center.x, center.y, center.z } } };
+		const nlohmann::json shapes[] = { { { "Transform", at }, { "PlanarReflection", { { "Size", { 2.0, 1.0 } } } } },
+			{ { "Transform", at }, { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::PlaneMesh) } } } } };
+		for (const nlohmann::json& components : shapes)
+		{
+			CAPTURE(components.dump());
+			const nlohmann::json id = editor.Run("entity.create", { { "name", "Flat" }, { "components", components } })["id"];
+			editor.Run("selection.set", { { "entities", { id } } });
+			editor.Frames(2);
+			const std::vector<ViewportResizeTool::Handle>& handles = rig.GetTool().GetHandles();
+			REQUIRE(handles.size() == 4);
+			for (const ViewportResizeTool::Handle& handle : handles)
+				CHECK(std::abs(handle.Outward.y) < 1e-4f);
+			const auto measure = [&]()
+			{
+				std::string error;
+				const std::optional<BoxResize::Layout> layout = BoxResize::Layout::Measure(*rig.GetContext().GetActiveScene(), std::vector<UUID> { *UUIDFromJson(id) }, {}, &error);
+				REQUIRE_MESSAGE(layout, error);
+				return glm::vec3(layout->GetSize(0, 0), layout->GetSize(0, 1), layout->GetSize(0, 2));
+			};
+			const glm::vec3 size = measure();
+			const glm::vec3 opposite = rig.GetHandle(0, BoxResize::Side::Min).Center;
+			const ViewportResizeTool::Handle grabbed = rig.GetHandle(0, BoxResize::Side::Max);
+			const size_t steps = rig.GetContext().GetUndoStack().GetPosition();
+			const glm::vec2 offset = rig.GetScreenAxis(0, BoxResize::Side::Max) * 90.0f;
+			rig.PressAndDrag(0, BoxResize::Side::Max, offset);
+			const glm::vec3 moved = rig.GetHandle(0, BoxResize::Side::Max).Center + (grabbed.Point - grabbed.Center);
+			CHECK(glm::length(rig.ToScreen(moved) - (grabbed.Screen + offset)) < 1.5f);
+			rig.Release();
+			editor.Frames(1);
+			const glm::vec3 resized = measure();
+			CHECK(resized.x > size.x + 0.1f);
+			CHECK(resized.y == 0.0f);
+			CHECK(resized.z == doctest::Approx(size.z));
+			CHECK(Near(rig.GetHandle(0, BoxResize::Side::Min).Center, opposite));
+			CHECK(rig.GetContext().GetUndoStack().GetPosition() == steps + 1);
+			REQUIRE(rig.GetContext().Undo());
+			CHECK(Near(measure(), size));
+		}
+	}
+
 	TEST_CASE("Ctrl inverts snapping: the face lands on the grid's absolute positions")
 	{
 		ResizeRig rig;
