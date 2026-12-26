@@ -64,6 +64,10 @@ namespace Strata
 		// Meters of occlusion-only march before IntervalStart: the whole way from the probe for every cascade but the first, so
 		// a wall between a child's interval and its parents' is always crossed by a marched side.
 		float LeadIn = 0.0f;
+		// The interval of its rays where they are traced against the scene's triangles (GlobalIlluminationLayout::Rays); the march
+		// that stands in until the scene's structures are built keeps the one above.
+		float RayStart = 0.0f;
+		float RayEnd = 0.0f;
 		// Meters its rays march past IntervalEnd, gathering light (one spacing; 0 for the top cascade): a parent's interval starts
 		// from the parent, up to 1.3 parent spacings beside the child, so a surface just past the child's interval end lies
 		// before the parents' starts (in their occlusion-only lead-in). The overlap takes it on the child's own line: the sun
@@ -141,7 +145,8 @@ namespace Strata
 		float FieldFade = 0.0f;            // Meters over which it fades to the fallback beyond that
 		// Re-injection runs (every bounce): High. Low bounces once: its field brightens the series of bounces to about 1.8 times
 		// High's (the Cornell box's ceiling, 165-235 nits per albedo against 89-142), though the gather's depth-moment visibility
-		// and its guard now keep bounced light outside a closed room out of its corners.
+		// and its guard now keep bounced light outside a closed room out of its corners. Its traced twin bounces on: exact rays leave a
+		// floor the sun does not reach to the second bounce, and it was black.
 		bool Bounces = false;
 		// The orphan rays' parent weight (RenderData::c_GIOrphanWeight; Include/GIMarch.slang's GetOrphanShare): High. Low has none:
 		// its coarse voxels hold thin walls so faintly that a ray marched on past its interval's end goes through them (the sealed
@@ -153,6 +158,10 @@ namespace Strata
 		// (part of the level's cost); GlobalIlluminationSettings::SubVoxelCells off drops them (what the tests compare with). Without
 		// them a level binds a texel in their place.
 		bool Cells = false;
+		// Whether the probes' rays are traced against the scene's triangles (GI/CascadeRays.comp; the quality row's ...Traced levels)
+		// instead of marched through the voxels, in frames whose ray tracing scene is ready. Cascade 0 and the finest near cascade
+		// then keep their rays in an atlas too.
+		bool Rays = false;
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }
@@ -225,6 +234,9 @@ namespace Strata
 		// not jump; the field's history then covers at most c_GIHistoryJumpFrames jumps of its course
 		// (SceneRenderer::SettleGlobalIllumination).
 		bool LightJumped(const LightInputs& before, const LightInputs& after);
+		// The frames the histories of the probes in a lamp's reach keep while its color lies `change` (a share of the larger of the two)
+		// from what they hold: RenderData::c_GIHistoryLampFrames over it, within [c_GIHistoryMoverFrames, c_GIHistoryFrames].
+		float GetLampHistoryFrames(float change);
 		// The probe field's minimum corner around a camera: the nearest whole step of the layout's FieldSnap to the camera less
 		// half the field's extent, per axis, so the camera stays within half a step of the field's center.
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);

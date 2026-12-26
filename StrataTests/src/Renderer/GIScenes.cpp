@@ -1,6 +1,8 @@
 #include "Renderer/GIScenes.h"
 
+#include "Renderer/GPUTestUtils.h"
 #include "Renderer/ProcessGPUTime.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/GPUProfiler.h"
@@ -792,14 +794,70 @@ namespace Strata::Tests
 		return StrafeCamera(glm::vec3(-9.0f, 1.5f, -4.5f) + offset, glm::vec3(-10.0f, 1.2f, 1.1f) + offset, 70.0f, aspectRatio);
 	}
 
-	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options)
+	namespace
 	{
+
+		bool s_GIRays = false;
+		constexpr uint32_t c_MaxRaySceneFrames = 64; // More than the structures of a case's scene take
+
+	}
+
+	void SetGIRays(bool enabled)
+	{
+		s_GIRays = enabled;
+	}
+
+	bool CanRunGIRays()
+	{
+		GPUContext gpu;
+		return !gpu.IsValid() || gpu.GetDevice().GetInfo().SupportsRayQuery || (GPUContext::IsRayTracingWanted() && DriverOffersRayQueries(gpu));
+	}
+
+	bool IsGIRaysRun()
+	{
+		if (!s_GIRays)
+			return false;
+		GPUContext gpu; // Cases ask for their limits before they make theirs
+		return gpu.IsValid() && gpu.GetDevice().GetInfo().SupportsRayQuery;
+	}
+
+	GlobalIlluminationLevel GetTracerLevel(GlobalIlluminationLevel level)
+	{
+		if (!IsGIRaysRun())
+			return level;
+		switch (level)
+		{
+			case GlobalIlluminationLevel::Low:   return GlobalIlluminationLevel::LowTraced;
+			case GlobalIlluminationLevel::High:  return GlobalIlluminationLevel::HighTraced;
+			case GlobalIlluminationLevel::Ultra: return GlobalIlluminationLevel::UltraTraced;
+			default:                             return level;
+		}
+	}
+
+	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool waitForRays)
+	{
+		// Rays trace once the scene's structures are built; until then the march stands in. The cases count a renderer's frames from
+		// its first, so the frames before are rendered here, ahead of the one asked for.
+		const bool rays = waitForRays && Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery
+			&& RendererQuality::IsTracedGlobalIllumination(renderer.GetSpecification().Quality.GlobalIllumination);
+		for (uint32_t frame = 0; rays && !renderer.GetStats().RayTracingReady && frame < c_MaxRaySceneFrames; frame++)
+		{
+			if (!renderer.Render(scene, camera, nullptr, options))
+				return false;
+			if (!renderer.GetStats().GlobalIllumination)
+				break;
+			GPUContext gpu;
+			gpu.GetDevice().WaitForIdle();
+			RunEmptyFrame(gpu); // The structures are built and compacted from frame to frame
+		}
 		GPUProfiler& profiler = Renderer::GetGPUProfiler();
 		profiler.BeginFrame();
 		const std::optional<double> usedBefore = ReadProcessGPUMilliseconds();
 		if (!renderer.Render(scene, camera, nullptr, options))
 			return false;
-		if (!profiler.IsEnabled())
+		if (rays && renderer.GetStats().GlobalIllumination)
+			CHECK(renderer.GetStats().GlobalIlluminationRays);
+		if (!profiler.IsEnabled() || Renderer::GetGraphicsDevice().GetInfo().Type == GraphicsDeviceType::Software)
 			return true;
 		renderer.ResolveGPUStats(true);
 		const SceneRendererGPUStats& gpu = renderer.GetGPUStats();

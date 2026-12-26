@@ -4,7 +4,9 @@
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
 #include "Perf/SceneGenerators.h"
+#include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GIScenes.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "Scene/InterpolationTestUtils.h"
 
@@ -31,6 +33,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <optional>
 #include <random>
@@ -198,6 +201,44 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	// Runs a traced level's frames until its stage's time has come to rest. On the reference machine it halves 9 to 12 s after a
+	// process begins to trace (the same picture at the same clocks: the driver's pipelines, it seems), for each level's pipelines
+	// apart; what lasts is what is budgeted. At rest: c_LeastSeconds from the first frame on, and three measured blocks a second
+	// apart within c_Spread of each other. Returns the first block's milliseconds.
+	double RunUntilTracedStageRests(GPUContext& gpu, const std::string& key, const std::function<void()>& render)
+	{
+		constexpr double c_LeastSeconds = 20.0;
+		constexpr double c_MostSeconds = 60.0;
+		constexpr double c_Spread = 0.05;
+		const auto start = std::chrono::steady_clock::now();
+		const auto getSeconds = [&start] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
+		std::vector<double> blocks;
+		std::string series;
+		while (getSeconds() < c_MostSeconds)
+		{
+			(void)Perf::MeasureFrames(gpu, 0, c_MeasuredFrames, render);
+			blocks.push_back(MedianGPUStageMs("GPU.RadianceCascades"));
+			series += fmt::format(" {:.1f} s {:.2f}", getSeconds(), blocks.back());
+			if (getSeconds() >= c_LeastSeconds && blocks.size() >= 3)
+			{
+				const auto [least, most] = std::minmax_element(blocks.end() - 3, blocks.end());
+				if (*most <= (1.0 + c_Spread) * *least)
+				{
+					MESSAGE(key, ": the stage came to rest (ms):", series);
+					return blocks.front();
+				}
+			}
+			const double next = getSeconds() + 1.0;
+			while (getSeconds() < next)
+			{
+				render();
+				RunEmptyFrame(gpu);
+			}
+		}
+		FAIL(key << ": the stage's time does not come to rest within " << c_MostSeconds << " s (ms):" << series);
+		return blocks.front();
+	}
+
 	// Global illumination asked at High (experimental) at 3840x2160 with the camera still and the GI settled, in the sun room (its
 	// sunlit patch and window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
 	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps. `level`
@@ -234,8 +275,21 @@ namespace
 		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
 		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
 		specification.Quality.GlobalIllumination = level;
+		const bool traced = RendererQuality::IsTracedGlobalIllumination(level);
+		if (traced && !Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
+		{
+			MESSAGE(key, ": not measured, the device traces no rays");
+			return;
+		}
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		// The structures of a traced level's rays are built from frame to frame.
+		constexpr uint32_t c_MaxStructureFrames = 64;
+		for (uint32_t frame = 0; traced && !renderer.GetStats().RayTracingReady && frame < c_MaxStructureFrames; frame++)
+		{
+			REQUIRE(renderer.Render(scene, camera));
+			RunEmptyFrame(gpu);
+		}
 		// Measured settled, as a still view runs after its first seconds: the voxels written, every bounce in and the history
 		// grown (SceneRendererStats::GlobalIlluminationSettled, within c_GIMaxSettleFrames of the first frame).
 		uint32_t settleFrames = 0;
@@ -243,15 +297,21 @@ namespace
 			REQUIRE(renderer.Render(scene, camera));
 		while (!renderer.GetStats().GlobalIlluminationSettled && ++settleFrames < RenderData::c_GIMaxSettleFrames + 16);
 		REQUIRE(renderer.GetStats().GlobalIlluminationSettled);
+		if (traced)
+		{
+			const double first = RunUntilTracedStageRests(gpu, key, [&] { REQUIRE(renderer.Render(scene, camera)); });
+			MESSAGE(key, ": GPU.RadianceCascades ", first, " ms in the process's first frames of the level");
+		}
 		Perf::CheckBudgetsConfirmed({ key, key + ".Opaque" }, [&]
 		{
 			const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&] { REQUIRE(renderer.Render(scene, camera)); });
 			CHECK(renderer.GetStats().GlobalIllumination);
 			CHECK_FALSE(renderer.GetStats().GlobalIlluminationPending);
+			CHECK(renderer.GetStats().GlobalIlluminationRays == traced);
 			const double giMs = MedianGPUStageMs("GPU.RadianceCascades");
 			const double opaqueMs = MedianGPUStageMs("GPU.Opaque");
-			MESSAGE(key, ": GPU.RadianceCascades ", giMs, " ms, GPU.Opaque ", opaqueMs, " ms median, GPU ", measurement.GPU ? measurement.GPU->MedianMs : 0.0,
-				" ms busy");
+			MESSAGE(key, ": GPU.RadianceCascades ", giMs, " ms, GPU.Opaque ", opaqueMs, " ms, GPU.RayScene ", MedianGPUStageMs("GPU.RayScene"), " ms median, GPU ",
+				measurement.GPU ? measurement.GPU->MedianMs : 0.0, " ms busy");
 			return Perf::MetricValues { { key, giMs }, { key + ".Opaque", opaqueMs } };
 		});
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -391,6 +451,108 @@ namespace
 		MESSAGE("Eight moving boxes' cost at 3840x2160, High, the sun room: GPU.RadianceCascades median of the blocks ", blocks[0][1], " ms with the boxes at rest, ",
 			blocks[1][1], " ms with them moving (", blocks[1][1] - blocks[0][1], " ms, ", bricks[1], " bricks); the blocks in order (ms): ", order);
 		Perf::Record("PerfGPU.Renderer.GlobalIllumination4KMovers", blocks[1][1]);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// The same boxes with the rays traced (HighTraced), and with them what only rays see: a character that sways among them and three
+	// shadowed lamps, one of which flickers. At rest and moving in interleaved blocks, once the stage has come to rest; the moving
+	// blocks' median is PerfGPU.Renderer.GlobalIllumination4KMoversTraced, the structures' stages are reported.
+	void MeasureTracedGlobalIlluminationMovers4K()
+	{
+		constexpr const char* c_Key = "PerfGPU.Renderer.GlobalIllumination4KMoversTraced";
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU() || !Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
+		{
+			MESSAGE(c_Key, ": not measured, the device writes no timestamps or traces no rays");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		constexpr uint32_t c_Width4K = 3840;
+		constexpr uint32_t c_Height4K = 2160;
+		MaterialProperties properties;
+		properties.BaseColor = glm::vec4(0.8f, 0.3f, 0.2f, 1.0f);
+		const AssetHandle material = assets.AddMaterial(properties);
+		CharacterScene characters(assets, SkinSource(CreateSkinnedTube({ .Joints = 6, .RingsPerJoint = 24, .Sides = 64, .JointLength = 0.3f, .Radius = 0.2f })), material);
+		Scene& scene = characters.Contents;
+		SunRoomOptions room;
+		room.SunDirection = SunRoomDirection(-40.0f, 30.0f);
+		BuildSunRoom(scene, assets, room);
+		std::vector<Entity> boxes;
+		for (uint32_t index = 0; index < 8; index++)
+		{
+			Entity box = AddMesh(scene, BuiltinAssets::CubeMesh, material, glm::vec3(-12.0f + 1.2f * static_cast<float>(index % 4), 0.35f, index < 4 ? -3.2f : -1.2f), "Mover");
+			box.GetComponent<TransformComponent>().Scale = glm::vec3(0.5f);
+			boxes.push_back(box);
+		}
+		Entity character = characters.Add(glm::vec3(-10.0f, 0.1f, -2.2f));
+		std::array<Entity, 3> lamps;
+		for (uint32_t index = 0; index < lamps.size(); index++)
+		{
+			lamps[index] = AddPointLight(scene, glm::vec3(-12.0f + 2.0f * static_cast<float>(index), 2.2f, -2.5f), glm::vec3(1.0f), 200.0f, 6.0f);
+			lamps[index].GetComponent<PointLightComponent>().CastShadows = true;
+			lamps[index].MarkModified<PointLightComponent>();
+		}
+		const SceneCamera camera = LookAt(glm::vec3(-9.0f, 1.5f, -4.5f), glm::vec3(-10.0f, 1.2f, 1.1f), static_cast<float>(c_Width4K) / static_cast<float>(c_Height4K));
+		// The character's scene and the room bring a Post Process each.
+		for (const entt::entity entity : scene.GetRegistry().view<PostProcessComponent>())
+			scene.GetRegistry().get<PostProcessComponent>(entity).GlobalIllumination = true;
+		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+		specification.Quality.GlobalIllumination = GlobalIlluminationLevel::HighTraced;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Width4K, c_Height4K);
+		SceneRenderOptions options;
+		options.AdaptationSeconds = 1.0f / 15.0f;
+		uint32_t step = 0;
+		const auto render = [&](bool moving)
+		{
+			if (moving)
+			{
+				step++;
+				const float turn = 0.1f * static_cast<float>(step);
+				for (size_t index = 0; index < boxes.size(); index++)
+				{
+					boxes[index].GetComponent<TransformComponent>().Translation.x = -12.0f + 1.2f * static_cast<float>(index % 4) + 0.3f * std::sin(turn);
+					boxes[index].MarkModified<TransformComponent>();
+				}
+				characters.SetPose(character, SwayingChain(6, turn, 0.3f, 0.3f));
+				scene.GetRegistry().patch<PointLightComponent>(lamps[0].GetHandle(), [&](PointLightComponent& light) { light.Intensity = 200.0f + 30.0f * std::sin(7.0f * turn); });
+			}
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+		};
+		constexpr uint32_t c_MaxStructureFrames = 64;
+		for (uint32_t frame = 0; !renderer.GetStats().RayTracingReady && frame < c_MaxStructureFrames; frame++)
+		{
+			render(false);
+			RunEmptyFrame(gpu);
+		}
+		(void)RunUntilTracedStageRests(gpu, c_Key, [&] { render(true); });
+		std::array<std::vector<double>, 2> blocks;
+		std::array<double, 2> structures = {};
+		std::array<double, 2> skins = {};
+		std::string order;
+		for (const uint32_t side : { 0u, 1u, 1u, 0u, 0u, 1u })
+		{
+			const bool moving = side == 1;
+			Perf::MeasureFrames(gpu, 2 * c_WarmupFrames, c_MeasuredFrames, [&] { render(moving); });
+			CHECK(renderer.GetStats().GlobalIlluminationRays);
+			CHECK((renderer.GetStats().GIHistoryRegions > 0) == moving);
+			CHECK(renderer.GetStats().GIHistoryRegionsLeftOut == 0);
+			const double giMs = MedianGPUStageMs("GPU.RadianceCascades");
+			CHECK(giMs > 0.0);
+			blocks[side].push_back(giMs);
+			structures[side] = MedianGPUStageMs("GPU.RayScene");
+			skins[side] = MedianGPUStageMs("GPU.RayCharacters");
+			order += fmt::format("{}{} {:.3f}", order.empty() ? "" : ", ", moving ? "moving" : "resting", giMs);
+		}
+		for (std::vector<double>& values : blocks)
+			std::sort(values.begin(), values.end());
+		MESSAGE("Eight moving boxes, a character and three lamps traced at 3840x2160, the sun room: GPU.RadianceCascades median of the blocks ", blocks[0][1],
+			" ms at rest, ", blocks[1][1], " ms moving; GPU.RayScene ", structures[0], " and ", structures[1], " ms, GPU.RayCharacters ", skins[0], " and ", skins[1],
+			" ms; the blocks in order (ms): ", order);
+		Perf::Record(c_Key, blocks[1][1]);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1045,6 +1207,17 @@ TEST_SUITE("PerfGPU.Renderer")
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardUltra", true, GlobalIlluminationLevel::Ultra);
 	}
 
+	TEST_CASE("Traced global illumination's cost at 3840x2160")
+	{
+		// What lasts, once each level's stage has come to rest (RunUntilTracedStageRests). Measured on the reference machine,
+		// 2026-12-25, the medians of three runs: 1.99 ms in the sun room and 1.98 in the yard (3.51 to 3.56 in the first seconds),
+		// Ultra's 3.54, Low's 0.37.
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomTraced", false, GlobalIlluminationLevel::HighTraced);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardTraced", true, GlobalIlluminationLevel::HighTraced);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltraTraced", false, GlobalIlluminationLevel::UltraTraced);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIlluminationLowTraced4K", false, GlobalIlluminationLevel::LowTraced);
+	}
+
 	TEST_CASE("Low global illumination's cost at 3840x2160")
 	{
 		// The High preset with Low's global illumination in the sun room: the layout graphics cards get that High's is too dear
@@ -1061,6 +1234,11 @@ TEST_SUITE("PerfGPU.Renderer")
 	TEST_CASE("Global illumination's moving objects' cost at 3840x2160")
 	{
 		MeasureGlobalIlluminationMovers4K();
+	}
+
+	TEST_CASE("Traced global illumination's moving objects', characters' and lamps' cost at 3840x2160")
+	{
+		MeasureTracedGlobalIlluminationMovers4K();
 	}
 
 	TEST_CASE("The global illumination's sub-voxel cells' cost at 3840x2160")

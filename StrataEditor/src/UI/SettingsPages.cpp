@@ -391,7 +391,7 @@ namespace Strata
 				const float addWidth = UI::DialogButtonWidth("Add");
 				UI::TextField("ProjectSettings.Export.Path", "Asset or folder", m_Path, "Prefabs/Enemy.stprefab",
 					std::max(width - addWidth - ImGui::GetStyle().ItemSpacing.x, 1.0f));
-				const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && ImGui::IsKeyPressed(ImGuiKey_Enter, false);
+				const bool submitted = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 				ImGui::SameLine();
 				const bool add = UI::DialogButton("ProjectSettings.Export.Add", "Add", false, !m_Path.empty()) || (submitted && !m_Path.empty());
 

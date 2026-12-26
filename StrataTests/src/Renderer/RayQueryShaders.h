@@ -16,6 +16,10 @@ namespace Strata::Tests
 		"Debug/ShadeRaysField.comp",
 		"Debug/ShadeRaysFieldNear.comp",
 		"RayTracing/PathTrace.comp", // SceneRenderOptions::PathTracing (GPU.SceneRenderer.PathTracing)
+		"GI/CascadeRays.comp", // Global illumination's traced levels (the GI suites with --gi-rays)
+		"GI/CascadeRaysNear.comp",
+		"GI/ProbeWeightsNearRays.comp",
+		"GI/ProbeWeightsRays.comp",
 	};
 
 	inline bool IsRayQueryShader(std::string_view name)

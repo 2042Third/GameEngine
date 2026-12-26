@@ -109,7 +109,7 @@ namespace
 		if (temporal)
 			UseTemporalAntiAliasing(scene);
 		SceneRendererSpecification specification = ExactSpecification();
-		specification.Quality.GlobalIllumination = GlobalIlluminationLevel::High;
+		specification.Quality.GlobalIllumination = GetTracerLevel(GlobalIlluminationLevel::High);
 		specification.GlobalIllumination.VoxelizeTrianglesOnCut = 0; // The first frame is complete
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 		renderer->SetViewportSize(c_Width, c_Height);

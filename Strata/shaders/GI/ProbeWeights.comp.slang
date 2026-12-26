@@ -1,6 +1,10 @@
+#ifdef ST_GI_TRACED
+#include "Include/GIRays.slang"
+#else
 #include "Include/Common.slang"
 
 #include "Include/GIProbes.slang"
+#endif
 
 // The weights with which a cascade's probes merge their eight trilinear parents of the next cascade (LAB probe_weights; Docs/
 // DeveloperGuide.md, "Global illumination"): the trilinear weight (0.25 or 0.75 per axis: a parent's center is the center of its
@@ -9,11 +13,18 @@
 // probe (corners 0-3 and 4-7, corner c's offset (c & 1, c >> 1 & 1, c >> 2)); every ray of the probe shares them. A near
 // cascade's parents are the next near cascade's probes, the last's the top cascade's (ProbeWeightsNear: GetParentCoordinate's
 // fractions, which take any of the last near grid's places among them).
+// For the traced rays (ST_GI_TRACED, GI on rays) a ray between the two probes tells, not the voxels: a wall thinner than the coarse
+// voxels let a parent behind it weigh a little, and where the parents before the wall say nothing (their rays met it before their
+// interval: GI/CascadeRays.comp) that little became all of the light (a sealed hall took 0.3% of the open one's).
 
-Texture3D<float4> u_Validity : register(t56);
+Texture3D<float4> u_Validity : ST_GI_REGISTER(t, 56, 91);
+#ifdef ST_GI_TRACED
+#define u_ParentValidity u_WeightsA
+#else
 Texture3D<float4> u_ParentValidity : register(t57);
-[vk::image_format("rgba8")] RWTexture3D<float4> o_WeightsA : register(u0);
-[vk::image_format("rgba8")] RWTexture3D<float4> o_WeightsB : register(u1);
+#endif
+[vk::image_format("rgba8")] RWTexture3D<float4> o_WeightsA : ST_GI_REGISTER(u, 0, 0);
+[vk::image_format("rgba8")] RWTexture3D<float4> o_WeightsB : ST_GI_REGISTER(u, 1, 1);
 
 float GetTransmittance(float3 from, float3 to, uint minimumLevel)
 {
@@ -22,6 +33,9 @@ float GetTransmittance(float3 from, float3 to, uint minimumLevel)
 	if (distance <= 0.0)
 		return 1.0;
 	float3 direction = delta / distance;
+#ifdef ST_GI_TRACED
+	return TraceVisible(from, direction, 0.0, distance, MakeRayCone(0.0, ST_GI_RAY_MASK_SPREAD), ST_RAY_WORLD, 0u, ST_GI_RAY_CANDIDATES) ? 1.0 : 0.0;
+#else
 	float transmittance = 1.0;
 	float t = 0.0;
 	[loop]
@@ -37,6 +51,7 @@ float GetTransmittance(float3 from, float3 to, uint minimumLevel)
 		t += u_GI.Levels[finest].Origin.w;
 	}
 	return transmittance;
+#endif
 }
 
 [numthreads(4, 4, 4)]

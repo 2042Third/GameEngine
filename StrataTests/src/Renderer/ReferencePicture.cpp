@@ -354,7 +354,7 @@ namespace Strata::Tests
 		const std::string askedLevel = Platform::GetEnvVar("STRATA_REFERENCE_PICTURES_LEVEL").value_or("");
 		const std::optional<ReferencePictureSettings> settings = ParseReferencePictureSettings(directory, askedSize, askedPaths, askedLevel);
 		REQUIRE_MESSAGE(settings.has_value(), "malformed: STRATA_REFERENCE_PICTURES_SIZE \"" << askedSize << "\" (<width>x<height>), "
-			"STRATA_REFERENCE_PICTURES_PATHS \"" << askedPaths << "\" (a count) or STRATA_REFERENCE_PICTURES_LEVEL \"" << askedLevel << "\" (Low, High or Ultra)");
+			"STRATA_REFERENCE_PICTURES_PATHS \"" << askedPaths << "\" (a count) or STRATA_REFERENCE_PICTURES_LEVEL \"" << askedLevel << "\" (Low, High or Ultra, or one of them with Traced after it)");
 		ReferenceScene pictures;
 		pictures.Name = name;
 		pictures.Directory = settings->Directory.empty() ? CreateTemporaryDirectory("ReferencePictures") : settings->Directory;
