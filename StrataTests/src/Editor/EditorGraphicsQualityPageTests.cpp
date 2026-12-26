@@ -357,6 +357,57 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK(ColorOf(PageKey("Header.High")) == AccentMuted());
 	}
 
+	TEST_CASE("Use Ray Tracing sets the traced rows as Custom values, and the way back is the preset again")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityRays");
+		const SettingsSection& section = *editor.Context().GetSettingsRegistry().Find(RendererQuality::c_SectionId);
+		GraphicsQualityPage page(section);
+		EditorPanelContext panelContext { editor.Context(), editor.Layer->GetCommands(), editor.Layer->GetCommandRunner() };
+		PageLayer layer(page, panelContext);
+		const auto draw = [&]()
+		{
+			editor.Harness.Frame(layer);
+			editor.Harness.Frame(layer);
+		};
+		// Without ray tracing in the machine there is nothing to offer.
+		draw();
+		CHECK_FALSE(IsDrawn(PageKey("Rays")));
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Use")));
+
+		page.SetTracesRays(true);
+		draw();
+		CHECK(TextOf(PageKey("Rays")).find("This graphics card can trace rays") == 0);
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Stop")));
+		const size_t steps = editor.Context().GetUndoStack().GetCount();
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Use"), layer));
+		draw();
+		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 1);
+		REQUIRE(StoredQuality(editor));
+		CHECK((*StoredQuality(editor))["Preset"] == "Custom");
+		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
+		CHECK((*StoredQuality(editor))["GlobalIllumination"] == "HighTraced");
+		CHECK(TextOf(PageKey("Rays")).find("Ray tracing is on: Reflections Traced, Global illumination HighTraced.") == 0);
+		CHECK(ColorOf(PageKey("Header.Custom")) == AccentMuted());
+		CHECK_FALSE(IsDrawn(PageKey("Rays.Use")));
+
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Stop"), layer));
+		draw();
+		CHECK((*StoredQuality(editor))["Preset"] == "High");
+		CHECK((*StoredQuality(editor))["Reflections"] == "Spatial");
+		CHECK(IsDrawn(PageKey("Rays.Use")));
+		editor.Run("edit.undo");
+		draw();
+		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
+
+		// The project on a machine that traces none: it says what is seen there, and can still turn them off.
+		page.SetTracesRays(false);
+		draw();
+		CHECK(TextOf(PageKey("Rays")).find("this graphics card cannot trace rays") != std::string::npos);
+		CHECK(IsDrawn(PageKey("Rays.Stop")));
+	}
+
 	TEST_CASE("Rows the presets leave alone appear under Players' choices")
 	{
 		// A section of the test's own with a row that does not follow the preset (a Bool, which the engine's rows are not).
@@ -535,6 +586,10 @@ TEST_SUITE("Editor.UI.Inspector")
 		preset("Ultra");
 		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality")
 			== "Screen-space reflections: every pixel, longer rays, with any anti-aliasing (Graphics Quality: Ultra)");
+		// Rays on a machine that traces none (here without a graphics device).
+		editor.Run("project.setSettings", { { "section", RendererQuality::c_SectionId }, { "value", { { "Preset", "Custom" }, { "Reflections", "Traced" } } } });
+		editor.Frames(2);
+		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "Screen-space reflections: this graphics card traces no rays (Graphics Quality: Custom)");
 		preset("Low");
 		CHECK(TextOf("Inspector.PostProcess.ReflectionsQuality") == "Screen-space reflections: none (Graphics Quality: Low, Reflections Off)");
 		// A Post Process that does not ask for them.

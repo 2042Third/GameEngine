@@ -422,7 +422,8 @@ reflections move with them. Each frame the renderer follows the reflected rays a
 previous frame showed where a ray meets a surface. How depends on the project's Graphics Quality (its **Reflections**
 row): at **High** and **Ultra** every pixel traces at full resolution and neighboring pixels share what they found, with or
 without TAA, so reflections are sharp and need no history; at **Medium** (Strata 0.6.0's) they trace at half resolution
-and need TAA to smooth them; at **Low** there are none.
+and need TAA to smooth them; at **Low** there are none. With **Traced**, on a graphics card with ray tracing, the rays go through
+the scene itself: see the end of this section.
 
 - Only what is on screen can be reflected. Things behind the camera, beside the view or hidden behind others are not:
   there the probes and the sky reflect as before. A reflection fades only where its ray would have gone on beyond the
@@ -443,6 +444,13 @@ and need TAA to smooth them; at **Low** there are none.
   view at 3840x2160 (about 60 MB at 1920x1080).
 - The first frame of a view has nothing to reflect from yet: reflections appear from the second frame on (captures wait
   for it).
+
+**On a graphics card with ray tracing** the same switch can do better: **Use Ray Tracing** on the project's Graphics Quality
+page ([Graphics.md](Graphics.md#ray-tracing)). Rays then find what the screen does not show, also behind the camera and the
+backs of things in front of a mirror, lit by the sun and the four strongest lamps there with their shadows, and rougher surfaces blur it as
+their material says. They go up to roughness 0.5 (TracedHigh: to any), whatever the Max Roughness above says; the Intensity
+applies. Haze, fog, particles and decals are not in them. Where a Planar Reflection covers a surface whole, it alone shows;
+where it fades out, rays fill in, so no line shows between them.
 
 ## Planar reflections
 

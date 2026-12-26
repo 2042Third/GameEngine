@@ -754,6 +754,17 @@ namespace Strata
 			}
 		}
 
+		GlobalIlluminationLevel GetTracedGlobalIllumination(GlobalIlluminationLevel level)
+		{
+			switch (level)
+			{
+				case GlobalIlluminationLevel::Low:   return GlobalIlluminationLevel::LowTraced;
+				case GlobalIlluminationLevel::High:  return GlobalIlluminationLevel::HighTraced;
+				case GlobalIlluminationLevel::Ultra: return GlobalIlluminationLevel::UltraTraced;
+				default:                             return level;
+			}
+		}
+
 		const char* LocalShadowFilterToString(LocalShadowFilter filter)
 		{
 			return EnumToString(filter, c_LocalShadowFilterNames);
@@ -1165,6 +1176,43 @@ namespace Strata
 			}
 			nlohmann::json result = tuned ? stored : Normalize(stored, model);
 			result["Preset"] = PresetToString(RendererQualityPreset::Custom);
+			return result;
+		}
+
+		nlohmann::json WithRays(const nlohmann::json& value, const OptionModel& model)
+		{
+			nlohmann::json result = Normalize(value, model);
+			if (!model.Section || model.Section->Id != c_SectionId)
+				return result;
+			const RendererQualitySettings settings = FromEffectiveValue(result);
+			if (!IsTracedReflections(settings.Reflections))
+			{
+				result["Reflections"] = ReflectionsQualityToString(settings.Reflections == ReflectionsQuality::SpatialHigh ? ReflectionsQuality::TracedHigh
+					: ReflectionsQuality::Traced);
+			}
+			result["GlobalIllumination"] = GlobalIlluminationLevelToString(GetTracedGlobalIllumination(settings.GlobalIllumination));
+			result["Preset"] = PresetToString(RendererQualityPreset::Custom);
+			return result;
+		}
+
+		nlohmann::json WithoutRays(const nlohmann::json& value, const OptionModel& model)
+		{
+			nlohmann::json result = Normalize(value, model);
+			if (!model.Section || model.Section->Id != c_SectionId)
+				return result;
+			if (!UsesRays(FromEffectiveValue(result)))
+				return result;
+			for (size_t index = 0; model.PresetValues && index < c_RendererQualityPresetCount; index++)
+			{
+				// The rows the presets leave alone stay as they are now.
+				nlohmann::json preset = result;
+				preset["Preset"] = PresetToString(static_cast<RendererQualityPreset>(index));
+				if (HaveSameFollowingRows(result, WithRays(preset, model), model))
+					return Normalize(preset, model);
+			}
+			const RendererQualitySettings settings = FromEffectiveValue(result);
+			result["Reflections"] = ReflectionsQualityToString(GetReflectionsWithoutRays(settings.Reflections));
+			result["GlobalIllumination"] = GlobalIlluminationLevelToString(GetMarchedGlobalIllumination(settings.GlobalIllumination));
 			return result;
 		}
 

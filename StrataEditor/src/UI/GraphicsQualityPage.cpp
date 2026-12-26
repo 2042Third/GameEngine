@@ -18,6 +18,8 @@
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Project/Project.h>
 #include <Strata/Reflection/Property.h>
+#include <Strata/Renderer/GraphicsDevice.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Runtime/RecommendedQuality.h>
 
@@ -184,6 +186,9 @@ namespace Strata
 		bool PlayerPlaying = false;
 		std::string PlayerText;
 		std::string StartText; // What the players of an exported game start with (the engine's section only)
+		std::optional<bool> TracesRays; // Whether the graphics card does (it never changes while the editor runs)
+		bool UsesRays = false;          // Whether the value in effect asks for rays
+		std::string RaysText;           // Empty: nothing to say
 
 		std::string GPULine;
 		double GPULineTime = -std::numeric_limits<double>::infinity();
@@ -252,6 +257,33 @@ namespace Strata
 				? fmt::format("Every player of an exported game starts with {}, whatever their graphics card.", RendererQuality::PresetToString(data.Preset))
 				: fmt::format("High is the default: an exported game starts each player with what suits their graphics card (Low, Medium or High), and "
 					"only cards with {} GiB of memory or more start with global illumination. If your scenes use it, look at them without it too.", c_IlluminationGiB);
+		}
+		if (data.EngineModel)
+		{
+			if (!data.TracesRays && Renderer::IsInitialized())
+				data.TracesRays = Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
+			const RendererQualitySettings effective = RendererQuality::FromSectionValue(&data.Value);
+			data.UsesRays = RendererQuality::UsesRays(effective);
+			const bool traces = data.TracesRays.value_or(false);
+			if (data.UsesRays)
+			{
+				std::string rows;
+				if (RendererQuality::IsTracedReflections(effective.Reflections))
+					rows = fmt::format("Reflections {}", RendererQuality::ReflectionsQualityToString(effective.Reflections));
+				if (RendererQuality::IsTracedGlobalIllumination(effective.GlobalIllumination))
+				{
+					rows += fmt::format("{}Global illumination {}", rows.empty() ? "" : ", ",
+						RendererQuality::GlobalIlluminationLevelToString(effective.GlobalIllumination));
+				}
+				data.RaysText = traces ? fmt::format("Ray tracing is on: {}. Players whose graphics card cannot trace rays see the "
+					"picture without it.", rows)
+					: fmt::format("This project uses ray tracing ({}), but this graphics card cannot trace rays: here it shows what players with such a card see.", rows);
+			}
+			else
+			{
+				data.RaysText = traces ? "This graphics card can trace rays: with them, wet ground, polished floors and metal also reflect what is not on the screen."
+					: "";
+			}
 		}
 		data.CustomValue = custom ? RendererQuality::Normalize(data.Value, data.Model) : RendererQuality::MakeCustomStart(data.Value, data.Model);
 		data.CustomTooltip.clear();
@@ -349,6 +381,7 @@ namespace Strata
 			Caption(data.StartText, colors.TextSecondary, width);
 			UI::ItemProbe::Record(data.Prefix + "Players", true, 0, data.StartText);
 		}
+		DrawRays(context);
 		ImGui::Spacing();
 		DrawTable(context, width);
 		if (data.EngineModel)
@@ -435,6 +468,32 @@ namespace Strata
 			}
 		}
 		DrawPlayerPill("Preset");
+	}
+
+	void GraphicsQualityPage::SetTracesRays(bool traces)
+	{
+		m_Data->TracesRays = traces;
+		m_Data->Version.reset(); // Read again: the text depends on it
+	}
+
+	void GraphicsQualityPage::DrawRays(EditorPanelContext& context)
+	{
+		Data& data = *m_Data;
+		if (data.RaysText.empty())
+			return;
+		ImGui::Spacing();
+		UI::Banner((data.Prefix + "Rays").c_str(), Icons::Sparkles, data.RaysText, data.TracesRays.value_or(false) ? UI::GetThemeColors().Info
+			: UI::GetThemeColors().Warning);
+		const bool clicked = data.UsesRays
+			? UI::ToolbarButton((data.Prefix + "Rays.Stop").c_str(), Icons::RotateCcw, "Stop Using Ray Tracing", "Back to the preset it was turned on "
+				"from, or to the same values without rays")
+			: UI::ToolbarButton((data.Prefix + "Rays.Use").c_str(), Icons::Sparkles, "Use Ray Tracing", "Sets Reflections to Traced, and Global illumination "
+				"to its traced level where it is on, as Custom values. Scenes ask for reflections with Screen Space Reflections on their Post Process");
+		if (clicked)
+		{
+			Apply(context, { { "section", data.Model.Section->Id }, { "value", data.UsesRays ? RendererQuality::WithoutRays(data.Value, data.Model)
+				: RendererQuality::WithRays(data.Value, data.Model) } });
+		}
 	}
 
 	void GraphicsQualityPage::DrawTable(EditorPanelContext& context, float width)

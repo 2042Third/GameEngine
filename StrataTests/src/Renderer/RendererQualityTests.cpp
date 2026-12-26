@@ -819,6 +819,53 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(RendererQuality::MakeCustomStart(expected, model) == expected);
 	}
 
+	TEST_CASE("Ray tracing is turned on as Custom values and off again to the preset it came from")
+	{
+		const SettingsSection section = RendererQuality::MakeSection();
+		const RendererQuality::OptionModel model = RendererQuality::GetOptionModel(section);
+		const auto read = [](const nlohmann::json& value) { return RendererQuality::FromSectionValue(&value); };
+		for (size_t index = 0; index < c_RendererQualityPresetCount; index++)
+		{
+			const RendererQualityPreset preset = static_cast<RendererQualityPreset>(index);
+			CAPTURE(index);
+			// No preset traces rays, which is what lets exported games start their device without them (GameGraphicsService::AsksForRays).
+			CHECK_FALSE(RendererQuality::UsesRays(RendererQuality::GetPreset(preset)));
+			const nlohmann::json value = ValidValue(section, { { "Preset", RendererQuality::PresetToString(preset) }, { "FilmGrain", "Off" } });
+			const nlohmann::json rays = RendererQuality::WithRays(value, model);
+			CHECK(section.Validate(rays, section.Version).has_value());
+			CHECK(rays["Preset"] == "Custom");
+			CHECK(rays["Reflections"] == (preset == RendererQualityPreset::Ultra ? "TracedHigh" : "Traced"));
+			CHECK(RendererQuality::UsesRays(read(rays)));
+			// Everything else as the preset draws it, global illumination at the traced form of its own level.
+			RendererQualitySettings expected = RendererQuality::GetPreset(preset);
+			expected.Reflections = read(rays).Reflections;
+			expected.GlobalIllumination = RendererQuality::GetTracedGlobalIllumination(expected.GlobalIllumination);
+			expected.FilmGrain = SceneEffectChoice::Off;
+			CHECK(read(rays).HasSameKnobs(expected));
+			CHECK(RendererQuality::WithRays(rays, model) == rays);
+			// Off again: the preset, also where it had no reflections (Low), with the player's rows as they are.
+			CHECK(RendererQuality::WithoutRays(rays, model) == RendererQuality::Normalize(value, model));
+		}
+		// A tuning of someone's: only the rows of rays change, and nothing is lost on the way back.
+		const nlohmann::json tuned = ValidValue(section, { { "Preset", "Custom" }, { "ShadowCascades", 2 }, { "Reflections", "SpatialHigh" },
+			{ "GlobalIllumination", "Off" } });
+		nlohmann::json rays = tuned;
+		rays["Reflections"] = "TracedHigh";
+		CHECK(RendererQuality::WithRays(tuned, model) == rays);
+		CHECK(RendererQuality::WithoutRays(rays, model) == tuned);
+		// Without rays there is nothing to turn off.
+		CHECK(RendererQuality::WithoutRays(tuned, model) == tuned);
+		// Global illumination alone asks for them too.
+		RendererQualitySettings illumination = RendererQuality::GetPreset(RendererQualityPreset::High);
+		illumination.GlobalIllumination = GlobalIlluminationLevel::LowTraced;
+		CHECK(RendererQuality::UsesRays(illumination));
+		// Another section's value is no matter of rays.
+		const Tests::QualityTestModel test;
+		const nlohmann::json other = ValidValue(test.Section, { { "Preset", "Low" } });
+		CHECK(RendererQuality::WithRays(other, test.GetModel()) == RendererQuality::Normalize(other, test.GetModel()));
+		CHECK(RendererQuality::WithoutRays(other, test.GetModel()) == RendererQuality::Normalize(other, test.GetModel()));
+	}
+
 	TEST_CASE("Rows that do not follow the preset keep their values in Normalize and Custom's start")
 	{
 		const Tests::QualityTestModel test;

@@ -190,6 +190,22 @@ have.
 4. **Sun shadow resolution** (with the number of cascades): 0.5 to 0.7 ms at High at 3840 x 2160 while the camera moves,
    and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 
+## Ray tracing
+
+When your graphics card can trace rays, the **Graphics Quality** page says so, with a button: **Use Ray Tracing** sets
+**Reflections** to Traced, and **Global illumination**, where it is on, to the traced form of its level. They become Custom
+values, one undo step; every other row keeps what it had. **Stop Using Ray Tracing** goes back: to the preset you came from
+when nothing else was changed, or else to the same rows without rays.
+
+The choice is for every player of the game, who then no longer starts with what suits their card
+([What a player starts with](#what-a-player-starts-with)). Those whose card has no ray tracing see what the button was pressed on:
+the page shows it on such a card, and `--no-ray-tracing` shows it on yours. A scene still decides itself whether it has
+reflections and global illumination (its Post Process).
+
+An exported game starts ray tracing only when something asks for it, since it takes about 76 MB of memory even unused: your
+project, or the player's saved options. When your game's menu offers a traced choice and the project does not use one, it
+takes effect the next time the player starts the game: say so beside it.
+
 ## Where quality is chosen
 
 - **The project** (the page above, or `project.setSettings {"section": "Renderer.Quality", "value": {"Preset": "Low"}}`):

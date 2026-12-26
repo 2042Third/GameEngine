@@ -27,7 +27,7 @@ namespace Strata
 	// Custom>, Header.<Preset>, Row.<Field>, Row.<Field>.Player (Row.Preset.Player beside the chips), Cell.<Field>.<Preset>
 	// (the chosen column's record AccentMuted), Players (under the chips: what players start with), Custom.<Field>, CustomTooltip (while a Custom cell's tooltip shows: where an
 	// edit starts), Choice.<Field>, Memory1080.<Preset>, Memory2160.<Preset>, GPU, PlayerOptions, PlayerOptions.Reset,
-	// Problem, Reset.
+	// Rays (the line about ray tracing), Rays.Use, Rays.Stop, Problem, Reset.
 	class GraphicsQualityPage final : public SettingsPage
 	{
 	public:
@@ -41,12 +41,18 @@ namespace Strata
 		GraphicsQualityPage(const GraphicsQualityPage&) = delete;
 		GraphicsQualityPage& operator=(const GraphicsQualityPage&) = delete;
 
+		// Tests: whether the graphics card traces rays, instead of what the device says.
+		void SetTracesRays(bool traces);
+
 		bool HasIntroduction() const override; // The engine's section: shorter than its description, which tools read
 		void Draw(EditorPanelContext& context, float width) override;
 	private:
 		// Reads the section again when the project's settings version changed, and formats what the page shows then.
 		void Refresh(const EditorContext& context);
 		void DrawPresets(EditorPanelContext& context);
+		// Whether the project's quality uses ray tracing, and the button that turns it on and off (RendererQuality::WithRays,
+		// WithoutRays). Nothing on a graphics card that traces none while the project asks for none.
+		void DrawRays(EditorPanelContext& context);
 		void DrawTable(EditorPanelContext& context, float width);
 		void DrawChoices(EditorPanelContext& context, float width); // Rows with FollowsPreset false; nothing when there are none
 		void DrawGPU(EditorPanelContext& context, float width);

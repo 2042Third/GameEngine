@@ -266,6 +266,8 @@ namespace Strata
 		// Whether a level's rays are traced by the graphics card, and the level that marches the same layout (a marched one itself).
 		bool IsTracedGlobalIllumination(GlobalIlluminationLevel level);
 		GlobalIlluminationLevel GetMarchedGlobalIllumination(GlobalIlluminationLevel level);
+		// The level that traces the same layout (a traced one and Off themselves).
+		GlobalIlluminationLevel GetTracedGlobalIllumination(GlobalIlluminationLevel level);
 		const char* LocalShadowFilterToString(LocalShadowFilter filter); // "Fixed", "LightSize"
 		std::optional<LocalShadowFilter> LocalShadowFilterFromString(std::string_view name);
 		const char* AmbientOcclusionLevelToString(AmbientOcclusionLevel level); // "Low" ... "Ultra"
@@ -359,6 +361,12 @@ namespace Strata
 		// tuning is kept, otherwise they become the values in effect (Normalize). Rows that do not follow the preset keep
 		// their values. Preset becomes "Custom". `value` as for Normalize.
 		nlohmann::json MakeCustomStart(const nlohmann::json& value, const OptionModel& model);
+		// The value in effect as a Custom choice whose rows trace rays where they can: Reflections as TracedHigh for SpatialHigh and
+		// Traced for the rest (Off too: it is what was asked for), GlobalIllumination as the traced level of its own (Off stays:
+		// it is no matter of rays). `value` as for Normalize; the engine's model only (another's comes back normalized).
+		nlohmann::json WithRays(const nlohmann::json& value, const OptionModel& model);
+		// The way back: the named preset whose WithRays the value is, else the value with those rows as they draw without rays.
+		nlohmann::json WithoutRays(const nlohmann::json& value, const OptionModel& model);
 	}
 
 }
