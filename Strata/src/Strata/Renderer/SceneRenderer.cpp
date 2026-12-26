@@ -1674,7 +1674,7 @@ namespace Strata
 		return m_SceneGPU->GetBoxWorldSlots().size() + m_SceneGPU->GetRipples().size() * MaterialRipples::c_RowCount;
 	}
 
-	void SceneRenderer::UploadMaterialViews(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, double time, float sincePrevious, bool bufferRecreated)
+	void SceneRenderer::UploadMaterialViews(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, double time, double sincePrevious, bool bufferRecreated)
 	{
 		// The camera's place in each box-world material's tiles (MaterialGPU::GetBoxWorldOffset) and the rippling materials' waves
 		// there at the scene's time, both worked out in double: written again only when a row changed (the camera moved, time went
@@ -1691,7 +1691,8 @@ namespace Strata
 		{
 			RenderData::RippleWave* waves = m_MaterialViewBuild.data() + slots.size() + index * MaterialRipples::c_RowCount;
 			MaterialRipples::Build(ripples[index], cameraPosition, time, std::span<RenderData::RippleWave, MaterialRipples::c_WaveCount>(waves, MaterialRipples::c_WaveCount));
-			waves[MaterialRipples::c_WaveCount] = glm::vec4(sincePrevious * ripples[index].Speed, 0.0f, 0.0f, 0.0f);
+			MaterialRipples::BuildTurns(ripples[index], sincePrevious, std::span<const RenderData::RippleWave, MaterialRipples::c_WaveCount>(waves, MaterialRipples::c_WaveCount),
+				std::span<glm::vec4, MaterialRipples::c_WaveCount / 2>(waves + MaterialRipples::c_WaveCount, MaterialRipples::c_WaveCount / 2));
 		}
 		if (m_MaterialViewBuild.empty() || (!bufferRecreated && m_MaterialViewBuild == m_MaterialViewUploaded))
 			return;
@@ -4082,8 +4083,7 @@ namespace Strata
 		// A scene that began anew, or stood long, has no waves worth following.
 		constexpr double c_LongestStep = 0.25;
 		const double sincePrevious = m_Stats.MotionHistory ? scene.GetTime() - m_MotionTime : 0.0;
-		UploadMaterialViews(commandList, camera.Position, scene.GetTime(), sincePrevious > 0.0 && sincePrevious <= c_LongestStep ? static_cast<float>(sincePrevious) : 0.0f,
-			buffersRecreated);
+		UploadMaterialViews(commandList, camera.Position, scene.GetTime(), sincePrevious > 0.0 && sincePrevious <= c_LongestStep ? sincePrevious : 0.0, buffersRecreated);
 		commandList->writeBuffer(m_GIFieldConstantBuffer, &m_GIFieldConstants, sizeof(m_GIFieldConstants));
 		UploadSceneData(commandList, drawListsRecreated);
 		if (!m_LocalShadowData.empty())

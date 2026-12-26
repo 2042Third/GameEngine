@@ -11782,10 +11782,11 @@ samples}` and `viewport.comparePathTraced` are its only users.
   noise. Its **light** is the finely drawn one's within a tenth.
 - **No cost for others.** Rippling materials draw with the box-projected ones' buckets, sort key bit and pipelines ("No cost for Mesh" above:
   `BoxProjected` there means either), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::Ripples`) only while the scene
-  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one makes those pipelines.
+  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one makes those pipelines. A moving lake that fills most of a 4K view at
+  High costs 0.45 ms more than the same one flat (`PerfGPU.Renderer.RipplesLakeHigh4K`, RTX 5090): 0.05 the prepass, 0.06 the opaque pass, 0.35 following its reflection.
 - **Per view:** each renderer writes `MaterialRipples::c_RowCount` rows for each rippling material (`GetRipples`, by
-  `MaterialData::RippleIndex`) behind the box-world offsets in `u_MaterialViews`, from row `FrameConstants::TimeParams.y` on: the waves, then the time they ran since the
-  view's previous frame. A mirrored view's own camera has its own rows.
+  `MaterialData::RippleIndex`) behind the box-world offsets in `u_MaterialViews`, from row `FrameConstants::TimeParams.y` on: the waves, then how far each turned since the
+  view's previous frame (`BuildTurns`). A mirrored view's own camera has its own rows.
 - **Motion:** [Planar reflections](#planar-reflections) ("Nothing smears"). For it the prepass adds 2 (`RippleIndex` + 1) to the metallic factor of the
   surface target (`MarkRipples`, the first 64 rippling materials; later ones are followed as if their waves stood). Read that factor with `GetSurfaceMetallic`.
 - **Water in the editor** (`lighting.addWater`, Shift+A > Water: `Commands/WaterCommands.cpp`) is a scaled plane with an opaque, dark material of the project

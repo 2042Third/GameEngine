@@ -18,8 +18,8 @@ namespace Strata
 	namespace MaterialRipples
 	{
 
-		constexpr uint32_t c_WaveCount = 16;             // ST_RIPPLE_WAVES
-		constexpr uint32_t c_RowCount = c_WaveCount + 1; // ST_RIPPLE_ROWS: a material's waves, then the time they ran since the last frame
+		constexpr uint32_t c_WaveCount = 16;                         // ST_RIPPLE_WAVES
+		constexpr uint32_t c_RowCount = c_WaveCount + c_WaveCount / 2; // ST_RIPPLE_ROWS: a material's waves, then how far they turned
 		// The steepness Ripples 1 stands for: the root mean square of the slope, about 17 degrees (a choppy lake; a breeze has a third).
 		constexpr float c_SteepestSlope = 0.3f;
 
@@ -41,6 +41,9 @@ namespace Strata
 		// The waves for a camera at `cameraPosition` at a scene time in seconds. Each phase is worked out in double and holds the
 		// camera's place and the time, so that ripples neither jump nor coarsen far from the origin or after hours.
 		void Build(const Settings& settings, const glm::vec3& cameraPosition, double time, std::span<RenderData::RippleWave, c_WaveCount> waves);
+		// How far the waves Build gave turned in the last `seconds`, two a row: the cosine of each angle less 1, and its sine. Shaders
+		// turn the waves back by it (GetRippleSlopeChange in Include/Ripples.slang).
+		void BuildTurns(const Settings& settings, double seconds, std::span<const RenderData::RippleWave, c_WaveCount> waves, std::span<glm::vec4, c_WaveCount / 2> turns);
 
 	}
 

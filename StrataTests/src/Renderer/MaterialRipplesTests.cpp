@@ -173,6 +173,34 @@ TEST_SUITE("Renderer.MaterialRipples")
 			CHECK(wave.z == 0.0f);
 	}
 
+	TEST_CASE("Turned back, the waves are those of the frame before")
+	{
+		MaterialRipples::Settings settings = c_Lake;
+		settings.Speed = 1.7f;
+		const glm::vec3 camera(12.0f, 3.0f, -40.0f);
+		for (const double seconds : { 1.0 / 240.0, 1.0 / 60.0, 0.25 })
+		{
+			CAPTURE(seconds);
+			const Waves now = Build(settings, camera, 100.0);
+			const Waves before = Build(settings, camera, 100.0 - seconds);
+			std::array<glm::vec4, MaterialRipples::c_WaveCount / 2> turns;
+			MaterialRipples::BuildTurns(settings, seconds, now, turns);
+			for (uint32_t index = 0; index < MaterialRipples::c_WaveCount; index++)
+			{
+				CAPTURE(index);
+				const glm::vec2 turn = index % 2 == 0 ? glm::vec2(turns[index / 2]) : glm::vec2(turns[index / 2].z, turns[index / 2].w);
+				// cos(phase + angle), as GetRippleSlopeChange works it out
+				const double turned = std::cos(now[index].w) * (1.0 + turn.x) - std::sin(now[index].w) * turn.y;
+				CHECK(turned == doctest::Approx(std::cos(before[index].w)).epsilon(1e-5).scale(1.0));
+			}
+		}
+		// Nothing moved: exactly nothing to take back.
+		std::array<glm::vec4, MaterialRipples::c_WaveCount / 2> turns;
+		MaterialRipples::BuildTurns(settings, 0.0, Build(settings, camera, 100.0), turns);
+		for (const glm::vec4& turn : turns)
+			CHECK(turn == glm::vec4(0.0f));
+	}
+
 	TEST_CASE("The GPU data and the culling flags mark rippling materials, never unlit ones")
 	{
 		const auto build = [](const MaterialProperties& properties)

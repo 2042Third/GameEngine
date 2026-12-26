@@ -30,8 +30,7 @@ namespace Strata::MaterialRipples
 			return value - std::floor(value);
 		}
 
-		// Radians a second a wave of `number` radians a meter turns by, on deep water: long waves run faster, and ripples under 2 cm too
-		// (GetRippleSlopeChange in Include/Ripples.slang).
+		// Radians a second a wave of `number` radians a meter turns by, on deep water: long waves run faster, and ripples under 2 cm too.
 		double GetFrequency(double number)
 		{
 			return std::sqrt(c_Gravity * number + c_SurfaceTension * number * number * number);
@@ -78,6 +77,19 @@ namespace Strata::MaterialRipples
 			// Within half a turn of 0, where a float is finest. A camera or a time that is no number leaves the wave where it starts.
 			const double phase = std::isfinite(turns) ? (turns - std::round(turns)) * fullTurn : 0.0;
 			waves[index] = RenderData::RippleWave(static_cast<float>(x), static_cast<float>(z), static_cast<float>(slope / number), static_cast<float>(phase));
+		}
+	}
+
+	void BuildTurns(const Settings& settings, double seconds, std::span<const RenderData::RippleWave, c_WaveCount> waves, std::span<glm::vec4, c_WaveCount / 2> turns)
+	{
+		for (uint32_t index = 0; index < c_WaveCount; index++)
+		{
+			const double angle = seconds * static_cast<double>(settings.Speed) * GetFrequency(glm::length(glm::dvec2(waves[index])));
+			// 1 - cos without the loss of digits a small angle has
+			const double half = std::sin(0.5 * angle);
+			glm::vec4& row = turns[index / 2];
+			row[index % 2 == 0 ? 0 : 2] = static_cast<float>(-2.0 * half * half);
+			row[index % 2 == 0 ? 1 : 3] = static_cast<float>(std::sin(angle));
 		}
 	}
 

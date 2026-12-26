@@ -2317,7 +2317,7 @@ namespace Strata
 		// What the render scene's materials need of this view (m_MaterialViewBuffer), where it changed: the box-world materials' camera
 		// offsets and the rippling ones' waves at a scene time in seconds, `sincePrevious` after the frame motion is measured from. And
 		// how many rows that is.
-		void UploadMaterialViews(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, double time, float sincePrevious, bool bufferRecreated);
+		void UploadMaterialViews(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, double time, double sincePrevious, bool bufferRecreated);
 		size_t GetMaterialViewRows() const;
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);

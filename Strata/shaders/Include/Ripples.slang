@@ -10,10 +10,11 @@
 // What materials need of the view that draws them, worked out by each renderer for its own camera
 // (SceneRenderer::UploadMaterialViews): the box-world materials' camera offsets (RenderData::BoxWorldOffset), a row each by
 // MaterialData::ProjectionIndex, and from row TimeParams.y on the rippling materials' waves, ST_RIPPLE_ROWS rows each by
-// MaterialData::RippleIndex: the waves (RenderData::RippleWave), then x: the seconds, times RippleSpeed, since the view's previous frame.
+// MaterialData::RippleIndex: the waves (RenderData::RippleWave), then for two waves a row how far each turned since the view's previous
+// frame (xy and zw: the angle's cosine less 1, and its sine; 0 where nothing moved).
 StructuredBuffer<float4> u_MaterialViews : register(t66);
 #define ST_RIPPLE_WAVES 16u // MaterialRipples::c_WaveCount
-#define ST_RIPPLE_ROWS  17u // MaterialRipples::c_RowCount
+#define ST_RIPPLE_ROWS  24u // MaterialRipples::c_RowCount
 
 uint GetRippleRow(uint rippleIndex)
 {
@@ -47,21 +48,34 @@ float2 GetRippleSlope(uint rippleIndex, float3 relativePosition, float3 position
 	return slope;
 }
 
-// How much more GetRippleSlope was at the same place of the world in the view's previous frame.
-float2 GetRippleSlopeChange(uint rippleIndex, float3 relativePosition, float3 positionDx, float3 positionDy)
+// A rippling material's waves as the pixels around one place see them: how much of each a pixel shows.
+struct ShownWaves
 {
-	uint first = GetRippleRow(rippleIndex);
-	float seconds = u_MaterialViews[first + ST_RIPPLE_WAVES].x;
+	uint First; // Row
+	float Shares[ST_RIPPLE_WAVES];
+};
+
+ShownWaves GetShownWaves(uint rippleIndex, float3 positionDx, float3 positionDy)
+{
+	ShownWaves waves;
+	waves.First = GetRippleRow(rippleIndex);
+	for (uint index = 0u; index < ST_RIPPLE_WAVES; index++)
+		waves.Shares[index] = GetShownWave(u_MaterialViews[waves.First + index], positionDx, positionDy);
+	return waves;
+}
+
+// How much more GetRippleSlope was at the same place of the world in the view's previous frame.
+float2 GetRippleSlopeChange(ShownWaves waves, float3 relativePosition)
+{
 	float2 change = float2(0.0, 0.0);
-	if (seconds <= 0.0)
-		return change;
 	for (uint index = 0u; index < ST_RIPPLE_WAVES; index++)
 	{
-		float4 wave = u_MaterialViews[first + index];
+		float4 wave = u_MaterialViews[waves.First + index];
+		float4 turns = u_MaterialViews[waves.First + ST_RIPPLE_WAVES + index / 2u];
+		float2 turn = (index & 1u) != 0u ? turns.zw : turns.xy;
 		float phase = dot(wave.xy, relativePosition.xz) + wave.w;
-		float number2 = dot(wave.xy, wave.xy);
-		float turned = seconds * sqrt(sqrt(number2) * (9.81 + 7.28e-5 * number2)); // MaterialRipples::GetFrequency
-		change += wave.xy * (wave.z * GetShownWave(wave, positionDx, positionDy) * (cos(phase + turned) - cos(phase)));
+		// cos(phase + angle) - cos(phase)
+		change += wave.xy * (wave.z * waves.Shares[index] * (cos(phase) * turn.x - sin(phase) * turn.y));
 	}
 	return change;
 }

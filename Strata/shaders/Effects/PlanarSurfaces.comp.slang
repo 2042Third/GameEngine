@@ -315,16 +315,37 @@ float3 GetTangentPlace(float2 pixel, float depth, float3 position, float3 normal
 	return place + view * (dot(position - place, normal) / facing);
 }
 
-// The normal a surface had a frame ago: its own, but for moving ripples (`marked`: the surface target's w), whose waves went on since.
-float3 GetPreviousNormal(float marked, int2 pixel, float depth, float3 position, float3 geometricNormal, float3 shadingNormal)
+// What a pixel's search for its previous image knows of its surface: whether moving ripples run over it (`marked`: the surface target's
+// w), and which. Around it, where the search looks, a pixel shows as much of them as here.
+struct SurfaceWaves
 {
+	bool Moving;
+	ShownWaves Shown;
+};
+
+SurfaceWaves GetSurfaceWaves(float marked, int2 pixel, float depth, float3 position, float3 geometricNormal)
+{
+	SurfaceWaves waves;
 	uint ripples;
-	if (!GetMarkedRipples(marked, ripples))
+	waves.Moving = GetMarkedRipples(marked, ripples);
+	float3 dx = float3(0.0);
+	float3 dy = float3(0.0);
+	if (waves.Moving)
+	{
+		float2 center = float2(pixel) + 0.5;
+		dx = GetTangentPlace(center + float2(1.0, 0.0), depth, position, geometricNormal) - position;
+		dy = GetTangentPlace(center + float2(0.0, 1.0), depth, position, geometricNormal) - position;
+		waves.Shown = GetShownWaves(ripples, dx, dy);
+	}
+	return waves;
+}
+
+// The normal a surface had a frame ago: its own, but for moving ripples, whose waves went on since.
+float3 GetPreviousNormal(SurfaceWaves waves, float3 position, float3 shadingNormal)
+{
+	if (!waves.Moving)
 		return shadingNormal;
-	float2 center = float2(pixel) + 0.5;
-	float3 dx = GetTangentPlace(center + float2(1.0, 0.0), depth, position, geometricNormal) - position;
-	float3 dy = GetTangentPlace(center + float2(0.0, 1.0), depth, position, geometricNormal) - position;
-	float2 change = GetRippleSlopeChange(ripples, position, dx, dy);
+	float2 change = GetRippleSlopeChange(waves.Shown, position);
 	return normalize(shadingNormal - float3(change.x, 0.0, change.y) * shadingNormal.y);
 }
 
@@ -342,7 +363,7 @@ bool GetPreviousImage(PlanarSurfaceData plane, float3 position, float3 geometric
 }
 
 // The same of what a pixel shows. False, too, where that is no surface near the plane.
-bool GetPreviousImage(PlanarSurfaceData plane, int2 pixel, float3 thing, out float2 image)
+bool GetPreviousImage(PlanarSurfaceData plane, SurfaceWaves waves, int2 pixel, float3 thing, out float2 image)
 {
 	image = float2(0.0);
 	float depth = u_Depth.Load(int3(pixel, 0)).r;
@@ -353,18 +374,17 @@ bool GetPreviousImage(PlanarSurfaceData plane, int2 pixel, float3 thing, out flo
 	if (abs(dot(plane.Plane, float4(position, 1.0))) > plane.Limits.y)
 		return false;
 	float3 geometricNormal = mul((float3x3)(u_Frame.InverseView), OctahedralDecode(u_Normals.Load(int3(pixel, 0)).xy));
-	float4 surface = u_Surface.Load(int3(pixel, 0));
-	float3 shadingNormal = mul((float3x3)(u_Frame.InverseView), OctahedralDecode(surface.xy));
-	return GetPreviousImage(plane, position, geometricNormal, GetPreviousNormal(surface.w, pixel, depth, position, geometricNormal, shadingNormal), thing, image);
+	float3 shadingNormal = mul((float3x3)(u_Frame.InverseView), OctahedralDecode(u_Surface.Load(int3(pixel, 0)).xy));
+	return GetPreviousImage(plane, position, geometricNormal, GetPreviousNormal(waves, position, shadingNormal), thing, image);
 }
 
 // How much the image a rippled surface showed a frame ago moves over the screen by a pixel's step along an axis, looked up `reach`
 // pixels away; as on a flat mirror where there is no surface to ask.
-float2 GetImageGrowth(PlanarSurfaceData plane, int2 pixel, int2 size, int2 reach, float2 flat, float3 thing, float2 here)
+float2 GetImageGrowth(PlanarSurfaceData plane, SurfaceWaves waves, int2 pixel, int2 size, int2 reach, float2 flat, float3 thing, float2 here)
 {
 	int2 other = clamp(pixel + reach, int2(0), size - 1);
 	float2 there;
-	if (all(other == pixel) || !GetPreviousImage(plane, other, thing, there))
+	if (all(other == pixel) || !GetPreviousImage(plane, waves, other, thing, there))
 		return flat;
 	return (there - here) * u_Frame.ViewportSize.xy / float(other.x - pixel.x + other.y - pixel.y);
 }
@@ -372,41 +392,45 @@ float2 GetImageGrowth(PlanarSurfaceData plane, int2 pixel, int2 size, int2 reach
 // The motion of an image seen in ripples, which stay on the surface, or run over it as water's do, while the image moves by `motion`
 // under them. What a pixel shows was shown a frame ago by another place of the surface: the one that had it in its ripples then
 // (GetPreviousImage), found with two steps of Newton's method from the pixel's own. That place moved with the surface, so the image
-// came from there. Waves (`waves`: moving ripples) fold the image, and what a pixel shows may have been nowhere: lost, where the place
-// found misses it by more than c_LostPixels.
-float2 FollowRipples(PlanarSurfaceData plane, int2 pixel, int2 size, float2 motion, float3 position, float3 geometricNormal, float3 previousNormal,
-	float3 direction, float distance, bool waves)
+// came from there. Waves fold the image, and what a pixel shows may have been nowhere: lost, where the place found misses it by more
+// than c_LostPixels.
+float2 FollowRipples(PlanarSurfaceData plane, int2 pixel, int2 size, float2 motion, float3 position, float3 geometricNormal, float3 shadingNormal,
+	float3 direction, float distance, SurfaceWaves waves)
 {
 	static const float c_LostPixels = 1.0;
 	float3 thing = position + direction * distance;
 	float4 clip = mul(u_Frame.UnjitteredViewProjection, float4(GetBehindMirror(plane, thing), 1.0));
 	float2 here;
-	if (clip.w <= 0.0 || !GetPreviousImage(plane, position, geometricNormal, previousNormal, thing, here))
+	if (clip.w <= 0.0 || !GetPreviousImage(plane, position, geometricNormal, GetPreviousNormal(waves, position, shadingNormal), thing, here))
 		return motion;
 	float2 previous = NDCToUV(clip.xy / clip.w) - motion;
 	float2 gap = (previous - here) * u_Frame.ViewportSize.xy;
 	// At least a few pixels away: over less the rounding of the normals counts as ripples.
 	static const float c_LeastReach = 3.0;
 	int2 reach = int2(clamp(round(abs(gap)), c_LeastReach, 32.0)) * int2(gap.x < 0.0 ? -1 : 1, gap.y < 0.0 ? -1 : 1);
-	float2 growthX = GetImageGrowth(plane, pixel, size, int2(reach.x, 0), float2(1.0, 0.0), thing, here);
-	float2 growthY = GetImageGrowth(plane, pixel, size, int2(0, reach.y), float2(0.0, 1.0), thing, here);
+	float2 growthX = GetImageGrowth(plane, waves, pixel, size, int2(reach.x, 0), float2(1.0, 0.0), thing, here);
+	float2 growthY = GetImageGrowth(plane, waves, pixel, size, int2(0, reach.y), float2(0.0, 1.0), thing, here);
 	float determinant = growthX.x * growthY.y - growthX.y * growthY.x;
 	if (determinant < 0.1) // A fold of the image, which the surface carries
-		return waves && length(gap) > c_LostPixels ? float2(ST_LOST_REFLECTED_MOTION) : u_Velocity.Load(int3(pixel, 0)).rg;
+		return waves.Moving && length(gap) > c_LostPixels ? float2(ST_LOST_REFLECTED_MOTION) : u_Velocity.Load(int3(pixel, 0)).rg;
 	float2 way = float2(gap.x * growthY.y - gap.y * growthY.x, gap.y * growthX.x - gap.x * growthX.y) / determinant;
 	int2 nearby = clamp(pixel + int2(round(way)), int2(0), size - 1);
-	float2 there;
-	if (any(nearby != pixel) && GetPreviousImage(plane, nearby, thing, there))
+	float2 there = here;
+	const bool moved = any(nearby != pixel);
+	const bool seen = moved && GetPreviousImage(plane, waves, nearby, thing, there);
+	if (seen)
 	{
 		gap = (previous - there) * u_Frame.ViewportSize.xy;
 		way = float2(nearby - pixel) + float2(gap.x * growthY.y - gap.y * growthY.x, gap.y * growthX.x - gap.x * growthX.y) / determinant;
 	}
-	if (waves)
+	if (waves.Moving)
 	{
 		int2 found = clamp(pixel + int2(round(way)), int2(0), size - 1);
 		float2 rest = way - float2(found - pixel);
-		if (!GetPreviousImage(plane, found, thing, there)
-			|| length((previous - there) * u_Frame.ViewportSize.xy - growthX * rest.x - growthY * rest.y) > c_LostPixels)
+		// The last step ends where its own pixel says the image was: only another pixel can tell whether that holds.
+		if ((moved && !seen) || (any(found != nearby) && !GetPreviousImage(plane, waves, found, thing, there)))
+			return float2(ST_LOST_REFLECTED_MOTION);
+		if (any(found != nearby) && length((previous - there) * u_Frame.ViewportSize.xy - growthX * rest.x - growthY * rest.y) > c_LostPixels)
 			return float2(ST_LOST_REFLECTED_MOTION);
 	}
 	return u_Velocity.Load(int3(nearby, 0)).rg - way * u_Frame.ViewportSize.zw;
@@ -580,11 +604,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			{
 				motion = GetReflectedMotion(index, plane, uv, direction);
 				if (HasReflectedMotion(motion) && plane.Limits.w > 0.0)
-				{
-					float3 previousNormal = GetPreviousNormal(surface.w, pixel, depth, position, geometricNormal, shadingNormal);
-					uint ripples;
-					motion = FollowRipples(plane, pixel, size, motion, position, geometricNormal, previousNormal, direction, distance, GetMarkedRipples(surface.w, ripples));
-				}
+					motion = FollowRipples(plane, pixel, size, motion, position, geometricNormal, shadingNormal, direction, distance,
+						GetSurfaceWaves(surface.w, pixel, depth, position, geometricNormal));
 			}
 #endif
 		}
