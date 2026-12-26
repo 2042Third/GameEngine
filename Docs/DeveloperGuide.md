@@ -655,6 +655,14 @@ that what works on that card alone shows early.
   while it is within the budget; unstable ones (a spread above 25%) and those over budget, counts too, stay as they are.
   `--baseline <files>` compares two builds' results per metric (medians and their ratio; `--max-ratio` flags rises above
   it, within `--slack` ms below `--slack-below` ms). `--selftest` (CTest `StrataTools.PerfStability`) checks the rules.
+  **Within a build** the GPU's time for very many instances of one small mesh moves by half with the mesh's place in the
+  geometry pool ([Batching](#batching)), which the cases run before it decide: until wave 11 `Render100kCubesTAAGPU`
+  measured 0.95 to 1.89 ms for the same work, and its `Measured` of 1.017 ms is such a lucky place. The pool places
+  small meshes now, and `PerfGPU.Renderer`'s cases that budget the GPU's time of a thousand or more instances of a mesh
+  move it to the next free place before every measurement (`MoveInstancedMeshes`, `GeometryPool::MoveVertices`), so each
+  of a check's three attempts draws it at a place of its own. A new such case that calls `Perf::MeasureFrames` itself
+  does the same. Before calling a rise of `GPU.Prepass` and `GPU.Opaque` together a regression, look at every attempt's
+  value.
   **Between builds** the CPU medians of frames under a millisecond move by several percent with where the code lands
   alone: step 0's tip built twice, its engine code 48 bytes apart (a function of `__nop()`s before `main` in
   `TestMain.cpp`), measured `PerfGPU.Renderer`'s CPU metrics at 0.93 to 1.07 of each other (geometric mean 1.000). A
@@ -2074,6 +2082,41 @@ registration (and the tests'), and any a module registers. They hold for every p
   a form that comes out the same is neither written nor reloaded, so a model whose clips changed keeps its meshes and
   textures on the GPU. An import that is asked for (`ReimportAsset*`) writes and reloads everything. Importers must
   therefore be deterministic: the same input makes the same bytes.
+- **Part numbers** (`Asset/PartNumbers`, `Asset.PartNumbers`): a model's meshes, materials, images and nodes are known by numbers
+  ("Mesh/3", "Node/3": the keys their handles derive from), which are their places in the file the model was first imported
+  from. Another export may list the same parts in another order, so every import numbers them by name: from the `.meta`'s
+  `PartNumbers`, else from the names the last import noted (`ImportResult::Details`, kept in the import record). Copies are
+  matched by order ("Leaf", "Leaf", or Blender's "Leaf.001"), a new name where nothing moved is a renamed part, and new parts
+  get numbers after all known ones, also those of parts that are gone. A `.meta` without the list means the file's order, on
+  every machine, so the import's job writes it (every kind, with the parts that are gone) when it publishes the first import
+  whose names or order are not the last one's, and it stays from then on, also when the first file is back: a machine that did
+  not import every version could not tell otherwise. The record notes what the import left in the `.meta`
+  (`MetaPartNumbers` where it could not be written). Another list there, or none any more, came from version control
+  (`ImportContext::PartNumbersPulled`): it counts before what this machine knows, none being the file's order, with a warning
+  when known parts get other numbers. An importer that makes keys from
+  places in its source does it this way (`AssetImporter::KeepsPartNumbers`); keys of its own go through `m_Parts->Get`, never
+  the file's index. `.meta` files are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`, which keep each
+  other's part. A record from before the names were noted may be of a file already damaged: then its Blender exporter is
+  remembered (`Origin`), and a file by another program or an older exporter starts the numbers over (the original is back),
+  with a warning when known parts get other numbers.
+  Not covered: the skins of a mesh that several skins draw ("Mesh/3/Skin/1"), clips that share a name, and a part renamed in
+  an export that also reorders the file (it is a new part).
+- **Rest poses** (`Asset/RestPoseCheck`, `Asset.RestPoseCheck`): importing a model into Blender can guess a new rest pose, and
+  exporting it over its file then breaks every clip. The import record keeps where the joints were and which clips there
+  were; a file by Blender whose joints stand differently towards each other (not the whole moved, turned or scaled) and
+  more than half of whose clips play differently than the ones stored last warns, naming Blender's import option. The
+  noted pose stays the old one until it is back or the import of the unchanged file is asked for again
+  (`ImportContext::SameFileRequested`: Reimport and `asset.reimport`, never an import that only replaces one that was
+  asked for). Without clips to compare, only a file by Blender in the place of another program's warns.
+- **What a new scene of Blender does to a character** (`Asset.CharacterFile`), warnings only:
+  - `Asset/ResampledClipCheck`: Blender keys clips on its scene's whole frames and drops the rest, so clips of 30 frames a second
+    exported from a scene of 24 end 0 to 0.8 of a frame early. Told by the loops of a file by Blender alone, without the original:
+    at least two miss 0.1 to 0.9 of the frame's motion that would close them (rotations, half the gap at most left unexplained),
+    they are at least half of the loops that do not close, and none closes at a length a cut would have spoiled (any but a
+    multiple of 4 frames of 24). Measured on the audit's knight of 78 clips: the original is not told, the same file through
+    Blender 4.5 and 5.3 is.
+  - `GltfImporter`'s `CheckStrayMeshes`: at most three meshes at the top of a file with a skinned mesh, which no skin, joint or
+    animation reaches (the start scene's cube).
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
   model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
   versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
@@ -4110,8 +4153,37 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
 - **The asset.** `NavMesh` (`.stnavmesh`, `NavMeshAsset`) stores the settings and each tile's Recast polygon and detail
   meshes, ending with a CRC32C. Loading validates indices, counts, neighbour links, areas and bounds (each tile on its
   grid cell, its vertices within it, heights within 1,000 km) before Detour builds its tile data, so a crafted file is
-  rejected with the reason and never reaches Detour; the loader stops between tiles when the load is cancelled. A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
-  Polygons carry the flag `1 << area`, so an area mask is a filter's include flags.
+  rejected with the reason and never reaches Detour; the loader stops between tiles when the load is cancelled. Format
+  version 2 added the doors of each tile (their entities' IDs and a byte per polygon) and the list of doors; version 1 still loads
+  (`c_OldestFormatVersion`; `StrataTests/Editor/Fixtures/FeatureV1.stnavmesh` is such a file). A format change extends `Navigation.Asset` and its sweep (`Navigation.Asset.Sweep`).
+  Polygons carry the flag `1 << area`, so an area mask is a filter's include flags; the flag `0x8000`
+  (`c_NavDoorShutFlag`) belongs to shut doors, is never stored, and takes area 15 from masks.
+- **Doors.** `NavDoorComponent` (Open, Size, Offset, WaitDistance) makes a door navigation knows; the module never looks
+  at its physics: the game sets Open.
+  - *The bake.* `GatherNavDoors` collects the active ones with the static geometry, and `LeaveOutNavDoors` takes the doors' own
+    static colliders out of that geometry (those of a door's entity and of the ones below it that are no wider and no taller
+    than its box; a frame stays): whoever bakes calls both. The bake grows each box by the agent's radius (as walls are kept
+    away) and down by the climb (`MakeNavDoorFootprint`), and marks the ground after the erosion with a Recast area of the
+    door's own, so polygons are cut at its edges: at most `c_NavMaxDoorsPerTile` (62) in a tile, with a warning. A tile's input
+    hash covers the doors that reach it and is what it was before for a tile without any (`c_BakeVersion`, which is not the
+    format's version). The asset lists every door the bake was given (`NavBakedDoor`): where it stood, which is how the editor
+    knows one that was moved or resized since, and what was under it (`NavDoorGround`: marked, passed beside, a static box,
+    another height...), which the bake finds out on its job.
+  - *Which door is in the way.* `NavMeshQueryCache::Update` shuts and opens the mesh's doors as the scene's components are, on
+    every call, so that the query after a script's change sees it; every filter leaves out polygons with the shut flag. A mesh
+    with doors is divided once into regions, connected ground that is one door's or no door's; which of them hang together as
+    the doors are (`UpdateAreas`) is found again after a door changed, over the regions only. So `IsBehindDoor` answers
+    without a search, on a mesh of any size, and `FindDoorInTheWay` searches the polygons only where several doors lead on
+    (`NeedsDoorSearch`). The way ends in front of the door's own side, WaitDistance (at least `c_MinDoorGap`) from its ground or
+    as far as the mesh goes (`NavDoorStop`). A goal no door leads to keeps the nearest reachable point and names none.
+  - *Agents* are sent to the same stop (`AgentRecord::Door`) and are `Waiting` once there, or once they hardly moved for
+    `c_StuckWindow` within `c_DoorQueueDistance` (a queue: those behind never reach the stop). They stay `Waiting` while their
+    Target or a script gives them another destination behind the same door. `NavMeshQuery::GetDoorRevision` counts changes and
+    `NavMeshDoor::Revision` says which door changed last; `FollowDoors` lets only those plan anew whom the change concerns:
+    agents at a door, agents whose corridor crosses a door that shut (they walk on while Detour plans), and, after one
+    opened, agents that had given up. An agent already on its way takes a door that opened only when that saves it
+    `c_MinShortCut` (`TakeShortCuts`), and keeps its way until the shorter one is found. Searches of the whole mesh, for a door or
+    a short cut, are at most `c_MaxStepSearches` in a step for all agents together: never search per agent and step.
 - **Queries.** `NavMeshQuery` holds Detour's mesh and query object for an asset; `NavMeshQueryCache` makes one per
   loaded asset object and counts generations, so the editor (`EditorNavMesh`) and running scenes share the code. The
   "Navigation" scene system (Play mode, after Scripting and before Physics, soft) makes its query once the surface's
@@ -4177,18 +4249,26 @@ side: [Manual/Navigation.md](Manual/Navigation.md).
   `EditorNavMesh::IsOverlayShown`, and always with the Scene view's "NavMesh" chip, `viewport.setSettings` `navigation`;
   while playing it also draws each agent's remaining path in the theme's warning color) draws tiles within
   `EditorNavMesh::c_OverlayDistance` (150 m, at most 300,000 vertices) from geometry made once per asset object
-  (`NavMeshDebugGeometry`) through `DebugDraw`'s blended triangles. The keymap's "Bake Navigation" is unbound.
-- **Tests.** `Navigation.*` (build, asset and its sweep, queries, overlay, agents), `Editor.Navigation`,
+  (`NavMeshDebugGeometry`) through `DebugDraw`'s blended triangles, doorways in the theme's error color while they are shut
+  and in its success color while they are open; a door's box is a collider gizmo in the colors of the shades `Shut` (crossed
+  out) and `Open`, drawn through the door and its frame (`PassageHiddenAlpha`). `navigation.findPath` answers the `door` in the way. What the mesh makes of a Nav Door is one
+  `NavDoorState` (`DescribeNavDoor`, `Editor/EditorNavDoors.h`), the same in the door's Inspector (`Inspector.NavDoor.Status`, with
+  Bake where a bake is all it takes), in `navigation.status` (`state`, `message`; the surface's `doorsChanged`) and in the bake's
+  warnings (`DescribeBakedDoors`: one reason for each door): a new reason goes there. `component.add` fits a new Nav Door's box to
+  the entity's mesh or colliders (`FitNavDoor`), and `navigation.fitDoor`, the Inspector's Fit, does it again. The keymap's
+  "Bake Navigation" is unbound.
+- **Tests.** `Navigation.*` (build, asset and its sweep, queries, doors, overlay, agents), `Editor.Navigation`,
   `Editor.UI.Navigation`, `GPU.Navigation.Overlay`, `Scripting.Navigation`, `Perf.Navigation` (`Crowd256`: the median
-  step while 256 agents cross at the center; `Crowd256Repath`: the step in which all of them get new destinations; both
-  provisional until the reference machine measures them); `NavigationTestUtils.h`
-  bakes the walled test level (a floor, a wall with a door, an island) and packs it. The feature project's mesh is baked
+  step while 256 agents cross at the center; `Crowd256Repath`: the step in which all of them get new destinations;
+  `Crowd256Doors`: the steps, at their 95th percentile, after doors shut and opened among them); `NavigationTestUtils.h`
+  bakes the walled test level (a floor, a wall with a doorway, an island; `BakeNavDoorLevel` with a door in it) and packs it.
+  The kit's door is tried with an agent on both sides of it in `StrataEditor.FirstPerson`, opening and closing. The feature project's mesh is baked
   from its scene and checked against a fresh bake (`FeatureTest`): when the feature scene's static colliders change, run
   that case with `STRATA_FEATURE_NAVMESH_OUTPUT` set to a file and copy it over `Navigation/Feature.stnavmesh`. This asset
   is the one feature asset `FeatureTest/Tools/GenerateAssets.py` does not make: a standard-library Python generator
   cannot run Recast, so the engine's own bake is its generator (its `.meta` keeps the handle `F7A00000000D4E01`).
 - **Limits.** No bakes while a game runs (moving obstacles are not carved: Character Controller agents blocked by them
-  plan again, then report `NoPath`), no off-mesh links, area costs or world-cell streaming yet.
+  plan again, then report `NoPath`; a door moved or spawned since the bake is not known where it is), no off-mesh links, area costs or world-cell streaming yet.
 
 ## World partition
 
@@ -4625,6 +4705,9 @@ the simulation, the renderer, the editor and scripts build on.
   target: under 0.5 ms of `GPU.EffectsSimulate`, `GPU.Effects` and `GPU.EffectsDraw` together; most of it is the sort
   and lighting passes' fixed cost, which a frame with one particle pays too), and `StrataEditor.Showcase` checks that
   the three effects play at dusk in the game.
+- **Judging and changing effects.** An effect is judged playing, with TAA on and off, and never needs accumulation over
+  frames to look right. The Showcase's effects and flipbooks come only from their generators, never from hand edits of
+  the documents.
 - **Tests:** `StrataTests/src/VFX/` (suites `VFX.*`, shard `VFX`; corruption sweeps in `VFX.Asset.Sweep`); the fixtures
   in `VFX/ParticleFixtures.h` (an effect using every module and value kind, a pool filled on the CPU in the GPU layouts
   for renderer tests) are shared by the VFX tests.
@@ -4774,7 +4857,8 @@ editor, previewed in the Scene view while the scene is edited.
     starts showing another item is another field, so what was typed for the first is dropped, never given to the second,
     and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
-    the only match, else the text as typed.
+    the only match, else the text as typed. Where only a name of the list means something (`onlyNames`: a model's clips)
+    Enter takes the first match, which is marked, and nothing else can be picked.
   - Tooltips come from the kit too: `UI::Tooltip(text)` (in place of `ImGui::SetTooltip`), `UI::ItemTooltip` (the last
     item's, `SetItemTooltip`'s test) and `UI::BeginTooltip`/`EndTooltip` for content of their own. They wrap at
     `UI::c_TooltipWrapInFontSizes` (35) text heights, so a long one is a column inside the window, not a line past its edge
@@ -4924,6 +5008,16 @@ editor, previewed in the Scene view while the scene is edited.
   change outside the history: an undo that cannot be done now fails and keeps the step applied (`EditorAction::Undo`
   returns false with the reason, which `edit.undo` reports), a redo that no longer fits (the path holds other assets, or
   the delete would be refused now) fails and leaves the history with the steps after it.
+- **Import settings are undo steps too** (`ImportSettingsAction`): `asset.setImportSettings` records the change its
+  `.meta` took (`ImportSettingsChange`: what the file stored before and after), also when the import then fails and none when
+  nothing changed. Undo and redo write the `.meta` as it was stored and import in the background
+  (`EditorAssetManager::ApplyImportSettingsChange`; a failed import is told as any other nobody waits for). They refuse, naming
+  the first setting that differs, when the settings were changed since without a step of the same history (another program, or
+  the editor while a prefab was edited alone); settings that are already as they should become count as done. Such an undo can
+  never succeed, so its step leaves the history and the next undo takes back the one before it (`EditorAction::DropOutdated`,
+  only for what changes no scene data; a group drops that part and keeps the rest); a `.meta` that is invalid, gone or cannot
+  be written keeps the step. Both start from the file, never from the copy in memory, so an edit the watcher has not told yet is
+  neither lost nor undone. The Sky section's Extract Sun is one step with the light it writes (`UndoStack::CombineLatest`).
 
 ### Prefab instances
 
@@ -4957,6 +5051,13 @@ editor, previewed in the Scene view while the scene is edited.
   gives a remade instance whose content hash came out unchanged its new version after the step (otherwise within it, so
   redo gives it back). Opening a scene records a step (and marks it unsaved) only when a prefab's change reaches an
   instance's values (`Editor.Prefab`: "now stores a field", "without a field", "changes one part").
+  Entities the prefab moved below another parent move in its instances too (`PrefabOverrides::Propagate`): each that still
+  stands where the previous version had it, with its children, before what the prefab removed goes. The undo step tracks every
+  child of the parents whose lists change before the first move, since undo places by the index an entity had. When the previous
+  version is not known (`CatchUp`), nothing tells the prefab's move from the instance's own: every entity stays where it is (for
+  a model with a message in the log), unless the model's ids name other parts than they did (`PrefabOverrides::IsRenumbered`: a
+  file exported over by a version that numbered by the file's order), where nothing else would fit together (`Editor.Prefab`:
+  "whole again", "What a person moved").
   `PrefabInstances::Compare` (`prefab.status`'s `modified`, the Hierarchy's mark) judges as override lists do: a property
   the prefab's document lacks that the instance holds at its default (`PrefabInstances::IsDefaultValue`) is no difference.
   Several actions that form one step go into an `EditorActionGroup`.
@@ -5110,8 +5211,8 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorContext::CommitEdit` records the difference. Scene edits while playing are not recorded (they change the running
   copy); steps of the project's settings and of assets are recorded in play too. While playing, Undo and Redo apply only
   steps whose `EditorAction::AppliesWhilePlaying` holds: edits of the asset documents the running game reads as it plays
-  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup) and of the clips beside a model
-  (`ModelClipAction`), which it shows at once, so a
+  (`AssetDocumentAction` of a material, an effect, an animation controller or a clip setup), of the clips beside a model
+  (`ModelClipAction`) and of import settings (`ImportSettingsAction`), which it shows at once, so a
   material tweaked in play is taken back in play; a step of the edited scene (or a group with one), of the project's
   settings, of asset files, of a world's document (its streaming read it at play start) or a prefab's waits until play
   stops, and the command says why (`EditorContext::DescribeWaitForPlay`). `EditorContext::CanUndo`/`CanRedo` gate the
@@ -5542,7 +5643,8 @@ editor, previewed in the Scene view while the scene is edited.
   selected, in sections that start
   closed with a summary on their headers (`UI::SectionHeader`'s summary: live widgets cost frame time while they are
   drawn); the Asset tab edits materials (`UI/MaterialEditor`: a drag previews, its release is one undo step) and import
-  settings (Apply runs `asset.setImportSettings` through the runner; why the last import failed, and its warnings, show
+  settings (Apply runs `asset.setImportSettings` through the runner; a draft keeps its edits when the settings change under it,
+  by an undo for instance, and follows them in the others; why the last import failed, and its warnings, show
   above them) and previews textures as their content looks, with the stored format and GPU size: draw textures in UI
   code through `UI::TextureImage`, which shows sRGB, grayscale and two-channel normal map layouts as materials read them
   (`ImGuiTextureDisplay`). Property widgets come from `UI/PropertyWidgets.h` (`DrawPropertyWidget` with
@@ -5610,9 +5712,10 @@ editor, previewed in the Scene view while the scene is edited.
   drag locks the cursor only once the right button moved past the drag threshold, so a right click leaves the cursor
   where its menu opens. An animation graph with nothing but its Result draws "Right-click or Shift+A to add a node"
   (`graph.addNode` opens the node menu), its banner (and the Asset tab's, `IsAwaitingRootPose`) reads "Connect a pose to
-  Result", and "Start from the model's clips" pastes a state machine with a state playing each clip of the model whose
-  skeleton the graph is shown on, linked to Result (`AnimationGraphPanel::MakeClipStateMachine`, one `animgraph.paste`:
-  one undo step; paste keeps a pasted node's links into the graph's results, replacing the result's link).
+  Result", and "Start from the model's clips" opens Make It Walk (`StartLocomotionDialog`) for the model whose skeleton the
+  graph is shown on. Its "Make a state per clip instead" pastes a state machine with a state playing each clip, linked to
+  Result (`LocomotionStart::MakeStatePerClip`, one `animgraph.paste`: one undo step; paste keeps a pasted node's links into
+  the graph's results, replacing the result's link).
 
 ### Shortcuts and editor status
 
@@ -5914,7 +6017,7 @@ editor, previewed in the Scene view while the scene is edited.
   `EditorCommandResult::RunningCopy`, which replays read): such changes apply
   to the running copy and are discarded by `play.stop`. Changes of the project's settings are the project's and stay, so
   they report neither ([Project settings](#project-settings)). So do edits of asset documents (`material.set`,
-  `vfx.set`, `clip.*` (also `clip.rename` and `clip.remove`), `animgraph.*`): the running game shows them at once, they stay after `play.stop`, and their steps
+  `vfx.set`, `clip.*` (also `clip.rename` and `clip.remove`), `animgraph.*`) and `asset.setImportSettings`: the running game shows them at once, they stay after `play.stop`, and their steps
   are undone and redone while playing ([Undo](#undo)). Commands whose only target is the running game set
   `RunningCopy` without the warning, which would only repeat what they are for: `scene.loadAdditive`,
   `scene.unloadAdditive` and, while playing, `script.add`, `script.remove` and `script.setField` (live scripts). Unknown or missing parameters are errors, and so are values out of
@@ -6551,6 +6654,10 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   collider shapes of every entity instead of only the selection's, `joints` (on by default) the physics joints; `quality` ("project", the default, or "low" to
   "ultra") is what the Scene view draws with (`ViewportSettings::Quality`; the Game view and the scene's camera draw at
   the project's, "Quality settings").
+- `viewport.comparePathTraced {width?, height?, camera?, view?, position?, target?, fov?, samples?, rangeStops?, quality?,
+  path?, overwrite?}` draws the normal picture and the path-traced one of one view through the capture's own waits and
+  renderers (`StartCapture` with `CaptureRequest::ReadLight`) and answers with how far their light lies apart
+  (`Editor/PictureComparison.h`; [The path-traced view](#the-path-traced-view)).
 
 ### Materials
 
@@ -6660,6 +6767,32 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   71% strafe and 29% run, whose feet are off the ground most of the time, and back and aside covers half the way. No clip
   stands in for a missing diagonal: a diagonal clip takes its own place in the blend. With one side only, the other one
   and back play Idle, which a note says.
+
+  `animgraph.startLocomotion {model, idle?, walk?, run?, left?, right?, back?, speeds?, others?, controller?, path?, entity?, scale?}`
+  (`Editor/LocomotionStart`) makes a character's first graph with the same edit (`AnimationGraphMovement::Request::Start`): Idle in the
+  center, each clip at the speed the game moves the character at (`speeds`, `Clip::Pace`; default: its own pace) the way it is named for (`Clip::Way`: feet within 60 degrees of it are a style, and side steps placed
+  where their feet go would show while the character walks straight ahead), for a person's one form, **Make It Walk** (`UI/StartLocomotionDialog`, opened by
+  `EditorShell::ShowStartLocomotion` from a model's Asset tab and menus, an empty graph's canvas, an Animator without a controller and
+  the Use for Movement dialog when no character has a graph). Its rules:
+  - A speed sets a clip's point in the blend and its `MatchGroundSpeed` to one number: with only one of them the feet slide. A run less
+    than a quarter faster than the walk is refused (`c_SamePace`), more than twice a clip's own pace is told in `details`.
+  - `entity: null` is nobody, also with a character that waits for a graph. `scale` then says what size it is for; the form always gives
+    its character's, so that the graph has the speeds it showed.
+  - `LocomotionStart::Guess` reads names alone: a table of words (`c_KnownWords`), some of which rule a name out (`Jump_Idle`,
+    `WalkStart`), what every name shares counts for nothing, and the plainest name wins. A clip left out of the call is guessed; null is none.
+    New vocabulary goes into the table, with a case in `Editor.Animation.LocomotionStart`.
+  - Clips of a model's own file hold no marks of their steps, so a clip that steps plays through a clip setup with them
+    (`AnimationClip::MakeFeetTracks`, the tracks a clip from Blender gets): one the project has that marks every step, else one made
+    beside the graph. Everything is one `EditorActionGroup`; the edit runs once before the first file is made, and a failure after that
+    takes back what was made.
+  - What the parameters alone tell (`path`, `speeds`) is refused before anything is loaded or made.
+  - Names come from files: what becomes a name in a graph goes through `AnimationGraphEdit::MakeName`, and an item goes into the
+    document before the next id is made (`MakeUniqueId` cuts long names and knows only ids that are there).
+  - What a person must fix refuses (a walk whose feet go back or aside: another clip, or the model faces the wrong way); what still walks is a
+    note (steps that cannot be measured play at a usual pace, root joints that travel, no idle).
+  - `others` are states of their own out of any state, by a trigger of the clip's name, back when the clip is done.
+  - The dialog adds the model to the scene when no character of it is there (one step with the graph's, `UndoStack::CombineLatest`)
+    and ends in `EditorShell::PreviewAnimationGraph`: the character selected and in view, the live preview at the walk's pace.
 
   `addNode {connect: {from, pin?} | {to, pin}}`
   links the node it makes in the same edit (one undo step): from an output into the new node's input (`pin`, else its
@@ -6895,9 +7028,10 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   [--blender <another>]` with the oldest and the newest one: it prepares the Third-Person robot, edits it as a person
   would, exports, and compares every joint of every clip (0.005 units at most), with a root that deforms nothing, a
   changed frame rate, a lost `.blend`, the clips the sample ships beside the robot, a locked or hidden rig, crossed names, a file
-  that brings scripts, changed bones
-  and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs one). No test runs it (tests
-  depend on no program outside the build), and never on the person's own Blender: use a portable download with
+  that brings scripts, changed bones, what an export does to the names and the rest pose of a model (part numbers and the
+  rest pose warning rely on it) and a newer file among its cases. About 30 seconds for each Blender (`--only <case>` runs
+  one). No test runs it (tests depend on no program outside the build), and never on the person's own Blender: use a
+  portable download with
   `BLENDER_USER_RESOURCES` elsewhere, as the tool does. What `strata_session.py` draws needs a window: `python
   Tools/CheckBlender.py window --blender <blender> [--scale <x>] [--size <w>x<h>] [--keep <folder>]` (under the GPU
   lock, 12 seconds) opens one, drags a foot with the mouse, saves, spreads and switches clips, and checks the tab, the
@@ -7564,20 +7698,37 @@ lights, Post Process and the sky), and never a resolution below the output's.
   (`IsLODFadeDrawn`), so `EQUAL` holds even where the levels cover the same pixels at the same depth. A new opaque scene
   pass does the same; shadow and transparent draws never fade. `GPU.SceneRenderer.LODFade` compares fading frames with
   the composite of both levels' images, on both paths.
-- Every mesh's GPU geometry lives in the renderer's geometry pool (`Renderer/GeometryPool`, `Renderer::GetGeometryPool`):
-  the Static vertex arena (positions 12 B and attributes 36 B per vertex, in two buffers), the Skinned one (the same plus
-  the 16-byte skin stream) and the index arena (32-bit indices, relative to a submesh's base vertex). Offsets come from
-  `Core/RangeAllocator` (first-fit size classes, coalescing frees, bounded deterministic compaction plans). A mesh keeps
-  a stable `GeometryHandle`; `Mesh::GetGeometry` (main thread) says where its geometry is now. Read mesh geometry only
-  through the pool, and every frame: compaction moves it (`GeometryPool::BeginFrame`, within `c_MaxDefragBytesPerFrame`
-  when an arena's scattered free space exceeds a quarter of it), and growth recreates the buffers (by a GPU copy; at
-  once when an allocation does not fit and the open upload batch has not written into them, else at the next frame). Growing
-  counts as the frame's upload time, and a mesh that needs it waits for the next frame when others uploaded before it in this one.
-  Freed ranges return once the GPU finished the work submitted before they were freed; geometry whose upload is in
-  progress never moves. Uploads into the pool run on the graphics queue. A mesh counts its ranges (rounded to
-  `c_VertexGranularity` and `c_IndexGranularity`) as `GpuBuffers`; the pool's free space is the renderer's
-  (`GeometryPoolStats`, `asset.stats`' and `renderStats`' `geometryPool`). On devices with ray queries the static positions
-  and the indices are also what acceleration structures are built from ([Ray tracing](#ray-tracing)).
+- Every mesh's GPU geometry lives in the renderer's geometry pool (`Renderer/GeometryPool`,
+  `Renderer::GetGeometryPool`): the Static vertex arena (positions 12 B and attributes 36 B per vertex, in two buffers),
+  the Skinned one (the same plus the 16-byte skin stream) and the index arena (32-bit indices, relative to a submesh's
+  base vertex). Offsets come from `Core/RangeAllocator` (first-fit size classes, coalescing frees, bounded deterministic
+  compaction plans). A mesh keeps a stable `GeometryHandle`; `Mesh::GetGeometry` (main thread) says where its geometry
+  is now. Read mesh geometry only through the pool, and every frame: compaction moves it (`GeometryPool::BeginFrame`,
+  within `c_MaxDefragBytesPerFrame` when an arena's scattered free space exceeds a quarter of it), and growth recreates
+  the buffers (by a GPU copy; at once when an allocation does not fit and the open upload batch has not written into
+  them, else at the next frame). Growing counts as the frame's upload time, and a mesh that needs it waits for the next
+  frame when others uploaded before it in this one. Freed ranges return once the GPU finished the work submitted before
+  they were freed; geometry whose upload is in progress never moves. Uploads into the pool run on the graphics queue. A
+  mesh counts its ranges (rounded to `c_VertexGranularity` and `c_IndexGranularity`, a small mesh's placing room
+  included) as `GpuBuffers`; the pool's free space is the renderer's (`GeometryPoolStats`, `asset.stats`' and
+  `renderStats`' `geometryPool`). On devices with ray queries the static positions and the indices are also what
+  acceleration structures are built from ([Ray tracing](#ray-tracing)).
+- **Where a small mesh lies decides what very many instances of it cost.** On the reference machine its cost follows how
+  many of its attribute bytes lie in one block of 1 KiB (`GeometryPool::c_MemoryBlockBytes`), and is flat below half a
+  block: as if one slice of the graphics card's memory served each block, and the slice that all instances read their
+  few vertices from limited the draw (an inference from the timings; the vendor does not document it). 100,000 cubes
+  (864 bytes of attributes) took 0.33 ms in the depth prepass with half of them in each of two blocks, 0.61 ms inside
+  one block, and up to 0.87 ms at some places (blocks that share a slice, by the same reading).
+  `GeometryPool::PlaceVertices` therefore starts a mesh of 15 to 42 vertices up to 28 vertices into its range, with a
+  block's boundary in the middle of its attributes, and compaction places it anew. Smaller meshes are served fast enough
+  anywhere and larger ones fill a block in every place. The placing room costs such a mesh up to 1,536 bytes (2,048
+  skinned) however often it is drawn: 10,000 different cubes take 15 MB more and draw no faster. About one placed mesh
+  in five still draws dearer (one in ten by half or more, at most as one inside a block), as if its two blocks shared a
+  slice; which places do depends on where the driver put the buffers, so it changes with the process and no rule avoids
+  it (the cubes at 288 placed starts in each of eight processes: 0.36 ms on average, and 0.51 at 128 unplaced ones). A
+  placed mesh's first vertex is thus not its range's start, and only the pool knows the range. A change of
+  `c_AttributeStride` or of a vertex stream measures this again: write index patterns at every first vertex over an
+  attribute block's period (256 vertices) and time the prepass.
 - The pool also keeps GPU culling's tables (`RenderData::GeometryEntry`, `GeometrySubmesh`, `GeometryLOD` in
   `Renderer/GPUSceneData.h`): per handle its offsets and submeshes, per submesh its levels, each level a draw record.
   A mesh sets its layout when it allocates (`GeometryPool::SetLayout`); frees and compaction rewrite the entries, and
@@ -8708,7 +8859,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   looks inside solids take 1.9 ms; the entry first measured 2.18 ms in frames whose
   ranges had never been built (the classification read an unfilled texture). The machine ran on its temporary memory,
   so it and `PerfGPU.Renderer.AreaLights8` (1.27 ms) are `Provisional` until the reference machine measures them.
-- **Light surfaces** (`LightSurfaceComponent`, Lighting, a tag): the emissive mesh that shows an area light's face, which
+- **Light surfaces** (`LightSurfaceComponent`, Lighting, a tag): the emissive mesh that shows an area light's face (or, for the
+  path-traced view, the bulb a point or spot light stands in: "What shows a light counts once" there), which
   `lighting.makeAreaLight` tags when it makes the panel a light (a child Rect Light on its emitting face, `auto` judging the
   face on the mesh's bounds times the panel's world scale; a second call finds the light: "already a light"). The light lights
   the room and its highlight is the panel's reflection, so the passes that would count the panel's emission again leave it
@@ -11051,7 +11203,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   hides is still in the world. Light surfaces stop no ray of a rect light, whose face they stand in: `ShadeHit` takes the area
   bit beside the one its caller names.
   Transparent surfaces never cast shadows. `ST_RAY_CULL_BACK_FACES` lets rays through the backs of single-sided materials, as
-  the raster passes do; shadow rays leave it off.
+  the raster passes do; shadow rays leave it off. `ST_RAY_CULL_FRONT_FACES` lets rays through the fronts of single-sided
+  materials: rays from a surface to a point or spot light carry it (`IsLampSeen`), since those lights' shadow maps hold only
+  what faces the lamp, so a lamp in its own bulb or fitting shines out of it (a double-sided shell keeps it in, in both).
 - **Tracing** (`Include/RayTracing.slang`): `TraceClosest` and `TraceVisible` around one `RayQuery`. The caller gives the
   most alpha tested candidates it looks at (later ones count as solid) or `ST_RAY_FORCE_OPAQUE`. That is a bound of the cost,
   not a count of surfaces: Vulkan lets a driver show a triangle twice, and both triangles of an edge the ray meets. A test
@@ -11124,10 +11278,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
 
 ### The path-traced view
 
-An early view until it knows lamps: the scene's light by path tracing, a reference tool and never a game's picture, so its
-accumulation over frames breaks no rule (`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a
-GPU, `SceneRendererPathTracing.cpp` its pass, `RayTracing/PathTrace.comp` and `ShowPathTrace.frag`; timed as `GPU.PathTracing`).
-The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "pathTraced", samples}` are its only users.
+The scene's light by path tracing, a reference tool and never a game's picture, so its accumulation over frames breaks no rule
+(`SceneRenderOptions::PathTracing`; `Renderer/PathTracing.h` what it decides without a GPU, `SceneRendererPathTracing.cpp` its
+pass, `RayTracing/PathTrace.comp` with `Include/PathLights.slang` and `Include/PathAir.slang`, and `ShowPathTrace.frag`;
+timed as `GPU.PathTracing`). The editor's `ViewportDebugView::PathTraced`, `viewport.capture {debugView: "pathTraced",
+samples}` and `viewport.comparePathTraced` are its only users.
 
 - **What it leaves out is one table**, `PathTracing::c_Gaps`. What learns to trace one of its lines removes the line, its value in
   `PathTracingGap` and its count in `SceneRenderer::CountPathTracingGaps`; the view's note, the capture's `notShown` and the
@@ -11137,8 +11292,9 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   image after the temporal resolve, and tone mapping and the effects after it run as always; anti-aliasing is left out, since
   every sample has a place of its own in the pixel.
 - **When it starts again**: `PathTracing::Inputs` holds everything the picture depends on, compared exactly. A new input of the
-  shader goes in there, or a stale picture stays (versions where there are any; the lights' version is left out until lamps
-  are traced). The camera's jitter and the pre-exposure are not in the samples. Textures count by the level the rays read
+  shader goes in there, or a stale picture stays (versions where there are any). Lights count by the records of those that
+  paths meet (`UpdatePathLamps`), not by `RenderLights::GetVersion`, which an effect's flicker changes. The camera's jitter
+  and the pre-exposure are not in the samples. Textures count by the level the rays read
   (`RayTracingScene::FollowTextureLevels`): a level that goes because only another view had asked for it changes nothing.
   Objects that still reach the GPU over several frames (`GetDeferredProxies`) start it again until the frame after the last.
   A character's pose counts through `RayTracingScene::GetGeometryVersion`, and a structure built anew in the same pose does not.
@@ -11151,17 +11307,40 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
   (`EditorViewport::c_PathTracingRestSeconds`, whether or not the editor itself idles), 5 ms behind another program.
 - **Rays**: it asks for a ray tracing scene without a reach or a smallest size; who else traces in the frame gets the finer of
   both (`RaySceneSettings::Merge`). Camera rays pass through the backs of single-sided surfaces, as the raster passes do,
-  bounces do not. What is hidden for editing is hidden from the camera alone: bounces and shadows meet the world's surfaces
-  (`ST_RAY_WORLD`). The sun is sampled at each hit through `ShadeHit`; emission is met by paths alone. Do not count a light twice
-  when lamps join: a rect lamp's visible panel already shines.
+  bounces do not. The camera's rays end at its far plane, as the normal picture does. What is hidden for editing is hidden
+  from the camera alone: bounces and shadows meet the world's surfaces (`ST_RAY_WORLD`, `ST_RAY_WORLD_SHADOW`). The sun is
+  sampled at each hit through `ShadeHit`; emission is met by paths alone.
+- **One lamp a hit** (`Include/PathLights.slang`): the point, spot and rect lights are weighed by the light each would send if
+  nothing hid it, one is drawn by those weights and gets the hit's one shadow ray, and its light counts for all of them. Up
+  to 32 lights of the scene are all weighed; with more, those of the light grid's cell and 8 drawn from the whole list, each
+  for its share, so none is ever left out. Light and shadow are the frame's (`ShadeUnhiddenLamp`, `IsLampSeen` in
+  `Include/RayHit.slang`: range windows, cones, source sizes, Cast Shadows), so a lamp without shadows shines through walls
+  here too. Effects' own lights go with their particles.
+- **Rect lights** are not taken from the frame's fit: a path draws a point of the face, or runs into the face with its
+  bounce, and both ways share the light by how likely each was (the power heuristic), which keeps a panel in a smooth floor
+  as clean as on a rough wall. It is the light a glowing panel of that size sends, to half a percent, while the frame's fit
+  (Linearly Transformed Cosines) ends the highlight's tail early: beside the bright part on rough metal the frame is too dark
+  by more than half.
+- **What shows a light counts once**: bounces get no emission from a light surface (`LightSurfaceComponent`) while a light that
+  components hold and that is on stands in its bounds, or within a tenth of their diagonal and 5 cm of them: a rect light on its
+  panel, a point or spot light in its bulb (`ShowsLight`, one bit an instance after the lamps' list). The light's own samples
+  stand for it, as in the frame's reflections; the camera sees it shine. A tagged mesh whose light is off or gone glows by
+  itself. A glowing bulb that is not tagged adds its light to the lamp's, and only paths that happen to meet it bring it: bright
+  dots.
+- **The outdoor air** (`Include/PathAir.slang`) lies along every piece of a path, not only before the camera, and rooms keep
+  it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
+  the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
+  also fills the frame's volume (`Include/AtmosphereAir.slang`), at places drawn anew by every sample, and the sky keeps its
+  own. As in the frame nothing shades the air, lamps do not light it, and the light of the sun and the lamps reaches surfaces
+  undimmed by it. The camera sees the atmosphere's sun disk; bounces do not, since each hit has the sun's light already.
 - **Textures as sharp as the picture**: the samples lie all over a pixel, which filters already, so a camera ray's cone is a
   quarter of a pixel wide (`c_PathPixelShare`, and four times the texture detail asked for with it) and samples textures along
   the ellipse it cuts out of a surface (`RayCone::Anisotropic`), up to the first bounce. A cone as wide as the pixel blurred
   them twice, and a round footprint most at flat angles.
 - **Two things are smoothed**, or single samples would stand out as bright dots for thousands more: a path that left a rough
-  surface meets the sun's highlight blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6) at sample n, which goes to the exact
-  light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`). The camera's own rays, and those mirrors
-  send on, meet both as they are.
+  surface meets the sun's highlight, and a point or spot light's, blurred (`GetSunAlpha`: at least an alpha of 0.36 n^(-1/6)
+  at sample n, which goes to the exact light), and the sky's map is averaged over a quarter of the lobe (`c_PathSkySpread`).
+  The camera's own rays, and those mirrors send on, meet both as they are.
 - **Glass lets light straight on**: what a pane neither reflects nor absorbs goes through it unbent, tinted where it goes in;
   its back faces, blended surfaces and up to 32 panes are no bounces. Metal lets nothing through, whatever its transmission. As in
   the frame, see-through surfaces cast no shadows of the sun.
@@ -11173,11 +11352,23 @@ The editor's `ViewportDebugView::PathTraced` and `viewport.capture {debugView: "
 - **Captures** (`viewport.capture`, `EditorViewportCommands.cpp`) wait for the scene, then for the samples: they give up after
   120 frames in a row without another sample or 60 seconds of them, and return what there is, marked incomplete; without any
   traced picture they fail, never handing out the normal one under its name.
+- **The comparison** (`viewport.comparePathTraced`; `Editor/PictureComparison.h` holds its measures): the normal picture's light
+  against the traced one's, both read back in nits before exposure and tone mapping. Under TAA the first is the plain average of
+  one frame for each phase of the jitter (`GetLightFrameCount`), never the resolved image: the resolve weighs bright samples
+  down, which cost a picture with the sun's disk in it 40% of its light. An area counts with at most 16 times the luminance that
+  2% of the reference's areas pass (`bright` in the answer): the sun's disk holds 10^9 nits, and a handful of its pixels were the
+  whole mean. Judge a change of the lighting by `bias` and `error.areas`; `error.pixels` holds the grain and the edges too.
+- **One view of one scene state**: the view is the one the command found, and `ComparedScene` says what the first picture showed
+  (scene, play session, fixed steps, undo steps, transforms, the components' lights). A change before both are taken begins both
+  again, twice at most; another scene or a game that starts to run fails it. What a new kind of change could move without an
+  undo step while editing goes in there.
 - **Closed, it holds nothing**: the first frame without it releases its image and, when nothing else traces, the ray scene.
 - `GPU.SceneRenderer.PathTracing` compares it with the white furnace, the Cornell box of the CPU's reference tracer, the frame's
   own sunlight and sky, a panel in a glossy floor by the CPU's GGX sum, the sun's penumbra, panes and a checkerboard at a
-  flat angle (`GPUPathTracedLightTests.cpp`; the pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the
-  restarts, the numbering, the budget and the names without a device.
+  flat angle (`GPUPathTracedLightTests.cpp`); every kind of lamp with the frame's direct light, sixty of them, panels
+  and bulbs (`GPUPathTracedLampTests.cpp`); the sun's disk, haze, fog and rooms with the frame's (`GPUPathTracedAirTests.cpp`; the
+  pictures come from `PathTracingTestUtils.h`); `Renderer.PathTracing` tests the restarts, the numbering, the budget and the
+  names without a device.
 
 ### Streaming and uploads
 

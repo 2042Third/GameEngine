@@ -7586,6 +7586,85 @@
 			{
 				"Components": {
 					"Name": {
+						"Name": "Script Nav Door"
+					},
+					"NavDoor": {
+						"Offset": [
+							0,
+							0.25,
+							0
+						],
+						"Open": true,
+						"Size": [
+							6.5,
+							2.5,
+							0.2
+						],
+						"WaitDistance": 0.4
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0.38268343,
+							0,
+							0.92387953
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							8,
+							1,
+							8
+						]
+					}
+				},
+				"ID": "F7E00000000D4E07"
+			},
+			{
+				"Components": {
+					"Name": {
+						"Name": "Script Nav Door Guard"
+					},
+					"NavAgent": {
+						"Acceleration": 30,
+						"Avoidance": "None",
+						"MaxSpeed": 6
+					},
+					"Script": {
+						"Scripts": [
+							{
+								"Class": "NavDoorFeatures",
+								"Fields": {}
+							}
+						]
+					},
+					"Transform": {
+						"Rotation": [
+							0,
+							0,
+							0,
+							1
+						],
+						"Scale": [
+							1,
+							1,
+							1
+						],
+						"Translation": [
+							6.5,
+							0,
+							6.5
+						]
+					}
+				},
+				"ID": "F7E00000000D4E08"
+			},
+			{
+				"Components": {
+					"Name": {
 						"Name": "Room Without Haze"
 					},
 					"ReflectionProbe": {

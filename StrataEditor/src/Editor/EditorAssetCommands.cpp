@@ -12,6 +12,7 @@
 #include "Editor/ProjectSamples.h"
 #include "Editor/ProjectSettingsAction.h"
 #include "Editor/ProjectTemplates.h"
+#include "Editor/SceneEdit.h"
 
 #include <Strata/Asset/AssetImporter.h>
 #include <Strata/Asset/AssetManager.h>
@@ -153,6 +154,15 @@ namespace Strata
 				{ "imported", info.Imported },
 				{ "importError", info.Error },
 				{ "importWarnings", info.Warnings } };
+		}
+
+		// "Set Max Size of 'Brick.png'": what a change of import settings is called in the undo history.
+		std::string DescribeImportSettingsStep(const EditorAssetManager& assets, AssetHandle handle, const AssetImporter& importer, const ImportSettingsChange& change)
+		{
+			const std::string what = change.Changed.size() == 1 ? importer.GetSettingDisplayName(change.Changed.front()) : std::string("Import Settings");
+			const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
+			const std::string file = metadata ? FileSystem::ToUTF8(FileSystem::FromUTF8(metadata->Path).filename()) : handle.ToString();
+			return fmt::format("Set {} of {}", what, SceneEdit::QuoteName(file));
 		}
 
 		// The import Scale a model was imported with (1 for anything else).
@@ -1307,7 +1317,8 @@ namespace Strata
 		registry.Register(MayDefer({ "asset.reimport",
 			"Imports an asset again from its source file, in the background (the editor keeps running and the asset keeps its previous version until "
 			"the new one is loaded). Returns when the import is done (its settings, warnings) and fails when it failed; wait: false returns at once "
-			"(asset.info tells when it is done).",
+			"(asset.info tells when it is done). For a model whose warning says that the rest pose of its bones moved, and whose file has not changed "
+			"since, this accepts the new pose and the warning goes: put the original file back instead when nobody moved the bones on purpose.",
 			ObjectSchema({ { "asset", AssetSchema("Asset") }, { "wait", BoolSchema("Return when the import is done (default true)") } }, { "asset" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -1331,7 +1342,8 @@ namespace Strata
 			"Changes import settings (merged into the current ones; asset.info lists every setting with its type, range or options), saves the .meta "
 			"and imports the asset again in the background, without blocking the editor. Returns when the import is done (settings, warnings) and "
 			"fails when it failed; wait: false returns at once. Unknown settings, invalid values and numbers outside a setting's range change "
-			"nothing (they are refused, never clamped).",
+			"nothing (they are refused, never clamped). One undo step, also when the import then fails (none when nothing changes): edit.undo "
+			"puts the settings back and imports in the background, and fails when the .meta was changed outside the editor since.",
 			ObjectSchema({
 				{ "asset", AssetSchema("Asset") },
 				{ "settings", AnyObjectSchema("Settings to change, e.g. {\"MaxSize\": 1024} for a texture or {\"Scale\": 0.01} for a model") },
@@ -1354,8 +1366,15 @@ namespace Strata
 					arguments.SetError(fmt::format("Parameter 'settings': {}", importer ? error : std::string("the asset has no importer")));
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (!assets->SetImportSettingsInBackground(handle, normalized, &error))
+				ImportSettingsChange change;
+				if (!assets->SetImportSettingsInBackground(handle, normalized, &error, &change))
 					return EditorCommandResult::Fail(error);
+				// Recorded before the import ends: the settings are changed whatever becomes of it, and undo is the way back.
+				if (!change.IsEmpty())
+				{
+					std::string name = DescribeImportSettingsStep(*assets, handle, *importer, change);
+					context.GetUndoStack().Record(CreateScope<ImportSettingsAction>(*assets, std::move(name), handle, std::move(change)));
+				}
 				return FinishImport(*assets, handle, wait);
 			} }));
 

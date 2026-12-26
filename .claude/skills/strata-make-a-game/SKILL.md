@@ -573,7 +573,8 @@ is each one's regression:
 - **ThirdPerson**: a character controller whose child is a skinned model (scaled from `asset.info` bounds, turned 180
   degrees: glTF faces +Z) with an animation graph made through commands (upgraded from its first version 1 controller,
   then `clip.*` and `animgraph.*`: idle, walk, run and steps to the sides and back in a synchronized `Blend2D` by the
-  direction it moves in, made from a `Blend1D` by one `animgraph.useClip`; standing and
+  direction it moves in, made from a `Blend1D` by one `animgraph.useClip` (for a new character `animgraph.startLocomotion
+  {model, speeds: {walk, run}}` makes that blend from its clips at once, at the speeds your script moves it); standing and
   running jumps, the running one landing in step, waves and thumbs up on an upper-body layer while it moves, `FootIK`
   with knees for its IK-control feet, `Footstep` events from clip setups reaching scripts on the animator's entity);
   camera-relative movement with coyote time, facing the camera's way while the action `Aim` is held (a character that

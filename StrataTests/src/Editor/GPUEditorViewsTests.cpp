@@ -912,7 +912,7 @@ TEST_SUITE("GPU.Editor.Views")
 		REQUIRE(audio.Initialized);
 		{
 			ViewsEditor rig(gpu, "GPUViewsPathTraced");
-			REQUIRE(rig.RunFrames("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", nlohmann::json::object() } } } }).Success);
+			REQUIRE(rig.RunFrames("entity.create", { { "name", "Stain" }, { "components", { { "Decal", { { "Material", UUIDToJson(BuiltinAssets::DefaultMaterial) } } } } } }).Success);
 			REQUIRE(rig.RunFrames("viewport.setSettings", { { "debugView", "pathTraced" } }).Success);
 			const auto getStats = [&]()
 			{
@@ -927,7 +927,7 @@ TEST_SUITE("GPU.Editor.Views")
 			};
 			REQUIRE(rig.FramesUntil([&]() { return getStats().Shown && getNote().starts_with("Path traced: "); }));
 			CHECK(getNote().find(" of 16,384 samples (F9: normal picture)") != std::string::npos);
-			CHECK(getNote().find("\nNot shown yet: 1 lamp (its light is missing)") != std::string::npos);
+			CHECK(getNote().find("\nNot shown: 1 decal") != std::string::npos);
 			// Nobody works in it: the picture gets the time.
 			if (gpu.GetDevice().GetInfo().SupportsTimestamps)
 				CHECK(rig.FramesUntil([&]() { return getStats().SamplesAdded > 1; }));
@@ -953,7 +953,7 @@ TEST_SUITE("GPU.Editor.Views")
 			CHECK_FALSE(getStats().Shown);
 			CHECK(kept > 100);
 			CHECK(getNote().starts_with("The normal picture: F9 flips back to "));
-			CHECK(getNote().find("\nThe path-traced one lacks: 1 lamp (its light is missing)") != std::string::npos);
+			CHECK(getNote().find("\nThe path-traced one lacks: 1 decal") != std::string::npos);
 			rig.Frames(5);
 			CHECK(getStats().Samples == kept);
 			tap();

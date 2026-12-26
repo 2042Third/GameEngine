@@ -1271,6 +1271,28 @@ pages named):
   left for later by the plan (the Later list).
 - Fixed in wave 11: `PerfGPU.Streaming.FramesToSettle` reads 4 to 5 (budget 6). The stress world's terrain took 0.7 to 1 s
   to load on its worker, nearly all of it in finding out whether it is a closed mesh.
+- Settled in wave 11, of the metrics over their budgets at 0.10.0's release (Release builds of ba279ffb, whose campaign
+  of 2026-10-27 met or set these budgets, of v0.9.0 and of wave 11's main, interleaved, the canary at 10.0 ms in all;
+  medians in that order): `PerfGPU.Renderer.Render100kCubesTAAGPU` had no regression: ba279ffb measures 1.48 ms today
+  and v0.9.0 1.56 (ambient occlusion's radius, screen shadows, the shadows and the post chain, about 0.02 ms each). The
+  1.017 its budget came from was the cube's lucky place in the geometry pool, which moved the same work between 0.95 and
+  1.89 ms. Small meshes are placed now (Docs/DeveloperGuide.md, "Batching"): 1.00 ms, and 100,000 cubes with High
+  shadows at 3840x2160 take 2.5 ms instead of 3.4.
+- `PerfGPU.Pack.StreamStressWorld` was a regression, 48 / 134 / 45 ms (budget 59.16), of the same check for closed
+  meshes (7008da5f) as `FramesToSettle`, and is fixed with it (8ee98d37; without that commit main takes 144 ms). Three
+  look like the machine's: `Perf.Asset.WarmScan10k` 654 / 674 / 695 ms (budget 455.5),
+  `PerfGPU.Editor.EditFrameNested100k` 0.43 / 0.41 / 0.43 (0.281) and `PerfGPU.Editor.ExportFrameStress` 1.12 / 1.15 /
+  1.22 (0.622): the build that met those budgets misses them as far today, in two quiet rounds and one under load (the
+  guide asks for three quiet pairs before a budget goes up). `ExportFrameStress` ran from 0.69 to 1.6 ms, so its medians
+  do not tell the builds apart. What changed on the machine is not known (the processor runs at its reference speed);
+  their budgets stay.
+- Open: in three of twenty-four runs of `PerfGPU.Renderer` one pass was 2.4 to 2.9 times slower in every case
+  that shares its targets, from the process's start to its end: once `GPU.Shadows`, 1.87 ms instead of 0.79 with High's
+  shadow maps, and twice `GPU.AO`, 1.12 and 1.13 instead of 0.40 at 4K High (and 0.76 instead of 0.26 at Medium; 0.07 as
+  ever at 1920x1080), once with the small meshes placed and once without. Moving the meshes changes nothing in it, and
+  no other pass rose as much. The cause is not known; where the driver puts a render target is the first suspect. A
+  metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
+  its budget in it, the cubes' frames at 3840x2160 stay within theirs.
 - **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
   device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
   and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
@@ -1893,7 +1915,7 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   separate Scene windows and panels on a second monitor, nested prefabs (a change of the prefab data model), rebinding
   single keys (wave 10 X4's cut item 12: an override layer over the presets, capture on the Keymap page, conflict
   checks), menu items as F3 search entries (a menu registry), typed trackball angles, a key to go up a level in the
-  graph editor, undo of import settings, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
+  graph editor, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
   gizmos, agents' paths), a joint's anchor typed in world space and a Problems entry for joint setups, X-ray shading,
   circle select, procedural stairs and saved layouts.
 - **Creating asset documents off the frame** (wave 10 `asset-saves` moved edits, Apply, undo and redo of materials,

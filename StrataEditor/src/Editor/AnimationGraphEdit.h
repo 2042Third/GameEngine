@@ -133,6 +133,9 @@ namespace Strata
 		// An id no node, state, transition or comment of the document has: `base` with what ids may not hold replaced, and a
 		// number appended when it is taken ("Walk", "Walk2"...).
 		std::string MakeUniqueId(const AnimationGraphData& data, std::string_view base);
+		// A name states, nodes and parameters may have, of a name from a file (clips may have longer ones): cut between two
+		// characters with room for a number after it, control characters as spaces; "Clip" for an empty one.
+		std::string MakeName(std::string_view name);
 
 	}
 

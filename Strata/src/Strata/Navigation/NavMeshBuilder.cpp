@@ -4,7 +4,9 @@
 #include "Strata/Core/Hash.h"
 #include "Strata/Core/JobSystem.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Navigation/NavMeshQuery.h"
 
+#include <DetourNavMeshQuery.h>
 #include <Recast.h>
 
 #include <algorithm>
@@ -31,6 +33,12 @@ namespace Strata
 		// The area and flags of walkable polygons (Detour's query filters include them).
 		constexpr uint8_t c_WalkableArea = 0;
 		constexpr uint16_t c_WalkableFlags = 1;
+		static_assert(c_NavMaxDoorsPerTile < RC_WALKABLE_AREA, "A door's index in its tile plus 1 is its area while Recast builds the tile");
+		// What the input hash of a tile begins with: raise it when a bake makes other tiles of the same input. (It was the format
+		// version, whose version 2 left tiles without doors as they were.)
+		constexpr uint32_t c_BakeVersion = 1;
+		// The least a door's outline measures across, in cells: thinner ones could leave a gap between two cells' centers.
+		constexpr float c_MinDoorCells = 2.0f;
 
 		// Collects a tile's warnings and errors (never logging from the worker): the bake logs them once on the main thread.
 		class TileContext final : public rcContext
@@ -294,15 +302,83 @@ namespace Strata
 		return geometry;
 	}
 
+	std::optional<NavDoorFootprint> MakeNavDoorFootprint(const NavDoorShape& door, const NavMeshBuildSettings& buildSettings)
+	{
+		const NavMeshBuildSettings settings = buildSettings.Sanitized();
+		const float low = -NavMeshAsset::c_MaxWorldExtent;
+		const float high = NavMeshAsset::c_MaxWorldExtent;
+		AABB box;
+		std::array<glm::vec2, 8> points {};
+		for (int index = 0; index < 8; index++)
+		{
+			const glm::vec3 local((index & 1) ? door.HalfExtents.x : -door.HalfExtents.x, (index & 2) ? door.HalfExtents.y : -door.HalfExtents.y,
+				(index & 4) ? door.HalfExtents.z : -door.HalfExtents.z);
+			const glm::vec3 corner(door.World * glm::vec4(local, 1.0f));
+			// Also false for a corner that is not a number.
+			if (!glm::all(glm::greaterThan(corner, glm::vec3(low))) || !glm::all(glm::lessThan(corner, glm::vec3(high))))
+				return std::nullopt;
+			points[static_cast<size_t>(index)] = glm::vec2(corner.x, corner.z);
+			box.Expand(corner);
+		}
+		if (!(box.Max.y > box.Min.y))
+			return std::nullopt;
+
+		// The outline's directions: the box's horizontal axis with the longest reach (a door's width), and across it.
+		glm::vec2 along(0.0f);
+		for (int axis = 0; axis < 3; axis++)
+		{
+			const glm::vec2 reach = glm::vec2(door.World[axis].x, door.World[axis].z) * door.HalfExtents[axis];
+			if (glm::dot(reach, reach) > glm::dot(along, along))
+				along = reach;
+		}
+		if (glm::dot(along, along) <= 0.0f)
+			return std::nullopt;
+		along = glm::normalize(along);
+		const glm::vec2 across(-along.y, along.x);
+		glm::vec2 minimum(std::numeric_limits<float>::max());
+		glm::vec2 maximum(std::numeric_limits<float>::lowest());
+		for (const glm::vec2& point : points)
+		{
+			const glm::vec2 local(glm::dot(point, along), glm::dot(point, across));
+			minimum = glm::min(minimum, local);
+			maximum = glm::max(maximum, local);
+		}
+		const glm::vec2 center = (minimum + maximum) * 0.5f;
+		const glm::vec2 half = glm::max((maximum - minimum) * 0.5f + settings.AgentRadius, glm::vec2(c_MinDoorCells * 0.5f * settings.CellSize));
+
+		NavDoorFootprint footprint;
+		footprint.ID = door.ID;
+		for (const glm::vec2& corner : { glm::vec2(-1.0f, -1.0f), glm::vec2(1.0f, -1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(-1.0f, 1.0f) })
+		{
+			const glm::vec2 local = center + corner * half;
+			const glm::vec2 point = along * local.x + across * local.y;
+			footprint.Outline.emplace_back(point.x, 0.0f, point.y);
+			footprint.Bounds.Expand(glm::vec3(point.x, box.Min.y - settings.MaxClimb - settings.CellHeight, point.y));
+			footprint.Bounds.Expand(glm::vec3(point.x, box.Max.y, point.y));
+		}
+		return footprint;
+	}
+
+	NavBakedDoor MakeNavBakedDoor(const NavDoorFootprint& footprint)
+	{
+		NavBakedDoor door;
+		door.ID = footprint.ID;
+		for (size_t corner = 0; corner < door.Outline.size(); corner++)
+			door.Outline[corner] = glm::vec2(footprint.Outline[corner].x, footprint.Outline[corner].z);
+		door.MinHeight = footprint.Bounds.Min.y;
+		door.MaxHeight = footprint.Bounds.Max.y;
+		return door;
+	}
+
 	uint64_t HashNavTileInput(const NavGeometry& geometry, std::span<const uint32_t> triangles, const NavMeshBuildSettings& settings, int32_t tileX, int32_t tileZ,
-		const AABB& bounds)
+		const AABB& bounds, std::span<const NavDoorFootprint> doors)
 	{
 		const auto hashValue = [](uint64_t hash, const auto& value)
 		{
 			return Hash::FNV1a(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(&value), sizeof(value)), hash);
 		};
 		uint64_t hash = Hash::FNVOffsetBasis;
-		hash = hashValue(hash, NavMeshAsset::c_FormatVersion);
+		hash = hashValue(hash, c_BakeVersion);
 		const NavMeshBuildSettings sanitized = settings.Sanitized();
 		hash = hashValue(hash, sanitized.AgentRadius);
 		hash = hashValue(hash, sanitized.AgentHeight);
@@ -332,11 +408,20 @@ namespace Strata
 				hash = Hash::FNV1a(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(vertex), 3 * sizeof(float)), hash);
 			}
 		}
+		// Nothing for a tile without doors: its hash is what it was before there were doors.
+		for (const NavDoorFootprint& door : doors)
+		{
+			hash = hashValue(hash, static_cast<uint64_t>(door.ID));
+			for (const glm::vec3& corner : door.Outline)
+				hash = hashValue(hash, corner);
+			hash = hashValue(hash, door.Bounds.Min.y);
+			hash = hashValue(hash, door.Bounds.Max.y);
+		}
 		return hash;
 	}
 
 	Ref<NavTileData> BuildNavTile(const NavGeometry& geometry, std::span<const uint32_t> triangles, const NavMeshBuildSettings& buildSettings, const glm::vec2& origin,
-		int32_t tileX, int32_t tileZ, const AABB& bounds, std::vector<std::string>& outWarnings)
+		int32_t tileX, int32_t tileZ, const AABB& bounds, std::vector<std::string>& outWarnings, std::span<const NavDoorFootprint> doors)
 	{
 		ST_PROFILE_FUNCTION();
 		if (triangles.empty())
@@ -349,6 +434,7 @@ namespace Strata
 			return nullptr;
 		TileConfig tileConfig = MakeTileConfig(settings, origin, tileX, tileZ, minY, maxY);
 		rcConfig& config = tileConfig.Config;
+		const uint64_t inputHash = HashNavTileInput(geometry, triangles, settings, tileX, tileZ, bounds, doors);
 		TileContext context(tileX, tileZ, outWarnings);
 		RecastTileBuffers buffers;
 
@@ -418,6 +504,21 @@ namespace Strata
 			}
 		}
 
+		// The doors' ground becomes areas of its own (after the erosion too: what a wall already keeps agents off stays so), so
+		// that Recast cuts polygons at its edges: polygons of a door hold nothing else.
+		if (doors.size() > c_NavMaxDoorsPerTile)
+			outWarnings.push_back(fmt::format("tile ({}, {}): {} doors are more than a tile holds, so agents take {} of them for open (use a smaller tile size)",
+				tileX, tileZ, doors.size(), doors.size() - c_NavMaxDoorsPerTile));
+		doors = doors.first(std::min<size_t>(doors.size(), c_NavMaxDoorsPerTile));
+		for (size_t index = 0; index < doors.size(); index++)
+		{
+			const NavDoorFootprint& door = doors[index];
+			if (door.Bounds.Max.y < config.bmin[1] || door.Bounds.Min.y > config.bmax[1])
+				continue;
+			rcMarkConvexPolyArea(&context, &door.Outline[0].x, static_cast<int>(door.Outline.size()), std::max(door.Bounds.Min.y, config.bmin[1]),
+				std::min(door.Bounds.Max.y, config.bmax[1]), static_cast<unsigned char>(index + 1), *buffers.Compact);
+		}
+
 		if (!rcBuildDistanceField(&context, *buffers.Compact) ||
 			!rcBuildRegions(&context, *buffers.Compact, config.borderSize, config.minRegionArea, config.mergeRegionArea))
 		{
@@ -464,16 +565,34 @@ namespace Strata
 		tile->Polygons.assign(polyMesh.polys, polyMesh.polys + size_t(polyMesh.npolys) * 2 * c_NavMaxVertsPerPolygon);
 		tile->PolygonAreas.resize(static_cast<size_t>(polyMesh.npolys));
 		tile->PolygonFlags.resize(static_cast<size_t>(polyMesh.npolys));
+		std::array<uint32_t, 256> doorPolygons {}; // By area: a door's is its index plus 1
 		for (int polygon = 0; polygon < polyMesh.npolys; polygon++)
 		{
-			const bool walkable = polyMesh.areas[polygon] == RC_WALKABLE_AREA;
+			const unsigned char area = polyMesh.areas[polygon];
+			const bool walkable = area == RC_WALKABLE_AREA || (area > 0 && area <= doors.size());
 			tile->PolygonAreas[polygon] = c_WalkableArea;
 			tile->PolygonFlags[polygon] = walkable ? c_WalkableFlags : 0;
+			doorPolygons[area]++;
+		}
+		// The doors that got polygons here, in the order they were marked in: ascending.
+		std::array<uint8_t, RC_WALKABLE_AREA + 1> doorNumbers {};
+		for (size_t index = 0; index < doors.size(); index++)
+		{
+			if (doorPolygons[index + 1] == 0)
+				continue;
+			tile->Doors.push_back(doors[index].ID);
+			doorNumbers[index + 1] = static_cast<uint8_t>(tile->Doors.size());
+		}
+		if (!tile->Doors.empty())
+		{
+			tile->PolygonDoors.resize(static_cast<size_t>(polyMesh.npolys));
+			for (int polygon = 0; polygon < polyMesh.npolys; polygon++)
+				tile->PolygonDoors[polygon] = doorNumbers[polyMesh.areas[polygon]];
 		}
 		tile->DetailMeshes.assign(detail.meshes, detail.meshes + size_t(detail.nmeshes) * 4);
 		tile->DetailVertices.assign(detail.verts, detail.verts + size_t(detail.nverts) * 3);
 		tile->DetailTriangles.assign(detail.tris, detail.tris + size_t(detail.ntris) * 4);
-		tile->InputHash = HashNavTileInput(geometry, triangles, settings, tileX, tileZ, bounds);
+		tile->InputHash = inputHash;
 
 		std::string error;
 		if (!ValidateNavTile(*tile, &error))
@@ -489,12 +608,132 @@ namespace Strata
 		return tile;
 	}
 
+	namespace
+	{
+
+		// The rectangle of a door's ground, seen from above.
+		struct DoorRectangle
+		{
+			glm::vec2 Center = glm::vec2(0.0f);
+			glm::vec2 Along = glm::vec2(1.0f, 0.0f); // Unit axes: along the door's width, and through it
+			glm::vec2 Across = glm::vec2(0.0f, 1.0f);
+			glm::vec2 Half = glm::vec2(0.0f);        // Along them
+
+			explicit DoorRectangle(const NavBakedDoor& door)
+				: Center((door.Outline[0] + door.Outline[2]) * 0.5f)
+			{
+				Half = glm::vec2(glm::distance(door.Outline[0], door.Outline[1]), glm::distance(door.Outline[1], door.Outline[2])) * 0.5f;
+				Along = (door.Outline[1] - door.Outline[0]) / (2.0f * Half.x);
+				Across = (door.Outline[2] - door.Outline[1]) / (2.0f * Half.y);
+			}
+
+			glm::vec2 GetPoint(float along, float across) const { return Center + Along * along + Across * across; }
+			bool Contains(const glm::vec2& point) const
+			{
+				return std::abs(glm::dot(point - Center, Along)) <= Half.x && std::abs(glm::dot(point - Center, Across)) <= Half.y;
+			}
+		};
+
+		// Whether the ground goes on right past an end of the shut door and leads round that end to its other side.
+		bool IsPassedBeside(const NavMeshQuery& query, const NavBakedDoor& door, float cellSize)
+		{
+			const DoorRectangle rectangle(door);
+			dtQueryFilter filter;
+			filter.setExcludeFlags(c_NavDoorShutFlag);
+			const float height = (door.MinHeight + door.MaxHeight) * 0.5f;
+			// The ground at a point, within `reach` of it across the ground.
+			const auto findGround = [&](const glm::vec2& point, float reach) -> std::optional<glm::vec3>
+			{
+				const glm::vec3 center(point.x, height, point.y);
+				const glm::vec3 halfExtents(reach, (door.MaxHeight - door.MinHeight) * 0.5f, reach);
+				dtPolyRef polygon = 0;
+				glm::vec3 nearest(0.0f);
+				if (dtStatusFailed(query.GetDetourQuery()->findNearestPoly(&center.x, &halfExtents.x, &filter, &polygon, &nearest.x)) || !polygon ||
+					glm::distance(glm::vec2(nearest.x, nearest.z), point) > reach)
+					return std::nullopt;
+				return nearest;
+			};
+			const float beyond = rectangle.Half.x + 1.5f * cellSize;
+			if (!findGround(rectangle.GetPoint(beyond, 0.0f), cellSize) && !findGround(rectangle.GetPoint(-beyond, 0.0f), cellSize))
+				return false;
+			const float before = rectangle.Half.y + 2.0f * cellSize;
+			const std::optional<glm::vec3> front = findGround(rectangle.GetPoint(0.0f, before), rectangle.Half.x + cellSize);
+			const std::optional<glm::vec3> back = findGround(rectangle.GetPoint(0.0f, -before), rectangle.Half.x + cellSize);
+			std::vector<glm::vec3> points;
+			if (!front || !back || query.FindPath(*front, *back, points, ~0u) != NavPathStatus::Complete)
+				return false;
+			float length = 0.0f;
+			for (size_t index = 1; index < points.size(); index++)
+				length += glm::distance(points[index - 1], points[index]);
+			// Round the door's end, not through another doorway somewhere.
+			return length <= 4.0f * (rectangle.Half.x + rectangle.Half.y) + 2.0f;
+		}
+
+		// Whether there is walkable ground above or below the door's box.
+		bool HasGroundAtOtherHeight(const NavMeshQuery& query, const NavBakedDoor& door)
+		{
+			const DoorRectangle rectangle(door);
+			dtQueryFilter filter;
+			const glm::vec3 center(rectangle.Center.x, 0.0f, rectangle.Center.y);
+			const float reach = glm::length(rectangle.Half);
+			const glm::vec3 halfExtents(reach, 2.0f * NavMeshAsset::c_MaxWorldExtent, reach);
+			std::array<dtPolyRef, 128> polygons {};
+			int count = 0;
+			query.GetDetourQuery()->queryPolygons(&center.x, &halfExtents.x, &filter, polygons.data(), &count, static_cast<int>(polygons.size()));
+			for (int index = 0; index < count; index++)
+			{
+				glm::vec3 closest(0.0f);
+				if (dtStatusSucceed(query.GetDetourQuery()->closestPointOnPoly(polygons[static_cast<size_t>(index)], &center.x, &closest.x, nullptr)) &&
+					rectangle.Contains(glm::vec2(closest.x, closest.z)) && (closest.y < door.MinHeight || closest.y > door.MaxHeight))
+					return true;
+			}
+			return false;
+		}
+
+		// Whether one of the baked boxes (a wall, a collider that stands in for the door) holds the middle of the door.
+		bool IsInStaticBox(const NavDoorShape& door, std::span<const StaticGeometryShape> shapes, uint32_t includeLayers)
+		{
+			return std::any_of(shapes.begin(), shapes.end(), [&](const StaticGeometryShape& shape)
+			{
+				if (shape.Type != StaticGeometryShape::Kind::Box || shape.Layer >= 32 || !(includeLayers & (1u << shape.Layer)))
+					return false;
+				const glm::vec3 local(glm::inverse(shape.World) * door.World[3]);
+				return glm::all(glm::lessThanEqual(glm::abs(local), shape.Size));
+			});
+		}
+
+		// What is under each door of a finished mesh, so that the editor can say what is wrong with one. `walledDoors`: those that
+		// stand in a static box (IsInStaticBox), in ascending order.
+		void FindDoorGround(NavMeshAsset& navMesh, std::span<const UUID> walledDoors)
+		{
+			if (navMesh.Doors.empty())
+				return;
+			const Ref<NavMeshQuery> query = NavMeshQuery::Create(navMesh, nullptr);
+			if (!query)
+				return;
+			for (size_t door = 0; door < query->GetDoors().size(); door++)
+				query->SetDoor(door, true, 0.0f);
+			for (NavBakedDoor& door : navMesh.Doors)
+			{
+				if (query->FindDoor(door.ID))
+					door.Ground = IsPassedBeside(*query, door, navMesh.Settings.CellSize) ? NavDoorGround::Beside : NavDoorGround::Marked;
+				else if (door.Ground != NavDoorGround::TooMany)
+				{
+					door.Ground = std::binary_search(walledDoors.begin(), walledDoors.end(), door.ID) ? NavDoorGround::Blocked
+						: HasGroundAtOtherHeight(*query, door) ? NavDoorGround::OtherHeight : NavDoorGround::None;
+				}
+			}
+		}
+
+	}
+
 	struct NavMeshBake::State
 	{
 		std::vector<StaticGeometryShape> Shapes;
 		NavMeshBuildSettings Settings;
 		AABB Bounds;
 		std::vector<Ref<const NavTileData>> Previous;
+		std::vector<NavDoorShape> Doors;
 
 		JobHandle Job;
 		std::atomic<bool> Done = false;
@@ -504,7 +743,7 @@ namespace Strata
 	};
 
 	Ref<NavMeshBake> NavMeshBake::Start(std::vector<StaticGeometryShape> shapes, const NavMeshBuildSettings& settings, const AABB& bounds,
-		std::vector<Ref<const NavTileData>> previous)
+		std::vector<Ref<const NavTileData>> previous, std::vector<NavDoorShape> doors)
 	{
 		Ref<NavMeshBake> bake = CreateRef<NavMeshBake>();
 		bake->m_State = CreateRef<State>();
@@ -512,6 +751,7 @@ namespace Strata
 		bake->m_State->Settings = settings.Sanitized();
 		bake->m_State->Bounds = bounds;
 		bake->m_State->Previous = std::move(previous);
+		bake->m_State->Doors = std::move(doors);
 		bake->m_State->StartTime = std::chrono::steady_clock::now();
 		Ref<State> state = bake->m_State;
 		bake->m_State->Job = JobSystem::Submit([state]()
@@ -550,7 +790,21 @@ namespace Strata
 			NavMeshBakeResult& result = state.Result;
 			const NavMeshBuildSettings& settings = state.Settings;
 			const Ref<NavGeometry> geometry = TriangulateStaticGeometry(state.Shapes, settings.IncludeLayers);
+			// In ID order whatever order they came in.
+			std::sort(state.Doors.begin(), state.Doors.end(), [](const NavDoorShape& a, const NavDoorShape& b) { return a.ID < b.ID; });
+			std::vector<NavDoorFootprint> doors;
+			for (const NavDoorShape& shape : state.Doors)
+			{
+				if (std::optional<NavDoorFootprint> door = MakeNavDoorFootprint(shape, settings))
+					doors.push_back(std::move(*door));
+			}
 			result.TriangleCount = geometry->GetTriangleCount();
+			std::vector<UUID> walledDoors; // What FindDoorGround says of those without ground
+			for (const NavDoorShape& shape : state.Doors)
+			{
+				if (IsInStaticBox(shape, state.Shapes, settings.IncludeLayers))
+					walledDoors.push_back(shape.ID);
+			}
 			state.Shapes.clear();
 
 			const auto finish = [&state, &result]()
@@ -567,6 +821,8 @@ namespace Strata
 			Ref<NavMeshAsset> navMesh = CreateRef<NavMeshAsset>();
 			navMesh->Settings = settings;
 			navMesh->Origin = glm::vec2(0.0f);
+			for (const NavDoorFootprint& door : doors)
+				navMesh->Doors.push_back(MakeNavBakedDoor(door));
 			if (geometry->GetTriangleCount() == 0)
 			{
 				result.NavMesh = navMesh; // Nothing to walk on: an empty navigation mesh
@@ -636,6 +892,22 @@ namespace Strata
 				}
 			}
 
+			// The doors whose ground reaches each tile's square widened by the border, in ID order.
+			std::vector<std::vector<NavDoorFootprint>> tileDoors(tileTriangles.size());
+			for (const NavDoorFootprint& door : doors)
+			{
+				const auto tileOf = [&](float value, float origin) { return std::floor((static_cast<double>(value) - origin) / tileWorld); };
+				const int64_t fromX = std::max<int64_t>(static_cast<int64_t>(tileOf(door.Bounds.Min.x - border, navMesh->Origin.x)), firstX);
+				const int64_t toX = std::min<int64_t>(static_cast<int64_t>(tileOf(door.Bounds.Max.x + border, navMesh->Origin.x)), int64_t(firstX) + columns - 1);
+				const int64_t fromZ = std::max<int64_t>(static_cast<int64_t>(tileOf(door.Bounds.Min.z - border, navMesh->Origin.y)), firstZ);
+				const int64_t toZ = std::min<int64_t>(static_cast<int64_t>(tileOf(door.Bounds.Max.z + border, navMesh->Origin.y)), int64_t(firstZ) + rows - 1);
+				for (int64_t z = fromZ; z <= toZ; z++)
+				{
+					for (int64_t x = fromX; x <= toX; x++)
+						tileDoors[size_t(z - firstZ) * columns + size_t(x - firstX)].push_back(door);
+				}
+			}
+
 			std::unordered_map<uint64_t, Ref<const NavTileData>> previous;
 			for (const Ref<const NavTileData>& tile : state.Previous)
 			{
@@ -661,13 +933,13 @@ namespace Strata
 					const int32_t z = firstZ + static_cast<int32_t>(index / columns);
 					TileOutcome& outcome = outcomes[index];
 					auto it = previous.find((uint64_t(uint32_t(z)) << 32) | uint32_t(x));
-					if (it != previous.end() && it->second->InputHash == HashNavTileInput(*geometry, tileTriangles[index], settings, x, z, state.Bounds))
+					if (it != previous.end() && it->second->InputHash == HashNavTileInput(*geometry, tileTriangles[index], settings, x, z, state.Bounds, tileDoors[index]))
 					{
 						outcome.Tile = it->second;
 						outcome.Reused = true;
 						continue;
 					}
-					outcome.Tile = BuildNavTile(*geometry, tileTriangles[index], settings, navMesh->Origin, x, z, state.Bounds, outcome.Warnings);
+					outcome.Tile = BuildNavTile(*geometry, tileTriangles[index], settings, navMesh->Origin, x, z, state.Bounds, outcome.Warnings, tileDoors[index]);
 					outcome.Built = true;
 				}
 			}, JobPriority::Background);
@@ -687,6 +959,17 @@ namespace Strata
 				if (outcome.Tile)
 					navMesh->Tiles.push_back(std::move(outcome.Tile));
 			}
+			// Those beyond what a tile holds, by the tiles that left them out.
+			for (size_t tile = 0; tile < tileDoors.size(); tile++)
+			{
+				for (size_t index = c_NavMaxDoorsPerTile; index < tileDoors[tile].size() && !tileTriangles[tile].empty(); index++)
+				{
+					const auto door = std::lower_bound(navMesh->Doors.begin(), navMesh->Doors.end(), tileDoors[tile][index].ID,
+						[](const NavBakedDoor& entry, UUID id) { return entry.ID < id; });
+					door->Ground = NavDoorGround::TooMany;
+				}
+			}
+			FindDoorGround(*navMesh, walledDoors);
 			result.NavMesh = navMesh;
 			finish();
 		}

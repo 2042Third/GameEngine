@@ -178,8 +178,8 @@ maximized view hides keep theirs, so showing the layout again is instant.
 ## What the picture shows
 
 The debug view chip on the toolbar chooses what a view shows: the scene as the game draws it, its light or its geometry
-alone ([Lighting.md](Lighting.md#debug-views)), or **Path Traced** (F9), a reference of how the light should be, which is
-still an early view ([Lighting.md](Lighting.md#the-path-traced-view-early)).
+alone ([Lighting.md](Lighting.md#debug-views)), or **Path Traced** (F9), a reference of how the light should be
+([Lighting.md](Lighting.md#the-path-traced-view)).
 
 ## For agents
 

@@ -13,9 +13,12 @@
 #include <Strata/Core/FrameProfiler.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/Process.h>
+#include <Strata/Renderer/GeometryPool.h>
 #include <Strata/Renderer/Material.h>
+#include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/PostProcessData.h>
 #include <Strata/Renderer/RenderScene.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderData.h>
@@ -28,6 +31,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <random>
 #include <string>
@@ -88,9 +92,28 @@ namespace
 		return samples[samples.size() / 2];
 	}
 
-	// The CPU time of SceneRenderer::Render and the GPU's busy time, frames run like an application's (Perf::MeasureFrames).
+	// Moves the meshes that very many of the scene's renderers draw to the next place in the geometry pool. What drawing a small
+	// mesh so often costs the GPU depends on its place (GeometryPool::PlaceVertices), and about one place in five stays dearer,
+	// which ones changing with the process: every attempt of a check draws them at a place of its own.
+	void MoveInstancedMeshes(Scene& scene)
+	{
+		constexpr uint32_t c_VeryMany = 1000;
+		std::map<AssetHandle, uint32_t> renderers;
+		for (const auto [entity, component] : scene.GetRegistry().view<const MeshRendererComponent>().each())
+			renderers[component.Mesh]++;
+		for (const auto& [handle, count] : renderers)
+		{
+			const Ref<Mesh> mesh = count >= c_VeryMany ? scene.GetAssetManager()->PeekLoadedAsset<Mesh>(handle) : nullptr;
+			if (mesh)
+				Renderer::GetGeometryPool()->MoveVertices(mesh->GetGeometryHandle());
+		}
+	}
+
+	// The CPU time of SceneRenderer::Render and the GPU's busy time, frames run like an application's (Perf::MeasureFrames), with
+	// the scene's meshes moved first (MoveInstancedMeshes).
 	Perf::FrameMeasurement MeasureRender(GPUContext& gpu, SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, std::string_view name)
 	{
+		MoveInstancedMeshes(scene);
 		const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&] { REQUIRE(renderer.Render(scene, camera)); });
 		const SceneRendererStats& stats = renderer.GetStats();
 		const DrawnCounts drawn = GetDrawnCounts(renderer);
@@ -781,6 +804,7 @@ TEST_SUITE("PerfGPU.Renderer")
 					keys.push_back(key + "GPU");
 				Perf::CheckBudgetsConfirmed(keys, [&]
 				{
+					MoveInstancedMeshes(scene);
 					const Perf::FrameMeasurement measurement = Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, [&]
 					{
 						REQUIRE(renderer.Render(scene, camera, nullptr, options));
@@ -1397,6 +1421,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			fineKeys.push_back("PerfGPU.Renderer.AtmosphereSunMovingMaxFrameHighGPU");
 		Perf::CheckBudgetsConfirmed(fineKeys, [&]
 		{
+			MoveInstancedMeshes(scene);
 			const SceneCamera camera = GridView(c_Count);
 			float angle = -50.0f;
 			uint32_t updates = 0;
@@ -1564,6 +1589,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		float phase = 0.0f;
 		Perf::CheckBudgetsConfirmed(keys, [&]
 		{
+			MoveInstancedMeshes(scene);
 			// Every view is drawn once before the measured frames, so they are the steady state.
 			const int fillFrames = static_cast<int>(c_Lamps * 6 / specification.Quality.LocalShadowViewsPerFrame) + c_WarmupFrames;
 			int frame = 0;
@@ -1840,6 +1866,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			keys.push_back(key + "GPU");
 		Perf::CheckBudgetsConfirmed(keys, [&]
 		{
+			MoveInstancedMeshes(scene);
 			const Perf::FrameCostDifference difference = Perf::MeasureDifference(gpu, [&] { REQUIRE(without.Render(scene, view)); },
 				[&] { REQUIRE(with.Render(scene, view)); });
 			CHECK(GetDrawnCounts(without).Instances == c_Count);

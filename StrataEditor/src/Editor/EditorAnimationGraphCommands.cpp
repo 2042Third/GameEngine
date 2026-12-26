@@ -2,14 +2,11 @@
 #include "Editor/AnimationGraphMovement.h"
 #include "Editor/AnimationGraphValidation.h"
 #include "Editor/AssetEdit.h"
-#include "Editor/ClipMotion.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/PlayerStrafe.h"
 
-#include <Strata/Animation/AnimationClip.h>
-#include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationController.h>
 #include <Strata/Animation/Graph/AnimationGraphData.h>
@@ -248,53 +245,6 @@ namespace Strata
 			return CommitGraphEdit(context, handle, *controller, AnimationGraphEdit::Apply(*controller->GetGraphData(), registry, action, actionParameters));
 		}
 
-		// What a movement state's Clip node names, measured on the character that plays it (null: on the clip's own skeleton);
-		// nothing for what does not load.
-		std::optional<AnimationGraphMovement::Clip> MeasureClip(const EditorAssetManager& assets, AssetHandle handle, const Skeleton* character, std::string* outError)
-		{
-			const std::optional<ClipMotion> motion = ClipMotion::Measure(assets, handle, outError, character);
-			const Ref<const AnimationClip> own = motion ? AssetManager::LoadAssetSync<AnimationClip>(motion->Clip) : nullptr;
-			if (!own)
-				return std::nullopt;
-			AnimationGraphMovement::Clip clip;
-			clip.Asset = handle;
-			clip.Played = motion->Clip;
-			clip.Name = motion->Name;
-			clip.Facts = motion->Facts;
-			clip.Reason = motion->Reason;
-			clip.JointCount = own->GetTargetNames().size();
-			if (character)
-				clip.UnknownJoints = ClipMotion::FindUnknownJoints(*own, *character);
-			// A clip setup has a sync track once it is bound to its clip.
-			const Ref<AnimationClipSetup> setup = assets.GetAssetType(handle) == AssetType::AnimationClipSetup ? AssetManager::LoadAssetSync<AnimationClipSetup>(handle) : nullptr;
-			const Ref<const AnimationClipSetup> bound = setup ? setup->GetBound(own) : nullptr;
-			const SyncTrack& track = bound ? bound->GetSyncTrack() : own->GetSyncTrack();
-			for (int32_t event = 0; event < track.GetEventCount(); event++)
-				clip.SyncEvents.push_back(track.GetEventIDWithoutOffset(event));
-			// A setup without tracks raises the clip's own events.
-			if (setup)
-			{
-				const std::optional<AssetMetadata> metadata = assets.GetMetadata(handle);
-				clip.Setup = metadata ? metadata->Name : handle.ToString();
-			}
-			if (setup && !setup->GetTracks().empty())
-			{
-				for (const AnimationEventTrack& events : setup->GetTracks())
-				{
-					for (const AnimationClipEvent& event : events.Events)
-					{
-						if (events.Type == AnimationEventType::ID && std::find(clip.Events.begin(), clip.Events.end(), event.ID) == clip.Events.end())
-							clip.Events.push_back(event.ID);
-					}
-				}
-			}
-			else if (own->GetFacts())
-			{
-				clip.Events.emplace_back(AnimationClip::c_FootstepEvent);
-			}
-			return clip;
-		}
-
 		EditorCommandResult UseClip(EditorContext& context, const nlohmann::json& parameters)
 		{
 			if (!context.GetAssetManager())
@@ -333,7 +283,7 @@ namespace Strata
 				if (type != AssetType::AnimationClip && type != AssetType::AnimationClipSetup)
 					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'clips' names a {}, not an animation clip or clip setup", AssetTypeToString(type)));
 				std::string error;
-				std::optional<AnimationGraphMovement::Clip> measured = MeasureClip(assets, clip, skeleton.get(), &error);
+				std::optional<AnimationGraphMovement::Clip> measured = AnimationGraphMovement::Measure(assets, clip, skeleton.get(), &error);
 				if (!measured)
 					return EditorCommandResult::Fail(error);
 				request.Clips.push_back(std::move(*measured));
@@ -344,7 +294,7 @@ namespace Strata
 				return EditorCommandResult::InvalidParameters(fmt::format("Clips cannot be used as \"{}\": as takes \"Moving\"", use));
 			const PlayerStrafe strafe = PlayerStrafe::Find(context, handle);
 			request.Strafes = strafe.Strafes && strafe.HasAimAction;
-			request.Measure = [&assets, &skeleton](AssetHandle clip) { return MeasureClip(assets, clip, skeleton.get(), nullptr); };
+			request.Measure = [&assets, &skeleton](AssetHandle clip) { return AnimationGraphMovement::Measure(assets, clip, skeleton.get()); };
 			return CommitGraphEdit(context, handle, *controller, AnimationGraphMovement::Use(*controller->GetGraphData(), AnimationNodeRegistry::GetProcessRegistry(), request));
 		}
 

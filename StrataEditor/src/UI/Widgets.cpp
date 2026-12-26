@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1006,7 +1007,7 @@ namespace Strata::UI
 	}
 
 	bool NameCombo(const char* id, std::string_view value, std::span<const std::string> names, std::string& outName, bool allowNone,
-		const char* missingTooltip)
+		const char* missingTooltip, bool onlyNames)
 	{
 		// One combo is open at a time: its search text, and the names that match it (kept while the text and the names stay:
 		// the names are compared by their contents, since a list rebuilt at the same address, a skeleton reimported, may hold
@@ -1076,17 +1077,20 @@ namespace Strata::UI
 						s_Matches.push_back(static_cast<uint32_t>(index));
 				}
 			}
-			if (enter && !s_Filter.empty())
+			// What Enter takes: the name typed exactly (case ignored), else the only match (or the first), else the text as typed.
+			std::optional<uint32_t> taken;
+			if (!s_Filter.empty() && (enter || onlyNames))
 			{
-				// The name typed exactly (case ignored), else the only match, else the text as typed.
 				const std::string filter = lower(s_Filter);
 				const auto exact = std::find_if(s_Matches.begin(), s_Matches.end(), [&](uint32_t index) { return lower(names[index]) == filter; });
 				if (exact != s_Matches.end())
-					outName = names[*exact];
-				else if (s_Matches.size() == 1)
-					outName = names[s_Matches[0]];
-				else
-					outName = s_Filter;
+					taken = *exact;
+				else if (s_Matches.size() == 1 || (onlyNames && !s_Matches.empty()))
+					taken = s_Matches[0];
+			}
+			if (enter && !s_Filter.empty() && (taken || !onlyNames))
+			{
+				outName = taken ? names[*taken] : s_Filter;
 				picked = true;
 			}
 			if (allowNone && s_Filter.empty())
@@ -1098,7 +1102,7 @@ namespace Strata::UI
 				}
 				ItemProbe::Record(fmt::format("{}.None", id));
 			}
-			if (!s_Filter.empty() && std::find(names.begin(), names.end(), s_Filter) == names.end())
+			if (!onlyNames && !s_Filter.empty() && std::find(names.begin(), names.end(), s_Filter) == names.end())
 			{
 				const std::string use = fmt::format("Use '{}'", s_Filter);
 				if (ImGui::Selectable(use.c_str()))
@@ -1120,9 +1124,12 @@ namespace Strata::UI
 				{
 					for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
 					{
-						const std::string& name = names[s_Matches[static_cast<size_t>(row)]];
+						const uint32_t index = s_Matches[static_cast<size_t>(row)];
+						const std::string& name = names[index];
 						ImGui::PushID(row);
-						if (ImGui::Selectable(name.c_str(), name == value))
+						// While something is typed, what Enter takes is marked instead of the value.
+						const bool marked = onlyNames && !s_Filter.empty() ? taken == index : name == value;
+						if (ImGui::Selectable(name.c_str(), marked))
 						{
 							outName = name;
 							picked = true;

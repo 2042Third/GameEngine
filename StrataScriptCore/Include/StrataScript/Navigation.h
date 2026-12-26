@@ -28,6 +28,9 @@ namespace Strata
 	{
 		NavPathStatus Status = NavPathStatus::Invalid;
 		std::vector<glm::vec3> Points;
+		// The shut door (its entity with the NavDoor component) that keeps a Partial path from the goal: the path ends in front
+		// of it, where characters can open it or wait. Null when the path needs no door, or the goal is not even behind one.
+		Entity Door;
 
 		// Whether characters can follow it: complete, or partial (it ends as near the goal as the mesh allows).
 		bool IsUsable() const { return (Status == NavPathStatus::Complete || Status == NavPathStatus::Partial) && !Points.empty(); }
@@ -44,7 +47,8 @@ namespace Strata
 	// navigation.bake command). Points are in world space; a point is on the mesh when it is within 2 m of it across and 4 m
 	// up or down. Until the mesh has loaded, nothing is walkable: paths answer NotReady, walks stop where they start and the
 	// other queries answer nothing. Ask IsReadyAround before relying on them (a game streaming its level in waits for it). The queries are cheap enough to make every few frames per
-	// character; a path holds at most 256 corners (a longer one is cut there and is Partial).
+	// character; a path holds at most 256 corners (a longer one is cut there and is Partial). The mesh leaves out the doorway
+	// of a "NavDoor" component while its Open property is off (the door's script sets it, at once and without a bake).
 	class Navigation
 	{
 	public:
@@ -55,7 +59,9 @@ namespace Strata
 		static NavPath FindPath(const glm::vec3& from, const glm::vec3& to, uint32_t areaMask = c_AllAreas)
 		{
 			NavPath path;
-			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavFindPath);
+			// An engine that predates doors: the path without one.
+			const StrataScriptHostAPI* withDoors = ST_SCRIPT_DETAIL_HOST_WITH(NavFindPathAndDoor);
+			const StrataScriptHostAPI* host = withDoors ? withDoors : ST_SCRIPT_DETAIL_HOST_WITH(NavFindPath);
 			if (!host)
 				return path;
 			float abiFrom[3];
@@ -64,7 +70,11 @@ namespace Strata
 			Detail::ToABIVector3(to, abiTo);
 			float points[c_MaxPathPoints * 3];
 			uint32_t count = 0;
-			path.Status = static_cast<NavPathStatus>(host->NavFindPath(Detail::GetContext(), abiFrom, abiTo, areaMask, points, c_MaxPathPoints, &count));
+			StrataScriptEntityID door = 0;
+			path.Status = static_cast<NavPathStatus>(withDoors
+				? withDoors->NavFindPathAndDoor(Detail::GetContext(), abiFrom, abiTo, areaMask, points, c_MaxPathPoints, &count, &door)
+				: host->NavFindPath(Detail::GetContext(), abiFrom, abiTo, areaMask, points, c_MaxPathPoints, &count));
+			path.Door = Entity(door);
 			const uint32_t written = count < c_MaxPathPoints ? count : c_MaxPathPoints;
 			path.Points.reserve(written);
 			for (uint32_t index = 0; index < written; index++)
@@ -142,7 +152,8 @@ namespace Strata
 		Moving = StrataScriptNavAgentStatus_Moving,
 		Arrived = StrataScriptNavAgentStatus_Arrived, // Within its StoppingDistance of the destination (of touching a Target's body)
 		NoPath = StrataScriptNavAgentStatus_NoPath,   // It cannot get there (it walked as near as it could), or it got stuck
-		Stopped = StrataScriptNavAgentStatus_Stopped  // Stop: it holds, keeping the destination until Resume
+		Stopped = StrataScriptNavAgentStatus_Stopped, // Stop: it holds, keeping the destination until Resume
+		Waiting = StrataScriptNavAgentStatus_Waiting  // At a shut door that is the only way (GetDoor); it walks on by itself once a way opens
 	};
 
 	// The navigation agent of an entity while the scene plays: an active entity with an enabled "NavAgent" component, which
@@ -200,6 +211,13 @@ namespace Strata
 		// Idle for an entity that is no agent.
 		NavAgentStatus GetStatus() const { return static_cast<NavAgentStatus>(ReadState().Status); }
 		bool HasArrived() const { return GetStatus() == NavAgentStatus::Arrived; }
+		// The shut door (its entity with the NavDoor component) in its way: it walks up to it and waits there. Null without one.
+		// A character that can open doors does so here: the door's script opens it and sets its NavDoor's Open.
+		Entity GetDoor() const
+		{
+			const StrataScriptHostAPI* host = ST_SCRIPT_DETAIL_HOST_WITH(NavAgentGetDoor);
+			return host && m_Entity.GetID() != 0 ? Entity(host->NavAgentGetDoor(Detail::GetContext(), m_Entity.GetID())) : Entity();
+		}
 		// Whether it was given a destination (or follows its Target).
 		bool HasDestination() const { return (ReadState().Flags & StrataScriptNavAgentFlag_HasDestination) != 0; }
 		// Meters along its path to the destination (0 without one, or once arrived); following a Target with a body (a Character

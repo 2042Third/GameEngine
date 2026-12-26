@@ -111,7 +111,9 @@ it the player warns that what it carries collides with it.
 middle: its panel is 0.96 m wide, and its hinge sits 3 cm inside the edge so that the panel turns to 95 degrees
 without touching the jamb. Put it on the floor in the middle of the opening: its collider ends 2 cm above. A door that
 stops early touches something: with the game playing, its Hinge Joint in the Inspector
-names what holds it, below the Break button; a click on that selects it.
+names what holds it, below the Break button; a click on that selects it. The door's **Nav Door** tells enemies
+([Navigation](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Navigation.md)) about the door: they go round it
+while it is shut or wait 1 m in front of it, out of its swing, and `Scripts/Door.cpp` lets them through once it stands open.
 
 To see the menus and the HUD while you edit, turn on **Game UI** in the Scene view's toolbar. The settings and pause menus'
 panels start hidden: to restyle one, open its prefab (or select it in a scene), tick **Active** on `Settings Panel` (or
@@ -135,8 +137,8 @@ with `entity.copy` and `entity.paste` and baked again (`lighting.bakeProbes`).
 menus and the level with simulated input (walking, looking with the mouse and the gamepad, jumping, picking up and
 throwing, a hot reload while carrying, the lever and the door both ways, respawning, pausing, the settings and
 rebinding, the demo; saving at the save point and by leaving, continuing with the player, the crate, the door and the
-lever as they were, Back to Last Save, the question before a new game, and what cannot be saved or continued) and
-exports the game, whose demo then plays the level from its pack.
+lever as they were, Back to Last Save, the question before a new game, and what cannot be saved or continued; a guard
+that waits on either side of the shut door) and exports the game, whose demo then plays the level from its pack.
 
 ## Credits
 

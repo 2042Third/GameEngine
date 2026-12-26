@@ -6,6 +6,7 @@
 #include "Strata/Navigation/NavMeshAsset.h"
 #include "Strata/Navigation/NavMeshBuilder.h"
 #include "Strata/Navigation/NavigationComponents.h"
+#include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/StaticGeometry.h"
@@ -47,9 +48,9 @@ namespace Strata::Tests
 
 	// Bakes and waits (tests only: games and the editor poll).
 	inline NavMeshBakeResult BakeNavMeshNow(std::vector<StaticGeometryShape> shapes, const NavMeshBuildSettings& settings = {}, const AABB& bounds = AABB(),
-		std::vector<Ref<const NavTileData>> previous = {})
+		std::vector<Ref<const NavTileData>> previous = {}, std::vector<NavDoorShape> doors = {})
 	{
-		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds, std::move(previous));
+		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds, std::move(previous), std::move(doors));
 		bake->Wait();
 		return bake->GetResult();
 	}
@@ -121,6 +122,32 @@ namespace Strata::Tests
 		REQUIRE(result.NavMesh);
 		REQUIRE_FALSE(result.NavMesh->Tiles.empty());
 		return result.NavMesh;
+	}
+
+	// A door as a bake sees it: a box of the given half extents centered at `center` and turned by `rotation`.
+	inline NavDoorShape MakeNavDoor(UUID id, const glm::vec3& center, const glm::vec3& halfExtents, const glm::quat& rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f))
+	{
+		return { id, glm::translate(glm::mat4(1.0f), center) * glm::mat4_cast(rotation), halfExtents };
+	}
+
+	// The door of the walled level: 1.2 m wide, in its doorway at (16, 16).
+	inline constexpr UUID c_TestNavDoor = UUID(0xD0011);
+
+	inline Ref<NavMeshAsset> BakeNavDoorLevel()
+	{
+		const NavMeshBakeResult result = BakeNavMeshNow(MakeNavWalledLevel(), {}, AABB(), {}, { MakeNavDoor(c_TestNavDoor, { 16.0f, 1.05f, 16.0f }, { 0.6f, 1.05f, 0.05f }) });
+		REQUIRE(result.NavMesh);
+		return result.NavMesh;
+	}
+
+	// The scene's entity of that door, shut.
+	inline Entity CreateNavDoor(Scene& scene, UUID id = c_TestNavDoor, const glm::vec3& position = { 16.0f, 1.05f, 16.0f })
+	{
+		Entity door = scene.CreateEntityWithUUID(id, "Door");
+		door.GetTransform().Translation = position;
+		door.MarkModified<TransformComponent>();
+		door.AddComponent<NavDoorComponent>().Size = { 1.2f, 2.1f, 0.1f };
+		return door;
 	}
 
 	// A runtime asset manager whose pack holds a navigation mesh (c_TestNavMeshHandle), active while it lives.

@@ -48,6 +48,93 @@ loaded yet. A path has at most 256 corners: a longer one is cut there and is `Pa
 point of the surface within a straight-line distance; any distance is cheap), `Raycast` (a walk along the surface that
 stops at its edge), `GetRandomPoint` (repeatable by its seed) and `IsReadyAround` complete the queries.
 
+## Doors
+
+The surface knows nothing of bodies that move, so a door needs a **Nav Door**: agents then go round the door while it is
+shut, or wait in front of it, and walk on as soon as it opens.
+
+1. **Select the door and add it** (Add Component > Navigation > Nav Door, on the door's own entity). Its box takes the size of the
+   door's mesh or colliders; the Scene view draws it in red, crossed out, while the door is shut and in cyan while it is open.
+   The box must span the whole doorway, down to the floor: where the door is narrower, widen **Size**. Size and **Offset** are
+   in meters along the entity's axes and grow with its Scale. **Fit** takes the door's size again. The door stands shut in the
+   edited scene.
+2. **Bake.** The bake marks the ground under the box. The Inspector then says "Shut: agents go round it, or wait in front of
+   it" or "Open: agents walk through", or what keeps the door from working and what to do: moved or resized since the bake
+   (with a **Bake** button there), agents pass beside the box, something static in the doorway. The surface says how many
+   doors changed since its bake.
+3. **Open** is what the game changes while it plays, at once and without a bake. Without a script that sets it, agents wait
+   for ever. A sliding door of your own is below; the First Person kit's door does it already.
+4. **Wait Distance** is how far from the door agents wait. A door that swings toward them needs its own width (1 m), or it
+   opens into them; a sliding door needs none.
+
+The door's own colliders are no walls to the bake, with or without a Rigid Body. A frame around it stays one, whether it is an
+entity of its own or below the door.
+
+Select the door, or turn on the view's **NavMesh** chip, to see its doorway on the surface: red while it is shut, green while
+it is open.
+
+When a shut door is the only way, `FindPath` is `Partial`, ends in front of the door and names it (`path.Door`). An agent
+walks up to it, its status is **Waiting** and `GetDoor()` names the door; several agents queue there. When the door opens they
+walk on in the next fixed step. Agents on their way elsewhere take the opened door when that is shorter. A door that shuts
+before an agent sends it another way, or lets it wait. A door that is destroyed or deactivated is open.
+
+### A sliding door
+
+A door that slides aside when the player comes near, and tells agents:
+
+1. **Create > Cube**, scaled to fill the doorway (its Dimensions row takes meters). Add a **Rigid Body** and set its Type to
+   Kinematic, since the script moves it. Add a **Nav Door**, then bake.
+2. **Scripts > New Script...**, named `SlidingDoor`; replace everything in the file with this and press **Ctrl+B**:
+
+```cpp
+#include "StrataScript/StrataScript.h"
+
+using namespace Strata;
+
+class SlidingDoor : public Script
+{
+public:
+	float OpenDistance = 3.0f; // Meters from the player at which it opens
+	glm::vec3 Slide = glm::vec3(1.2f, 0.0f, 0.0f); // Where it goes from where it stands, in meters
+	float Seconds = 0.5f; // How long it takes
+
+	void OnCreate() override
+	{
+		m_Shut = GetTransform().GetTranslation();
+		m_Doorway = GetTransform().GetWorldPosition();
+	}
+
+	void OnFixedUpdate(float deltaTime) override
+	{
+		const Entity player = Scene::FindEntityByName("Player");
+		const bool open = player && glm::distance(player.GetTransform().GetWorldPosition(), m_Doorway) < OpenDistance;
+		m_Opened = glm::clamp(m_Opened + (open ? deltaTime : -deltaTime) / Seconds, 0.0f, 1.0f);
+		GetTransform().SetTranslation(m_Shut + Slide * m_Opened);
+		// Agents fit through once it is most of the way aside.
+		GetEntity().SetProperty("NavDoor", "Open", m_Opened > 0.7f);
+	}
+private:
+	glm::vec3 m_Shut = glm::vec3(0.0f);
+	glm::vec3 m_Doorway = glm::vec3(0.0f);
+	float m_Opened = 0.0f;
+};
+
+ST_SCRIPT_CLASS(SlidingDoor)
+{
+	ST_SCRIPT_FIELD(OpenDistance);
+	ST_SCRIPT_FIELD(Slide);
+	ST_SCRIPT_FIELD(Seconds);
+}
+```
+
+3. Select the door, **Add Component > Script**, choose `SlidingDoor` and press **Play**.
+
+### The First Person kit's door
+
+`Prefabs/Door.stprefab` has a Nav Door that its script keeps in step: agents pass from seven tenths of its swing, and wait 1 m
+away, out of its way. A project made from the kit before 0.11.0 has a door without it: open `Prefabs/Door.stprefab`, add a Nav
+Door (Size 1.04, 2.2, 0.05, Wait Distance 1), save, and take `Scripts/Door.h` and `Scripts/Door.cpp` from a new copy of the kit.
+
 ## Agents
 
 A **Nav Agent** component (Add Component > Navigation) makes its entity walk the surface; **Create > Navigation >
@@ -79,7 +166,8 @@ mesh), Moving, Arrived, NoPath (it cannot get there: it walked as near as it cou
 blocks it and it gave up after planning three times) or Stopped (`Stop()`, until `Resume()`). `GetRemainingDistance()`,
 `GetVelocity()`, `GetPath()` and `Warp(position)` (a respawn) complete it. An agent with nowhere to go (Idle, Stopped,
 Arrived, NoPath) stops moving its entity once it has braked, so a script can walk it itself (a patrol, a knockback) until
-it gives the agent a destination again.
+it gives the agent a destination again. Waiting is none of these: the agent stands in front of a shut door (`GetDoor()`) and
+walks on by itself ([Doors](#doors)).
 
 While the game plays, the agent's Inspector says what it does (Moving with the meters to go, Arrived...) and, when it
 waits, why: no surface, a surface not baked, an agent that is not on the mesh (placed in the air or beyond its edge), or
@@ -131,11 +219,26 @@ ST_SCRIPT_CLASS(Chaser)
 4. Select the Agent, **Add Component > Script**, choose `Chaser` and press **Play**.
 
 A new path five times a second is often enough; the agent turns the enemy and walks it round the walls. Setting the
-agent's **Target** to the Player does the same without a script. A door that is shut does not stop the path, only the
-enemy: the surface leaves out what moves (below).
+agent's **Target** to the Player does the same without a script.
+
+While you are in the room and its door is shut, the enemy waits in front of it. To let it open doors, add this at the end of
+`OnUpdate`, and `#include "Door.h"` at the top:
+
+```cpp
+		const NavAgent agent = GetEntity().GetNavAgent();
+		if (agent.GetStatus() == NavAgentStatus::Waiting)
+		{
+			Door* door = agent.GetDoor().GetScript<Door>();
+			if (door && !door->IsLocked() && !door->IsOpen)
+				door->Use();
+		}
+```
+
+A locked door stops it until someone pulls the lever.
 
 ## What it does not do yet
 
 The surface is baked in the editor only: moving a wall while the game runs does not change where agents walk (a box the
-mesh does not know blocks a Character Controller agent, which plans again and then reports NoPath). There are no areas
+mesh does not know blocks a Character Controller agent, which plans again and then reports NoPath). A Nav Door opens and
+shuts, but one that is moved, or spawned while the game runs, is not where the last bake saw it. There are no areas
 with costs, jumps or ladders between separate parts of the surface, and worlds of streamed cells have no navigation yet.

@@ -2,9 +2,11 @@
 
 #include "Strata/Asset/Asset.h"
 #include "Strata/Core/Base.h"
+#include "Strata/Core/UUID.h"
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <span>
@@ -45,6 +47,12 @@ namespace Strata
 	constexpr uint32_t c_NavMaxVertsPerPolygon = 6;
 	// Recast's "no index" in polygon data (RC_MESH_NULL_IDX).
 	constexpr uint16_t c_NavNullIndex = 0xFFFF;
+	// The most doors (NavDoor components) one tile marks: Recast tells areas apart by 6 bits, of which 0 means nothing and 63
+	// walkable.
+	constexpr uint32_t c_NavMaxDoorsPerTile = 62;
+	// The polygon flag a running navigation mesh sets on the polygons of a shut door, which its queries exclude. Never stored:
+	// a file whose polygons carry it is refused. The other flags are 1 << area.
+	constexpr uint16_t c_NavDoorShutFlag = 0x8000;
 
 	// One baked tile: Recast's polygon mesh and height-detail mesh of the tile's square, as plain arrays a loader can check
 	// (rcPolyMesh, rcPolyMeshDetail). Immutable once made, shared between the asset, the edited scene and play copies.
@@ -63,6 +71,8 @@ namespace Strata
 		std::vector<uint32_t> DetailMeshes; // 4 per polygon: first vertex, vertex count, first triangle, triangle count
 		std::vector<float> DetailVertices;  // 3 per detail vertex (world space)
 		std::vector<uint8_t> DetailTriangles; // 4 per detail triangle: three vertex indices and edge flags
+		std::vector<UUID> Doors;              // The doors (NavDoor entities) that have polygons here, in ascending order; all in NavMeshAsset::Doors
+		std::vector<uint8_t> PolygonDoors;    // 1 per polygon when there are doors (else none): 0, or the door's index in Doors plus 1
 
 		// Detour's tile data made from the arrays above (dtCreateNavMeshData), which every running navigation mesh copies
 		// (Detour writes links into its tile data, so no two meshes may share it). Not stored: made by the bake and the loader.
@@ -71,6 +81,27 @@ namespace Strata
 		uint32_t GetVertexCount() const { return static_cast<uint32_t>(Vertices.size() / 3); }
 		uint32_t GetPolygonCount() const { return static_cast<uint32_t>(PolygonAreas.size()); }
 		uint64_t GetMemoryUsage() const;
+	};
+
+	// What a bake found under a door's box.
+	enum class NavDoorGround : uint8_t
+	{
+		Marked = 0,  // Walkable ground, which is the door's
+		Beside,      // The same, but walkable ground goes on past the box's end: agents pass beside the shut door
+		TooMany,     // None marked: a tile has more doors than it holds (c_NavMaxDoorsPerTile)
+		OtherHeight, // None: the ground is above or below the box
+		Blocked,     // None: a static box stands where the door does
+		None         // None: the doorway is too narrow for the agent, or it is not in one
+	};
+
+	// A door a bake looked at, and where it stood then: what tells a door that was moved or resized since.
+	struct NavBakedDoor
+	{
+		UUID ID = UUID::Null();                  // Of its entity
+		std::array<glm::vec2, 4> Outline {};     // XZ: the rectangle of its ground, corners in order (NavDoorFootprint)
+		float MinHeight = 0.0f;                  // The heights at which ground is the door's
+		float MaxHeight = 0.0f;
+		NavDoorGround Ground = NavDoorGround::None;
 	};
 
 	// Makes the tile's Detour data from its arrays (which must be valid, see ValidateNavTile). False when Detour refuses them.
@@ -84,7 +115,8 @@ namespace Strata
 	// The stored form is binary, little-endian: the magic "STNM", the format version, the settings, the grid, the tiles' arrays
 	// and a CRC-32C of everything before it. The loader rejects a wrong magic or version, any count beyond the file or Detour's
 	// limits, indices out of range, non-finite values, tiles off their grid cell or with vertices outside their bounds,
-	// duplicate tiles and a checksum mismatch, and asks to be cancelled between tiles.
+	// duplicate tiles, doors out of order or that a tile names and the list does not, and a checksum mismatch, and asks to be
+	// cancelled between tiles. Version 1 knew no doors: it still loads.
 	class NavMeshAsset : public Asset
 	{
 	public:
@@ -93,16 +125,25 @@ namespace Strata
 		AssetMemoryUsage GetMemoryUsage() const override;
 
 		static constexpr uint32_t c_Magic = 0x4D4E5453; // "STNM"
-		static constexpr uint32_t c_FormatVersion = 1;
+		static constexpr uint32_t c_FormatVersion = 2;
+		static constexpr uint32_t c_OldestFormatVersion = 1;
 		static constexpr uint32_t c_MaxTiles = 1u << 20;
 		// Tile coordinates stay within this many tiles of the origin (a 20 km world of 4 m tiles fits).
 		static constexpr int32_t c_MaxTileCoordinate = 1 << 14;
+		// How far from the world's origin a navigation mesh reaches (m): the grid's origin, the tiles' heights and the doors stay
+		// within it, so that Recast's and Detour's arithmetic on what a damaged file or a scene holds stays finite.
+		static constexpr float c_MaxWorldExtent = 1.0e6f;
 
 		NavMeshBuildSettings Settings;
 		glm::vec2 Origin = glm::vec2(0.0f); // World XZ of tile (0, 0)'s corner
 		std::vector<Ref<const NavTileData>> Tiles; // Sorted by (Z, X)
+		std::vector<NavBakedDoor> Doors;    // Every door the bake looked at, in ascending ID order
 
 		uint32_t GetPolygonCount() const;
+		// The polygons the door's entity marks: 0 for one the bake did not know, or whose box touched no walkable surface.
+		uint32_t CountDoorPolygons(UUID door) const;
+		// Null for a door the bake did not know.
+		const NavBakedDoor* FindDoor(UUID door) const;
 
 		std::vector<uint8_t> Serialize() const;
 		static Ref<NavMeshAsset> Deserialize(std::span<const uint8_t> bytes, std::string* outError, const std::function<bool()>& isCancelled = {});

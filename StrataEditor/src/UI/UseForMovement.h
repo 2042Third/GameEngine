@@ -63,6 +63,7 @@ namespace Strata
 		bool m_OpenRequested = false;
 		std::vector<AssetHandle> m_Clips;   // Asked for
 		std::vector<AssetHandle> m_Choices; // The graphs asked about
+		AssetHandle m_Model = UUID::Null(); // Without any: the clips' model, whose first graph Make It Walk makes
 		AssetHandle m_Used = UUID::Null();  // The graph the clips went into
 		std::string m_Node;                 // The first one's node there
 		std::string m_Result;               // Where they went, or why they cannot; empty: the person still chooses

@@ -152,6 +152,8 @@ namespace Strata
 		// show where agents cannot go.
 		constexpr float c_NavMeshFillAlpha = 0.5f;
 		constexpr float c_NavMeshEdgeAlpha = 0.25f;
+		// Its doorways: small, so a little stronger than the surface they interrupt.
+		constexpr float c_NavDoorAlpha = 0.6f;
 
 		// editor.screenshot reads the window back in the second frame after the command at the earliest: the commands before it
 		// (a panel brought to the front, a dialog opened, a selection) take effect in the first one's UI.
@@ -774,6 +776,9 @@ namespace Strata
 		toolSettings.DebugColors.NavMeshFill = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshFillAlpha));
 		toolSettings.DebugColors.NavMeshEdge = ToVec4(UI::WithAlpha(themeColors.Info, c_NavMeshEdgeAlpha));
 		toolSettings.DebugColors.NavMeshBorder = ToVec4(themeColors.Info);
+		// Doorways that are shut in the error color, open in the success color.
+		toolSettings.DebugColors.NavDoorShut = ToVec4(UI::WithAlpha(themeColors.Error, c_NavDoorAlpha));
+		toolSettings.DebugColors.NavDoorOpen = ToVec4(UI::WithAlpha(themeColors.Success, c_NavDoorAlpha));
 		// The agents' paths in Sulfur, which stands out of the Azurite surface they run on.
 		toolSettings.DebugColors.NavAgentPath = ToVec4(themeColors.Warning);
 		// The luminance bands ramp evenly from the chrome's dark through Azurite, Malachite and Sulfur to the text's light; the
@@ -1260,6 +1265,7 @@ namespace Strata
 		m_NewAnimationDialog.Draw(panelContext);
 		m_ClipNameDialog.Draw(panelContext);
 		m_UseForMovementDialog.Draw(panelContext);
+		m_StartLocomotionDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
 		m_KeymapWindow.Draw(panelContext);
 		m_ActionSearch.Draw(panelContext);
@@ -1793,6 +1799,41 @@ namespace Strata
 		m_UseForMovementDialog.Open(std::move(clips));
 	}
 
+	void EditorLayer::ShowStartLocomotion(AssetHandle model, AssetHandle controller)
+	{
+		m_StartLocomotionDialog.Open(model, controller);
+	}
+
+	void EditorLayer::PreviewAnimationGraph(AssetHandle controller, UUID character, const std::vector<std::pair<std::string, float>>& values)
+	{
+		const Ref<Scene>& scene = m_Context.GetEditScene();
+		const Entity entity = scene && character.IsValid() ? scene->GetEntityByUUID(character) : Entity();
+		if (!entity)
+		{
+			ShowAnimationGraph(controller, {});
+			return;
+		}
+		SetGraphLocation(controller, {}, {});
+		// The preview runs the graph on the selection.
+		m_Context.Select(character);
+		const Ref<AnimationController> loaded = AssetManager::GetAsset<AnimationController>(controller);
+		if (loaded && loaded->GetGraphData())
+			m_AnimationGraph->SyncPreviewValues(*loaded->GetGraphData());
+		for (const auto& [name, value] : values)
+		{
+			if (AnimationGraphPreviewValue* shown = m_AnimationGraph->FindPreviewValue(name))
+				shown->Float = value;
+		}
+		m_AnimationGraph->MarkPreviewChanged();
+		if (AnimationGraphParametersPanel* parameters = m_Panels.Get<AnimationGraphParametersPanel>(AnimationGraphPanels::c_Parameters))
+			parameters->GetPreview().SetEnabled(true);
+		// The graph shares its place with the Scene view, where the character walks: its tab is there for the next look.
+		m_Panels.SetOpen(EditorPanels::c_AnimationGraph, true);
+		m_Panels.ShowTab(AnimationGraphPanels::c_Parameters);
+		m_Panels.Focus(EditorPanels::c_Viewport);
+		m_Context.GetViewport().GetActiveView().Reveal(m_Context, entity);
+	}
+
 	void EditorLayer::RunCommand(std::string_view name, const nlohmann::json& parameters)
 	{
 		RunEditorCommandDeferred(m_CommandRunner, m_Context, m_Commands, name, parameters);
@@ -1994,7 +2035,7 @@ namespace Strata
 			contentBrowser->RevealAsset(m_Context, asset);
 	}
 
-	bool EditorLayer::ShowGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select)
+	bool EditorLayer::SetGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select)
 	{
 		if (!m_Context.SetInspectedAsset(controller))
 			return false;
@@ -2008,6 +2049,13 @@ namespace Strata
 			m_AnimationGraph->Navigate({ location, select[0] });
 			m_AnimationGraph->SetSelection(select);
 		}
+		return true;
+	}
+
+	bool EditorLayer::ShowGraphLocation(AssetHandle controller, const AnimationGraphNavigation::Location& location, const std::vector<std::string>& select)
+	{
+		if (!SetGraphLocation(controller, location, select))
+			return false;
 		m_Panels.Focus(EditorPanels::c_AnimationGraph);
 		// The Graph Properties panel shows what is selected: its tab comes to the front (the Asset tab, which inspects the
 		// controller now, often shares its dock).

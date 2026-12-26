@@ -176,11 +176,6 @@ namespace Strata
 				return fail("A foot mark has no phase");
 		}
 
-		AnimationEventTrack feet;
-		feet.Name = "Feet";
-		feet.Type = AnimationEventType::Foot;
-		feet.Kind = AnimationEventTrackKind::Duration;
-		feet.IsSyncTrack = true;
 		// The phase the clip starts in, which began before its end: its first sync event is the first mark, so that the clip
 		// keeps one per mark.
 		AnimationEventTrack before;
@@ -189,6 +184,20 @@ namespace Strata
 		before.Kind = AnimationEventTrackKind::Duration;
 		if (facts.Feet.front().Time > 0.0f)
 			before.Events.push_back(AnimationClipEvent { .Duration = facts.Feet.front().Time, .Foot = facts.Feet.back().Phase });
+		std::array<AnimationEventTrack, 2> made = MakeFeetTracks(facts, m_Duration);
+		const std::array<AnimationEventTrack, 3> tracks = { std::move(before), std::move(made[0]), std::move(made[1]) };
+		m_FactEvents = AnimationClipEventList(tracks, m_Duration);
+		m_Facts = CreateRef<const ClipFacts>(std::move(facts));
+		return true;
+	}
+
+	std::array<AnimationEventTrack, 2> AnimationClip::MakeFeetTracks(const ClipFacts& facts, float duration)
+	{
+		AnimationEventTrack feet;
+		feet.Name = "Feet";
+		feet.Type = AnimationEventType::Foot;
+		feet.Kind = AnimationEventTrackKind::Duration;
+		feet.IsSyncTrack = true;
 		AnimationEventTrack footsteps;
 		footsteps.Name = "Footsteps";
 		for (size_t index = 0; index < facts.Feet.size(); index++)
@@ -196,7 +205,7 @@ namespace Strata
 			const ClipFootMark& mark = facts.Feet[index];
 			AnimationClipEvent phase;
 			phase.StartTime = mark.Time;
-			phase.Duration = (index + 1 < facts.Feet.size() ? facts.Feet[index + 1].Time : m_Duration) - mark.Time;
+			phase.Duration = (index + 1 < facts.Feet.size() ? facts.Feet[index + 1].Time : duration) - mark.Time;
 			phase.Foot = mark.Phase;
 			feet.Events.push_back(phase);
 			if (mark.Phase == FootPhase::LeftFootDown || mark.Phase == FootPhase::RightFootDown)
@@ -207,10 +216,7 @@ namespace Strata
 				footsteps.Events.push_back(std::move(footstep));
 			}
 		}
-		const std::array<AnimationEventTrack, 3> tracks = { std::move(before), std::move(feet), std::move(footsteps) };
-		m_FactEvents = AnimationClipEventList(tracks, m_Duration);
-		m_Facts = CreateRef<const ClipFacts>(std::move(facts));
-		return true;
+		return { std::move(feet), std::move(footsteps) };
 	}
 
 	Ref<const ClipFacts> AnimationClip::GetMeasuredFacts(uint64_t skeletonId, const std::function<std::optional<ClipFacts>(std::string&)>& measure, std::string* outReason) const

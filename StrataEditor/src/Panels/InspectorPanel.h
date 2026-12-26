@@ -13,7 +13,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -26,6 +28,7 @@ namespace Strata
 
 	class EditorCommandRegistry;
 	class EditorContext;
+	class NavMeshAsset;
 
 	namespace UI
 	{
@@ -145,6 +148,8 @@ namespace Strata
 			const PropertyEditResult& result, std::string* outError);
 		void DrawMaterialSection(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// While the scene plays: what the entity's animator plays (state, time, blending) and its parameters, read-only.
+		// Under an Animator without a controller: Make It Walk, when its skeleton's model came with clips.
+		void DrawAnimatorStart(EditorPanelContext& panelContext, Entity entity);
 		// Edit mode: what animated characters show while the scene does not play (the editor's edit pose).
 		void DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands);
 		void DrawAnimatorState(EditorContext& context, Entity entity);
@@ -166,6 +171,8 @@ namespace Strata
 		void DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities);
 		// The Bake button of a NavMesh Surface (navigation.bake), its status line and the last bake's warnings.
 		void DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity);
+		// A Nav Door's Fit button, what agents do at it now or what keeps it from working, and Bake where that is all it takes.
+		void DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity);
 		// While the game plays: a NavAgent's status, and for one that does not move, why and what to do.
 		void DrawNavAgentStatus(Entity entity);
 		// The values new components of the type have (what axis labels reset to), computed once per type.
@@ -246,9 +253,27 @@ namespace Strata
 			}
 		};
 		ReflectionsLine m_ReflectionsLine;
+		// The Nav Doors that changed since the inspected surface's bake, counted again at Next or for another mesh or surface.
+		struct ChangedDoors
+		{
+			std::weak_ptr<const NavMeshAsset> NavMesh;
+			UUID Surface = UUID::Null();
+			uint32_t Count = 0;
+			std::chrono::steady_clock::time_point Next;
+		};
+		ChangedDoors m_ChangedDoors;
 		MaterialEditor m_MaterialEditor;
 		// The Dimensions and Anchor rows under the Transform.
 		TransformDimensions m_Dimensions;
+		// The model whose clips the shown Animator's first graph would be made from (null: none), looked up again when its
+		// skeleton or the project's assets change.
+		struct AnimatorStart
+		{
+			AssetHandle Skeleton = UUID::Null();
+			uint64_t ChangeVersion = 0;
+			AssetHandle Model = UUID::Null();
+		};
+		AnimatorStart m_AnimatorStart;
 		// The rotation of several entities being edited, until the widget reports the edit finished.
 		std::optional<RotationAnglesEdit> m_RotationEdit;
 		struct PendingCommand

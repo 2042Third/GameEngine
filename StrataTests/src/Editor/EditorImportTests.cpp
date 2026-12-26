@@ -300,6 +300,17 @@ namespace
 		return png;
 	}
 
+	// Changes the document a .meta file holds, as another program would.
+	void EditMeta(const std::filesystem::path& meta, const std::function<void(nlohmann::json& document)>& edit)
+	{
+		const std::optional<std::string> text = FileSystem::ReadText(meta);
+		REQUIRE(text);
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+		REQUIRE(document);
+		edit(*document);
+		REQUIRE(FileSystem::WriteText(meta, JsonUtils::Dump(*document, 1, '\t') + "\n"));
+	}
+
 	// How many log entries after `sequence` contain the text.
 	size_t CountLogEntries(uint64_t sequence, std::string_view text)
 	{
@@ -435,6 +446,289 @@ TEST_SUITE("Editor.ImportSettings")
 		const EditorCommandResult reimported = harness.Finish(harness.Start("asset.reimport", { { "asset", "Data/Slow.stgated" } }));
 		CHECK(reimported.Success);
 		CHECK(GatedImporter::s_ImportCount == imports + 1);
+	}
+
+	TEST_CASE("Undo and redo put import settings back as the .meta had them and import in the background")
+	{
+		RegisterGatedImporter();
+		Tests::ScopedJobSystem jobs(2, 2);
+		OpenGateAtEnd gate;
+		ImportHarness harness("EditorImportUndo");
+		const std::string asset = harness.Add("Data/Slow.stgated", { 's' });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		const UndoStack& history = harness.Context.GetUndoStack();
+		const size_t position = history.GetPosition();
+		auto level = [&]() { return harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"].get<int>(); };
+		auto finishImport = [&]()
+		{
+			REQUIRE(Tests::WaitUntil([&]()
+			{
+				harness.Frame();
+				return harness.Run("asset.info", { { "asset", asset } })["importing"] == false;
+			}, std::chrono::seconds(60)));
+		};
+
+		// A .meta that names one of the importer's settings only and one of another engine version, changed a moment ago: nobody
+		// told the editor (no watcher here).
+		const std::filesystem::path meta = harness.Assets / "Data" / "Slow.stgated.meta";
+		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"] = { { "Level", 2 }, { "Other", 1 } }; });
+		const std::optional<std::string> before = FileSystem::ReadText(meta);
+		REQUIRE(before);
+
+		REQUIRE(harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 7 } } } })).Success);
+		const std::optional<std::string> after = FileSystem::ReadText(meta);
+		CHECK(after != before);
+		CHECK_MESSAGE(harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Other"] == 1, "What another program had just written was lost");
+		CHECK(history.GetPosition() == position + 1);
+		CHECK(history.GetUndoName() == "Set Level of 'Slow.stgated'");
+		CHECK_FALSE(harness.Context.IsSceneModified());
+
+		// Undo answers at once: the .meta is byte for byte what it was, and the import waits at the gate while frames run.
+		GatedImporter::SetGate(false);
+		CHECK_MESSAGE(SecondsOf([&]() { harness.Run("edit.undo"); }) < c_AtOnceSeconds, "Undo waited for the import");
+		CHECK(FileSystem::ReadText(meta) == before);
+		CHECK(level() == 2);
+		REQUIRE(Tests::WaitUntil([]() { return GatedImporter::IsWaiting(); }, std::chrono::seconds(20)));
+		harness.Frame();
+		CHECK(harness.Run("asset.info", { { "asset", asset } })["importing"] == true);
+		GatedImporter::SetGate(true);
+		finishImport();
+		CHECK(GatedImporter::s_LastLevel == 2);
+
+		harness.Run("edit.redo");
+		CHECK(FileSystem::ReadText(meta) == after);
+		finishImport();
+		CHECK(GatedImporter::s_LastLevel == 7);
+
+		// An undo while the change is still being imported replaces that import; the command that waited for it ends with the undo's.
+		GatedImporter::SetGate(false);
+		auto pending = harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 9 } } } });
+		REQUIRE(Tests::WaitUntil([]() { return GatedImporter::IsWaiting(); }, std::chrono::seconds(20)));
+		harness.Run("edit.undo");
+		GatedImporter::SetGate(true);
+		const EditorCommandResult replaced = harness.Finish(pending);
+		CHECK(replaced.Success);
+		CHECK(replaced.Value["importSettings"]["Level"] == 7);
+		CHECK(GatedImporter::s_LastLevel == 7);
+
+		// Settings that change nothing are no step and leave the file's text alone; several at once are one.
+		const std::string reformatted = JsonUtils::Dump(*JsonUtils::Parse(*after));
+		REQUIRE(reformatted != *after);
+		REQUIRE(FileSystem::WriteText(meta, reformatted));
+		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 7 }, { "Fail", false } } } }));
+		CHECK(FileSystem::ReadText(meta) == reformatted);
+		REQUIRE(FileSystem::WriteText(meta, *after));
+		CHECK(history.GetPosition() == position + 1);
+		CHECK(history.CanRedo());
+		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 1 }, { "Fail", true } } } }));
+		CHECK(history.GetPosition() == position + 2);
+		CHECK(history.GetUndoName() == "Set Import Settings of 'Slow.stgated'");
+
+		// The asset is found where it is now.
+		std::string error;
+		EditorAssetManager* assets = harness.Context.GetAssetManager();
+		REQUIRE_MESSAGE(assets->MoveAsset(*UUID::FromString(asset), "Moved/Slow.stgated", &error), error);
+		harness.Run("edit.undo");
+		CHECK(FileSystem::ReadText(harness.Assets / "Moved" / "Slow.stgated.meta") == after);
+		CHECK_FALSE(FileSystem::Exists(meta));
+		finishImport();
+		CHECK(GatedImporter::s_LastLevel == 7);
+
+		// Without its .meta, the settings the editor knows are the ones to change and to go back to.
+		const std::filesystem::path moved = harness.Assets / "Moved" / "Slow.stgated.meta";
+		REQUIRE(FileSystem::Remove(moved));
+		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 4 } } } }));
+		CHECK(FileSystem::Exists(moved));
+		CHECK(level() == 4);
+		harness.Run("edit.undo");
+		CHECK(FileSystem::Exists(moved));
+		CHECK(level() == 7);
+
+		// Deleted and brought back, the asset still has its older steps.
+		harness.Run("asset.delete", { { "asset", asset } });
+		harness.Run("edit.undo");
+		harness.Run("edit.undo");
+		CHECK(history.GetPosition() == position);
+		CHECK(FileSystem::ReadText(moved) == before);
+	}
+
+	TEST_CASE("Undo and redo of import settings refuse a .meta that changed since, and say what differs")
+	{
+		RegisterGatedImporter();
+		Tests::ScopedJobSystem jobs(2, 2);
+		ImportHarness harness("EditorImportUndoRefused");
+		const std::string asset = harness.Add("Data/Slow.stgated", { 's' });
+		const std::filesystem::path meta = harness.Assets / "Data" / "Slow.stgated.meta";
+		const UndoStack& history = harness.Context.GetUndoStack();
+		auto setLevel = [&](int level)
+		{
+			CHECK(harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", level } } } })).Success);
+		};
+		// Refused: the file stays as it is.
+		auto refuse = [&](std::string_view command, std::string_view reason, const nlohmann::json& parameters = nlohmann::json::object())
+		{
+			const std::optional<std::string> text = FileSystem::ReadText(meta);
+			const EditorCommandResult result = harness.Commands.Execute(harness.Context, command, parameters);
+			CHECK_FALSE(result.Success);
+			CHECK_MESSAGE(result.Error.find(reason) != std::string::npos, result.Error);
+			CHECK(FileSystem::ReadText(meta) == text);
+		};
+
+		// Settings changed since can never be put back without losing that change: the step leaves the history, and the scene's
+		// step before it can be undone.
+		harness.Run("entity.create", { { "name", "Before" } });
+		const size_t position = history.GetPosition();
+		auto refuseForGood = [&](std::string_view reason, const std::function<void(nlohmann::json& document)>& edit)
+		{
+			setLevel(5);
+			const std::optional<std::string> left = FileSystem::ReadText(meta);
+			REQUIRE(left);
+			CHECK(history.GetPosition() == position + 1);
+			EditMeta(meta, edit);
+			refuse("edit.undo", reason);
+			CHECK(history.GetPosition() == position);
+			CHECK_FALSE(history.CanRedo());
+			REQUIRE(FileSystem::WriteText(meta, *left));
+			setLevel(1);
+			harness.Run("edit.undo");
+			// Back at 0 for the next one, without a step.
+			EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 0; });
+			CHECK(history.GetPosition() == position);
+		};
+		refuseForGood("'Slow.stgated' changed since: Level is 9 and was 5. This step left the history",
+			[](nlohmann::json& document) { document["ImportSettings"]["Level"] = 9; });
+		// Another setting than the step's counts too.
+		refuseForGood("Fail is true and was false", [](nlohmann::json& document) { document["ImportSettings"]["Fail"] = true; });
+		refuseForGood("it names another asset", [](nlohmann::json& document) { document["Handle"] = UUIDToJson(UUID()); });
+
+		// What may pass keeps the step: a file that cannot be read now, or is gone (the file watcher writes it again).
+		setLevel(5);
+		const std::optional<std::string> left = FileSystem::ReadText(meta);
+		REQUIRE(left);
+		REQUIRE(FileSystem::WriteText(meta, "<<<<<<< ours"));
+		refuse("edit.undo", "is invalid");
+		REQUIRE(FileSystem::Remove(meta));
+		refuse("edit.undo", "is gone");
+		CHECK(history.GetPosition() == position + 1);
+
+		// As the step left it, though written in another way: the undo goes through.
+		REQUIRE(FileSystem::WriteText(meta, JsonUtils::Dump(*JsonUtils::Parse(*left))));
+		harness.Run("edit.undo");
+		CHECK(harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"] == 0);
+
+		// Redo checks the same way; a step that no longer fits leaves the history, as every redo's does.
+		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 3; });
+		refuse("edit.redo", "Level is 3 and was 0");
+		CHECK_FALSE(history.CanRedo());
+
+		// Another program put the old settings back: there is nothing left to undo in the file, and the step is taken back.
+		setLevel(6);
+		EditMeta(meta, [](nlohmann::json& document) { document["ImportSettings"]["Level"] = 3; });
+		const std::optional<std::string> put = FileSystem::ReadText(meta);
+		harness.Run("edit.undo");
+		CHECK(FileSystem::ReadText(meta) == put);
+		CHECK(harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"] == 3);
+
+		// Another asset's .meta copied over this one: a change does not take over that asset's settings either.
+		EditMeta(meta, [](nlohmann::json& document)
+		{
+			document["Handle"] = UUIDToJson(UUID());
+			document["ImportSettings"]["Foreign"] = 1;
+		});
+		const nlohmann::json change = { { "asset", asset }, { "settings", { { "Level", 8 } } } };
+		refuse("asset.setImportSettings", "names another asset", change);
+		REQUIRE(FileSystem::WriteText(meta, *put));
+
+		// Nor does a manager that is closed change the file.
+		EditorAssetManager* assets = harness.Context.GetAssetManager();
+		assets->Close();
+		std::string error;
+		CHECK_FALSE(assets->SetImportSettingsInBackground(*UUID::FromString(asset), change["settings"], &error));
+		CHECK(error.find("closed") != std::string::npos);
+		CHECK(FileSystem::ReadText(meta) == put);
+		CHECK(history.GetPosition() == position);
+		harness.Run("edit.undo");
+		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Before"));
+	}
+
+	TEST_CASE("Import settings whose import fails can be undone, and a failure after a redo is told")
+	{
+		RegisterGatedImporter();
+		Tests::ScopedJobSystem jobs(2, 2);
+		ImportHarness harness("EditorImportUndoFailure");
+		const std::string asset = harness.Add("Data/Slow.stgated", { 's' });
+		CHECK_FALSE(harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Fail", true } } } })).Success);
+		CHECK(harness.Context.GetUndoStack().GetUndoName() == "Set Fail of 'Slow.stgated'");
+
+		auto finishImport = [&]()
+		{
+			REQUIRE(Tests::WaitUntil([&]()
+			{
+				harness.Frame();
+				return harness.Run("asset.info", { { "asset", asset } })["importing"] == false;
+			}, std::chrono::seconds(60)));
+			return harness.Run("asset.info", { { "asset", asset } })["importError"].get<std::string>();
+		};
+		harness.Run("edit.undo");
+		CHECK(finishImport().empty());
+
+		// Nobody waits for the import of an undo or a redo: its failure is a notification.
+		harness.Context.GetNotifications().Clear();
+		harness.Run("edit.redo");
+		CHECK(finishImport() == "Requested failure");
+		harness.Frame();
+		const std::deque<EditorNotification>& told = harness.Context.GetNotifications().GetActive();
+		REQUIRE(told.size() == 1);
+		CHECK(told.front().Title == "Import failed");
+		CHECK(told.front().Message == "Data/Slow.stgated: Requested failure");
+
+		// Also when the undo replaces the import of a change that did not wait for its own: nobody else would tell.
+		OpenGateAtEnd gate;
+		GatedImporter::SetGate(false);
+		harness.Run("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Fail", false } } }, { "wait", false } });
+		harness.Context.GetNotifications().Clear();
+		harness.Run("edit.undo");
+		GatedImporter::SetGate(true);
+		CHECK(finishImport() == "Requested failure");
+		harness.Frame();
+		REQUIRE(told.size() == 1);
+		CHECK(told.front().Message == "Data/Slow.stgated: Requested failure");
+	}
+
+	TEST_CASE("While the game plays, import settings are undone and redone at once")
+	{
+		RegisterGatedImporter();
+		Tests::ScopedJobSystem jobs(2, 2);
+		ImportHarness harness("EditorImportUndoPlaying");
+		const std::string asset = harness.Add("Data/Slow.stgated", { 's' });
+		harness.Run("entity.create", { { "name", "Cube" } });
+		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		harness.Run("play.start", { { "build", false } });
+		harness.Finish(harness.Start("asset.setImportSettings", { { "asset", asset }, { "settings", { { "Level", 8 } } } }));
+		auto level = [&]() { return harness.Run("asset.info", { { "asset", asset } })["importSettings"]["Level"].get<int>(); };
+		CHECK(GatedImporter::s_LastLevel == 8);
+		// Each step cancels the import of the one before it. Held until the last step, none of those gets past the importer's check for that
+		// and notes its level after the last import has.
+		GatedImporter::SetGate(false);
+		harness.Run("edit.undo");
+		CHECK(level() == 0);
+		harness.Run("edit.redo");
+		CHECK(level() == 8);
+		harness.Run("edit.undo");
+		GatedImporter::SetGate(true);
+		// The asset is imported again while the game runs, which is how the game gets to show it.
+		REQUIRE(Tests::WaitUntil([&]()
+		{
+			harness.Frame();
+			return harness.Run("asset.info", { { "asset", asset } })["importing"] == false;
+		}, std::chrono::seconds(60)));
+		CHECK(harness.Context.IsPlaying());
+		CHECK(GatedImporter::s_LastLevel == 0);
+		const EditorCommandResult refused = harness.Commands.Execute(harness.Context, "edit.undo", nlohmann::json::object());
+		CHECK_FALSE(refused.Success);
+		CHECK_MESSAGE(refused.Error.find("models' clips and import settings") != std::string::npos, refused.Error);
+		harness.Run("play.stop");
+		CHECK(level() == 0);
 	}
 
 	TEST_CASE("A project with imports to do opens at once and imports them while the editor's frames go on")

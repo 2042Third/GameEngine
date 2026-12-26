@@ -6,6 +6,7 @@
 #include "Editor/EditorCommandRunner.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/LocomotionStart.h"
 #include "Editor/ModelClipEdit.h"
 #include "Editor/ModelSize.h"
 #include "Editor/ThumbnailCache.h"
@@ -463,6 +464,7 @@ namespace Strata
 					if (!result.Success)
 						ST_ERROR("Reimport: {}", result.Error);
 				}, CommandOrigin { CommandSource::UI });
+				m_Apply->Settings = context.GetAssetManager()->GetImportSettings(metadata.Handle);
 			}
 		}
 		if (any)
@@ -475,17 +477,29 @@ namespace Strata
 		const ImGuiStyle& style = ImGui::GetStyle();
 		EditorContext& context = panelContext.Context;
 
-		// The draft follows the asset's settings while it has no edits of its own; an applied draft becomes the settings.
+		// The draft follows the asset's settings where it has no edits of its own (an undo, an agent's change); an applied draft
+		// becomes the settings.
 		const nlohmann::json current = assets.GetImportSettings(metadata.Handle);
-		if (m_Draft.Asset != metadata.Handle || (m_Draft.Edited == m_Draft.Saved && m_Draft.Saved != current))
+		const bool otherAsset = m_Draft.Asset != metadata.Handle;
+		if (otherAsset || (m_Draft.Edited == m_Draft.Saved && m_Draft.Saved != current))
 		{
 			m_Draft = ImportDraft { metadata.Handle, current, current };
-			m_Apply->Error.clear();
 		}
-		else if (m_Draft.Edited == current)
+		else if (m_Draft.Saved != current)
 		{
+			nlohmann::json edited = current;
+			for (const auto& [key, value] : m_Draft.Edited.items())
+			{
+				const auto saved = m_Draft.Saved.find(key);
+				if (saved == m_Draft.Saved.end() || *saved != value)
+					edited[key] = value;
+			}
+			m_Draft.Edited = std::move(edited);
 			m_Draft.Saved = current;
 		}
+		// Why an import failed is told for as long as the asset has the settings it failed with: an undo repairs it.
+		if (otherAsset || (!m_Apply->Running && m_Apply->Settings != current))
+			m_Apply->Error.clear();
 
 		if (!UI::SectionHeader("AssetInspector.ImportSettings", (std::string(Icons::Settings2) + "  Import Settings").c_str()))
 			return;
@@ -547,6 +561,7 @@ namespace Strata
 			ImGui::TextUnformatted(m_Apply->Error.c_str());
 			ImGui::PopTextWrapPos();
 			ImGui::PopStyleColor();
+			UI::ItemProbe::Record("AssetInspector.ApplyError", true, 0, m_Apply->Error);
 		}
 		else if (edited)
 		{
@@ -585,6 +600,8 @@ namespace Strata
 				if (!result.Success)
 					ST_ERROR("Import settings: {}", result.Error);
 			}, CommandOrigin { CommandSource::UI });
+			// The command has written the settings by now; their import goes on.
+			m_Apply->Settings = assets.GetImportSettings(metadata.Handle);
 		}
 		ImGui::Spacing();
 	}
@@ -750,6 +767,7 @@ namespace Strata
 		const AssetHandle model = metadata.IsSubAsset() ? metadata.Parent : metadata.Handle;
 		if (assets.GetAssetType(model) != AssetType::Model)
 			return view;
+		view.HasSkeleton = LocomotionStart::FindSkeleton(assets, model).IsValid();
 		view.Animated = BlenderActions::FindModel(assets, metadata.Handle);
 		if (view.Animated.IsValid())
 			view.Unavailable = BlenderBridge::DescribeUnavailable(context, view.Animated);
@@ -878,6 +896,17 @@ namespace Strata
 		EditorContext& context = panelContext.Context;
 		if (!UI::SectionHeader("AssetInspector.Clips", (std::string(Icons::Film) + "  Clips").c_str(), ImGuiTreeNodeFlags_DefaultOpen, clips.Count))
 			return;
+		// A character that came with clips: its first graph.
+		if (clips.HasSkeleton && clips.AnimationsOnly.empty() && !clips.Rows.empty() && panelContext.Shell)
+		{
+			UI::ButtonStyle style;
+			style.Enabled = !context.IsPlaying();
+			if (UI::ToolbarButton("AssetInspector.MakeItWalk", Icons::Footprints, "Make It Walk...", context.IsPlaying() ? "Stop the game first"
+				: "Makes an animation graph from these clips: the character stands, walks and runs as it moves (animgraph.startLocomotion)", style))
+			{
+				panelContext.Shell->ShowStartLocomotion(clips.Handle, UUID::Null());
+			}
+		}
 		const float rowHeight = ImGui::GetTextLineHeightWithSpacing();
 		const float height = rowHeight * static_cast<float>(std::min(clips.Rows.size(), c_MaxClipRows));
 		AssetHandle inspected = UUID::Null();
@@ -1272,6 +1301,7 @@ namespace Strata
 				if (!result.Success)
 					ST_ERROR("Import Scale: {}", result.Error);
 			}, CommandOrigin { CommandSource::UI });
+			m_Apply->Settings = assets.GetImportSettings(metadata.Handle);
 		}
 		// Why it failed, under the button that failed (the log has it too).
 		if (!m_Apply->Running && !m_Apply->Error.empty())

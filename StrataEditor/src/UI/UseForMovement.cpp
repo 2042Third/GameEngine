@@ -4,6 +4,7 @@
 #include "Editor/Blender/BlenderBridge.h"
 #include "Editor/ClipMotion.h"
 #include "Editor/EditorContext.h"
+#include "Editor/LocomotionStart.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/EditorShell.h"
@@ -177,8 +178,12 @@ namespace Strata
 		m_Choices = AnimationGraphMovement::FindControllers(context.Context, m_Clips.front());
 		if (m_Choices.empty())
 		{
-			m_Result = "No character in the scene has an animation graph and a skeleton with this clip's joints. Place this model's character, or choose a graph "
-				"(.stanimator) as the Controller of its Animator.";
+			const EditorAssetManager& assets = *context.Context.GetAssetManager();
+			m_Model = LocomotionStart::FindModelWithClips(assets, ClipMotion::FindSkeleton(assets, m_Clips.front()));
+			m_Result = m_Model.IsValid() ? "No character in the scene has an animation graph and a skeleton with this clip's joints. Make It Walk makes the first one from this model's clips: "
+				"the character stands, walks, runs and steps with them."
+				: "No character in the scene has an animation graph and a skeleton with this clip's joints. Place this model's character, or choose a graph (.stanimator) as the Controller "
+				"of its Animator.";
 		}
 	}
 
@@ -361,7 +366,9 @@ namespace Strata
 		const bool playing = context.Context.IsPlaying();
 		// What the script lacks comes first; a character that only got a step ahead needs nothing.
 		const bool ready = used && m_Plays && (!m_Aside || m_StrafeHelp.IsReady());
-		if (!used)
+		if (!used && m_Model.IsValid())
+			PlaceButtons(width, { "Close", "Make It Walk..." });
+		else if (!used)
 			PlaceButtons(width, { "Close" });
 		else if (playing)
 			PlaceButtons(width, { "Show the Graph", "Close" });
@@ -377,8 +384,18 @@ namespace Strata
 			UI::ItemTooltip("Opens it in the Animation Graph panel, where the clip is");
 			ImGui::SameLine();
 		}
-		if (UI::DialogButton("UseForMovement.Close", "Close", !used || (playing && ready)))
+		if (UI::DialogButton("UseForMovement.Close", "Close", (!used && !m_Model.IsValid()) || (playing && ready)))
 			ImGui::CloseCurrentPopup();
+		if (!used && m_Model.IsValid())
+		{
+			ImGui::SameLine();
+			if (UI::DialogButton("UseForMovement.MakeItWalk", "Make It Walk...", true, !playing))
+			{
+				ImGui::CloseCurrentPopup();
+				context.Shell->ShowStartLocomotion(m_Model, UUID::Null());
+			}
+			UI::ItemTooltip(playing ? "Stop the game first" : "Opens the form that makes a character's first animation graph");
+		}
 		if (used && !playing)
 		{
 			ImGui::SameLine();

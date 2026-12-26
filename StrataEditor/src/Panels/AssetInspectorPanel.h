@@ -96,6 +96,7 @@ namespace Strata
 			std::string Count; // "16 (2 from Blender, 1 mirrored)"
 			std::vector<Row> Rows;
 			std::string Origin; // Of a clip kept beside its model: where it comes from and which file keeps it
+			bool HasSkeleton = false;
 			AssetHandle Animated = UUID::Null(); // The model, when it has bones or clips (BlenderActions::FindModel)
 			std::string Unavailable;             // Why it cannot be edited in Blender (BlenderBridge::DescribeUnavailable)
 			bool Mirrored = false;               // A clip that follows another one
@@ -134,11 +135,12 @@ namespace Strata
 			nlohmann::json Edited;
 		};
 		ImportDraft m_Draft;
-		// The last Apply, shared with the command's completion (the runner completes it in a later frame).
+		// The last Apply (or Reimport, or the Scale button), shared with the command's completion (the runner completes it in a later frame).
 		struct ApplyState
 		{
 			bool Running = false;
 			std::string Error;
+			nlohmann::json Settings; // The asset's import settings after it: what Error is about
 		};
 		Ref<ApplyState> m_Apply = CreateRef<ApplyState>();
 		ModelSizeView m_ModelSize;

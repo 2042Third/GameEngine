@@ -4,9 +4,12 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavDoors.h"
 #include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/LocomotionStart.h"
+#include "Editor/PrefabSync.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
 #include "Editor/RoomHaze.h"
@@ -729,9 +732,12 @@ namespace Strata
 			if (!view.Model && ImGui::MenuItem("Apply All to Prefab", nullptr, false, count > 0))
 				SchedulePrefabCommand("prefab.apply", { { "entity", root }, { "force", true } });
 			UI::ItemProbe::Record("Inspector.Prefab.ApplyAll", count > 0);
-			if (ImGui::MenuItem("Revert All", nullptr, false, count > 0))
+			// Also without an override: an entity that hangs below another part is none, and only this puts it back.
+			const bool differs = count > 0 || (!context.IsPlaying() && context.GetActiveScene()
+				&& context.GetPrefabSync().IsModified(context, context.GetActiveScene()->GetEntityByUUID(view.Root)));
+			if (ImGui::MenuItem("Revert All", nullptr, false, differs))
 				SchedulePrefabCommand("prefab.revert", { { "entity", root } });
-			UI::ItemProbe::Record("Inspector.Prefab.RevertAll", count > 0);
+			UI::ItemProbe::Record("Inspector.Prefab.RevertAll", differs);
 			if (count > 0)
 				ImGui::Separator();
 			// Each override, under its entity and component: Apply and Revert (an entity the instance removed: Revert All).
@@ -849,6 +855,8 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
+				DrawAnimatorStart(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
 				DrawAnimatorEditPose(context, commands);
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
@@ -859,6 +867,8 @@ namespace Strata
 				DrawNavMeshSurfaceBake(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<NavAgentComponent>().hash() && entities.size() == 1)
 				DrawNavAgentStatus(entities.front());
+			if (info.TypeId == entt::type_id<NavDoorComponent>().hash() && entities.size() == 1)
+				DrawNavDoorStatus(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -1286,6 +1296,26 @@ namespace Strata
 			}
 		}
 		ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
+	}
+
+	void InspectorPanel::DrawAnimatorStart(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		const EditorAssetManager* assets = context.GetAssetManager();
+		const AnimatorComponent& animator = entity.GetComponent<AnimatorComponent>();
+		if (!assets || !panelContext.Shell || context.IsPlaying() || animator.Controller.IsValid() || !animator.Skeleton.IsValid())
+			return;
+		// Looked up again when the skeleton or the project's assets change.
+		if (m_AnimatorStart.Skeleton != animator.Skeleton || m_AnimatorStart.ChangeVersion != assets->GetChangeVersion())
+			m_AnimatorStart = { animator.Skeleton, assets->GetChangeVersion(), LocomotionStart::FindModelWithClips(*assets, animator.Skeleton) };
+		if (!m_AnimatorStart.Model.IsValid())
+			return;
+		ImGui::Spacing();
+		if (UI::ToolbarButton("Inspector.Animator.MakeItWalk", Icons::Footprints, "Make It Walk...",
+			"It plays one clip now. This makes an animation graph from its model's clips: it stands, walks and runs as it moves (animgraph.startLocomotion)"))
+		{
+			panelContext.Shell->ShowStartLocomotion(m_AnimatorStart.Model, UUID::Null());
+		}
 	}
 
 	void InspectorPanel::DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands)
@@ -1956,6 +1986,7 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		std::string status;
 		bool stale = false;
+		uint32_t changedDoors = 0;
 		if (navMesh.GetBakingSurface() == entity.GetUUID())
 			status = "Baking...";
 		else if (!surface.NavMesh.IsValid())
@@ -1976,6 +2007,13 @@ namespace Strata
 					status += seconds < 60 ? fmt::format(", baked {} s ago", seconds) : fmt::format(", baked {} min ago", seconds / 60);
 				}
 				stale = !(asset->Settings == surface.GetBuildSettings());
+				// Not while playing, when doors swing. Looked at a few times a second, since it goes over the scene's doors.
+				const auto now = std::chrono::steady_clock::now();
+				if (playing)
+					m_ChangedDoors = {};
+				else if (asset != m_ChangedDoors.NavMesh.lock() || entity.GetUUID() != m_ChangedDoors.Surface || now >= m_ChangedDoors.Next)
+					m_ChangedDoors = { asset, entity.GetUUID(), CountChangedNavDoors(*entity.GetScene(), entity, *asset), now + std::chrono::milliseconds(250) };
+				changedDoors = m_ChangedDoors.Count;
 			}
 		}
 		ImGui::SameLine();
@@ -1988,6 +2026,14 @@ namespace Strata
 			ImGui::TextColored(colors.Warning, "The settings changed since the bake: bake again");
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record("Inspector.NavMeshSurface.Stale");
+		}
+		if (changedDoors > 0)
+		{
+			const std::string changed = fmt::format("{} {} changed since the bake: bake again", changedDoors, changedDoors == 1 ? "door" : "doors");
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "%s", changed.c_str());
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.ChangedDoors", true, 0, changed);
 		}
 		// A scene has one surface: another one's bake is not what agents walk on.
 		const Entity used = FindNavMeshSurface(*entity.GetScene());
@@ -2008,6 +2054,34 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		const NavDoorReport report = DescribeNavDoor(context, *entity.GetScene(), entity);
+		if (UI::ToolbarButton("Inspector.NavDoor.Fit", Icons::ScanBox, "Fit", "Fit the box to the door: to its mesh, else its colliders, or those of the entities below it. "
+			"Where the door is narrower than its doorway, widen Size. Bake again after it"))
+			RunEditorCommand(context, panelContext.Commands, "navigation.fitDoor", { { "entity", UUIDToJson(entity.GetUUID()) } });
+		if (report.NeedsBake)
+		{
+			// The surface's Bake, here where the need for it shows.
+			const bool playing = context.IsPlaying();
+			const bool baking = context.GetNavMesh().IsBaking();
+			ImGui::SameLine();
+			ImGui::BeginDisabled(playing || baking);
+			if (UI::ToolbarButton("Inspector.NavDoor.Bake", Icons::Footprints, "Bake", playing ? "Stop playing to bake: the bake reads the edited scene"
+				: baking ? "Baking: wait until the bake finishes" : "Bake the scene's navigation mesh again (its NavMesh Surface's Bake), in the background"))
+				RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "scope", "stale" } });
+			ImGui::EndDisabled();
+		}
+		ImGui::PushTextWrapPos(0.0f);
+		if (report.Problem)
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", report.Text.c_str());
+		else
+			ImGui::TextDisabled("%s", report.Text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.NavDoor.Status", true, 0, report.Text);
+	}
+
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)
 	{
 		// Agents walk only while the game plays (the Navigation system's service is there then).
@@ -2016,6 +2090,11 @@ namespace Strata
 		if (!agents)
 			return;
 		const std::optional<NavAgentState> state = agents->GetState(entity);
+		const auto nameOf = [&scene](UUID id)
+		{
+			const Entity door = scene.GetEntityByUUID(id);
+			return door ? door.GetName() : id.ToString();
+		};
 		std::string status;
 		// A problem says what to do about it.
 		bool problem = false;
@@ -2050,7 +2129,12 @@ namespace Strata
 					break;
 				}
 				case NavAgentStatus::Moving:
-					status = fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					status = state->Door.IsValid() ? fmt::format("Moving: {:.1f} m to go to the shut door '{}'", state->RemainingDistance, nameOf(state->Door))
+						: fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					break;
+				case NavAgentStatus::Waiting:
+					problem = true;
+					status = fmt::format("Waiting at the shut door '{}': there is no other way. It walks on when the door's Nav Door is Open", nameOf(state->Door));
 					break;
 				case NavAgentStatus::Arrived:
 					status = "Arrived";
@@ -2119,7 +2203,8 @@ namespace Strata
 				ImGui::PopID();
 			}
 			// A map's sun becomes the scene's directional light, then leaves the map so that it does not light the scene twice: two
-			// steps with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in).
+			// commands with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in),
+			// and one undo step, as the button is one.
 			const SkyLightComponent& skyLight = sky.GetComponent<SkyLightComponent>();
 			if (skyLight.Source == SkyLightSource::EnvironmentMap && skyLight.EnvironmentMap.IsValid())
 			{
@@ -2136,8 +2221,14 @@ namespace Strata
 						{
 							if (result.Success)
 							{
+								// The light's step, when there was something to change: the latest one, recorded right before this is told.
+								UndoStack& history = context.GetUndoStack();
+								const uint64_t light = result.Value.value("changed", false) ? history.GetLatestSerial() : 0;
 								RunEditorCommandDeferred(runner, context, commands, "asset.setImportSettings",
 									{ { "asset", UUIDToJson(map) }, { "settings", { { "RemoveSun", true } } } });
+								// The map's step is recorded by now (its import goes on), unless its sun was gone already.
+								if (light != 0 && history.GetLatestSerial() != light)
+									history.CombineLatest(light, "Extract Sun");
 							}
 							else if (result.ErrorKind != EditorCommandError::Cancelled)
 							{

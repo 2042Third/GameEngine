@@ -4,6 +4,9 @@
 #include "Strata/Animation/AnimationTypes.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Asset/ModelClipFiles.h"
+#include "Strata/Asset/PartNumbers.h"
+#include "Strata/Asset/ResampledClipCheck.h"
+#include "Strata/Asset/RestPoseCheck.h"
 #include "Strata/Asset/TextureImporter.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JsonUtils.h"
@@ -39,7 +42,9 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 namespace Strata
@@ -83,6 +88,7 @@ namespace Strata
 			bool BaseColorFactorsAreSRGB = false; // The file's base color factors hold sRGB-encoded values: converted to linear
 			bool ImportCameras = true;
 			bool ImportLights = true;
+			bool KeepPartNumbers = true; // Known parts of a file whose order changed keep their numbers (PartNumbers)
 			uint32_t MaxTextureSize = 0;
 			TextureCompression Compression = TextureCompression::Auto; // Of the model's textures
 			TextureQuality Quality = TextureQuality::High;
@@ -127,6 +133,7 @@ namespace Strata
 			settings.BaseColorFactorsAreSRGB = JsonUtils::GetBool(json, "BaseColorFactorsAreSRGB", settings.BaseColorFactorsAreSRGB);
 			settings.ImportCameras = JsonUtils::GetBool(json, "ImportCameras", settings.ImportCameras);
 			settings.ImportLights = JsonUtils::GetBool(json, "ImportLights", settings.ImportLights);
+			settings.KeepPartNumbers = JsonUtils::GetBool(json, "KeepPartNumbers", settings.KeepPartNumbers);
 			settings.MaxTextureSize = static_cast<uint32_t>(std::min<uint64_t>(JsonUtils::GetUInt(json, "MaxTextureSize", 0), TextureImporter::c_MaxImageDimension));
 			if (const nlohmann::json* compression = JsonUtils::Find(json, "TextureCompression"))
 			{
@@ -368,6 +375,7 @@ namespace Strata
 				m_Settings = ReadSettings(m_Context.Settings, m_Result.Warnings);
 				if (!Load(outError))
 					return false;
+				NumberParts();
 
 				// A cancelled import stops between a model's materials (whose textures take the longest) and meshes.
 				if (m_Settings.ImportMaterials)
@@ -393,10 +401,11 @@ namespace Strata
 						continue;
 					// One mesh per skin it is drawn with (glTF lets nodes draw a mesh with different skins, or without one).
 					const std::vector<const cgltf_skin*>& skins = m_MeshSkins[index];
+					const uint32_t number = m_Parts->Get(ModelPartKind::Mesh, index);
 					for (size_t use = 0; use < skins.size(); use++)
 					{
-						const std::string key = use == 0 ? fmt::format("Mesh/{}", index)
-							: fmt::format("Mesh/{}/{}", index, skins[use] ? fmt::format("Skin/{}", cgltf_skin_index(m_Data.get(), skins[use])) : std::string("Rigid"));
+						const std::string key = use == 0 ? fmt::format("Mesh/{}", number)
+							: fmt::format("Mesh/{}/{}", number, skins[use] ? fmt::format("Skin/{}", cgltf_skin_index(m_Data.get(), skins[use])) : std::string("Rigid"));
 						ImportMesh(index, skins[use], key);
 					}
 				}
@@ -411,11 +420,108 @@ namespace Strata
 					return Fail(outError, "cancelled");
 				if (!BuildModel(outError))
 					return false;
+				m_Result.Details = m_Parts->GetDetails();
+				m_Result.PartNumbers = m_Parts->GetTable();
+				if (std::string warning = m_Parts->GetWarning(); !warning.empty())
+					m_Result.Warnings.push_back(std::move(warning));
+#if ST_WITH_ANIMATION
+				if (m_Skeleton)
+				{
+					CheckRestPose();
+					CheckClipLengths();
+					CheckStrayMeshes();
+				}
+#endif
 
 				for (const std::string& feature : m_SkippedFeatures)
 					m_Result.Warnings.push_back(fmt::format("Not imported: {}", feature));
 				return true;
 			}
+
+#if ST_WITH_ANIMATION
+			// Whether Blender cut the clips to its scene's frames (ResampledClipCheck).
+			void CheckClipLengths()
+			{
+				std::vector<ResampledClipCheck::ModelClip> clips;
+				for (const auto& [key, clip] : m_OwnClips)
+					clips.push_back({ clip->GetName(), clip.get() });
+				if (std::string warning = ResampledClipCheck::Run(*m_Skeleton, clips, m_Data->asset.generator ? m_Data->asset.generator : ""); !warning.empty())
+					Warn(warning);
+			}
+
+			// Whether a character came with a mesh that is none of it, as the cube every new scene of Blender starts with: a mesh at the
+			// top of the file that no bone moves, no clip and no skin. A file with many of them is a scene, not a character.
+			void CheckStrayMeshes()
+			{
+				constexpr size_t c_MostStrays = 3;
+				bool character = false;
+				std::vector<uint8_t> moved(m_Data->nodes_count, 0); // By an animation, or a joint
+				for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					character = character || (node.mesh && node.skin && m_NodeSelection[index] == GltfNodeSelection::Imported && HasSkinAttributes(*node.mesh));
+				}
+				if (!character)
+					return;
+				for (const cgltf_skin& skin : std::span(m_Data->skins, m_Data->skins_count))
+				{
+					for (cgltf_size joint = 0; joint < skin.joints_count; joint++)
+						moved[cgltf_node_index(m_Data.get(), skin.joints[joint])] = 1;
+				}
+				for (const cgltf_animation& animation : std::span(m_Data->animations, m_Data->animations_count))
+				{
+					for (cgltf_size channel = 0; channel < animation.channels_count; channel++)
+					{
+						if (const cgltf_node* target = animation.channels[channel].target_node)
+							moved[cgltf_node_index(m_Data.get(), target)] = 1;
+					}
+				}
+				std::vector<std::string> strays;
+				for (const cgltf_node* root : GetRootNodes())
+				{
+					if (!root->mesh || GetSelection(*root) != GltfNodeSelection::Imported)
+						continue;
+					bool alone = true;
+					std::vector<const cgltf_node*> open { root };
+					for (size_t index = 0; index < open.size() && alone; index++)
+					{
+						const cgltf_node& node = *open[index];
+						alone = !node.skin && !moved[cgltf_node_index(m_Data.get(), &node)] && open.size() <= m_Data->nodes_count;
+						open.insert(open.end(), node.children, node.children + node.children_count);
+					}
+					if (alone)
+						strays.push_back(StringUtils::MakeValidUTF8(GetNodeName(root->name, cgltf_node_index(m_Data.get(), root))));
+				}
+				if (strays.empty() || strays.size() > c_MostStrays)
+					return;
+				for (const std::string& stray : strays)
+				{
+					const bool cube = stray == "Cube";
+					Warn(fmt::format("'{}' is a mesh beside the armature and no part of the character, but comes into every scene with it{}. Delete it in Blender and export again, or write "
+						"{} into Exclude Nodes", stray, cube ? ": it looks like the cube a new scene in Blender starts with" : "", stray));
+				}
+			}
+
+			// Whether the bones are in the pose they were in (RestPoseCheck).
+			void CheckRestPose()
+			{
+				std::vector<RestPoseCheck::ModelClip> clips;
+				for (const auto& [key, clip] : m_OwnClips)
+					clips.push_back({ key, clip.get() });
+				RestPoseCheck::Import import;
+				import.Joints = m_Skeleton.get();
+				import.Scale = m_Settings.Scale;
+				import.Generator = m_Data->asset.generator ? m_Data->asset.generator : "";
+				import.Clips = clips;
+				import.Last = m_Context.LastDetails && m_Context.LastDetails->is_object() ? JsonUtils::Find(*m_Context.LastDetails, "RestPose") : nullptr;
+				import.ReadLastSubAsset = m_Context.ReadLastSubAsset;
+				import.Accept = m_Context.SameFileRequested;
+				std::string warning;
+				m_Result.Details["RestPose"] = RestPoseCheck::Run(import, warning);
+				if (!warning.empty())
+					m_Result.Warnings.push_back(std::move(warning));
+			}
+#endif
 
 			// Only the clips (AssetImporter::ImportCompanions).
 			bool RunClips(std::string* outError)
@@ -423,6 +529,7 @@ namespace Strata
 				m_Settings = ReadSettings(m_Context.Settings, m_Result.Warnings);
 				if (!Load(outError))
 					return false;
+				NumberParts();
 #if ST_WITH_ANIMATION
 				ImportSkeleton(); // The clips' joints
 				m_Result.SubAssets.clear();
@@ -528,6 +635,61 @@ namespace Strata
 
 				m_Options = options;
 				return true;
+			}
+
+			// The numbers the parts' handles are made from: the file's order, or by name what they were before (PartNumbers).
+			void NumberParts()
+			{
+				const nlohmann::json last = m_Context.LastDetails.value_or(nlohmann::json());
+				const PartNumbers::Sources sources = { last, !m_Context.LastDetails, m_Context.PartNumbers, m_Context.PartNumbersPulled,
+					m_Data->asset.generator ? m_Data->asset.generator : "" };
+				m_Parts.emplace(sources, m_Settings.KeepPartNumbers);
+				const auto assign = [this](ModelPartKind kind, cgltf_size count, const auto& getName)
+				{
+					std::vector<std::string> names(count);
+					for (cgltf_size index = 0; index < count; index++)
+						names[index] = getName(index);
+					m_Parts->Assign(kind, std::move(names));
+				};
+				const auto text = [](const char* name) { return std::string(name ? name : ""); };
+				assign(ModelPartKind::Mesh, m_Data->meshes_count, [&](cgltf_size index) { return text(m_Data->meshes[index].name); });
+				assign(ModelPartKind::Material, m_Data->materials_count, [&](cgltf_size index) { return text(m_Data->materials[index].name); });
+				assign(ModelPartKind::Animation, m_Data->animations_count, [&](cgltf_size index) { return text(m_Data->animations[index].name); });
+				assign(ModelPartKind::Image, m_Data->images_count, [&](cgltf_size index)
+				{
+					// An image without a name is known by its file's.
+					const cgltf_image& image = m_Data->images[index];
+					std::string name = text(image.name);
+					if (name.empty() && image.uri && !std::string_view(image.uri).starts_with("data:"))
+					{
+						name = image.uri;
+						name.resize(cgltf_decode_uri(name.data()));
+						name = name.substr(name.find_last_of("/\\") + 1);
+					}
+					// Blender names an image by its file, and writes the name without the extension: only one of these, since what follows a
+					// dot is otherwise a part of the name ("Wood.Normal", "Wood.001").
+					for (const std::string_view extension : { ".png", ".jpg", ".jpeg", ".webp", ".ktx2" })
+					{
+						if (name.size() > extension.size() && StringUtils::ToLower(std::string_view(name).substr(name.size() - extension.size())) == extension)
+						{
+							name.resize(name.size() - extension.size());
+							break;
+						}
+					}
+					return name;
+				});
+
+				std::vector<uint8_t> joints(m_Data->nodes_count, 0);
+				for (cgltf_size skin = 0; skin < m_Data->skins_count; skin++)
+				{
+					for (cgltf_size joint = 0; joint < m_Data->skins[skin].joints_count; joint++)
+						joints[cgltf_node_index(m_Data.get(), m_Data->skins[skin].joints[joint])] = 1;
+				}
+				assign(ModelPartKind::Node, m_Data->nodes_count, [&](cgltf_size index)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					return fmt::format("{} {}", node.mesh ? "Mesh" : joints[index] ? "Joint" : "Node", text(node.name));
+				});
 			}
 
 			// EXT_meshopt_compression: a view's data is stored compressed in another buffer (the view's own buffer is then only
@@ -947,7 +1109,8 @@ namespace Strata
 					settings.Filter = texture.sampler->mag_filter == cgltf_filter_type_nearest ? TextureFilter::Nearest : TextureFilter::Linear;
 				}
 
-				const std::string key = fmt::format("Texture/{}/{}/{}{}", imageIndex, TextureUsageToString(usage), static_cast<int>(settings.Wrap), static_cast<int>(settings.Filter));
+				const std::string key = fmt::format("Texture/{}/{}/{}{}", m_Parts->Get(ModelPartKind::Image, imageIndex), TextureUsageToString(usage),
+					static_cast<int>(settings.Wrap), static_cast<int>(settings.Filter));
 				auto existing = m_TextureHandles.find(key);
 				if (existing != m_TextureHandles.end())
 					return existing->second;
@@ -1037,7 +1200,7 @@ namespace Strata
 						m_SkippedFeatures.insert("texture coordinate rotation (KHR_texture_transform)");
 				}
 
-				const std::string key = fmt::format("Material/{}", index);
+				const std::string key = fmt::format("Material/{}", m_Parts->Get(ModelPartKind::Material, index));
 				ImportedSubAsset subAsset;
 				subAsset.Key = key;
 				subAsset.Name = name;
@@ -1322,7 +1485,7 @@ namespace Strata
 						std::string name = GetName(node->name, "Node", nodeIndex);
 						if (!usedNames.insert(name).second)
 						{
-							name = fmt::format("{}_{}", name, nodeIndex);
+							name = fmt::format("{}_{}", name, m_Parts->Get(ModelPartKind::Node, nodeIndex));
 							while (!usedNames.insert(name).second)
 								name += "_";
 						}
@@ -1904,8 +2067,11 @@ namespace Strata
 					return;
 
 				// The animator plays the first clip of the model's own file, whatever lies beside it: the model never depends on it.
-				for (size_t index = 0; index < own.size() && !m_DefaultClip.IsValid(); index++)
+				// First is what was first when the file was imported first.
+				for (const size_t index : m_Parts->GetOrder(ModelPartKind::Animation))
 				{
+					if (m_DefaultClip.IsValid())
+						break;
 					bool imports = clips[index].Clip != nullptr;
 					if (imports && clips[index].Origin != ModelClipOrigin::Model)
 					{
@@ -1929,6 +2095,8 @@ namespace Strata
 					subAsset.Name = clip.Listed->Name;
 					subAsset.Type = AssetType::AnimationClip;
 					subAsset.Data = clip.Clip->Serialize();
+					if (clip.Origin == ModelClipOrigin::Model)
+						m_OwnClips.emplace_back(subAsset.Key, clip.Clip);
 					m_Result.SubAssets.push_back(std::move(subAsset));
 					if (clip.Origin != ModelClipOrigin::Model)
 						origins[StringUtils::MakeValidUTF8(clip.Listed->Key)] = ModelClipOriginToString(clip.Origin);
@@ -2416,7 +2584,8 @@ namespace Strata
 						continue;
 					}
 					// Entity ids derive from the model handle, so re-imports produce the same ids.
-					Entity entity = scene.CreateEntityWithUUID(DeriveSubAssetHandle(m_Context.Handle, fmt::format("Node/{}", nodeIndex)), GetName(node.name, "Node", nodeIndex));
+					const UUID id = DeriveSubAssetHandle(m_Context.Handle, fmt::format("Node/{}", m_Parts->Get(ModelPartKind::Node, nodeIndex)));
+					Entity entity = scene.CreateEntityWithUUID(id, GetName(node.name, "Node", nodeIndex));
 					if (!entity)
 					{
 						outError = "the model has more nodes than a scene can hold";
@@ -2509,6 +2678,8 @@ namespace Strata
 			std::vector<uint8_t> m_FileData; // Declared before m_Data: destroyed after it
 			std::unique_ptr<cgltf_data, CgltfDataDeleter> m_Data;
 
+			std::optional<PartNumbers> m_Parts; // NumberParts
+
 			std::map<std::string, AssetHandle> m_TextureHandles;
 			std::map<const cgltf_material*, AssetHandle> m_MaterialHandles;
 			std::map<std::pair<const cgltf_mesh*, const cgltf_skin*>, MeshImport> m_MeshHandles; // By mesh and the skin it is drawn with
@@ -2524,6 +2695,7 @@ namespace Strata
 #if ST_WITH_ANIMATION
 			AssetHandle m_DefaultClip = UUID::Null(); // What the model's animator plays
 			Ref<Skeleton> m_Skeleton;
+			std::vector<std::pair<std::string, Ref<AnimationClip>>> m_OwnClips; // Of the model's own animations, by their sub-assets' keys
 #endif
 		};
 
@@ -2540,6 +2712,7 @@ namespace Strata
 			{ "BaseColorFactorsAreSRGB", false },
 			{ "ImportCameras", true },
 			{ "ImportLights", true },
+			{ "KeepPartNumbers", true },
 			{ "MaxTextureSize", 0 },
 			{ "TextureCompression", TextureCompressionToString(TextureCompression::Auto) },
 			{ "TextureQuality", TextureQualityToString(TextureQuality::High) },
@@ -2600,7 +2773,10 @@ namespace Strata
 					"separated by commas, * for any run of characters and ? for one, in either case. Empty: every node")
 			.String("ExcludeNodes", "").DisplayName("Exclude Nodes")
 				.Tooltip("Leave these nodes out, with everything under them (e.g. a character's spare weapons): node names separated by "
-					"commas, * for any run of characters and ? for one, in either case. Meshes only they draw are not imported");
+					"commas, * for any run of characters and ? for one, in either case. Meshes only they draw are not imported")
+			.Bool("KeepPartNumbers", defaults.KeepPartNumbers).DisplayName("Keep Parts in Place")
+				.Tooltip("When the file is exported again and lists its meshes, materials and nodes in another order, as Blender may write them, "
+					"find each by its name: what scenes and prefabs use stays the same part. Off takes the order of the file as it is now");
 		return properties;
 	}
 

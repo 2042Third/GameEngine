@@ -106,15 +106,17 @@ namespace Strata
 		return m_Query.Update(m_Scene);
 	}
 
-	NavPathStatus NavigationSystem::FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask)
+	NavPathStatus NavigationSystem::FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask, UUID* outDoor)
 	{
+		if (outDoor)
+			*outDoor = UUID::Null();
 		const NavMeshQuery* query = GetQuery();
 		if (!query)
 		{
 			outPoints.clear();
 			return NavPathStatus::NotReady;
 		}
-		return query->FindPath(from, to, outPoints, areaMask);
+		return query->FindPath(from, to, outPoints, areaMask, outDoor);
 	}
 
 	std::optional<glm::vec3> NavigationSystem::FindClosestPoint(const glm::vec3& position, float maxDistance)

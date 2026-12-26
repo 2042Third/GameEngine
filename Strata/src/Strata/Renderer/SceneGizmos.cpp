@@ -144,6 +144,10 @@ namespace Strata
 				return settings.JointWarningColor;
 			if (shade == ComponentGizmoShape::Shade::Muted)
 				return settings.JointMutedColor;
+			if (shade == ComponentGizmoShape::Shade::Shut)
+				return settings.ShutColor;
+			if (shade == ComponentGizmoShape::Shade::Open)
+				return settings.OpenColor;
 			if (group == ComponentGizmoGroup::Joint)
 				return shade == ComponentGizmoShape::Shade::Secondary ? settings.JointSecondaryColor : settings.JointColor;
 			return settings.ColliderColor;
@@ -252,7 +256,7 @@ namespace Strata
 		}
 
 		// The shapes of a component's gizmo in its group's colors. Joints sit on or inside their bodies (a door's hinge, a wheel's
-		// axle): what the scene's geometry hides of them is drawn again on top, faint. Points and markers of any group (a joint's
+		// axle), and so do passages (a door's box): what the scene's geometry hides of them is drawn again on top, faint. Points and markers of any group (a joint's
 		// anchor, a body's center of mass) are inside bodies too and small: they are drawn again on top whole, as handles.
 		void DrawShapes(DebugDraw& debugDraw, const ComponentGizmoShapes& shapes, ComponentGizmoGroup group, const AssetManagerBase* assets,
 			const SceneGizmoSettings& settings, const GizmoView& view)
@@ -264,9 +268,10 @@ namespace Strata
 				const glm::vec4 color = GetShapeColor(group, shape.Color, settings);
 				DrawShape(debugDraw, shape, color, settings.Depth, assets, settings, view);
 				const bool handle = shape.Type == ComponentGizmoShape::Kind::Point || shape.Type == ComponentGizmoShape::Kind::Marker;
-				if (tested && (handle || group == ComponentGizmoGroup::Joint))
+				const bool passage = shape.Color == ComponentGizmoShape::Shade::Shut || shape.Color == ComponentGizmoShape::Shade::Open;
+				if (tested && (handle || passage || group == ComponentGizmoGroup::Joint))
 				{
-					const float alpha = handle ? 1.0f : settings.JointHiddenAlpha;
+					const float alpha = handle ? 1.0f : passage ? settings.PassageHiddenAlpha : settings.JointHiddenAlpha;
 					DrawShape(debugDraw, shape, glm::vec4(glm::vec3(color), color.a * alpha), DebugDrawDepth::OnTop, assets, settings, view);
 				}
 			}

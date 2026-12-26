@@ -104,7 +104,7 @@ namespace
 		"animgraph.addComment", "animgraph.addNode", "animgraph.addState", "animgraph.addTransition", "animgraph.connect", "animgraph.create",
 		"animgraph.disconnect", "animgraph.layout", "animgraph.moveNodes", "animgraph.paste", "animgraph.removeNodes", "animgraph.renameBoneMask",
 		"animgraph.setBoneMask", "animgraph.setComment", "animgraph.setEntryState", "animgraph.setNodeProperties", "animgraph.setParameters",
-		"animgraph.setTransition", "animgraph.useClip",
+		"animgraph.setTransition", "animgraph.startLocomotion", "animgraph.useClip",
 		"asset.createFolder", "asset.delete", "asset.deleteFolder", "asset.import", "asset.move", "asset.moveFolder", "asset.place", "asset.reimport",
 		"asset.setImportSettings",
 		"blender.link", "blender.restore", "blender.sync",
@@ -120,7 +120,7 @@ namespace
 		"lighting.makeAreaLight",
 		"physics.connect",
 		"material.create", "material.set",
-		"navigation.bake", "navigation.clear",
+		"navigation.bake", "navigation.clear", "navigation.fitDoor",
 		"prefab.apply", "prefab.create", "prefab.edit", "prefab.endEdit", "prefab.instantiate", "prefab.revert", "prefab.unpack",
 		"project.rename", "project.save", "project.setCollisionLayers", "project.setExportSettings", "project.setGameInfo", "project.setSettings", "project.setStartScene",
 		"scene.loadAdditive", "scene.new", "scene.open", "scene.save", "scene.saveAs", "scene.setSettings", "scene.unloadAdditive",
@@ -154,7 +154,8 @@ namespace
 		"selection.get",
 		"ui.hitTest", "ui.layout",
 		"vfx.get", "vfx.stats",
-		"viewport.capture", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getRulers", "viewport.getSettings",
+		"viewport.capture", "viewport.comparePathTraced", "viewport.getCursor", "viewport.getHidden", "viewport.getLayout", "viewport.getRulers",
+		"viewport.getSettings",
 		"world.info", "world.status",
 	};
 	constexpr std::string_view c_SessionCommands[] = {
@@ -212,7 +213,7 @@ namespace
 		"script.build",
 		"selection.box",
 		"vfx.addPreset", "vfx.create", "vfx.preview",
-		"viewport.capture",
+		"viewport.capture", "viewport.comparePathTraced",
 		"world.cook", "world.create", "world.loadCells", "world.setLayers",
 	};
 

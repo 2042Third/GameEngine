@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Animation/GraphTestHarness.h"
+#include "Animation/WalkerTestUtils.h"
 
 #include "Editor/AnimationGraphMovement.h"
 
@@ -488,5 +489,204 @@ TEST_SUITE("Editor.Animation.Movement")
 			request.Clips.push_back(std::move(clip));
 		}
 		CHECK(Use(graph, request).Error == "The blend has no room for more clips");
+	}
+
+	TEST_CASE("A start makes the first graph of a character: its idle in the center, its clips where they step, at their own pace")
+	{
+		Clips clips;
+		AnimationGraphMovement::Request start = clips.Ask({ Walk, Run, Left, Right, Back }, 0.5f);
+		start.Start = true;
+		start.Idle = clips.Get(Idle);
+		start.Strafes = true;
+		const AnimationGraphData empty;
+		const AnimationGraphEdit::Result result = MustUse(empty, start);
+		INFO(result.Value.dump(1, '\t'));
+		// At half the size every step covers half as much.
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*result.Data);
+		CHECK(points.size() == 6);
+		CheckPoint(points, Idle, glm::vec2(0.0f));
+		CheckPoint(points, Walk, glm::vec2(0.0f, 0.75f));
+		CheckPoint(points, Run, glm::vec2(0.0f, 2.0f));
+		CheckPoint(points, Left, glm::vec2(-0.6f, 0.0f));
+		CheckPoint(points, Right, glm::vec2(0.6f, 0.0f));
+		CheckPoint(points, Back, glm::vec2(0.0f, -0.6f));
+		CHECK(result.Value["clips"].size() == 5);
+		CHECK(result.Value["actions"].empty());
+		CHECK_FALSE(HasNote(result.Value, "Nothing steps"));
+		// Two parameters that follow the character, and nothing else to set.
+		REQUIRE(result.Data->Parameters.size() == 2);
+		CHECK(std::all_of(result.Data->Parameters.begin(), result.Data->Parameters.end(), [](const AnimationGraphParameter& parameter) { return parameter.Fill != GraphParameterFill::None; }));
+		AnimationGraphProblem problem;
+		CHECK_MESSAGE(AnimationGraphDefinition::Compile(*result.Data, AnimationNodeRegistry::GetProcessRegistry(), &problem), problem.ToString());
+
+		// A step to the side whose feet go ahead too plays to the side, at its own pace, and none of it shows straight ahead.
+		AnimationGraphMovement::Request diagonal = clips.Ask({ Walk, Run, Diagonal }, 1.0f);
+		diagonal.Start = true;
+		diagonal.Clips.back().Way = glm::vec2(-1.0f, 0.0f);
+		CheckPoint(GetPoints(*MustUse(empty, diagonal).Data), Diagonal, glm::vec2(-1.41f, 0.0f));
+
+		// Only into an empty graph.
+		CHECK(Use(*result.Data, start).Error.find("The graph has nodes already") != std::string::npos);
+		// Another model's clip to stand with.
+		start.Idle = clips.Get(Stranger);
+		CHECK(Use(empty, start).Error.find("'Stranger' is for another model") != std::string::npos);
+	}
+
+	TEST_CASE("A start plays each clip at the speed it is asked for, with its feet on the ground there")
+	{
+		Clips clips;
+		AnimationGraphMovement::Request start = clips.Ask({ Walk, Run, Left, Back }, 0.5f);
+		start.Start = true;
+		start.Idle = clips.Get(Idle);
+		start.Clips[0].Pace = 1.2f; // By itself 0.75: 1.6 times
+		start.Clips[2].Pace = 1.5f; // By itself 0.6: 2.5 times
+		start.Clips[3].Pace = 0.2f; // By itself 0.6: a third
+		const AnimationGraphEdit::Result result = MustUse(AnimationGraphData(), start);
+		INFO(result.Value.dump(1, '\t'));
+		const std::map<uint64_t, glm::vec2> points = GetPoints(*result.Data);
+		CheckPoint(points, Walk, glm::vec2(0.0f, 1.2f));
+		CheckPoint(points, Run, glm::vec2(0.0f, 2.0f));
+		CheckPoint(points, Left, glm::vec2(-1.5f, 0.0f));
+		CheckPoint(points, Back, glm::vec2(0.0f, -0.2f));
+		REQUIRE(result.Value["clips"].size() == 4);
+		const float rates[] = { 1.6f, 1.0f, 2.5f, 1.0f / 3.0f };
+		for (size_t index = 0; index < 4; index++)
+		{
+			CAPTURE(index);
+			const Json& clip = result.Value["clips"][index];
+			CHECK(clip["playingSpeed"].get<float>() == doctest::Approx(rates[index]).epsilon(0.02));
+			// The node plays at the speed of its place: a point alone would leave the feet at their own pace.
+			const AnimationGraphNode* node = result.Data->FindNode(clip["node"].get<std::string>());
+			REQUIRE(node);
+			const AnimationNodeDescriptor* descriptor = AnimationNodeRegistry::GetProcessRegistry().Find("Clip");
+			REQUIRE(descriptor);
+			const auto match = std::find_if(descriptor->Properties.begin(), descriptor->Properties.end(), [](const auto& property) { return property.Info.Name == "MatchGroundSpeed"; });
+			REQUIRE(match != descriptor->Properties.end());
+			CHECK(std::get<float>(node->Properties[static_cast<size_t>(match - descriptor->Properties.begin())])
+				== doctest::Approx(glm::length(glm::vec2(clip["side"].get<float>(), clip["forward"].get<float>()))).epsilon(0.01));
+		}
+		// More than twice as fast or slow is told, 1.6 times is not.
+		CHECK(HasDetail(result.Value, "'Left' plays at 2.5 times its own speed to go 1.50 m a second (0.60 by itself), so its steps look hurried"));
+		CHECK(HasDetail(result.Value, "'Back' plays at 0.3 times its own speed"));
+		CHECK_FALSE(HasDetail(result.Value, "'Walk' plays at"));
+
+		// What two clips are told apart by is the speed asked for too: a stroll may be the run.
+		AnimationGraphMovement::Request slow = clips.Ask({ Run, Stroll }, 1.0f);
+		slow.Start = true;
+		slow.Clips[0].Pace = 1.5f;
+		slow.Clips[1].Pace = 3.0f;
+		const std::map<uint64_t, glm::vec2> swapped = GetPoints(*MustUse(AnimationGraphData(), slow).Data);
+		CheckPoint(swapped, Run, glm::vec2(0.0f, 1.5f));
+		CheckPoint(swapped, Stroll, glm::vec2(0.0f, 3.0f));
+		slow.Clips[1].Pace = 1.6f;
+		CHECK(Use(AnimationGraphData(), slow).Error == "'Run' and 'Stroll' step the same way: use one of them");
+	}
+
+	TEST_CASE("A clip travels when its root ends a tenth of the figure's size away, whatever its feet do")
+	{
+		const Ref<Skeleton> walker = CreateWalkerSkeleton(); // 1.8 tall
+		CHECK_FALSE(AnimationGraphMovement::Travels(*CreateGaitClip({ .Velocity = glm::vec2(0.0f, 2.0f) }), *walker));
+		CHECK(AnimationGraphMovement::Travels(*CreateGaitClip({ .Velocity = glm::vec2(0.0f, 2.0f), .Travels = true }), *walker));
+		CHECK(AnimationGraphMovement::Travels(*CreateGaitClip({ .Velocity = glm::vec2(-0.19f, 0.0f), .Travels = true }), *walker));
+		CHECK_FALSE(AnimationGraphMovement::Travels(*CreateGaitClip({ .Velocity = glm::vec2(-0.17f, 0.0f), .Travels = true }), *walker));
+	}
+
+	TEST_CASE("A start needs only a walk, and says what a clip that carries the character along does")
+	{
+		Clips clips;
+		AnimationGraphMovement::Request start = clips.Ask({ Walk }, 1.0f);
+		start.Start = true;
+		start.Idle = clips.Get(Idle);
+		// A character that turns to where it walks steps nowhere else.
+		const AnimationGraphEdit::Result result = MustUse(AnimationGraphData(), start);
+		CHECK(GetPoints(*result.Data).size() == 2);
+		CHECK(result.Value["notes"].empty());
+		CHECK_FALSE(result.Value.contains("script"));
+
+		start.Clips.front().Travels = true;
+		const AnimationGraphEdit::Result travels = MustUse(AnimationGraphData(), start);
+		CHECK(HasNote(travels.Value, "'Walk' carries the character along by itself"));
+		CHECK(HasNote(travels.Value, "Turn on Apply Root Motion"));
+
+		// Steps that were guessed keep no step with others: said where they were guessed.
+		start.Clips = { clips.Get(Walk), clips.Get(Unmarked) };
+		CHECK(HasNote(MustUse(AnimationGraphData(), start).Value, "'Unmarked'"));
+		start.Clips.back().Guessed = true;
+		const AnimationGraphEdit::Result guessed = MustUse(AnimationGraphData(), start);
+		CHECK(std::none_of(guessed.Value["notes"].begin(), guessed.Value["notes"].end(), [](const Json& note)
+		{
+			const std::string text = note.get<std::string>();
+			return text.find("'Unmarked'") != std::string::npos && text.find("step") != std::string::npos && text.find("Nothing") == std::string::npos;
+		}));
+	}
+
+	TEST_CASE("Each action of a start plays once when its trigger is set, from anywhere, and leads back to the steps")
+	{
+		Clips clips;
+		AnimationGraphMovement::Request start = clips.Ask({ Walk }, 1.0f);
+		start.Start = true;
+		start.Idle = clips.Get(Idle);
+		start.Actions = { clips.Get(Dance), clips.Get(OtherWalk) };
+		start.Actions[0].Duration = 2.0f;
+		start.Actions[1].Duration = 0.4f;
+		start.Actions[1].Name = "Dance"; // A second one of that name
+		const AnimationGraphEdit::Result result = MustUse(AnimationGraphData(), start);
+		INFO(result.Value.dump(1, '\t'));
+		REQUIRE(result.Value["actions"].size() == 2);
+		CHECK(result.Value["actions"][0]["trigger"] == "Dance");
+		CHECK(result.Value["actions"][1]["trigger"] == "Dance2");
+		CHECK(result.Value["actions"][1]["state"] == "Dance2");
+		REQUIRE(result.Data->StateMachines.size() == 1);
+		const AnimationStateMachine& machine = result.Data->StateMachines.front();
+		CHECK(machine.States.size() == 3);
+		REQUIRE(machine.Transitions.size() == 4);
+		for (size_t action = 0; action < 2; action++)
+		{
+			const AnimationGraphTransition& into = machine.Transitions[action * 2];
+			const AnimationGraphTransition& back = machine.Transitions[action * 2 + 1];
+			CHECK(into.From.empty()); // Any state
+			CHECK(into.To == back.From);
+			CHECK(back.To == machine.EntryState);
+		}
+		CHECK(std::count_if(result.Data->Parameters.begin(), result.Data->Parameters.end(), [](const AnimationGraphParameter& parameter) { return parameter.Type == GraphParameterType::Trigger; }) == 2);
+		AnimationGraphProblem problem;
+		CHECK_MESSAGE(AnimationGraphDefinition::Compile(*result.Data, AnimationNodeRegistry::GetProcessRegistry(), &problem), problem.ToString());
+
+		start.Actions[1].Duration = 0.0f;
+		CHECK(Use(AnimationGraphData(), start).Error == "'Dance' is a single pose, not something to do once");
+	}
+
+	TEST_CASE("A start takes clips with names of any length and any bytes")
+	{
+		Clips clips;
+		AnimationGraphMovement::Request start = clips.Ask({ Walk }, 1.0f);
+		start.Start = true;
+		start.Idle = clips.Get(Idle);
+		// Ids are cut at 56 characters, names at 256: these are the same up to there.
+		const std::string prefix = "CharacterArmature|CharacterArmature|CharacterArmature|";
+		start.Actions = { clips.Get(Dance), clips.Get(OtherWalk), clips.Get(Left), clips.Get(Right) };
+		start.Actions[0].Name = prefix + "Wave_A";
+		start.Actions[1].Name = prefix + "Wave_B";
+		start.Actions[2].Name = std::string(300, 'x') + "1";
+		start.Actions[3].Name = std::string(300, 'x') + "2";
+		start.Clips[0].Name = std::string(247, 'w') + "\xC3\xA4" + std::string(100, 'w'); // A letter of two bytes where the name is cut
+		start.Idle->Name = "Stand\nstill";
+		for (AnimationGraphMovement::Clip& action : start.Actions)
+			action.Duration = 1.0f;
+		const AnimationGraphEdit::Result result = MustUse(AnimationGraphData(), start);
+		INFO(result.Value.dump(1, '\t', false, Json::error_handler_t::replace));
+		AnimationGraphProblem problem;
+		CHECK_MESSAGE(AnimationGraphDefinition::Compile(*result.Data, AnimationNodeRegistry::GetProcessRegistry(), &problem), problem.ToString());
+		// What is written is read again.
+		CHECK_MESSAGE(AnimationGraphData::FromJson(result.Data->ToJson(AnimationNodeRegistry::GetProcessRegistry()), AnimationNodeRegistry::GetProcessRegistry(), &problem), problem.ToString());
+		REQUIRE(result.Value["actions"].size() == 4);
+		CHECK(result.Value["actions"][0]["trigger"] == prefix + "Wave_A");
+		CHECK(result.Value["actions"][1]["trigger"] == prefix + "Wave_B");
+		CHECK(result.Value["actions"][3]["trigger"] == result.Value["actions"][2]["trigger"].get<std::string>() + "2");
+
+		CHECK(AnimationGraphEdit::MakeName(start.Clips[0].Name) == std::string(247, 'w'));
+		CHECK(AnimationGraphEdit::MakeName("Stand\nstill") == "Stand still");
+		CHECK(AnimationGraphEdit::MakeName("") == "Clip");
+		CHECK(AnimationGraphEdit::MakeName("Wave") == "Wave");
 	}
 }

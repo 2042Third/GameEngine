@@ -365,7 +365,7 @@ Navigation::IsReadyAround(position, 5.0f);       // The mesh has loaded there (q
 
 NavAgent agent = GetEntity().GetNavAgent();      // An entity with a NavAgent component
 agent.SetDestination(player.GetTransform().GetWorldPosition()); // Plans within the next fixed step; call again as it moves
-agent.GetStatus();       // NavAgentStatus::Idle, Pending, Moving, Arrived, NoPath, Stopped
+agent.GetStatus();       // NavAgentStatus::Idle, Pending, Moving, Arrived, NoPath, Stopped, Waiting (at a shut door)
 agent.Stop(); agent.Resume(); agent.Warp(spawn);  // Hold and walk on; respawn on the mesh
 agent.GetRemainingDistance(); agent.GetVelocity(); agent.GetDesiredVelocity(); agent.GetPath(); agent.HasArrived();
 ```
@@ -382,6 +382,20 @@ Agents never walk where the mesh does not go: a box the mesh does not know block
 again and then reports `NoPath`. Calling `SetDestination` every frame works, every few frames is enough. Once an agent
 with nowhere to go (Idle, Stopped, Arrived, NoPath) has braked it moves its entity no more: `Stop()` it and your own
 `CharacterController::Move` (a patrol, a knockback) works again until the next destination.
+
+A door needs a `NavDoor` component on its entity (`component.add` fits its box, `Size` and `Offset`, to the entity's mesh or
+colliders; it must span the whole doorway, down to the floor; `WaitDistance`: its width when it swings toward agents), and a bake
+with the door shut. `navigation.status` says for each door what is wrong with it, if anything (`state`, `message`). The door's
+script then opens and shuts it for agents, without a bake:
+
+```cpp
+door.SetProperty("NavDoor", "Open", true);       // Once it has swung out of the way; false as it closes
+path.Door;                                       // The shut door that alone keeps a Partial path from its goal, or null
+agent.GetDoor();                                 // The shut door the agent walks up to or waits at (Waiting), or null
+```
+
+An agent goes round a shut door, or waits in front of it and walks on by itself once it opens. One that may open doors does so
+while it is `Waiting`: `agent.GetDoor().GetScript<Door>()->Use()`, or your door script's own call.
 
 ### Contacts
 

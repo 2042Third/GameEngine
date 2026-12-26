@@ -742,6 +742,31 @@ TEST_SUITE("GPU.SceneRenderer.RayTracingCharacters")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The room of small characters' posed vertices is counted as the pool gives it out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		// Few enough vertices for the pool to place them within a larger range, at another place in each (GeometryPool::PlaceVertices).
+		const SkinSource source(CreateSkinnedTube({ .Joints = 4, .RingsPerJoint = 1, .Sides = 4, .JointLength = 0.5f, .Radius = 0.2f }));
+		const uint32_t vertices = static_cast<uint32_t>(source.Skinned->GetPositions().size());
+		REQUIRE(vertices == 20);
+		CharacterScene scene(assets, source);
+		constexpr uint32_t c_Count = 8;
+		for (uint32_t index = 0; index < c_Count; index++)
+			scene.Add(glm::vec3(static_cast<float>(index), 0.0f, 0.0f));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const SceneCamera camera = LookAt(glm::vec3(3.5f, 1.0f, 6.0f), glm::vec3(3.5f, 1.0f, 0.0f));
+		const std::vector<RenderData::RayQueryInput> rays = MakeRays(16, glm::vec3(0.0f), glm::vec3(7.0f, 2.0f, 1.0f), 5);
+		(void)Trace(gpu, renderer, scene.Contents, camera, rays);
+		CHECK(GetCharacters(renderer).Characters == c_Count);
+		CHECK(GetCharacters(renderer).VertexBytes == c_Count * GeometryPool::GetAllocationBytes(GeometryArena::Static, vertices, 1));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("In a crowd too large to look at in a frame, one that comes near is met within two rounds, and a cut at once")
 	{
 		GPUContext gpu;

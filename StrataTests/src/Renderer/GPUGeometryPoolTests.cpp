@@ -9,6 +9,8 @@
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/StagingPool.h"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <functional>
 #include <initializer_list>
@@ -147,6 +149,15 @@ namespace
 		}
 	}
 
+	// Whether a boundary of the memory's blocks lies in the middle of the attributes of a mesh at `firstVertex`, within the half
+	// vertex that whole vertices allow.
+	bool IsPlacedInMiddle(uint32_t firstVertex, uint32_t vertices)
+	{
+		const uint64_t middle = uint64_t(firstVertex) * GeometryPool::c_AttributeStride + uint64_t(vertices) * GeometryPool::c_AttributeStride / 2;
+		const uint64_t inBlock = middle % GeometryPool::c_MemoryBlockBytes;
+		return std::min(inBlock, GeometryPool::c_MemoryBlockBytes - inBlock) <= GeometryPool::c_AttributeStride / 2;
+	}
+
 	GeometryPool::Specification SmallPool()
 	{
 		GeometryPool::Specification specification;
@@ -156,6 +167,31 @@ namespace
 		return specification;
 	}
 
+}
+
+TEST_SUITE("Renderer.GeometryPool")
+{
+	TEST_CASE("Small meshes are placed with their attributes in two of the memory's blocks")
+	{
+		// Very many instances of a cube whose attributes lie in one block of 1 KiB took the GPU 1.8 times as long as with half of
+		// them in each of two (100,000 cubes: 1.55 ms a frame instead of 1.0).
+		// Every start a range can have, through more than a period of the blocks (256 vertices are 9 blocks).
+		for (uint32_t start = 0; start <= 1024; start += GeometryPool::c_VertexGranularity)
+		{
+			CAPTURE(start);
+			for (const uint32_t vertices : { 15u, 24u, 32u, 42u })
+			{
+				CAPTURE(vertices);
+				const uint32_t first = GeometryPool::PlaceVertices(start, vertices);
+				CHECK(first >= start);
+				CHECK(first - start <= GeometryPool::c_MaxPlacingVertices);
+				CHECK(IsPlacedInMiddle(first, vertices));
+			}
+			// Half a block or less is served as fast anywhere, and larger meshes fill a block in every place.
+			for (const uint32_t vertices : { 0u, 1u, 4u, 14u, 43u, 100u, 100000u })
+				CHECK(GeometryPool::PlaceVertices(start, vertices) == start);
+		}
+	}
 }
 
 TEST_SUITE("GPU.Renderer.GeometryPool")
@@ -418,6 +454,157 @@ TEST_SUITE("GPU.Renderer.GeometryPool")
 		}
 		CHECK(anyMoved);
 		CHECK(*pool->Find(kept.back().Handle) == pinned);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Small meshes keep their vertices and their place in the memory's blocks through compaction")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		GeometryPool::Specification specification = SmallPool();
+		specification.StaticVertices = 2048;
+		specification.SkinnedVertices = 2048;
+		specification.Indices = 4096;
+		const Ref<GeometryPool> pool = GeometryPool::Create(gpu.GetNvrhiDevice(), specification);
+		REQUIRE(pool);
+		struct SmallMesh
+		{
+			GeometryHandle Handle = c_InvalidGeometry;
+			uint32_t Vertices = 0;
+			uint32_t Seed = 0;
+		};
+		struct Stream
+		{
+			nvrhi::IBuffer* Buffer = nullptr;
+			uint32_t Stride = 0;
+			uint32_t Seed = 0;
+		};
+		const auto streams = [&](GeometryArena arena)
+		{
+			std::vector<Stream> result = { { pool->GetPositionBuffer(arena), GeometryPool::c_PositionStride, 0 }, { pool->GetAttributeBuffer(arena), GeometryPool::c_AttributeStride, 100 } };
+			if (arena == GeometryArena::Skinned)
+				result.push_back({ pool->GetSkinBuffer(), GeometryPool::c_SkinStride, 200 });
+			return result;
+		};
+		for (const GeometryArena arena : { GeometryArena::Static, GeometryArena::Skinned })
+		{
+			CAPTURE(static_cast<int>(arena));
+			const uint64_t used = pool->GetStats().UsedBytes;
+			uint64_t expected = 0;
+			std::vector<SmallMesh> meshes;
+			const auto isWhole = [&](const SmallMesh& mesh)
+			{
+				const GeometryAllocation& place = *pool->Find(mesh.Handle);
+				for (const Stream& stream : streams(arena))
+				{
+					const uint64_t bytes = uint64_t(mesh.Vertices) * stream.Stride;
+					if (ReadBufferRange(gpu, stream.Buffer, uint64_t(place.FirstVertex) * stream.Stride, bytes) != MakePattern(mesh.Seed + stream.Seed, bytes))
+						return false;
+				}
+				return true;
+			};
+			for (uint32_t index = 0; index < 16; index++)
+			{
+				const uint32_t vertices = std::array { 24u, 16u, 100u, 32u, 4u, 40u, 24u }[index % 7];
+				REQUIRE(pool->HasRoomFor(arena, vertices, 36));
+				const SmallMesh mesh { pool->Allocate(arena, vertices, 36, 0).Handle, vertices, index };
+				REQUIRE(mesh.Handle != c_InvalidGeometry);
+				const GeometryAllocation& place = *pool->Find(mesh.Handle);
+				CHECK(place.VertexCount >= vertices);
+				if (vertices > 14 && vertices < 43)
+					CHECK(IsPlacedInMiddle(place.FirstVertex, vertices));
+				expected += GeometryPool::GetAllocationBytes(arena, vertices, 36);
+				nvrhi::CommandListHandle commandList = gpu.GetNvrhiDevice()->createCommandList();
+				commandList->open();
+				for (const Stream& stream : streams(arena))
+				{
+					const std::vector<uint8_t> pattern = MakePattern(index + stream.Seed, uint64_t(vertices) * stream.Stride);
+					commandList->writeBuffer(stream.Buffer, pattern.data(), pattern.size(), uint64_t(place.FirstVertex) * stream.Stride);
+				}
+				commandList->close();
+				REQUIRE(gpu.ExecuteAndWait(commandList));
+				pool->SetUploading(mesh.Handle, false);
+				meshes.push_back(mesh);
+			}
+			// What a mesh counts is what its range takes, and no mesh's vertices lie in another's.
+			CHECK(pool->GetStats().UsedBytes - used == expected);
+			for (const SmallMesh& mesh : meshes)
+				CHECK(isWhole(mesh));
+
+			// A mesh moved alone lies in another range of its size, whole and placed; the range it left is free.
+			for (const uint32_t index : { 0u, 2u, 5u })
+			{
+				const GeometryAllocation from = *pool->Find(meshes[index].Handle);
+				const uint64_t taken = pool->GetStats().UsedBytes;
+				CHECK(pool->MoveVertices(meshes[index].Handle));
+				const GeometryAllocation& to = *pool->Find(meshes[index].Handle);
+				CHECK((to.FirstVertex >= from.FirstVertex + from.VertexCount || to.FirstVertex + to.VertexCount <= from.FirstVertex));
+				CHECK(to.FirstIndex == from.FirstIndex);
+				CHECK(pool->GetStats().UsedBytes == taken);
+				if (meshes[index].Vertices < 43)
+					CHECK(IsPlacedInMiddle(to.FirstVertex, meshes[index].Vertices));
+			}
+			// Moved again and again it does not come back to a place while others are free: every attempt of a perf check draws it
+			// at a place of its own.
+			std::vector<uint32_t> places = { pool->Find(meshes[0].Handle)->FirstVertex };
+			for (uint32_t move = 0; move < 5; move++)
+			{
+				CHECK(pool->MoveVertices(meshes[0].Handle));
+				const uint32_t first = pool->Find(meshes[0].Handle)->FirstVertex;
+				CHECK(std::find(places.begin(), places.end(), first) == places.end());
+				CHECK(IsPlacedInMiddle(first, meshes[0].Vertices));
+				places.push_back(first);
+			}
+			for (const SmallMesh& mesh : meshes)
+				CHECK(isWhole(mesh));
+			pool->SetUploading(meshes[0].Handle, true);
+			CHECK_FALSE(pool->MoveVertices(meshes[0].Handle));
+			pool->SetUploading(meshes[0].Handle, false);
+			CHECK_FALSE(pool->MoveVertices(c_InvalidGeometry));
+
+			// Every third one goes; compaction moves others down by distances that are no whole number of blocks.
+			std::vector<SmallMesh> kept;
+			std::map<GeometryHandle, uint32_t> before;
+			for (uint32_t index = 0; index < meshes.size(); index++)
+			{
+				if (index % 3 == 0)
+				{
+					pool->Free(meshes[index].Handle);
+					continue;
+				}
+				kept.push_back(meshes[index]);
+				before[meshes[index].Handle] = pool->Find(meshes[index].Handle)->FirstVertex;
+			}
+			gpu.GetDevice().WaitForIdle();
+			pool->BeginFrame();
+			pool->BeginFrame();
+			int calls = 0;
+			while (pool->Compact(512))
+				REQUIRE(++calls < 1000);
+			gpu.GetDevice().WaitForIdle();
+			uint32_t movedSmall = 0;
+			for (const SmallMesh& mesh : kept)
+			{
+				CAPTURE(mesh.Seed);
+				const GeometryAllocation& place = *pool->Find(mesh.Handle);
+				CHECK(place.VertexCount >= mesh.Vertices);
+				CHECK(isWhole(mesh));
+				if (mesh.Vertices > 14 && mesh.Vertices < 43)
+				{
+					CHECK(IsPlacedInMiddle(place.FirstVertex, mesh.Vertices));
+					movedSmall += (place.FirstVertex - before[mesh.Handle]) % 256 != 0 ? 1u : 0u;
+				}
+			}
+			CHECK(movedSmall > 0);
+			// Their ranges come back whole.
+			for (const SmallMesh& mesh : kept)
+				pool->Free(mesh.Handle);
+			gpu.GetDevice().WaitForIdle();
+			pool->BeginFrame();
+			pool->BeginFrame();
+			CHECK(pool->GetStats().UsedBytes == used);
+			CHECK(pool->GetStats().Allocations == 0);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

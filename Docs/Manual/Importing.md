@@ -67,13 +67,36 @@ every instance in the open scene shows the new version. The scene does not becom
 instances are, not the model's contents. One thing stays as it was: a clip that has a version in the file beside the model
 ([Clips kept beside a model](#clips-kept-beside-a-model)).
 
+**Parts stay the parts they were.** What a scene shows of a model (its meshes, materials and nodes) stays the same part when
+the new file lists them in another order, as Blender's exporter may do: Strata finds them by name. Rename a part without
+moving it in the list, add one, or remove one, and the others stay too; a part that comes back is the one it was. Give parts
+that you use in scenes names of their own. When the file's parts change, Strata writes a list of the names into the model's
+`.meta` file (`PartNumbers`): commit it with the model, so that everyone else gets the same parts, and leave it there. To take
+the order of the file as it is, for a model nothing uses yet, turn **Keep Parts in Place** off in its import settings.
+
+If you moved a part below another one in a scene, it stays there when the model changes.
+
 **Do this only with the tool, and the file, the model was made from** (your own `.blend`, for a model you made in
 Blender). A model you downloaded, or one that came with a sample, was usually written by another program: importing it
-into Blender and exporting it over itself can damage it, without a message (see below).
+into Blender and exporting it over itself can damage it (see below).
 
 The Asset tab's **Reimport** does the same by hand (a model's, a texture's or a sound's). Documents Strata writes itself
 (materials, scenes, prefabs, animation controllers) are not imported from another file, so they have no Reimport: they
 reload when they change.
+
+### Two things a new scene in Blender adds to a character
+
+A character imported into a new scene in Blender and exported from there can bring two mistakes along. The model's Asset tab, the
+Console and `asset.info` warn of both:
+
+- **"'Cube' is a mesh beside the armature..."**: every new scene starts with a cube, and the export takes it along: it then
+  stands inside the character in every scene. Delete it in Blender and export again, or write `Cube` into **Exclude Nodes** in the
+  model's import settings. Any other mesh beside the armature that no bone, clip or skin moves is told the same way (up to three: a file
+  with more is a scene).
+- **"The clips ... end a part of a frame early"**: a new scene has 24 frames a second, and most clips you download were made at 30.
+  Blender then keys them on its own frames and drops what is left after the last whole one, so a walk hitches once per
+  loop. Start again in a new scene: set **Frame Rate** to 30 (Output properties, under Format) *before* you import the original file, then
+  export.
 
 ### Do not export from Blender over a model you did not make
 
@@ -81,10 +104,12 @@ Two things go wrong when a character such as the Third-Person sample's robot goe
 Blender starts with, and comes back over its own file:
 
 - **The animations it had come back wrong.** Blender's import guesses a new rest pose for the bones. The character then
-  sinks into the ground and holds its arms out, in every clip, also those you never touched.
-- **Its parts can swap places** (a hand where the foot was). Blender writes the meshes in an order of its own, and a
-  character whose parts are entities of the scene, as the sample's robot is, finds its meshes by their order in the
-  file.
+  sinks into the ground and holds its arms out, in every clip, also those you never touched. The model's Asset tab warns
+  that **the rest pose of the model's bones moved**, until the original file is back. If you moved the bones yourself, in the
+  file the model was made from, its clips follow the new pose and nothing is wrong: press **Reimport**, and the warning goes.
+- **Its parts could swap places** (a hand where the foot was) before Strata 0.11.0, since Blender writes the meshes in an
+  order of its own. Now they are found by name. Strata cannot do that for a file that was replaced before the project had
+  imported it: open the project with the original once, before you export over it.
 
 To change such a model's shape, export it under a new name and place that model instead of the old one. For a character,
 turn **Guess Original Bind Pose** off when you import it, as in step 1 below.
@@ -152,3 +177,8 @@ an Animator or an animation graph. They play on any character whose bones have t
 A model's Asset tab lists its import settings (Scale, levels of detail, texture size and compression, materials,
 cameras and lights); **Apply** imports it again with them. `asset.info` lists the same settings with their ranges, and
 `asset.setImportSettings` changes them.
+
+Each Apply is one step of the undo history: **Ctrl+Z** puts the settings back and imports the file again in the background, also
+while the game plays. When the settings were changed in the meantime by something this history does not hold (another program
+or a version control update wrote the `.meta` file, or you changed them while editing a prefab), the undo changes nothing, a
+message says which setting differs, and that step leaves the history: the next Ctrl+Z takes back the step before it.

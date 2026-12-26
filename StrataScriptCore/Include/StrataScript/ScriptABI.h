@@ -384,7 +384,8 @@ extern "C"
 		StrataScriptNavAgentStatus_Moving = 2,
 		StrataScriptNavAgentStatus_Arrived = 3, /* Within its StoppingDistance of the destination; it holds there */
 		StrataScriptNavAgentStatus_NoPath = 4,  /* The destination cannot be reached (it walked as near as it could), or it got stuck */
-		StrataScriptNavAgentStatus_Stopped = 5  /* NavAgentStop: it brakes and holds, keeping the destination until NavAgentResume */
+		StrataScriptNavAgentStatus_Stopped = 5, /* NavAgentStop: it brakes and holds, keeping the destination until NavAgentResume */
+		StrataScriptNavAgentStatus_Waiting = 6  /* In front of a shut door that is the only way (NavAgentGetDoor); it walks on by itself once a way opens */
 	} StrataScriptNavAgentStatus;
 
 	/* Bits of StrataScriptNavAgentState::Flags. */
@@ -998,6 +999,18 @@ extern "C"
 		 */
 		uint64_t (*GetGameTitle)(StrataScriptContext* context, char* buffer, uint64_t capacity);
 		StrataScriptAssetHandle (*GetRunningScene)(StrataScriptContext* context);
+
+		/*
+		 * Navigation and doors (added after GetRunningScene, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use): while the
+		 * "Open" property of a "NavDoor" component is off, paths and agents go round its doorway. NavFindPathAndDoor is
+		 * NavFindPath that also writes which shut door is in the way into outDoor (null to not ask): when nothing but doors keeps
+		 * the path from the goal, it is Partial, ends in front of the first one and outDoor receives that entity; 0 otherwise.
+		 * NavAgentGetDoor returns the shut door the agent walks up to or waits at, 0 without one; it fails as the other agent
+		 * functions do.
+		 */
+		int32_t (*NavFindPathAndDoor)(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
+			uint32_t* outCount, StrataScriptEntityID* outDoor);
+		StrataScriptEntityID (*NavAgentGetDoor)(StrataScriptContext* context, StrataScriptEntityID entity);
 
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;

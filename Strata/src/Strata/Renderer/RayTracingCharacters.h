@@ -149,6 +149,7 @@ namespace Strata
 			bool Refused = false;         // The pool can never hold its vertices
 			GeometryHandle Geometry = c_InvalidGeometry; // Source's place in the skinned arena
 			GeometryHandle Posed = c_InvalidGeometry;    // Its posed vertices' in the static one
+			uint32_t PosedVertices = 0;                  // What Posed was asked for: the range's own count holds its placing room too
 			AccelerationStructureHandle Structure = c_InvalidAccelerationStructure;
 			uint32_t Palette = VertexSkinJob::c_BindPose;
 			uint64_t PaletteVersion = 0;
