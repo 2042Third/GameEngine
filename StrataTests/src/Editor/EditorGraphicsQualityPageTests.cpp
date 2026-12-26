@@ -599,6 +599,48 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK_FALSE(IsDrawn("Inspector.AddComponent.PlanarReflection"));
 	}
 
+	TEST_CASE("A link to one quality row scrolls the page to it, and the planar reflections are chosen by their number")
+	{
+		HarnessEditor editor({ ImVec2(1280.0f, 720.0f), 1.0f }); // Too low for all rows
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityRow");
+		OpenGraphicsQuality(editor);
+		editor.Frames(2);
+		const auto isInSight = [&]()
+		{
+			const std::optional<UI::ItemProbe::Item> row = UI::ItemProbe::Find(PageKey("Row.PlanarReflections"));
+			const ImGuiWindow* window = editor.FindPanelWindow(EditorPanels::c_ProjectSettings);
+			REQUIRE(window);
+			return row && row->Min.y >= window->Pos.y && row->Max.y <= window->Pos.y + window->Size.y && row->Max.y <= ImGui::GetIO().DisplaySize.y;
+		};
+		REQUIRE_FALSE(isInSight());
+		editor.Layer->ShowProjectSettings(std::string(RendererQuality::c_SectionId), "PlanarReflections");
+		REQUIRE(editor.FramesUntil(isInSight));
+		// The person's own scrolling is not taken back.
+		editor.Harness.MoveMouse(UI::ItemProbe::Find(PageKey("Row.PlanarReflections"))->GetCenter());
+		editor.Frames(1);
+		for (int step = 0; step < 40; step++)
+		{
+			editor.Harness.ScrollMouse(1.0f);
+			editor.Frames(1);
+		}
+		CHECK_FALSE(isInSight());
+
+		editor.Layer->ShowProjectSettings(std::string(RendererQuality::c_SectionId), "PlanarReflections");
+		REQUIRE(editor.FramesUntil(isInSight));
+		REQUIRE(editor.Click(PageKey("Custom.PlanarReflections")));
+		editor.Frames(2);
+		float last = 0.0f;
+		for (const char* const name : { "Off", "One", "Two", "TwoFull", "Three", "Four" })
+		{
+			CAPTURE(name);
+			const std::optional<UI::ItemProbe::Item> option = UI::ItemProbe::Find(PageKey(std::string("Custom.PlanarReflections.") + name));
+			REQUIRE(option);
+			CHECK(option->Min.y > last);
+			last = option->Min.y;
+		}
+	}
+
 	TEST_CASE("With nothing selected the Inspector links to Graphics Quality")
 	{
 		HarnessEditor editor;

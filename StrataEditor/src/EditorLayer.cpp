@@ -2779,10 +2779,10 @@ namespace Strata
 		m_PreferencesDialog.Open(section);
 	}
 
-	void EditorLayer::ShowProjectSettings(const std::string& page)
+	void EditorLayer::ShowProjectSettings(const std::string& page, const std::string& field)
 	{
 		if (ProjectSettingsPanel* panel = m_Panels.Get<ProjectSettingsPanel>(EditorPanels::c_ProjectSettings))
-			panel->Select(page);
+			panel->Select(page, field);
 		m_Panels.Focus(EditorPanels::c_ProjectSettings);
 	}
 

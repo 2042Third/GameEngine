@@ -42,6 +42,9 @@ namespace Strata
 
 		// Draws the page in `width`, every frame while it shows.
 		virtual void Draw(EditorPanelContext& context, float width) = 0;
+
+		// Scrolls to a field at the next Draw. Pages short enough to be seen whole do nothing.
+		virtual void ShowField(std::string_view field) { static_cast<void>(field); }
 	};
 
 	// The pages of complex settings sections (those without fields, which no generic page can draw), keyed by section id: the
@@ -84,8 +87,8 @@ namespace Strata
 		// Draws the list and the selected page in a region of `size` at the cursor.
 		void Draw(EditorPanelContext& context, const EditorSettingsPageRegistry& pages, const ImVec2& size);
 		// Shows the page of a section, or a built-in page, from the next Draw on; an id the window has no page for selects its
-		// first page then.
-		void Select(std::string id);
+		// first page then. `field` (may be empty): the page then scrolls to it (SettingsPage::ShowField).
+		void Select(std::string id, std::string field = {});
 		const std::string& GetSelected() const { return m_Selected; }
 		// Lets the page go: the next Draw makes it again, from the values as they are then (a window opening again shows no
 		// edit left unapplied when it closed).
@@ -115,6 +118,7 @@ namespace Strata
 		std::vector<Entry> m_Entries;
 		std::string m_Search;
 		std::string m_Selected;
+		std::string m_ShowField; // For the selected page, once it is made
 		// The page drawn: made for m_PageId, within the project of m_PageGeneration (EditorContext::GetProjectGeneration).
 		Scope<SettingsPage> m_Page;
 		std::string m_PageId;
