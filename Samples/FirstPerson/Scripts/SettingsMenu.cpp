@@ -37,17 +37,61 @@ namespace
 		return Graphics::Get<std::string>("PlanarReflections") != "Off";
 	}
 
+	// Whether they are off because the player said so: the game's own quality may leave them out too.
+	bool AreMirrorsSwitchedOff()
+	{
+		return !AreMirrorsOn() && GetGraphicsSource() == GraphicsOptionSource::Player && Graphics::GetPreset() == QualityPreset::Custom;
+	}
+
+	constexpr std::string_view c_Recommended = "Recommended";
+	constexpr std::string_view c_Custom = "Custom";
+
+	// The preset with this name (Graphics::GetPresetName), except Custom.
+	std::optional<QualityPreset> FindPreset(std::string_view name)
+	{
+		for (const QualityPreset preset : { QualityPreset::Low, QualityPreset::Medium, QualityPreset::High, QualityPreset::Ultra })
+		{
+			if (name == Graphics::GetPresetName(preset))
+				return preset;
+		}
+		return std::nullopt;
+	}
+
+	// What the Graphics row shows: the choice in effect, or, while the mirrors are all that makes it Custom, the one they were
+	// switched off from. A game that adds options of its own to this menu clears MirrorsOffFrom as it sets one.
+	struct GraphicsChoice
+	{
+		bool Chosen = false; // By the player or the command line; else Recommended (or Default)
+		QualityPreset Preset = QualityPreset::High;
+		bool WithoutMirrors = false;
+	};
+	GraphicsChoice GetGraphicsChoice()
+	{
+		GraphicsChoice choice { IsGraphicsChosen(), Graphics::GetPreset().value_or(QualityPreset::High), AreMirrorsSwitchedOff() };
+		if (!choice.WithoutMirrors)
+			return choice;
+		const std::string& from = FirstPerson::GetSettings().MirrorsOffFrom;
+		if (from == c_Recommended)
+			choice.Chosen = false;
+		else if (const std::optional<QualityPreset> preset = FindPreset(from))
+			choice.Preset = *preset;
+		return choice;
+	}
+
 	// "Graphics: High, recommended for this computer".
 	std::string DescribeGraphics()
 	{
-		const std::string text = "Graphics: " + std::string(Graphics::GetPresetName(Graphics::GetPreset().value_or(QualityPreset::High)));
-		if (IsGraphicsChosen())
+		const GraphicsChoice choice = GetGraphicsChoice();
+		if (choice.WithoutMirrors)
+			return "Graphics: " + (choice.Chosen ? std::string(Graphics::GetPresetName(choice.Preset)) : std::string(c_Recommended)) + " without mirror reflections";
+		const std::string text = "Graphics: " + std::string(Graphics::GetPresetName(choice.Preset));
+		if (choice.Chosen)
 			return text;
 		// In the editor, and in a game that ships a preset of its own, the project's.
 		if (GetGraphicsSource() != GraphicsOptionSource::Recommended)
 			return text + ", this game's default";
 		// Many computers get High without its global illumination, which a player who chooses High themselves then gets.
-		const bool reduced = Graphics::GetPreset() == QualityPreset::High && Graphics::Get<std::string>("GlobalIllumination") == "Off";
+		const bool reduced = choice.Preset == QualityPreset::High && Graphics::Get<std::string>("GlobalIllumination") == "Off";
 		return text + (reduced ? " without global illumination" : "") + ", recommended for this computer";
 	}
 }
@@ -210,9 +254,7 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 	{
 		if (value == 0.0f)
 			return;
-		Graphics::SetPreset(*preset);
-		m_BeforeMirrors.reset();
-		SaveGraphics();
+		ChooseGraphics(preset);
 		return;
 	}
 	if (MirrorsToggle.IsValid() && widget == MirrorsToggle)
@@ -225,9 +267,7 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		if (value == 0.0f)
 			return;
 		// Without a choice of the player's the game draws with what suits their graphics card.
-		Graphics::Reset("Preset");
-		m_BeforeMirrors.reset();
-		SaveGraphics();
+		ChooseGraphics(std::nullopt);
 		return;
 	}
 	FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
@@ -331,17 +371,17 @@ void SettingsMenu::ShowValues()
 void SettingsMenu::ShowGraphics()
 {
 	// Recommended, or the preset chosen (a session's --quality included); Custom shows none of them.
-	const bool recommended = GraphicsRecommended.IsValid() && !IsGraphicsChosen();
+	const GraphicsChoice choice = GetGraphicsChoice();
+	const bool recommended = GraphicsRecommended.IsValid() && !choice.Chosen;
 	if (GraphicsRecommended.IsValid())
 		GraphicsRecommended.GetUI().SetValue(recommended ? 1.0f : 0.0f);
 	ShowGraphicsDefault();
 	if (MirrorsToggle.IsValid())
 		MirrorsToggle.GetUI().SetValue(AreMirrorsOn() ? 1.0f : 0.0f);
-	const std::optional<QualityPreset> preset = Graphics::GetPreset();
 	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
 	{
 		if (toggle.IsValid())
-			toggle.GetUI().SetValue(!recommended && preset && GetGraphicsPreset(toggle) == preset ? 1.0f : 0.0f);
+			toggle.GetUI().SetValue(!recommended && GetGraphicsPreset(toggle) == choice.Preset ? 1.0f : 0.0f);
 	}
 }
 
@@ -422,40 +462,66 @@ std::optional<QualityPreset> SettingsMenu::GetGraphicsPreset(Entity widget) cons
 	return std::nullopt;
 }
 
+void SettingsMenu::ChooseGraphics(std::optional<QualityPreset> preset)
+{
+	// Whoever switched the mirrors off wants them off at every quality.
+	const bool mirrorsOff = AreMirrorsSwitchedOff();
+	if (preset)
+		Graphics::SetPreset(*preset);
+	else
+		Graphics::Reset("Preset");
+	FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
+	settings.MirrorsOffFrom.clear();
+	settings.MirrorsBefore.clear();
+	if (mirrorsOff && AreMirrorsOn())
+	{
+		settings.MirrorsOffFrom = preset ? std::string(Graphics::GetPresetName(*preset)) : std::string(c_Recommended);
+		settings.MirrorsBefore = Graphics::Get<std::string>("PlanarReflections").value_or(std::string());
+		Graphics::Set("PlanarReflections", "Off");
+	}
+	SaveGraphics();
+}
+
 void SettingsMenu::SetMirrors(bool on)
 {
 	if (on == AreMirrorsOn())
 		return;
+	if (GetGraphicsSource() == GraphicsOptionSource::CommandLine)
+	{
+		// It would not show, and would replace the player's own choice.
+		ShowGraphics();
+		SetStatus("The command line (--quality) decides the graphics until the game ends");
+		return;
+	}
+	FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
 	if (!on)
 	{
 		const std::optional<QualityPreset> preset = Graphics::GetPreset();
-		m_BeforeMirrors.reset();
-		if (preset && *preset != QualityPreset::Custom)
-			m_BeforeMirrors = GraphicsChoice { IsGraphicsChosen(), *preset };
+		settings.MirrorsOffFrom = !IsGraphicsChosen() ? c_Recommended : preset ? Graphics::GetPresetName(*preset) : c_Custom;
+		settings.MirrorsBefore = Graphics::Get<std::string>("PlanarReflections").value_or(std::string());
 		Graphics::Set("PlanarReflections", "Off");
+		SaveGraphics();
+		return;
 	}
-	else if (m_BeforeMirrors)
-	{
-		// The mirrors were all that made the player's quality Custom.
-		if (m_BeforeMirrors->Chosen)
-			Graphics::SetPreset(m_BeforeMirrors->Preset);
-		else
-			Graphics::Reset("Preset");
-		m_BeforeMirrors.reset();
-	}
-	else
-	{
+	if (AreMirrorsSwitchedOff() && settings.MirrorsOffFrom == c_Recommended)
+		Graphics::Reset("Preset");
+	else if (const std::optional<QualityPreset> preset = FindPreset(settings.MirrorsOffFrom); preset && AreMirrorsSwitchedOff())
+		Graphics::SetPreset(*preset);
+	else if (settings.MirrorsBefore.empty() || !Graphics::Set("PlanarReflections", std::string_view(settings.MirrorsBefore)))
 		Graphics::Reset("PlanarReflections");
-		// Off in the game's own quality too: the player asks for them.
-		if (!AreMirrorsOn())
-			Graphics::Set("PlanarReflections", "One");
-	}
+	// Off in the game's own quality too: the player asks for them.
+	if (!AreMirrorsOn())
+		Graphics::Set("PlanarReflections", "One");
+	settings.MirrorsOffFrom.clear();
+	settings.MirrorsBefore.clear();
 	SaveGraphics();
 }
 
 void SettingsMenu::SaveGraphics()
 {
-	if (Graphics::Save())
+	// What the mirrors were switched off from is the menu's own, beside the engine's options.
+	const bool kept = FirstPerson::SaveSettings();
+	if (Graphics::Save() && kept)
 		GraphicsSaves++;
 	FirstPerson::PlayInterfaceSound(ToggleSound);
 	ShowGraphics();

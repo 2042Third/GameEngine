@@ -9,7 +9,8 @@
 // The settings menu, on the root of the "Settings Menu" prefab (its widgets send it their events): the Graphics rows
 // (Recommended, what the game chose for this computer, or Default, the project's quality, where it chose nothing; under it
 // Low, Medium, High, Ultra: one toggle group, the players' Graphics Quality preset), mirror reflections (off: the
-// scene's Planar Reflections show nothing, which spares the graphics card a second drawing of the scene), the volumes of everything, of the
+// scene's Planar Reflections show nothing, which spares the graphics card a second drawing of the scene; the preset they were
+// switched off from stays marked, and choosing another keeps them off), the volumes of everything, of the
 // music and of all other sounds, mouse and gamepad look sensitivity (each slider beside its value), invert look, and rebinding Jump, Run, Interact and Throw on the keyboard
 // and mouse ("press a key"; their gamepad bindings stay), with a reset. A rebinding is cancelled by Esc, the gamepad's B
 // or Start, or nothing pressed for CaptureSeconds, and refuses a control another Gameplay action uses (naming it). Every
@@ -83,6 +84,7 @@ private:
 	void CancelCapture(const std::string& reason);
 	void EndCapture();
 	std::optional<Strata::QualityPreset> GetGraphicsPreset(Strata::Entity widget) const;
+	void ChooseGraphics(std::optional<Strata::QualityPreset> preset); // Null: none of the player's, Recommended or Default
 	void SetMirrors(bool on);
 	void SaveGraphics();
 	void SetStatus(const std::string& text);
@@ -95,12 +97,4 @@ private:
 	bool m_SavePending = false;
 	bool m_PlaySample = false; // Once the slider rests, a sound at the volume it was left at
 	double m_LastChange = 0.0;
-	// The Graphics row as it was when the player switched the mirrors off, which makes their quality Custom: switched on again,
-	// that comes back. Empty: a choice was made since, or the mirrors were off when the game started.
-	struct GraphicsChoice
-	{
-		bool Chosen = false; // Else Recommended (or Default)
-		Strata::QualityPreset Preset = Strata::QualityPreset::High;
-	};
-	std::optional<GraphicsChoice> m_BeforeMirrors;
 };

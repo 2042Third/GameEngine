@@ -20,6 +20,10 @@ namespace FirstPerson
 		float MouseSensitivity = 1.0f;   // 0.25 to 3: times the player's degrees per pixel of mouse movement
 		float GamepadSensitivity = 1.0f; // 0.25 to 3: times the player's turn speed with the right stick fully over
 		bool InvertY = false;            // Mouse up and the stick pushed up look down
+		// What the player switched mirror reflections off from (SettingsMenu), which makes their graphics Custom: "Recommended", a
+		// preset's name or "Custom", empty while they did not; and the option's value then. The engine keeps the choice itself.
+		std::string MirrorsOffFrom;
+		std::string MirrorsBefore;
 	};
 
 	// The settings the game runs with: read from the save file the first time they are asked for (defaults for what the
