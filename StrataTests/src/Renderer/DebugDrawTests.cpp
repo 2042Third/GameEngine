@@ -668,6 +668,15 @@ TEST_SUITE("Renderer.DebugDraw")
 		debugDraw.Clear();
 		DrawSceneGizmos(debugDraw, scene, settings);
 		CHECK(debugDraw.GetLineCount() == 4 + 5);
+		// One the view does not draw is faint, its arrow too.
+		settings.FaintPlanes = listed;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		const uint32_t faint = DebugDraw::PackColor(glm::vec4(glm::vec3(settings.PlaneColor), SceneGizmoSettings::c_FaintPlaneAlpha));
+		REQUIRE(debugDraw.GetLineCount() == 4 + 5);
+		for (const DebugLineVertex& vertex : debugDraw.GetLines(DebugDrawDepth::Tested))
+			CHECK(vertex.Color == faint);
+		settings.FaintPlanes = {};
 		// Out of a view: nothing. Planes off: nothing.
 		SceneGizmoView view;
 		view.ViewProjection = Math::PerspectiveReverseZ(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 5000.0f) * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 20.0f));

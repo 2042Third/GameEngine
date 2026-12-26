@@ -519,6 +519,19 @@ namespace Strata
 					gizmos.VisibilityScene = &RenderScene::Get(*scene);
 					gizmos.Visibility = view.Visibility;
 				}
+				// Mirrors the frame before did not draw have faint outlines; one that is only out of view keeps its own.
+				m_FaintPlanes.clear();
+				if (m_RenderedScene.lock() == scene)
+				{
+					for (const PlanarReflection& reflection : m_Renderer->GetPlanarReflections())
+					{
+						if (reflection.State != PlanarReflectionOrder::State::Drawn && reflection.State != PlanarReflectionOrder::State::Preparing
+							&& reflection.State != PlanarReflectionOrder::State::OutsideView && scene->GetRegistry().valid(reflection.Entity))
+							m_FaintPlanes.push_back(Entity(reflection.Entity, scene.get()));
+					}
+					std::sort(m_FaintPlanes.begin(), m_FaintPlanes.end(), [](const Entity& a, const Entity& b) { return a.GetHandle() < b.GetHandle(); });
+				}
+				gizmos.FaintPlanes = m_FaintPlanes;
 				DrawSceneGizmos(m_DebugDraw, *scene, gizmos);
 				// The selected effects' emitter shapes, and the previewed effects' bounds when the preview shows them (the edited
 				// scene's: in Play the preview does not run).
@@ -578,6 +591,70 @@ namespace Strata
 		if (rendered)
 			OnRendered(context, view);
 		return rendered;
+	}
+
+	PlanarReflectionReport ViewportRenderer::Describe(const PlanarReflection& reflection, Scene& scene) const
+	{
+		PlanarReflectionReport report;
+		report.Plane = scene.GetRegistry().valid(reflection.Entity) ? Entity(reflection.Entity, &scene).GetUUID() : UUID::Null();
+		report.State = reflection.State;
+		report.Coverage = reflection.Coverage;
+		report.Fade = reflection.Fade;
+		report.Distance = reflection.Distance;
+		if (reflection.State != PlanarReflectionOrder::State::Drawn)
+			return report;
+		report.Size = reflection.Size;
+		const SceneRenderer* mirrored = m_Renderer->FindPlanarRenderer(reflection.Entity);
+		const SceneRendererGPUStats& frame = m_Renderer->GetGPUStats();
+		if (!mirrored || !mirrored->GetGPUStats().HasTimes || !frame.HasTimes)
+			return report;
+		// The passes on the surfaces run once for all planes: each takes an equal part.
+		float surfaces = 0.0f;
+		for (const GPUStageTime& stage : frame.StageMs)
+		{
+			if (stage.Stage == RendererGPUStages::Get().PlanarReflections)
+				surfaces += stage.Milliseconds;
+		}
+		report.Milliseconds = mirrored->GetGPUStats().BusyMs + surfaces / static_cast<float>(std::max(m_Renderer->GetStats().PlanarReflections, 1u));
+		return report;
+	}
+
+	std::vector<PlanarReflectionReport> ViewportRenderer::GetPlanarReflections() const
+	{
+		std::vector<PlanarReflectionReport> reports;
+		if (const Ref<Scene> scene = m_RenderedScene.lock())
+		{
+			for (const PlanarReflection& reflection : m_Renderer->GetPlanarReflections())
+				reports.push_back(Describe(reflection, *scene));
+		}
+		return reports;
+	}
+
+	std::optional<PlanarReflectionReport> ViewportRenderer::FindPlanarReflection(Entity entity) const
+	{
+		const Ref<Scene> scene = m_RenderedScene.lock();
+		if (!scene || entity.GetScene() != scene.get())
+			return std::nullopt;
+		for (const PlanarReflection& reflection : m_Renderer->GetPlanarReflections())
+		{
+			if (reflection.Entity == entity.GetHandle())
+				return Describe(reflection, *scene);
+		}
+		return std::nullopt;
+	}
+
+	std::optional<float> ViewportRenderer::GetFrameMilliseconds() const
+	{
+		const SceneRendererGPUStats& frame = m_Renderer->GetGPUStats();
+		if (!frame.HasTimes)
+			return std::nullopt;
+		float milliseconds = frame.BusyMs;
+		for (const PlanarReflection& reflection : m_Renderer->GetPlanarReflections())
+		{
+			if (const SceneRenderer* mirrored = m_Renderer->FindPlanarRenderer(reflection.Entity); mirrored && mirrored->GetGPUStats().HasTimes)
+				milliseconds += mirrored->GetGPUStats().BusyMs;
+		}
+		return milliseconds;
 	}
 
 	void ViewportRenderer::OnRendered(EditorContext& context, const ViewportView& view)

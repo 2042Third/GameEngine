@@ -10,6 +10,7 @@
 #include "Editor/ImGuiHarness.h"
 #include "Editor/SceneView.h"
 #include "Editor/UndoStack.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/StreamingView.h"
 #include "Panels/ViewportGizmoTool.h"
@@ -39,6 +40,7 @@
 #include <Strata/Scene/Scene.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
@@ -576,6 +578,46 @@ TEST_SUITE("GPU.Editor.Views")
 			views.Editor.Run("viewport.setLayout", { { "activeView", active } });
 			CHECK(views.FramesUntil([&]() { return draws(active) && !draws(3 - active) && !draws(3) && !draws(4); }));
 		}
+
+		// What the active view says of its mirrors (editor.perf and the Inspector): this one drawn, with what it costs, and one that
+		// looks the other way.
+		Entity turned = views.Editor.Context().GetEditScene()->CreateEntity("Turned");
+		turned.GetComponent<TransformComponent>().Rotation = glm::angleAxis(glm::radians(180.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		turned.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(20.0f);
+		const auto find = [&](Entity plane) -> nlohmann::json
+		{
+			const nlohmann::json planes = views.Editor.Run("editor.perf")["renderStats"]["planes"];
+			for (const nlohmann::json& entry : planes)
+			{
+				if (entry["entity"] == UUIDToJson(plane.GetUUID()))
+					return entry;
+			}
+			return nlohmann::json::object();
+		};
+		REQUIRE(views.FramesUntil([&]() { return find(mirror).value("state", "") == "Drawn" && find(mirror)["gpuMs"].is_number() && find(turned).value("state", "") == "BehindMirror"; }));
+		CHECK(find(mirror)["size"][0].get<uint32_t>() > 0);
+		CHECK(find(mirror)["gpuMs"].get<float>() > 0.0f);
+		CHECK(find(turned)["gpuMs"].is_null());
+		const ViewportRenderer* renderer = PlanarReflectionStatus::FindShownRenderer(views.Editor.Context());
+		REQUIRE(renderer);
+		REQUIRE(renderer->GetFrameMilliseconds());
+		const std::optional<PlanarReflectionReport> report = renderer->FindPlanarReflection(mirror);
+		REQUIRE(report);
+		REQUIRE(report->Milliseconds);
+		CHECK(*report->Milliseconds < *renderer->GetFrameMilliseconds());
+		CHECK_FALSE(renderer->FindPlanarReflection(views.Editor.Context().GetEditScene()->FindEntityByName("Ground")));
+		views.Editor.Context().Select(turned.GetUUID());
+		CHECK(views.FramesUntil([&]()
+		{
+			const std::optional<UI::ItemProbe::Item> state = UI::ItemProbe::Find("Inspector.PlanarReflection.State");
+			return state && state->Text.find("the camera is behind it") != std::string::npos;
+		}));
+		views.Editor.Context().Select(mirror.GetUUID());
+		CHECK(views.FramesUntil([&]()
+		{
+			const std::optional<UI::ItemProbe::Item> state = UI::ItemProbe::Find("Inspector.PlanarReflection.State");
+			return state && state->Text.find("Drawn at ") == 0 && state->Text.find(" ms of the frame's ") != std::string::npos;
+		}));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

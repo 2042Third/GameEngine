@@ -62,7 +62,7 @@ namespace Strata
 		{
 			std::span<const Entity> checked;
 			for (const std::span<const Entity> listed : { settings.ColliderEntities, settings.LightRangeEntities, settings.JointEntities, settings.DecalEntities,
-				settings.PlaneEntities, settings.CameraFrustumEntities })
+				settings.PlaneEntities, settings.FaintPlanes, settings.CameraFrustumEntities })
 			{
 				if (listed.data() == checked.data() && listed.size() == checked.size())
 					continue;
@@ -558,7 +558,6 @@ namespace Strata
 
 		if (settings.Planes)
 		{
-			const uint32_t packed = DebugDraw::PackColor(settings.PlaneColor);
 			for (auto [entity, component, world] : registry.view<PlanarReflectionComponent, WorldTransformComponent>().each())
 			{
 				if (IsExcluded(settings, entity) || !world.ActiveInHierarchy)
@@ -570,6 +569,10 @@ namespace Strata
 				const glm::vec3 center(plane.Center);
 				if (!view.IsVisible(center, glm::length(glm::abs(plane.HalfX) + glm::abs(plane.HalfZ))))
 					continue;
+				glm::vec4 color = settings.PlaneColor;
+				if (IsListed(settings.FaintPlanes, scene, entity))
+					color.a *= SceneGizmoSettings::c_FaintPlaneAlpha;
+				const uint32_t packed = DebugDraw::PackColor(color);
 				const glm::vec3 corners[4] = { center - plane.HalfX - plane.HalfZ, center + plane.HalfX - plane.HalfZ, center + plane.HalfX + plane.HalfZ,
 					center - plane.HalfX + plane.HalfZ };
 				for (uint32_t corner = 0; corner < 4; corner++)
@@ -577,7 +580,7 @@ namespace Strata
 				if (settings.AllPlaneArrows || IsListed(settings.PlaneEntities, scene, entity))
 				{
 					const float length = 0.5f * std::min(glm::length(plane.HalfX), glm::length(plane.HalfZ));
-					debugDraw.Arrow(center, center + plane.Normal * length, settings.PlaneColor, depth, 0.4f * length);
+					debugDraw.Arrow(center, center + plane.Normal * length, color, depth, 0.4f * length);
 				}
 			}
 		}

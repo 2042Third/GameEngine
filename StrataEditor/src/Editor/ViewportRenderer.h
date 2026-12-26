@@ -4,7 +4,9 @@
 #include "Editor/StreamingView.h"
 
 #include <Strata/Core/Base.h>
+#include <Strata/Core/UUID.h>
 #include <Strata/Renderer/DebugDraw.h>
+#include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Entity.h>
@@ -187,6 +189,20 @@ namespace Strata
 		bool FromScene = false;   // The view looked through the scene's camera (ViewportView::FromScene): the game's quality
 	};
 
+	// What a view's latest frame made of one of the scene's planar reflections (SceneRenderer::GetPlanarReflections).
+	struct PlanarReflectionReport
+	{
+		UUID Plane = UUID::Null();
+		PlanarReflectionOrder::State State = PlanarReflectionOrder::State::OutsideView;
+		float Coverage = 0.0f; // Share of the view it covers
+		float Fade = 0.0f;
+		double Distance = 0.0; // Meters from the camera to its nearest point
+		glm::uvec2 Size = glm::uvec2(0); // Pixels of its picture, when it is drawn
+		// What it took of the GPU's time a few frames ago: its view of the scene, and its part of the passes that lay the pictures on
+		// the surfaces. Null until it was timed.
+		std::optional<float> Milliseconds;
+	};
+
 	// Renders the editor's active scene for the viewport or a capture, with the overlays the viewport settings enable:
 	// the ground grid, the selection outline (selected entities and their descendants) and the light, camera and collider
 	// shapes; editor views also get the settings' preview lighting and game UI (GetViewportRenderOptions). The settings'
@@ -240,6 +256,11 @@ namespace Strata
 		SceneRenderer& GetSceneRenderer() { return *m_Renderer; }
 		// Whether the renderer's overlay passes would draw screen-space content of the scene (its game UI).
 		bool HasOverlayContent(Scene& scene) const { return m_Renderer->HasOverlayContent(scene); }
+		// The scene's planar reflections as the latest Render saw them, and that of one entity (null: the view did not look at it).
+		std::vector<PlanarReflectionReport> GetPlanarReflections() const;
+		std::optional<PlanarReflectionReport> FindPlanarReflection(Entity entity) const;
+		// The GPU's time for a frame a few frames ago, its mirrored views included. Null until it was timed.
+		std::optional<float> GetFrameMilliseconds() const;
 		// The scene of the last successful Render.
 		const std::weak_ptr<Scene>& GetRenderedScene() const { return m_RenderedScene; }
 		// The game's state the last successful Render showed.
@@ -258,6 +279,7 @@ namespace Strata
 		void UpdateSelectionSubtrees(EditorContext& context, const Ref<Scene>& scene);
 		// Records a successful Render of the active scene (m_RenderedScene and m_RenderStamp).
 		void OnRendered(EditorContext& context, const ViewportView& view);
+		PlanarReflectionReport Describe(const PlanarReflection& reflection, Scene& scene) const;
 	private:
 		Scope<SceneRenderer> m_Renderer;
 		bool m_PlanarReflections = true;
@@ -265,6 +287,7 @@ namespace Strata
 		StreamingView m_StreamingView;
 		CellBoundsOverlay m_CellBounds;
 		std::vector<Entity> m_Outlined;
+		std::vector<Entity> m_FaintPlanes; // Planar reflections the last Render did not draw (its capacity reused)
 		// The tints of a frame with a material's target: the target's first (the first color of an entity wins), then the
 		// debug view's (its capacity reused).
 		std::vector<SceneEntityTint> m_PlacementTints;

@@ -32,6 +32,7 @@ namespace Strata
 	class RotationHints;
 	class Scene;
 	class SceneEditTransaction;
+	class ViewportRenderer;
 	struct AssetManagerStats;
 	struct FrameProfileSummary;
 	struct ImportMemoryStats;
@@ -161,6 +162,8 @@ namespace Strata
 		// frame drew, culled and uploaded (SceneRendererStats), and the GPU's side of the latest frame whose GPU work is known
 		// (SceneRendererGPUStats: gpuMs per GPU stage, gpuStatsFrame its frame profiler frame, null without GPU times).
 		nlohmann::json DescribeRenderStats(const SceneRendererStats& stats, const SceneRendererGPUStats& gpu);
+		// The same of a view's latest frame, with every planar reflection's state and GPU time (planes).
+		nlohmann::json DescribeRenderStats(const ViewportRenderer& renderer);
 		// The renderer's geometry pool (renderStats.geometryPool, asset.stats' geometryPool): usedMB, capacityMB, allocations,
 		// fragmentation (of the static arena's free space), moves and growths so far; null without a renderer.
 		nlohmann::json DescribeGeometryPool();

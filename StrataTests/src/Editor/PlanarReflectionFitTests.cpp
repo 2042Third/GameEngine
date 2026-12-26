@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/PlanarReflectionFit.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "TestHelpers.h"
 
 #include <Strata/Asset/AssetManager.h>
@@ -467,6 +468,52 @@ TEST_SUITE("Editor.PlanarReflections")
 		CHECK(judge().Problem == Problem::None);
 		harness.GetScene().DestroyEntity(pool);
 		CHECK(judge().Problem == Problem::TooRough);
+	}
+
+	TEST_CASE("What the Inspector says of a plane: drawn with its cost, or why not")
+	{
+		using State = PlanarReflectionOrder::State;
+		PlanarReflectionStatus::View view;
+		view.Drawn = 1;
+		view.Report = PlanarReflectionReport {};
+		const auto describe = [&](State state)
+		{
+			view.Report->State = state;
+			return PlanarReflectionStatus::DescribeState(view, 60.0f);
+		};
+		view.Report->Size = { 1280, 720 };
+		CHECK(describe(State::Drawn) == "Drawn at 1280 x 720");
+		view.Report->Milliseconds = 0.84f;
+		view.FrameMilliseconds = 6.41f;
+		CHECK(describe(State::Drawn) == "Drawn at 1280 x 720: 0.8 ms of the frame's 6.4 on the GPU");
+		CHECK(PlanarReflectionStatus::DescribeCost(view, 1.0f).empty());
+		// Costly in the frame's share and in time; an idle card's low clocks are the frame's as well.
+		view.Report->Milliseconds = 2.0f;
+		CHECK(PlanarReflectionStatus::DescribeCost(view, 1.0f).find("It takes 31% of the frame's GPU time") == 0);
+		CHECK(PlanarReflectionStatus::DescribeCost(view, 2.0f).find("Resolution 1") != std::string::npos);
+		view.FrameMilliseconds = 30.0f;
+		CHECK(PlanarReflectionStatus::DescribeCost(view, 1.0f).empty());
+		view.Report->Milliseconds = 1.0f;
+		view.FrameMilliseconds = 3.0f;
+		CHECK(PlanarReflectionStatus::DescribeCost(view, 1.0f).empty());
+
+		std::vector<std::string> texts;
+		for (const State state : { State::Preparing, State::BehindMirror, State::OutsideView, State::TooSmall, State::TooFar, State::OverLimit, State::NoArea, State::Unsupported })
+		{
+			const std::string text = describe(state);
+			CHECK_FALSE(text.empty());
+			CHECK(std::find(texts.begin(), texts.end(), text) == texts.end());
+			texts.push_back(text);
+		}
+		CHECK(describe(State::TooFar).find("(60 m)") != std::string::npos);
+		CHECK(describe(State::OverLimit).find("draws one planar reflection, and another is in view") != std::string::npos);
+		view.Drawn = 2;
+		CHECK(describe(State::OverLimit).find("draws 2 planar reflections, and others are in view") != std::string::npos);
+		view.Quality.PlanarReflections = PlanarReflectionsLevel::Off;
+		CHECK(describe(State::Drawn) == "Not drawn: planar reflections are off in this graphics quality");
+		view.Quality.PlanarReflections = PlanarReflectionsLevel::Two;
+		view.Report.reset();
+		CHECK(PlanarReflectionStatus::DescribeState(view, 60.0f) == "Not drawn in this debug view");
 	}
 
 	TEST_CASE("The Resize tool's box of a planar reflection is its rectangle")

@@ -59,6 +59,9 @@ namespace Strata
 		bool Planes = true;
 		bool AllPlaneArrows = true;
 		std::span<const Entity> PlaneEntities;
+		// Planes whose reflection the view does not draw (sorted by entity handle): their outlines are faint.
+		std::span<const Entity> FaintPlanes;
+		static constexpr float c_FaintPlaneAlpha = 0.35f;
 		float CameraAspectRatio = 16.0f / 9.0f; // Shape of the camera frustums
 		float MaxCameraFrustumLength = 10.0f;  // Camera frustums end at their far plane or this far, whichever is nearer
 		// Long frustums (MaxCameraFrustumLength) for every camera, or (false) only for CameraFrustumEntities, e.g. the

@@ -258,6 +258,21 @@ namespace Strata
 			return "unknown";
 		}
 
+		nlohmann::json DescribeRenderStats(const ViewportRenderer& renderer)
+		{
+			nlohmann::json value = DescribeRenderStats(renderer.GetStats(), renderer.GetGPUStats());
+			// Every active planar reflection of the scene: drawn, or why not (PlanarReflectionOrder::State).
+			nlohmann::json planes = nlohmann::json::array();
+			for (const PlanarReflectionReport& plane : renderer.GetPlanarReflections())
+			{
+				planes.push_back({ { "entity", UUIDToJson(plane.Plane) }, { "state", PlanarReflectionOrder::StateToString(plane.State) },
+					{ "coverage", plane.Coverage }, { "distance", plane.Distance }, { "fade", plane.Fade }, { "size", { plane.Size.x, plane.Size.y } },
+					{ "gpuMs", plane.Milliseconds ? nlohmann::json(*plane.Milliseconds) : nlohmann::json(nullptr) } });
+			}
+			value["planes"] = std::move(planes);
+			return value;
+		}
+
 		nlohmann::json DescribeRenderStats(const SceneRendererStats& frameStats, const SceneRendererGPUStats& gpu)
 		{
 			// The GPU-driven path's counts come from the GPU, frames later.
@@ -1038,7 +1053,9 @@ namespace Strata
 			"localShadowCasters, reflectionProbes (reflection probes the view shaded with), reflectionProbesPending (in view, their capture "
 			"still loading or waiting to be converted), planarReflections (mirrors the view drew, Planar Reflection components: 0 with one in view says "
 			"that it is behind its mirror, too small, too far or still preparing, or that Graphics Quality's PlanarReflections draws none), "
-			"planarReflectionsFading (of them, those that come or go), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
+			"planarReflectionsFading (of them, those that come or go), planes (every active Planar Reflection of the scene as the view's frame saw it: "
+			"entity, state (Drawn, or why not: Preparing, BehindMirror, OutsideView, TooSmall, TooFar, OverLimit, NoArea, Unsupported), coverage "
+			"(share of the view), distance in meters, fade, size (its picture's pixels) and gpuMs (what it cost the GPU, null until timed); empty where the quality draws none), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
 			"RoomLight), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
 			"fog out: at most 32, 0 in clear air), culledProxies, "
 			"sizeCulledProxies (in view but below a pixel), instancesPerLod, lights, areaLights (of lights, the rect lights), areaLightShading (the forward passes used "
@@ -1075,7 +1092,7 @@ namespace Strata
 				// View 1's, as before the Scene view had views (viewRenderStats has the others).
 				const ViewportRenderer* viewport = context.GetViewport().GetView(1).FindRenderer();
 				result["renderStats"] = viewport && viewport->GetStats().Rendered
-					? DescribeRenderStats(viewport->GetStats(), viewport->GetGPUStats()) : nlohmann::json(nullptr);
+					? DescribeRenderStats(*viewport) : nlohmann::json(nullptr);
 				// Each of the Scene view's views that shows and rendered.
 				nlohmann::json views = nlohmann::json::array();
 				const EditorViewport& scene = context.GetViewport();
@@ -1083,13 +1100,13 @@ namespace Strata
 				{
 					const ViewportRenderer* renderer = scene.GetView(slot).FindRenderer();
 					if (scene.IsViewShown(slot) && renderer && renderer->GetSize().x > 0 && renderer->GetStats().Rendered)
-						views.push_back({ { "view", slot }, { "renderStats", DescribeRenderStats(renderer->GetStats(), renderer->GetGPUStats()) } });
+						views.push_back({ { "view", slot }, { "renderStats", DescribeRenderStats(*renderer) } });
 				}
 				result["viewRenderStats"] = std::move(views);
 				// The Game view's, while it renders (a hidden or closed Game view keeps no targets: its size is zero).
 				const ViewportRenderer* game = context.GetViewport().FindGameRenderer();
 				result["gameRenderStats"] = game && game->GetSize().x > 0 && game->GetStats().Rendered
-					? DescribeRenderStats(game->GetStats(), game->GetGPUStats()) : nlohmann::json(nullptr);
+					? DescribeRenderStats(*game) : nlohmann::json(nullptr);
 				return EditorCommandResult::Ok(std::move(result));
 			}, EditorCommandKind::Query, EditorCommandResults::Session });
 
