@@ -1,5 +1,6 @@
 #include "Editor/PrefabEditMode.h"
 
+#include "Editor/BakedProbeFiles.h"
 #include "Editor/CommandJournal.h"
 
 #include <Strata/Asset/EditorAssetManager.h>
@@ -317,6 +318,7 @@ namespace Strata
 		const DiscardOutcome discarded = m_Recovery->EndScene(*m_EditScene, IsSceneModified(), &lostReason);
 		if (discarded != DiscardOutcome::Unmodified && notice != DiscardNotice::None)
 			NotifyDiscardedChanges(m_EditScene->GetName(), discarded, lostReason, notice);
+		m_BakedProbes->OnSceneGoes(false);
 		m_Viewport.StoreSceneCamera(m_SceneHandle);
 		m_Viewport.GetVisibility().Prune(*m_EditScene, m_SceneHandle);
 		m_PendingFrame.reset();

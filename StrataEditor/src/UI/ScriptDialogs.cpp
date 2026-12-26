@@ -93,7 +93,7 @@ namespace Strata
 		if (ImGui::IsWindowAppearing())
 			ImGui::SetKeyboardFocusHere();
 		UI::TextField("NewScript.Class", "Class name", m_ClassName, "PlayerController", width);
-		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && IsEnterPressed();
+		const bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
 		// The script directory is read only when the name changed.
 		if (!m_CheckedName || *m_CheckedName != m_ClassName)
 		{
@@ -187,9 +187,10 @@ namespace Strata
 		const float applyWidth = UI::DialogButtonWidth("Apply");
 		UI::TextField("ExternalEditor.Command", "Command", m_Command, "code -g {file}:{line}:{column}",
 			std::max(width - applyWidth - ImGui::GetStyle().ItemSpacing.x, 1.0f));
-		const bool submitted = ImGui::IsItemDeactivatedAfterEdit() && IsEnterPressed();
+		const bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
 		ImGui::SameLine();
-		const bool apply = UI::DialogButton("ExternalEditor.Apply", "Apply", true, m_Command != launcher.GetUserCommand()) || submitted;
+		const bool changed = m_Command != launcher.GetUserCommand();
+		const bool apply = UI::DialogButton("ExternalEditor.Apply", "Apply", true, changed) || (submitted && changed);
 		// The program the command starts, looked for again only when the command changed (the file system is read then).
 		if (!m_CheckedCommand || *m_CheckedCommand != m_Command)
 		{

@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Editor/CommandJournal.h"
 #include "Editor/EditorPreferences.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/RoomHaze.h"
@@ -32,6 +33,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -692,6 +694,66 @@ TEST_SUITE("Editor.UI.Scripts")
 		REQUIRE(lines.size() == 2);
 		std::error_code error;
 		CHECK(std::filesystem::equivalent(FileSystem::FromUTF8(lines[0]), file, error));
+	}
+
+	TEST_CASE("Enter confirms the script dialogs' fields, also when they were filled before")
+	{
+		ScopedEnvironmentVariable externalEditor("STRATA_EXTERNAL_EDITOR", "");
+		ScopedEnvironmentVariable fakeCMake("STRATA_TEST_FAKE_CMAKE", "succeed");
+		HarnessEditor editor({}, WithFakeScriptBuild());
+		editor.Frames(1);
+		CreateProject(editor, "Enter");
+		const auto press = [&editor](ImGuiKey key)
+		{
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			editor.Frames(2);
+		};
+
+		PreferencesDialog& dialog = editor.Layer->GetPreferencesDialog();
+		editor.Layer->ShowPreferencesDialog("Editor.ExternalEditor");
+		editor.Frames(2);
+		REQUIRE(dialog.IsOpen());
+		const std::string command = "\"" + FileSystem::ToUTF8(GetTestExecutablePath()) + "\" --strata-test-helper=record-arguments {file}";
+		REQUIRE(editor.ReplaceText("ExternalEditor.Command", command));
+		// Left with a click: typed, not applied.
+		REQUIRE(editor.Click("ExternalEditor.Program"));
+		editor.Frames(1);
+		REQUIRE_FALSE(ImGui::IsAnyItemActive());
+		CHECK(editor.Context().GetExternalEditor().GetUserCommand().empty());
+		REQUIRE(editor.Click("ExternalEditor.Command"));
+		press(ImGuiKey_Enter);
+		CHECK(editor.Context().GetExternalEditor().GetUserCommand() == command);
+		// Applied already: Enter runs nothing again.
+		const auto countRuns = [&editor]()
+		{
+			const std::deque<CommandJournalEntry>& entries = editor.Context().GetJournal().GetEntries();
+			return std::count_if(entries.begin(), entries.end(), [](const CommandJournalEntry& entry) { return entry.Command == "script.setExternalEditor"; });
+		};
+		const auto runs = countRuns();
+		CHECK(runs == 1);
+		REQUIRE(editor.Click("ExternalEditor.Command"));
+		press(ImGuiKey_Enter);
+		CHECK(countRuns() == runs);
+		editor.RunToCompletion("script.setExternalEditor", { { "command", "" } });
+		press(ImGuiKey_Escape);
+		press(ImGuiKey_Escape);
+		REQUIRE_FALSE(dialog.IsOpen());
+
+		// The class name typed, then an option chosen: back in the field, Enter creates the class.
+		NewScriptDialog& newScript = editor.Layer->GetNewScriptDialog();
+		newScript.Open();
+		editor.Frames(2);
+		editor.Harness.TypeText("DoorOpener");
+		editor.Frames(1);
+		REQUIRE(editor.Click("NewScript.Empty"));
+		editor.Frames(1);
+		REQUIRE_FALSE(ImGui::IsAnyItemActive());
+		REQUIRE(editor.Click("NewScript.Class"));
+		press(ImGuiKey_Enter);
+		CHECK_FALSE(newScript.IsOpen());
+		CHECK(FileSystem::Exists(editor.Context().GetProject()->GetScriptSourceDirectory() / "DoorOpener.cpp"));
 	}
 
 	TEST_CASE("Escape closes the script dialogs, once it has left their fields")

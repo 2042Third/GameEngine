@@ -411,7 +411,7 @@ namespace Strata
 		ImGui::Spacing();
 
 		UI::TextField("NewAnimation.Name", "Name", m_Name, "StrafeLeft", width);
-		const bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
+		bool submitted = ImGui::IsItemDeactivated() && IsEnterPressed();
 		ImGui::Spacing();
 		DrawStart(context, width);
 		ImGui::Spacing();
@@ -421,7 +421,10 @@ namespace Strata
 		UI::ItemTooltip("A clip of its own that follows every change, left and right swapped");
 		FollowName();
 		if (m_Mirror)
+		{
 			UI::TextField("NewAnimation.MirrorName", "Its name", m_MirrorName, "StrafeRight", width);
+			submitted |= ImGui::IsItemDeactivated() && IsEnterPressed();
+		}
 
 		// What stands in the way, before Blender starts for nothing.
 		const BlenderPrograms& programs = context.Context.GetBlenderPrograms();

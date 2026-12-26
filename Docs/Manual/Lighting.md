@@ -296,11 +296,17 @@ it.
 **Bake**, in the probe's section of the Inspector (or **Bake Reflection Probes** in the Sky section, with nothing
 selected, for all of them; agents use `lighting.bakeProbes`), takes the picture: the editor renders what the probe sees, saves it as
 `Assets/Lighting/<scene>/<probe>.hdr` and sets **Capture** to it, in one step you can undo. Bake again after you change
-the lighting or move things: the new picture replaces the probe's earlier one (which goes to the project's trash). A bake
-draws every probe's present picture, the baked probe's own included, so each bake adds a bounce of light, and part of the
-light of the pictures before stays in the new ones: after a large change of the lighting, bake again until the pictures
-no longer change (the showcase's script bakes eight times). Pictures are not taken while the game runs:
-a probe shows the scene as it was baked (a day-night cycle or a moving door is not reflected).
+the lighting or move things: the probe shows the new picture from then on.
+
+The earlier picture stays in the project until you save the scene, since the scene on the disk still names it: close
+without saving, or lose the editor to a crash, and the scene opens with the light it was saved with. With the save,
+bakes' pictures that nothing uses any more go to the project's trash (`.strata/Trash`), however many bakes came before
+it. Undoing past the save brings them back.
+
+A bake draws every probe's present picture, the baked probe's own included, so each bake adds a bounce of light, and
+part of the light of the pictures before stays in the new ones: after a large change of the lighting, bake again until
+the pictures no longer change (the showcase's script bakes eight times). Pictures are not taken while the game runs: a
+probe shows the scene as it was baked (a day-night cycle or a moving door is not reflected).
 
 - **Box Projection** (on by default) makes reflections land where the walls are, as in a room whose walls are the box's
   faces; turn it off for open spaces, where what the probe saw is far away, or fit the box to what bounds the yard.
@@ -318,8 +324,9 @@ a probe shows the scene as it was baked (a day-night cycle or a moving door is n
 
 A probe's picture is fixed, but a game that shows a few times of day can bake one probe per time: give each time its own
 probe entities with the same boxes (a yard and a hut at dawn, golden hour and dusk: six probes, never one probe baked
-three times, since a bake trashes that probe's earlier picture), bake each with the sun, fog and lights of its time and
-only its own probes active, and switch them with `SetActive` from a script. Keep the old probes on for a second with the
+three times, since a probe shows one picture, and the save after the next bake trashes the earlier one), bake each
+with the sun, fog and lights of its time and only its own probes active, and switch them with `SetActive` from a
+script. Keep the old probes on for a second with the
 new ones' **Priority** raised: a probe whose picture is still being prepared is left out, and its box would show the sky
 meanwhile. A script that asks `Assets::GetLoadProgress` of every probe's **Capture** when the game starts keeps them
 loaded, so a switch never waits. The showcase sample (`Samples/Showcase`) works this way.

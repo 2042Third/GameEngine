@@ -142,6 +142,21 @@ TEST_SUITE("Editor.UI.BlenderPage")
 		CHECK(programs.GetUserProgram() == FileSystem::ToUTF8(lts.parent_path()));
 		CHECK(GetText("Blender.Status") == "Uses Blender 4.5.18");
 
+		// Typed, left with a click, and confirmed with Enter afterwards
+		REQUIRE(editor.ReplaceText("Blender.Program", FileSystem::ToUTF8(newest)));
+		REQUIRE(editor.Click("Blender.Status"));
+		editor.Frames(1);
+		REQUIRE_FALSE(ImGui::IsAnyItemActive());
+		REQUIRE(editor.Click("Blender.Program"));
+		editor.Harness.SetKey(ImGuiKey_Enter, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Enter, false);
+		editor.Frames(1);
+		settle();
+		CHECK(programs.GetUserProgram() == FileSystem::ToUTF8(newest));
+		editor.RunToCompletion("blender.setProgram", { { "program", FileSystem::ToUTF8(lts) } });
+		editor.Frames(2);
+
 		// Changed elsewhere while the page is open: the field follows, so Apply has nothing to do.
 		editor.RunToCompletion("blender.setProgram", { { "program", FileSystem::ToUTF8(newest) } });
 		editor.Frames(2);

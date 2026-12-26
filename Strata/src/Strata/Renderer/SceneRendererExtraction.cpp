@@ -922,7 +922,11 @@ namespace Strata
 		for (const uint32_t proxy : m_SelectionProxies)
 		{
 			// What the frame draws of it: meshes and materials it resolved (none of a proxy out of view), once on the GPU.
+			// A selected Mesh Renderer may have no Mesh yet: its proxy then has no slot (the passes find theirs in the spatial
+			// index, which holds none of those).
 			const uint32_t meshSlot = renderScene.GetMeshSlot(proxy);
+			if (meshSlot == RenderScene::c_InvalidIndex)
+				continue;
 			const Mesh* mesh = m_FrameMeshes[meshSlot];
 			const uint32_t count = renderScene.GetInstanceCount(proxy);
 			if (!mesh || count == 0 || mesh->GetSubmeshes().size() != count || !m_SceneGPU->IsResident(proxy))

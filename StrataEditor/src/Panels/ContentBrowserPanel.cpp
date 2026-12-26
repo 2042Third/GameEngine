@@ -15,6 +15,7 @@
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
+#include "UI/FieldDrag.h"
 #include "UI/FileDialogs.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
@@ -849,7 +850,11 @@ namespace Strata
 		if (m_Mode == ViewMode::Grid)
 		{
 			ImGui::SetNextItemWidth(sliderWidth);
+			const float before = m_TileScale;
 			ImGui::SliderFloat("##TileSize", &m_TileScale, c_MinTileScale, c_MaxTileScale, "");
+			if (const std::optional<PropertyValue> start = UI::FieldDrag::TrackLastItem(before))
+				m_TileScale = std::get<float>(*start); // The drag was cancelled
+			UI::ItemProbe::Record("ContentBrowser.TileSize", true, 0, fmt::format("{:.3f}", m_TileScale));
 			if (ImGui::IsItemHovered())
 				UI::Tooltip("Tile size");
 			ImGui::SameLine();

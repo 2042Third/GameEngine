@@ -28,6 +28,7 @@
 #include "UI/EditorFonts.h"
 #include "UI/EditorShell.h"
 #include "UI/EntityIcons.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/KeymapInput.h"
@@ -751,18 +752,33 @@ namespace Strata
 		if (ImGui::BeginPopup("CameraSettings"))
 		{
 			const float fieldWidth = ImGui::GetFontSize() * c_CameraFieldWidthInFontSizes;
-			float fov = camera.GetFOV();
+			// A drag of these that is cancelled (Undo, Escape, a right click) gives the value back (FieldDrag).
+			const float fovBefore = camera.GetFOV();
+			float fov = fovBefore;
 			ImGui::SetNextItemWidth(fieldWidth);
 			if (ImGui::SliderFloat("Field of view", &fov, 10.0f, 120.0f, "%.0f deg"))
 				camera.SetFOV(fov);
-			float clip[2] = { camera.GetNear(), camera.GetFar() };
+			if (const std::optional<PropertyValue> start = UI::FieldDrag::TrackLastItem(fovBefore))
+				camera.SetFOV(std::get<float>(*start));
+			UI::ItemProbe::Record("Viewport.Camera.FieldOfView");
+			const glm::vec2 clipBefore(camera.GetNear(), camera.GetFar());
+			float clip[2] = { clipBefore.x, clipBefore.y };
+			const ImGuiID activeBefore = UI::FieldDrag::GetDrawnActiveItem();
 			ImGui::SetNextItemWidth(fieldWidth);
 			if (ImGui::DragFloat2("Near / far", clip, 0.1f, EditorCamera::c_MinNear, EditorCamera::c_MaxFar, "%.3g") && !camera.SetClipPlanes(clip[0], clip[1]))
 				ST_WARN("The near clip plane must be closer than the far one");
-			float speed = camera.GetFlySpeed();
+			// Two fields: the pair is the owner of a drag of either.
+			if (const std::optional<PropertyValue> start = UI::FieldDrag::Track(ImGui::GetID("ClipPlanes"), clipBefore, activeBefore))
+				camera.SetClipPlanes(std::get<glm::vec2>(*start).x, std::get<glm::vec2>(*start).y);
+			UI::ItemProbe::Record("Viewport.Camera.ClipPlanes");
+			const float speedBefore = camera.GetFlySpeed();
+			float speed = speedBefore;
 			ImGui::SetNextItemWidth(fieldWidth);
 			if (ImGui::DragFloat("Fly speed", &speed, 0.1f, EditorCamera::c_MinFlySpeed, EditorCamera::c_MaxFlySpeed, "%.2f", ImGuiSliderFlags_Logarithmic))
 				camera.SetFlySpeed(speed);
+			if (const std::optional<PropertyValue> start = UI::FieldDrag::TrackLastItem(speedBefore))
+				camera.SetFlySpeed(std::get<float>(*start));
+			UI::ItemProbe::Record("Viewport.Camera.FlySpeed");
 			ImGui::Separator();
 			if (ImGui::MenuItem("Frame Selection", KeymapInput::GetShortcutText(KeymapActions::c_FrameSelection), false, !context.GetSelection().empty()))
 				FrameSelection(context, viewport.GetActiveView());

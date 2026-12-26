@@ -942,9 +942,8 @@ that what works on that card alone shows early.
     probe (baked, then inactive: shots activate it), under the Clear preset's sun at 30 degrees. Its shots
     (`lookdev.sheet`, `.sheet.angle`, `.wet`, `.wet.sunward`, `.tank`) measure the reflections' noise and pattern, and
     `lookdev.patch` (golden hour, `Probe Patch` at the yard probe's place without box projection) shows what the probe fills
-    in. That probe is saved inactive and unbaked and only that shot bakes it: a bake moves its probe's previous capture to the
-    trash, which would leave the saved scene's yard probe naming a trashed capture for every later shot (projects in a
-    `--work` directory are reused: `--fresh-work` after changing `LookDevScene.json`);
+    in. That probe is saved inactive and unbaked and only that shot bakes it, so that no other shot depends on it
+    (projects in a `--work` directory are reused: `--fresh-work` after changing `LookDevScene.json`);
     `lookdev.overcast` (the Overcast preset's 10-degree sun on the ladder and the IOR spheres), `lookdev.lantern.wet` and
     `.lantern.sheet` (at dusk, the sun 3 degrees below the horizon: the lanterns' glints on the wet plane and the sheet) and
     their `.sized` forms (both lanterns' `SourceRadius` 0.06, the bulbs' radius, set by a `Setup` step so the scene still
@@ -4913,7 +4912,9 @@ editor, previewed in the Scene view while the scene is edited.
     kit widget records its rectangle in `UI::ItemProbe` under its id. A field whose text becomes an edit when it ends (a
     name: one undo step) is a `UI::CommitTextField`, drawn under an id of the item it edits (`PushID`): a field that
     starts showing another item is another field, so what was typed for the first is dropped, never given to the second,
-    and a field left for another still commits. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
+    and a field left for another still commits. A dialog's field confirms with Enter whenever the dialog's button could be
+    pressed, whoever filled it in: it asks `ImGui::IsItemDeactivated` and the key, never `IsItemDeactivatedAfterEdit`, which
+    says nothing of a proposed name nobody typed over. A name chosen from a list (a skeleton's joints) is a `UI::NameCombo`:
     search field, clipped list, the typed name when the list lacks it; Enter picks the name typed (case ignored), else
     the only match, else the text as typed. Where only a name of the list means something (`onlyNames`: a model's clips)
     Enter takes the first match, which is marked, and nothing else can be picked.
@@ -5898,9 +5899,14 @@ editor, previewed in the Scene view while the scene is edited.
   step cut off until the step can no longer merge), and
   the field gives back the value it started from as a `PropertyEditResult` with `Cancelled` (a view that commits when an
   edit is `Finished` commits nothing then). `DrawPropertyWidget` tracks its fields; a field drawn with ImGui itself calls
-  `FieldDrag::TrackLastItem`. It works in a modal dialog too (Array's fields), where every other shortcut waits. While the
-  mouse holds any other item, undo and redo do nothing. Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered
-  to `.stscene`, then `scene.open` through the runner once the question about unsaved changes is answered
+  `FieldDrag::TrackLastItem`, also one of the editor's own settings, which have no undo step (the Scene view's camera and
+  snap steps, the Content Browser's tile size) and one that sends its value when the drag ends (the graph debugger's
+  parameters). A drag over several entities of the running game, which has no step to drop either, gives each its own
+  value back, also one that was selected while it ran (`UI/RunningDrag.h`, which the Inspector's rows and the UI Rect
+  drawer's follow). It works in a modal dialog too (Array's fields), where every other shortcut waits. While the mouse
+  holds any other item, undo and redo do nothing.
+  Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
+  `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
   End) are `Route::Focused` shortcuts of the Hierarchy and the Viewport (`UI/EditorActions.h`,
   `HandleSelectionShortcuts`): a key pressed in another panel never edits the scene; with the Blender preset the Scene
@@ -11132,10 +11138,25 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   taken; names are the entities' IDs since names are unique only among siblings). A room's views are also read back with
   their depths, beside the sky's alone from a second renderer, and its light by place (above) is written and imported as
   `<probe id> light.hdr`; a probe that is no room gets none and lets go of one it had. Once imported, one undo step
-  (`EditorActionGroup`): an `AssetCreateAction` per file, the probes' `Capture` and `RoomLight` in a `SceneEditTransaction`, and an
-  `AssetTrashAction` for each earlier file that a bake made for that probe (its ID's name in that folder) and nothing
-  else uses (the open scene counts as it is in memory, `AssetReferences::IgnoreSavedOpenScene`: its saved file naming the
-  earlier capture until the next save keeps nothing, also on redo); any other texture a `Capture` or `RoomLight` named stays untouched.
+  of the scene sets the probes' `Capture` and `RoomLight` (a `SceneEditTransaction`; no file belongs to the step).
+  *Files of bakes* (`Editor/BakedProbeFiles`, `EditorContext::GetBakedProbeFiles`): the scene on the disk names the
+  earlier captures until it is saved, and the recovery journal the ones it was written with, so neither a bake nor its
+  undo or redo moves a file; a bake that trashed the earlier ones left the saved scene without its light when the
+  person left without saving. The bake makes the files it made and those it replaced known (`Track`; of the replaced
+  ones only what an earlier bake made for that probe, its ID's name in that folder: any other texture a `Capture` or
+  `RoomLight` named stays untouched). Once a save of the scene, prefab or world is published, `Update` moves the known
+  files that nothing uses to the trash (`AssetReferences::FindUnused`: no asset's recorded references, not the
+  project, no entity of the edited or parked scene in memory), a few a frame. It waits, over frames, while a save writes
+  or documents are searched for references: a save still queued may name what the last one dropped. It observes the undo
+  stack, and a step after which something names a trashed file again brings it back by the same test: an entity the step
+  touched, or a document it wrote or restored (a prefab's apply undone, a scene's delete undone; looked at again once the
+  document was searched). A file that cannot come back is reported once and tried again with every step that names it, and
+  new files never take a trashed one's name (`MakeName`). When the scene goes (`OnSceneGoes`: another scene, prefab edit
+  mode's end, the project closed), what neither its file nor its unsaved changes, kept as recovery data, name goes to
+  the trash; while the disk's references are not known that happens under the next scene, and when the project closes
+  then (`OnProjectCloses`), unused files stay and trashed ones that a step or a document may name again come back.
+  Nothing follows a file over sessions: one that only discarded or recovered changes named stays in the project, unused,
+  until it is deleted by hand.
   The staging folder goes with the command, also on failure, on an I/O job after the job writing it and the import's
   copy reading it (`ProbeBake::RemoveStaging`: a bake cancelled while it writes or copies would otherwise remove the folder
   beside them on the other I/O thread); a bake that ends while its import copies (cancelled by the runner, `CancelAll`)
@@ -12337,15 +12358,14 @@ where the last sun passes beside the bus (the checks' rule 7); at 32 the bus's s
 and the fuel tank's near end, which came out near black. A change to a station's sun or to what stands in the yard runs
 `check` before anything is baked.
 Each has two baked reflection probe entities, `Probe.<Dawn, Golden or Dusk>.<Yard or Hut>`, never two probes baked three times
-(a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only its own probes
-active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
+(the save after a bake trashes the capture an earlier bake made for that entity). `bake` sets each station with only
+its own probes active and bakes them eight times (`BAKE_PASSES`), Golden last, the saved station. A bake draws the probes' present
 captures, the baked probe's own too, so every pass adds a bounce and a few passes leave captures that depend on those the
 project held: two passes begun from the sample's earlier captures left the dusk hut's 18% above where it settles. A pass
 leaves about 0.16 of the difference in the hut; after eight, bakes begun from different captures agree to 0.01% in every
 64 x 64 block's mean, so one run reproduces the committed captures (`selftest` holds the script to the probes' table:
-`check_bake`). Rebake after any change the probes see, only through `bake`, and never in a session that does not save
-(the old captures would be trashed under the saved scene). The hut's interior takes two boxes that show one capture. The
-upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
+`check_bake`). Rebake after any change the probes see, only through `bake`. The hut's interior takes two boxes that show one capture.
+The upright one ends at the walls' outer faces and fades across their thickness, so nothing outside takes the dark interior's
 light and the cut faces of its doorway turn from one light to the other without a line. Its child, `Probe.<station>.HutRoof`
 (`SHARED_PROBES`), covers the space from above the door's head to within the roof's sheets with a blend of 2 cm and leans with
 the roof: without it the walls' tops and the rafters took the yard's light. One box for both, leaning and with the short
