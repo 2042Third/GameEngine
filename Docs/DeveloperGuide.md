@@ -9815,7 +9815,7 @@ probe-field levels and local lights follow.
     ```sh
     python -I Tools/ReferencePictures.py --output pictures                       # every scene, about an hour in Debug
     python -I Tools/ReferencePictures.py --output pictures --scenes Yard --size 1920x1080 --paths 1024   # with a Release build
-    python -I Tools/ReferencePictures.py --output pictures --level Low           # the engine's GI at Low (High by default)
+    python -I Tools/ReferencePictures.py --output pictures --level HighTraced    # the engine's GI at another level (High by default)
     ```
 
     It runs the suite `ReferencePictures` of `StrataTests` (the build folder's first of Release, Dist and Debug that has the
