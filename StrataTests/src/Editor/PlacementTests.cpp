@@ -1135,6 +1135,31 @@ TEST_SUITE("Editor.UI.Placement")
 		CHECK_FALSE(warned);
 	}
 
+	TEST_CASE("Dragging a file of animations alone over the Scene view says that there is nothing to place")
+	{
+		CrateEditor setup("PlacementUIClips");
+		HarnessEditor& editor = setup.Editor;
+		EditorAssetManager& assets = *editor.Context().GetAssetManager();
+		nlohmann::json document = CreateSkinnedArmDocument();
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		REQUIRE(FileSystem::WriteText(assets.GetAssetDirectory() / "Moves" / "Moves.gltf", JsonUtils::Dump(document)));
+		assets.Scan();
+		const AssetHandle clips = assets.FindAssetByPath("Moves/Moves.gltf");
+		REQUIRE(clips.IsValid());
+		const size_t history = setup.GetHistorySize();
+		const ImVec2 from = setup.ShowTile(clips, "Moves");
+		DragAsset(editor, from, setup.ImagePoint(0.5f, 0.5f), 6);
+		CHECK(setup.GetPreview().GetKind() == PlacementPreview::Kind::Refused);
+		const std::optional<UI::ItemProbe::Item> label = UI::ItemProbe::Find("Viewport.PlacementLabel");
+		REQUIRE(label);
+		CHECK_MESSAGE(label->Text.find("Moves holds only animations") == 0, label->Text);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(3);
+		CHECK(setup.GetHistorySize() == history);
+	}
+
 	TEST_CASE("Escape cancels a drag: the ghost goes and the release drops nothing")
 	{
 		CrateEditor setup("PlacementUIEscape");

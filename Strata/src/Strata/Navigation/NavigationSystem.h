@@ -2,8 +2,11 @@
 
 #include "Strata/Navigation/NavAgentCrowd.h"
 #include "Strata/Navigation/NavMeshQuery.h"
+#include "Strata/Navigation/NavigationComponents.h"
 #include "Strata/Scene/SceneServices.h"
 #include "Strata/Scene/SceneSystem.h"
+
+#include <entt/entt.hpp>
 
 namespace Strata
 {
@@ -24,7 +27,7 @@ namespace Strata
 		void OnRuntimeStop() override;
 		void OnFixedUpdate(float timestep) override;
 
-		NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u) override;
+		NavPathStatus FindPath(const glm::vec3& from, const glm::vec3& to, std::vector<glm::vec3>& outPoints, uint32_t areaMask = ~0u, UUID* outDoor = nullptr) override;
 		std::optional<glm::vec3> FindClosestPoint(const glm::vec3& position, float maxDistance) override;
 		std::optional<NavRaycastHit> Raycast(const glm::vec3& from, const glm::vec3& to) override;
 		std::optional<glm::vec3> GetRandomPoint(const glm::vec3& center, float radius, uint32_t seed) override;
@@ -42,10 +45,14 @@ namespace Strata
 		const NavMeshQuery* GetQuery();
 		const NavAgentCrowd& GetCrowd() const { return m_Crowd; }
 	private:
+		// The step of a scene that has agents.
+		void StepAgents(float timestep);
 		// Agents wait without a mesh: the console says why once per play (no surface, or a surface never baked).
 		void WarnWithoutMesh();
 
 		Scene& m_Scene;
+		// The scene's agents, looked up once: a scene without them costs a size check per step.
+		const entt::storage_for_t<NavAgentComponent>* m_AgentStorage = nullptr;
 		NavMeshQueryCache m_Query;
 		NavAgentCrowd m_Crowd;
 		bool m_WarnedWithoutMesh = false;

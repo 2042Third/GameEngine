@@ -20,6 +20,10 @@ namespace Strata
 
 		void Update(const glm::mat4& viewProjection);
 
+		// Culls with this plane instead of the near one (reversed-Z: depth 1): a view that starts at a mirror's plane sees nothing
+		// behind it, and nothing between it and the camera. Inward-facing like the others, its normal of unit length.
+		void ReplaceNearPlane(const glm::vec4& plane) { m_Planes[5] = plane; }
+
 		bool IsPointVisible(const glm::vec3& point) const;
 		bool IsSphereVisible(const glm::vec3& center, float radius) const;
 		bool IsAABBVisible(const AABB& box) const;

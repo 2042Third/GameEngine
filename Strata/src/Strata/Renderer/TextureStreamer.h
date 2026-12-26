@@ -44,7 +44,8 @@ namespace Strata
 		// Detail rises at once and falls only once it was not needed for this long (SetIdleDropSeconds), or for a budget:
 		// levels memory has room for stay while the view looks elsewhere, instead of being read again when it looks back.
 		static constexpr double c_IdleDropSeconds = 30.0;
-		// A texture nobody needed for twice the idle drop time is forgotten (its tail stays).
+		// A texture nobody needed for twice the idle drop time is forgotten (its tail stays), but never before its levels had
+		// the idle drop time to go in.
 		static constexpr double c_ForgetFactor = 2.0;
 
 		// The level a texture with `mipCount` levels of `size` texels (its larger side) needs where one unit of its
@@ -129,6 +130,7 @@ namespace Strata
 			double HeldSeconds = 0.0;      // When a frame last needed Level or finer
 			uint64_t LastNeededFrame = 0;  // The latest frame that needed it at all
 			double LastNeededSeconds = 0.0; // When that frame ended
+			double ForgetSeconds = 0.0;     // With c_NoLevel: when the target is forgotten
 			// What the frame being recorded needs of it so far (AddNeed), which Update turns into the members above: kept here,
 			// so that a frame that needs what the one before needed allocates nothing.
 			Need Pending;

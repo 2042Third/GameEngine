@@ -33,9 +33,9 @@ TEST_SUITE("Renderer.RayTracingSupport")
 	{
 		CHECK(Everything().HasExtensions());
 		CHECK(GetRayQueryUnavailableReason(true, Everything()).empty());
-		CHECK(GetRayQueryUnavailableReason(false, Everything()) == "Ray tracing is switched off (--no-ray-tracing)");
+		CHECK(GetRayQueryUnavailableReason(false, Everything()) == "Ray tracing is switched off: start without --no-ray-tracing");
 		// Switched off comes first: what the device lacks does not matter then.
-		CHECK(GetRayQueryUnavailableReason(false, VulkanRayTracingOffer()) == "Ray tracing is switched off (--no-ray-tracing)");
+		CHECK(GetRayQueryUnavailableReason(false, VulkanRayTracingOffer()) == "Ray tracing is switched off: start without --no-ray-tracing");
 	}
 
 	TEST_CASE("Each missing part leaves the device without ray queries and is named")
@@ -57,6 +57,7 @@ TEST_SUITE("Renderer.RayTracingSupport")
 			offer.*parts[index].first = false;
 			const std::string reason = GetRayQueryUnavailableReason(true, offer);
 			CHECK(reason.starts_with("No ray tracing: "));
+			CHECK(reason.ends_with("(a newer one may have it)"));
 			CHECK(reason.find(parts[index].second) != std::string::npos);
 			// The features may only be asked for when all four extensions, the first four parts, are there.
 			CHECK(offer.HasExtensions() == (index >= 4));

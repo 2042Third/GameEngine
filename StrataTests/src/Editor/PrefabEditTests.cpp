@@ -419,6 +419,30 @@ TEST_SUITE("Editor.PrefabEdit")
 		CHECK(harness.Intensity(fresh) == 7.0);
 	}
 
+	TEST_CASE("Import settings changed while a prefab is edited make the scene's own step of them leave, never the steps before it")
+	{
+		EditHarness harness("PrefabEditImportSettings");
+		REQUIRE(FileSystem::WriteBytes(harness.Directory / "Assets" / "Brick.png", Tests::CreateSolidPNG(8, 8, 200, 60, 30)));
+		harness.Context.GetAssetManager()->Scan();
+		const LampScene setup(harness);
+		auto setMaxSize = [&](int size) { harness.Run("asset.setImportSettings", { { "asset", "Brick.png" }, { "settings", { { "MaxSize", size } } } }); };
+		setMaxSize(512);
+		CHECK(harness.History().size() == setup.History.size() + 1);
+
+		harness.Run("prefab.edit", { { "prefab", setup.Prefab } });
+		setMaxSize(256);
+		CHECK(harness.History() == std::vector<std::string> { "Set Max Size of 'Brick.png'" });
+		harness.Run("prefab.endEdit");
+
+		const std::string error = harness.Fail("edit.undo").Error;
+		CHECK_MESSAGE(error.find("'Brick.png' changed since: Max Size (MaxSize) is 256 and was 512. This step left the history: undo again for the one before it") != std::string::npos, error);
+		CHECK(harness.Run("asset.info", { { "asset", "Brick.png" } })["importSettings"]["MaxSize"] == 256);
+		CHECK(harness.History() == setup.History);
+		harness.Run("edit.undo");
+		CHECK_FALSE(harness.Context.GetEditScene()->FindEntityByName("Unsaved"));
+		CHECK(harness.Run("scene.info")["modified"] == false);
+	}
+
 	TEST_CASE("Prefab edit mode refuses models, play, Save As, the prefab inside itself and leaving with unsaved changes")
 	{
 		EditHarness harness("PrefabEditRefusals");

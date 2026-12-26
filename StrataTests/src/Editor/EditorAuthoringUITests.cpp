@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Animation/SkinnedGltf.h"
 #include "Audio/AudioTestUtils.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/CommandTestUtils.h"
@@ -618,6 +619,13 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		const ComponentInfo* decal = ComponentRegistry::Find("Decal");
 		REQUIRE(decal);
 		CHECK(std::string(UI::GetComponentIcon(*decal)) == Icons::Sticker);
+		// So is a mirror one.
+		Entity mirror = scene.CreateEntity("Mirror");
+		mirror.AddComponent<PlanarReflectionComponent>();
+		CHECK(icon(mirror) == Icons::MirrorRectangular);
+		const ComponentInfo* plane = ComponentRegistry::Find("PlanarReflection");
+		REQUIRE(plane);
+		CHECK(std::string(UI::GetComponentIcon(*plane)) == Icons::MirrorRectangular);
 	}
 
 	TEST_CASE("UI components and UI elements get the icons of the UI presets")
@@ -931,9 +939,11 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("InspectorOverridesMenu") / "Game") }, { "name", "Game" } });
 		const UUID lamp = editor.Create("Lamp", { { "components", { { "PointLight", { { "Intensity", 2.0 } } } } } });
 		editor.Create("Bulb", { { "parent", UUIDToJson(lamp) }, { "components", { { "PointLight", { { "Intensity", 3.0 } } } } } });
+		editor.Create("Shade", { { "parent", UUIDToJson(lamp) } });
 		editor.Run("prefab.create", { { "entities", { UUIDToJson(lamp) } }, { "path", "Prefabs/Lamp.stprefab" } });
 		const UUID instance = *UUIDFromJson(editor.Run("prefab.instantiate", { { "prefab", "Prefabs/Lamp.stprefab" } })["id"]);
 		const UUID bulb = editor.Get(instance).GetChildren().front().GetUUID();
+		const UUID shade = editor.Get(instance).GetChildren().back().GetUUID();
 		editor.Run("component.set", { { "entity", UUIDToJson(instance) }, { "component", "PointLight" }, { "values", { { "Intensity", 7.0 } } } });
 		editor.Run("component.set", { { "entity", UUIDToJson(bulb) }, { "component", "PointLight" }, { "values", { { "Intensity", 8.0 } } } });
 		editor.Run("selection.set", { { "entities", { UUIDToJson(bulb) } } });
@@ -965,6 +975,27 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		REQUIRE(UI::ItemProbe::Find("Inspector.Prefab.Overrides").has_value());
 		CHECK(UI::ItemProbe::Find("Inspector.Prefab.Overrides")->Text == "Overrides (0)");
 		CHECK(UI::ItemProbe::Find("Inspector.PointLight.Intensity.Label")->Color == 0);
+
+		// Without a difference there is nothing to revert. A part put below another one is no override, and Revert All puts it back.
+		const auto openMenu = [&editor]
+		{
+			editor.Pause();
+			REQUIRE(editor.Click("Inspector.Prefab.Overrides"));
+			editor.Frames(2);
+			REQUIRE(UI::ItemProbe::Find("Inspector.Prefab.RevertAll").has_value());
+		};
+		openMenu();
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Prefab.RevertAll")->Enabled);
+		editor.Press(ImGuiKey_Escape);
+		editor.Run("entity.setParent", { { "entity", UUIDToJson(shade) }, { "parent", UUIDToJson(bulb) } });
+		editor.Run("selection.set", { { "entities", { UUIDToJson(instance) } } });
+		editor.Frames(3);
+		REQUIRE(editor.Get(instance).GetComponent<PrefabInstanceComponent>().Overrides.empty());
+		openMenu();
+		REQUIRE(UI::ItemProbe::Find("Inspector.Prefab.RevertAll")->Enabled);
+		REQUIRE(editor.Click("Inspector.Prefab.RevertAll"));
+		editor.Frames(2);
+		CHECK(editor.Get(shade).GetParent().GetUUID() == instance);
 	}
 
 	TEST_CASE("An instance's overridden script fields are marked, and revert from their label's menu")
@@ -1469,6 +1500,18 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(editor.UndoPosition() == position + 4);
 	}
 
+	TEST_CASE("A size along an entity's X and Z is labeled X and Z")
+	{
+		AuthoringEditor editor;
+		const UUID id = editor.Create("Mirror", { { "components", { { "PlanarReflection", { { "Size", { 3, 5 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Inspector.PlanarReflection.Size.X"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.Size.Y"));
+		REQUIRE(editor.Click("Inspector.PlanarReflection.Size.Z"));
+		CHECK(editor.Get(id).GetComponent<PlanarReflectionComponent>().Size == glm::vec2(3.0f, PlanarReflectionComponent().Size.y));
+	}
+
 	TEST_CASE("Dragging the yaw of several entities past 90 degrees turns them past 90 degrees")
 	{
 		AuthoringEditor editor;
@@ -1965,6 +2008,20 @@ TEST_SUITE("Editor.UI.Inspector")
 		REQUIRE(lastCommand());
 		CHECK(lastCommand()->Command == "lighting.bakeProbes");
 		CHECK(lastCommand()->Parameters == nlohmann::json { { "entities", nlohmann::json::array({ probe }) } });
+		// A baked room without its light by place (a bake made before 0.11) says to bake it again; an open probe, a room never
+		// baked and one baked since do not.
+		const auto setProbe = [&](const nlohmann::json& values)
+		{
+			editor.Run("component.set", { { "entity", probe }, { "component", "ReflectionProbe" }, { "values", values } });
+			editor.Frames(2);
+			return UI::ItemProbe::Find("Inspector.ReflectionProbe.Stale").has_value();
+		};
+		const nlohmann::json texture = UUIDToJson(BuiltinAssets::BlockoutGridTexture);
+		CHECK_FALSE(setProbe({ { "Room", true } }));
+		CHECK(setProbe({ { "Capture", texture } }));
+		CHECK(editor.ProbeText("Inspector.ReflectionProbe.Stale") == "Baked before 0.11: bake again");
+		CHECK_FALSE(setProbe({ { "RoomLight", texture } }));
+		CHECK_FALSE(setProbe({ { "RoomLight", nullptr }, { "Room", false } }));
 		// Fit to Room (lighting.fitProbe: here no room surrounds it, so it fails, changes nothing and bakes nothing).
 		const size_t beforeFit = editor.UndoPosition();
 		REQUIRE(editor.Click("Inspector.ReflectionProbe.Fit"));
@@ -2073,13 +2130,23 @@ TEST_SUITE("Editor.UI.Inspector")
 			REQUIRE(editor.Click("Inspector.Sky"));
 		editor.Frames(1);
 
-		const size_t steps = editor.Context().GetUndoStack().GetPosition();
+		const size_t steps = editor.UndoPosition();
+		const float intensity = sun.GetComponent<DirectionalLightComponent>().Intensity;
 		REQUIRE(editor.Click("Inspector.ExtractSun"));
 		REQUIRE(editor.FramesUntil([&]() { return assets->GetImportSettings(map)["RemoveSun"] == true && assets->GetImportInfo(map).Imported; },
 			std::chrono::seconds(30)));
 		// The light took the map's sun (Sky.hdr's 900-nit texel times its solid angle and the sky's Intensity of 0.7), one step.
 		CHECK(sun.GetComponent<DirectionalLightComponent>().Intensity == doctest::Approx(80.3f).epsilon(0.02));
-		CHECK(editor.Context().GetUndoStack().GetPosition() > steps);
+		// Both of the button's commands are one step: undone together, redone together.
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == "Extract Sun");
+		REQUIRE(editor.Context().Undo());
+		CHECK(assets->GetImportSettings(map)["RemoveSun"] == false);
+		CHECK(sun.GetComponent<DirectionalLightComponent>().Intensity == intensity);
+		REQUIRE(editor.Context().Redo());
+		CHECK(assets->GetImportSettings(map)["RemoveSun"] == true);
+		CHECK(sun.GetComponent<DirectionalLightComponent>().Intensity == doctest::Approx(80.3f).epsilon(0.02));
+		REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(map) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }, std::chrono::seconds(30)));
 		std::vector<std::string> commands;
 		for (const CommandJournalEntry& entry : editor.Context().GetJournal().GetEntries())
 		{
@@ -2094,6 +2161,81 @@ TEST_SUITE("Editor.UI.Inspector")
 		editor.Run("component.set", { { "entity", "F7E0000000000007" }, { "component", "SkyLight" }, { "values", { { "Source", "Procedural" } } } });
 		editor.Frames(2);
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.ExtractSun").has_value());
+	}
+
+	TEST_CASE("Extract Sun joins only the steps its own commands recorded, and its undo gives up only the map when the map changed since")
+	{
+		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringExtractSunSteps"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle map = assets->FindAssetByPath("Textures/Sky.hdr");
+		REQUIRE(map.IsValid());
+		const Entity sun = editor.Context().GetEditScene()->GetEntityByUUID(*UUIDFromJson("F7E0000000000003"));
+		REQUIRE(sun);
+		const UndoStack& history = editor.Context().GetUndoStack();
+		auto setRemoveSun = [&](bool remove) { editor.RunToCompletion("asset.setImportSettings", { { "asset", UUIDToJson(map) }, { "settings", { { "RemoveSun", remove } } } }); };
+		auto setIntensity = [&](float intensity)
+		{
+			editor.Run("component.set", { { "entity", "F7E0000000000003" }, { "component", "DirectionalLight" }, { "values", { { "Intensity", intensity } } } });
+		};
+		auto intensity = [&]() { return sun.GetComponent<DirectionalLightComponent>().Intensity; };
+		auto pressButton = [&]()
+		{
+			editor.Context().ClearSelection();
+			editor.Frames(2);
+			if (!UI::ItemProbe::Find("Inspector.ExtractSun").has_value())
+				REQUIRE(editor.Click("Inspector.Sky"));
+			editor.Frames(1);
+			REQUIRE(editor.Click("Inspector.ExtractSun"));
+			REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(map) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }, std::chrono::seconds(30)));
+			CHECK(assets->GetImportSettings(map)["RemoveSun"] == true);
+		};
+
+		// The light is the map's sun already (an agent ran the first command alone): the person's step before is not the button's.
+		setRemoveSun(false);
+		editor.RunToCompletion("lighting.extractSun");
+		const std::string lightStep = history.GetUndoName();
+		const float extracted = intensity();
+		editor.Run("entity.rename", { { "entity", "F7E0000000000003" }, { "name", "My Sun" } });
+		size_t steps = editor.UndoPosition();
+		pressButton();
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(history.GetUndoName() == "Set Remove Sun of 'Sky.hdr'");
+		REQUIRE(editor.Context().Undo());
+		CHECK(assets->GetImportSettings(map)["RemoveSun"] == false);
+		CHECK(sun.GetName() == "My Sun");
+
+		// The map's sun is gone already: the light's step is its own.
+		setRemoveSun(true);
+		setIntensity(5.0f);
+		steps = editor.UndoPosition();
+		pressButton();
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(history.GetUndoName() == lightStep);
+
+		// The map's settings changed since the button: the undo gives up that part, and the next one takes the light back.
+		setRemoveSun(false);
+		setIntensity(5.0f);
+		pressButton();
+		REQUIRE(history.GetUndoName() == "Extract Sun");
+		steps = editor.UndoPosition();
+		const std::filesystem::path meta = assets->GetAssetDirectory() / "Textures" / "Sky.hdr.meta";
+		const std::optional<std::string> text = FileSystem::ReadText(meta);
+		REQUIRE(text);
+		std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+		REQUIRE(document);
+		(*document)["ImportSettings"]["RemoveSun"] = true;
+		(*document)["ImportSettings"]["MaxSize"] = 16;
+		REQUIRE(FileSystem::WriteText(meta, JsonUtils::Dump(*document, 1, '\t')));
+		std::string error;
+		CHECK_FALSE(editor.Context().Undo(&error));
+		CHECK_MESSAGE(error.find("That part left the step") != std::string::npos, error);
+		CHECK(editor.UndoPosition() == steps);
+		CHECK(intensity() == extracted);
+		REQUIRE(editor.Context().Undo());
+		CHECK(intensity() == 5.0f);
+		CHECK(editor.UndoPosition() == steps - 1);
+		REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(map); }, std::chrono::seconds(30)));
 	}
 
 	TEST_CASE("Make Area Light in a row's menu and in the Mesh Renderer's runs lighting.makeAreaLight as the person's, never while playing")
@@ -2940,6 +3082,117 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
 	}
 
+	TEST_CASE("Ctrl+Z takes an applied import setting back in the Asset tab, and leaves what was edited since")
+	{
+		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringImportUndo"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle texture = assets->FindAssetByPath("Textures/Checker.png");
+		REQUIRE(texture.IsValid());
+		REQUIRE(editor.Context().SetInspectedAsset(texture));
+		editor.Frames(2);
+		const nlohmann::json original = assets->GetImportSettings(texture);
+		const bool mips = original.value("GenerateMips", true);
+		const bool flip = original.value("FlipVertically", false);
+		const size_t position = editor.UndoPosition();
+		auto finishImport = [&]()
+		{
+			REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(texture) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }));
+			editor.Frames(2);
+		};
+		auto pressUndo = [&]()
+		{
+			editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			editor.Harness.SetKey(ImGuiKey_Z, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Z, false);
+			editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			editor.Frames(2);
+		};
+
+		REQUIRE(editor.Click("AssetInspector.Import.GenerateMips"));
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		REQUIRE(assets->GetImportSettings(texture).value("GenerateMips", true) != mips);
+		CHECK(editor.UndoPosition() == position + 1);
+		CHECK(editor.Context().GetUndoStack().GetUndoName() == "Set Generate Mips of 'Checker.png'");
+
+		// Another setting is edited and not applied yet.
+		REQUIRE(editor.Click("AssetInspector.Import.FlipVertically"));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+		pressUndo();
+		CHECK(editor.UndoPosition() == position);
+		CHECK(assets->GetImportSettings(texture) == original);
+		finishImport();
+		CHECK(assets->GetImportInfo(texture).Error.empty());
+		// The draft holds that edit alone: applied, the setting that was undone stays undone.
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		CHECK(assets->GetImportSettings(texture).value("GenerateMips", !mips) == mips);
+		CHECK(assets->GetImportSettings(texture).value("FlipVertically", flip) != flip);
+		// With nothing edited, the tab follows an undo.
+		pressUndo();
+		finishImport();
+		CHECK(assets->GetImportSettings(texture) == original);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled);
+
+		// A setting edited and not applied keeps the person's value when somebody else changes the same one: Apply sends it.
+		REQUIRE(editor.Click("AssetInspector.Import.MaxSize"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("AssetInspector.Import.MaxSize.1024"));
+		editor.RunToCompletion("asset.setImportSettings", { { "asset", UUIDToJson(texture) }, { "settings", { { "MaxSize", 512 } } } });
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AssetInspector.Import.MaxSize")->Text == "1024");
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		CHECK(assets->GetImportSettings(texture)["MaxSize"] == 1024);
+		pressUndo();
+		finishImport();
+		CHECK(assets->GetImportSettings(texture)["MaxSize"] == 512);
+	}
+
+	TEST_CASE("The Asset tab says why an import failed until its settings change, also while another setting is edited")
+	{
+		AuthoringEditor editor({}, WithFeatureProject("EditorAuthoringImportError"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		const AssetHandle texture = assets->FindAssetByPath("Textures/Checker.png");
+		REQUIRE(texture.IsValid());
+		REQUIRE(editor.Context().SetInspectedAsset(texture));
+		editor.Frames(2);
+		auto finishImport = [&]()
+		{
+			REQUIRE(editor.FramesUntil([&]() { return !assets->IsImportPending(texture) && editor.Layer->GetCommandRunner().GetPendingCount() == 0; }));
+			UI::ItemProbe::Clear();
+			editor.Frames(2);
+		};
+
+		// The file is damaged when the setting is applied, and whole again when the setting is taken back.
+		const std::filesystem::path file = assets->GetAssetDirectory() / "Textures" / "Checker.png";
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(file);
+		REQUIRE(bytes);
+		REQUIRE(FileSystem::WriteBytes(file, std::vector<uint8_t> { 'n', 'o' }));
+		REQUIRE(editor.Click("AssetInspector.Import.GenerateMips"));
+		REQUIRE(editor.Click("AssetInspector.Apply"));
+		finishImport();
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.ApplyError").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.ApplyError")->Text.empty());
+
+		// Editing another setting does not make the import any better.
+		REQUIRE(editor.Click("AssetInspector.Import.FlipVertically"));
+		UI::ItemProbe::Clear();
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("AssetInspector.ApplyError").has_value());
+
+		REQUIRE(FileSystem::WriteBytes(file, *bytes));
+		editor.Run("edit.undo");
+		finishImport();
+		CHECK(assets->GetImportInfo(texture).Error.empty());
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.ApplyError").has_value());
+		CHECK(UI::ItemProbe::Find("AssetInspector.Apply")->Enabled); // The other edit waits, as before
+	}
+
 	TEST_CASE("Apply sends only the changed settings: a setting the importer does not describe stays in the .meta")
 	{
 		// A .meta written by another engine version, holding a setting this importer does not know.
@@ -3193,9 +3446,92 @@ TEST_SUITE("Editor.UI.AssetInspector")
 		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.Animations").has_value(); }));
 		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.Skeletons"));
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Skeletons")->Text == std::to_string(skeletons));
-		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations));
+		// One of the arm's clips is made by the file beside it: the count says so, its row and its own tab say from what.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Animations")->Text == std::to_string(animations) + " (1 mirrored)");
 		// They are named, not counted among the other sub-assets.
 		CHECK(UI::ItemProbe::Find("AssetInspector.Model.Other").has_value() == (others > 0));
+		const nlohmann::json mirrored = editor.RunToCompletion("animation.info", { { "asset", UUIDToJson(model) } })["clips"];
+		const auto clip = std::find_if(mirrored.begin(), mirrored.end(), [](const nlohmann::json& entry) { return entry["origin"] == "Mirror"; });
+		REQUIRE(clip != mirrored.end());
+		const std::string row = "AssetInspector.Clips." + (*clip)["name"].get<std::string>();
+		// The list is below the model's import settings and its picture; the clips that are not the model's own come first.
+		const std::optional<UI::ItemProbe::Item> count = UI::ItemProbe::Find("AssetInspector.Model.Animations");
+		REQUIRE(count);
+		editor.Harness.MoveMouse(ImVec2((count->Min.x + count->Max.x) * 0.5f, ImGui::GetIO().DisplaySize.y * 0.6f));
+		CHECK(editor.FramesUntil([&]()
+		{
+			editor.Harness.ScrollMouse(-5.0f);
+			return UI::ItemProbe::Find(row).has_value();
+		}));
+		REQUIRE(UI::ItemProbe::Find(row));
+		CHECK_MESSAGE(UI::ItemProbe::Find(row)->Text.find("mirrors ") == 0, UI::ItemProbe::Find(row)->Text);
+		editor.Run("selection.set", { { "asset", (*clip)["asset"] } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Clip.Origin").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Clip.Origin"));
+		const std::string origin = UI::ItemProbe::Find("AssetInspector.Clip.Origin")->Text;
+		CHECK_MESSAGE(origin.find("Mirrored from ") == 0, origin);
+		CHECK_MESSAGE(origin.find("kept in Arm.gltf.stkeys") != std::string::npos, origin);
+		// A clip of the model's own file says nothing of the kind.
+		editor.Run("selection.set", { { "asset", UUIDToJson(DeriveSubAssetHandle(model, "Animation/Wave")) } });
+		editor.Frames(6);
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Clip.Origin"));
+	}
+
+	TEST_CASE("A file of clips alone says so in the Asset tab, without a size, a preview or Add to Scene")
+	{
+		AuthoringEditor editor({ ImVec2(1600.0f, 1200.0f), 1.0f }, WithFeatureProject("EditorAuthoringClipsAlone"));
+		EditorAssetManager* assets = editor.Context().GetAssetManager();
+		REQUIRE(assets);
+		nlohmann::json document = Tests::CreateSkinnedArmDocument();
+		document.erase("meshes");
+		document.erase("skins");
+		document["nodes"][0] = { { "name", "Arm" } };
+		const std::filesystem::path file = Tests::CreateTemporaryDirectory("EditorAuthoringClipsAloneFile") / "Moves.gltf";
+		REQUIRE(FileSystem::WriteText(file, JsonUtils::Dump(document)));
+		std::string error;
+		const AssetHandle clips = assets->ImportExternalFile(file, "Models", &error);
+		REQUIRE_MESSAGE(clips.IsValid(), error);
+		editor.Run("selection.set", { { "asset", UUIDToJson(clips) } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
+		CHECK(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly")->Text == "Animations only: 2 clips");
+		CHECK(UI::ItemProbe::Find("AssetInspector.Reimport"));
+		for (const char* probe : { "AssetInspector.AddToScene", "AssetInspector.Thumbnail", "AssetInspector.Import.Size", "AssetInspector.Model.Meshes", "AssetInspector.Model.SizeWarning", "AssetInspector.Parts.Message" })
+			CHECK_MESSAGE(!UI::ItemProbe::Find(probe), probe);
+		// Of the import settings, those that change clips; and the clips by name, each a way to its own tab.
+		CHECK(UI::ItemProbe::Find("AssetInspector.Import.Scale"));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Import.GenerateLODs"));
+		REQUIRE(UI::ItemProbe::Find("AssetInspector.Clips.Reach"));
+		REQUIRE(editor.Click("AssetInspector.Clips.Reach"));
+		CHECK(editor.FramesUntil([&]() { return editor.Context().GetInspectedAsset() == DeriveSubAssetHandle(clips, "Animation/Reach"); }));
+
+		// Its tile's menu offers no Add to Scene, and says why.
+		ContentBrowserPanel* browser = editor.Layer->GetPanels().Get<ContentBrowserPanel>(EditorPanels::c_ContentBrowser);
+		REQUIRE(browser);
+		editor.Layer->GetPanels().Focus(EditorPanels::c_ContentBrowser);
+		browser->SetCurrentDirectory("Models");
+		editor.Frames(4);
+		const std::optional<ContentBrowserPanel::ItemRect> tile = browser->FindItemRect(clips);
+		REQUIRE(tile);
+		editor.Harness.MoveMouse(ImVec2((tile->Min.x + tile->Max.x) * 0.5f, (tile->Min.y + tile->Max.y) * 0.5f));
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene").has_value(); }));
+		REQUIRE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene"));
+		CHECK_FALSE(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Enabled);
+		CHECK(UI::ItemProbe::Find("ContentBrowser.Menu.AddToScene")->Text.find("holds only animations") != std::string::npos);
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
+
+		// A model with both keeps all of it.
+		editor.Run("selection.set", { { "asset", UUIDToJson(assets->FindAssetByPath("Models/Arm.gltf")) } });
+		CHECK(editor.FramesUntil([]() { return UI::ItemProbe::Find("AssetInspector.Model.Meshes").has_value(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("AssetInspector.Model.AnimationsOnly"));
+		CHECK(UI::ItemProbe::Find("AssetInspector.AddToScene"));
 	}
 
 	TEST_CASE("An audio clip's Asset tab shows its length and waveform, and Play needs audio output")

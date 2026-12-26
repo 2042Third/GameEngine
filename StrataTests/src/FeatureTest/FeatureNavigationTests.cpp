@@ -12,8 +12,11 @@
 #include "Strata/Scene/StaticGeometry.h"
 
 #include <cstdlib>
+#include <filesystem>
 #include <map>
+#include <optional>
 #include <utility>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -60,7 +63,27 @@ TEST_SUITE("FeatureTest")
 		CHECK(component.NavMesh == handle);
 		const NavMeshBuildSettings settings = component.GetBuildSettings();
 		const AABB bounds = component.GetBakeBounds(glm::vec3(scene->GetWorldTransform(surface)[3]));
-		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds);
+		std::vector<NavDoorShape> doors;
+		GatherNavDoors(*scene, bounds, doors);
+		REQUIRE(doors.size() == 1);
+		const UUID door = doors.front().ID;
+		LeaveOutNavDoors(*scene, doors, shapes);
+
+		// Without its door the scene is as 0.10.0 baked it: that file's tiles count as up to date, so projects need no new bake.
+		const std::optional<std::vector<uint8_t>> earlier = FileSystem::ReadBytes(std::filesystem::path(STRATA_SOURCE_DIR) / "StrataTests/Editor/Fixtures/FeatureV1.stnavmesh");
+		REQUIRE(earlier);
+		const Ref<NavMeshAsset> versionOne = NavMeshAsset::Deserialize(*earlier, nullptr);
+		REQUIRE(versionOne);
+		REQUIRE(versionOne->Settings == settings);
+		Ref<NavMeshBake> withoutDoor = NavMeshBake::Start(shapes, settings, bounds, versionOne->Tiles);
+		withoutDoor->Wait();
+#if defined(ST_PLATFORM_WINDOWS)
+		// Baked on Windows: other compilers may round the geometry the tiles' hashes are made of differently.
+		CHECK(withoutDoor->GetResult().TilesBuilt == 0);
+#endif
+		CHECK(withoutDoor->GetResult().NavMesh->Tiles.size() == versionOne->Tiles.size());
+
+		Ref<NavMeshBake> bake = NavMeshBake::Start(std::move(shapes), settings, bounds, {}, std::move(doors));
 		bake->Wait();
 		const NavMeshBakeResult& result = bake->GetResult();
 		REQUIRE(result.NavMesh);
@@ -68,6 +91,13 @@ TEST_SUITE("FeatureTest")
 			CHECK(FileSystem::WriteBytes(FileSystem::FromUTF8(*output), result.NavMesh->Serialize()));
 		REQUIRE_MESSAGE(committed, manager->GetAssetError(handle));
 		CHECK(committed->Settings == settings);
+		CHECK(result.NavMesh->CountDoorPolygons(door) > 0);
+		CHECK(committed->CountDoorPolygons(door) > 0);
+		const NavBakedDoor* baked = committed->FindDoor(door);
+		REQUIRE(baked);
+		CHECK(baked->Ground == NavDoorGround::Marked);
+		REQUIRE(result.NavMesh->FindDoor(door));
+		CHECK(glm::distance(baked->Outline[0], result.NavMesh->FindDoor(door)->Outline[0]) < 0.001f);
 
 		// The same tiles with about the same polygons: bakes agree on one machine byte for byte, but other compilers may round
 		// a few voxels differently, so the committed file is compared by its shape.

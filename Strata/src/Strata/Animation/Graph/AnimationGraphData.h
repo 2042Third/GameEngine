@@ -38,6 +38,7 @@ namespace Strata
 		std::string DefaultID;    // ID ("": none)
 		glm::vec3 DefaultVector = glm::vec3(0.0f);
 		std::string Group; // Where the editor lists it ("": no group)
+		GraphParameterFill Fill = GraphParameterFill::None; // Float: its value while the game sets none
 
 		bool operator==(const AnimationGraphParameter&) const = default;
 	};

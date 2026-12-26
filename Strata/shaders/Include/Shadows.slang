@@ -16,7 +16,11 @@
 #include "Include/BlueNoise.slang"
 #include "Include/Scene.slang"
 
+// The cascades' shadow maps: the first ShadowBias.w cascades are u_ShadowMap's layers, the others u_ShadowMapFar's (two
+// textures while one would reach 1 GiB: ShadowCascades::c_MapTextureByteLimit; else both names are the one texture). Only
+// CompareShadowMap chooses between them.
 Texture2DArray<float4> u_ShadowMap : register(t7);
+Texture2DArray<float4> u_ShadowMapFar : register(t85); // Free in every layout (the particles' set holds t70-t84)
 // Per cascade layer, three levels of cells of 4, 8 and 16 shadow texels each way: the nearest depth (the largest, toward the
 // light) rounded up in the high 16 bits, the farthest rounded down in the low 16 bits.
 Texture2DArray<uint4> u_ShadowRanges : register(t32);
@@ -122,6 +126,9 @@ float2 UnpackShadowRange(uint packed)
 // way), and the disk's taps cost less without the gradients each one would send.
 float CompareShadowMap(int cascade, float2 uv, float reference)
 {
+	int nearLayers = int(u_Frame.ShadowBias.w);
+	if (cascade >= nearLayers)
+		return u_ShadowMapFar.SampleCmpLevelZero(u_ShadowCompareSampler, float3(uv, float(cascade - nearLayers)), reference);
 	return u_ShadowMap.SampleCmpLevelZero(u_ShadowCompareSampler, float3(uv, float(cascade)), reference);
 }
 

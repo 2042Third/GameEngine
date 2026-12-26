@@ -70,5 +70,7 @@ namespace Strata
 	bool ChangeProjectSettings(EditorContext& context, std::string name, ProjectSettingsFields before, ProjectSettingsFields after, std::string* outError);
 	// The same for one settings section, from its stored entry to `after` (null: reset to its default).
 	bool ChangeProjectSection(EditorContext& context, std::string name, std::string section, nlohmann::json after, std::string* outError);
+	// That step, checked and not executed, for a group (EditorActionGroup). Null, with the reason, when it could not be written.
+	Scope<EditorAction> CreateProjectSectionAction(EditorContext& context, std::string name, std::string section, nlohmann::json after, std::string* outError);
 
 }

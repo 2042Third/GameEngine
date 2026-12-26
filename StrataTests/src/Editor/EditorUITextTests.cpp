@@ -236,4 +236,84 @@ TEST_SUITE("Editor.UI.Text")
 			CHECK(UI::ElideEnd(name, 0.0f) == "\xE2\x80\xA6");
 		});
 	}
+
+	TEST_CASE("Names of a series are shortened in their middle, so that both ends tell them apart")
+	{
+		ImGuiHarness harness;
+		harness.Frame([]()
+		{
+			const std::string left = "Walking_A_InPlace_Left";
+			const std::string right = "Walking_A_InPlace_Right";
+			const float full = ImGui::CalcTextSize(left.c_str()).x;
+			CHECK(UI::ElideMiddle(left, full + 1.0f) == left);
+			const float limit = full * 0.65f;
+			for (const std::string& name : { left, right })
+			{
+				const std::string shortened = UI::ElideMiddle(name, limit);
+				CAPTURE(shortened);
+				CHECK(ImGui::CalcTextSize(shortened.c_str()).x <= limit);
+				const size_t ellipsis = shortened.find("\xE2\x80\xA6");
+				REQUIRE(ellipsis != std::string::npos);
+				const std::string head = shortened.substr(0, ellipsis);
+				const std::string tail = shortened.substr(ellipsis + 3);
+				CHECK(name.starts_with(head));
+				CHECK(name.ends_with(tail));
+				CHECK(head.size() - tail.size() <= 1);
+				CHECK(tail.size() >= 5);
+				// As much of it as fits: a character more does not.
+				const std::string longer = head.size() == tail.size() ? name.substr(0, head.size() + 1) + "\xE2\x80\xA6" + tail
+					: head + "\xE2\x80\xA6" + name.substr(name.size() - tail.size() - 1);
+				CHECK(ImGui::CalcTextSize(longer.c_str()).x > limit);
+			}
+			CHECK(UI::ElideMiddle(left, limit) != UI::ElideMiddle(right, limit));
+			// Multibyte characters are never cut, and nothing that fits leaves the ellipsis alone.
+			const std::string accents = "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";
+			for (float share = 0.1f; share < 1.0f; share += 0.1f)
+			{
+				const std::string cut = UI::ElideMiddle(accents, ImGui::CalcTextSize(accents.c_str()).x * share);
+				CHECK((cut.find("\xE2\x80\xA6") % 2 == 0 && (cut.size() - 3) % 2 == 0));
+			}
+			CHECK(UI::ElideMiddle(left, 0.0f) == "\xE2\x80\xA6");
+			CHECK(UI::ElideMiddle("", 0.0f).empty());
+		});
+	}
+
+	TEST_CASE("Names under pictures take two lines, broken where a part of the name ends, and keep both their ends when that is not enough")
+	{
+		ImGuiHarness harness;
+		harness.Frame([]()
+		{
+			auto width = [](std::string_view text) { return ImGui::CalcTextSize(text.data(), text.data() + text.size()).x; };
+			CHECK(UI::WrapName("Rock", width("Rock") + 1.0f) == "Rock");
+			// The break that keeps the most on the first line, at a separator or a capital.
+			CHECK(UI::WrapName("Walking_A_InPlace_Left", width("Walking_A_InPl")) == "Walking_A_\nInPlace_Left");
+			CHECK(UI::WrapName("Walking_A_InPlace_Right", width("Walking_A_InPl")) == "Walking_A_\nInPlace_Right");
+			CHECK(UI::WrapName("RockWallMossy", width("RockWallM")) == "RockWall\nMossy");
+			// None in the first line's second half: as much as fits.
+			CHECK(UI::WrapName("abcdefghijklmnop", width("abcdefghij")) == "abcdefghij\nklmnop");
+			CHECK(UI::WrapName("A_bcdefghijklmnop", width("A_bcdefghij")) == "A_bcdefghij\nklmnop");
+			// Longer than two lines: the first is full, the second has the end.
+			const std::string longest = "Pistol_Walk_Backward_Strafe_Diagonal_Left";
+			const float limit = width("Pistol_Walk_Bac");
+			const std::string wrapped = UI::WrapName(longest, limit);
+			CAPTURE(wrapped);
+			const size_t line = wrapped.find('\n');
+			REQUIRE(line != std::string::npos);
+			CHECK(wrapped.substr(0, line) == "Pistol_Walk_Bac");
+			CHECK(wrapped.substr(line + 1).starts_with("\xE2\x80\xA6"));
+			CHECK(wrapped.ends_with("_Left"));
+			CHECK(width(std::string_view(wrapped).substr(line + 1)) <= limit);
+			// Multibyte characters are never cut, nor in a width no character fits.
+			const std::string accents = "\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9";
+			for (float share = 0.0f; share < 1.0f; share += 0.1f)
+			{
+				const std::string cut = UI::WrapName(accents, width(accents) * share);
+				const size_t end = cut.find('\n');
+				REQUIRE(end != std::string::npos);
+				CHECK(end % 2 == 0);
+				CHECK(end > 0);
+			}
+			CHECK(UI::WrapName("", 0.0f).empty());
+		});
+	}
 }

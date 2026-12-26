@@ -446,9 +446,11 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 			return ray;
 		};
 		constexpr uint32_t c_Any = RenderData::c_RayQueryAnyHit;
-		const RenderData::RayQueryInput rays[] = { makeRay(5.01f, 0.0f, 100.0f, 4, 0), makeRay(5.01f, 0.0f, 9.9f, 4, 0), makeRay(5.01f, 10.1f, 100.0f, 4, 0),
-			makeRay(5.01f, 0.0f, 9.9f, 4, c_Any), makeRay(5.01f, 0.0f, 10.1f, 4, c_Any), makeRay(0.01f, 0.0f, 100.0f, 6, 0), makeRay(0.01f, 0.0f, 100.0f, 5, 0),
-			makeRay(0.01f, 0.0f, 9.5f, 5, c_Any), makeRay(0.01f, 0.0f, 9.5f, 6, c_Any) };
+		// Beside the diagonal the quads' two triangles share: a ray that meets it may be given both as candidates, for Vulkan says
+		// only that a driver should not hit twice there ("Watertightness"), and Mesa's before 25.3 does.
+		const RenderData::RayQueryInput rays[] = { makeRay(5.03f, 0.0f, 100.0f, 4, 0), makeRay(5.03f, 0.0f, 9.9f, 4, 0), makeRay(5.03f, 10.1f, 100.0f, 4, 0),
+			makeRay(5.03f, 0.0f, 9.9f, 4, c_Any), makeRay(5.03f, 0.0f, 10.1f, 4, c_Any), makeRay(0.03f, 0.0f, 100.0f, 6, 0), makeRay(0.03f, 0.0f, 100.0f, 5, 0),
+			makeRay(0.03f, 0.0f, 9.5f, 5, c_Any), makeRay(0.03f, 0.0f, 9.5f, 6, c_Any) };
 		const std::vector<RenderData::RayQueryResult> hits = Trace(gpu, renderer, scene, camera, rays);
 		CHECK(hits[0].Distance == doctest::Approx(10.0f));
 		CHECK_FALSE(hits[1].IsHit());
@@ -567,6 +569,16 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		addBlocker(blocked + glm::vec3(1.5f, 1.0f, 0.0f), glm::vec3(0.1f, 1.0f, 1.0f));
 		addBlocker(blocked + glm::vec3(-1.5f, 1.0f, 0.0f), glm::vec3(0.1f, 1.0f, 1.0f));
 		addBlocker(blocked + glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(1.0f, 0.1f, 1.0f));
+		// A lamp in a bulb, whose shell shows it its back alone, and one in a shell of two sides.
+		const glm::vec3 bulb(-120.0f, 0.0f, 0.0f);
+		const glm::vec3 closed(-160.0f, 0.0f, 0.0f);
+		MaterialProperties twoSided;
+		twoSided.DoubleSided = true;
+		for (const glm::vec3& place : { bulb, closed })
+		{
+			addLamp(place + glm::vec3(3.0f, 2.0f, 0.0f), 4000.0f);
+			addBlocker(place + glm::vec3(3.0f, 2.0f, 0.0f), glm::vec3(0.2f), place == closed ? assets.AddMaterial(twoSided) : UUID::Null());
+		}
 		// The sun past the edge of a roof 10 m up, 1 cm beside it: a part of its disk, 9 cm wide there, lies behind.
 		const glm::vec3 edge(80.0f, 0.0f, 0.0f);
 		addBlocker(edge + glm::vec3(5.01f, 10.0f, 0.0f), glm::vec3(10.0f, 0.01f, 10.0f));
@@ -642,7 +654,7 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		INFO(ToText(shares[1]), ToText(shares[2]), ToText(shares[3]), ToText(shares[4]), ToText(shares[5]));
 		CHECK(IsClose(shares[1] + shares[2] + shares[3] + shares[4], shares[5]));
 		// Without highlights the diffuse part is left: less (but for a constant ambient, which has none), and in the surface's color.
-		for (const auto [diffuse, whole] : { std::pair { size_t(6), size_t(1) }, std::pair { size_t(7), size_t(2) }, std::pair { size_t(8), size_t(4) } })
+		for (const auto& [diffuse, whole] : { std::pair { size_t(6), size_t(1) }, std::pair { size_t(7), size_t(2) }, std::pair { size_t(8), size_t(4) } })
 		{
 			CHECK(shares[diffuse].r <= shares[whole].r);
 			CHECK((shares[diffuse].r < shares[whole].r || diffuse == 8));
@@ -653,12 +665,15 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 
 		// The strongest lamps first, and their shadows.
 		const std::vector<glm::vec3> lamps = shade({ makeRay(open, 0, 1, 0), makeRay(open, 0, 2, 0), makeRay(blocked, 0, 2, 0), makeRay(blocked, 0, 2, 1), makeRay(blocked, 0, 2, 2),
-			makeRay(blocked, 0, 1, 0) });
+			makeRay(blocked, 0, 1, 0), makeRay(bulb, 0, 1, 1), makeRay(closed, 0, 1, 0), makeRay(closed, 0, 1, 1) });
 		CHECK(IsClose(lamps[0] * 1.25f, lamps[1], 0.01f));
 		CHECK(IsClose(lamps[2], lamps[1], 0.01f));
 		CHECK(IsClose(lamps[5], lamps[0], 0.01f));
 		CHECK(IsClose(lamps[3], lamps[1] - lamps[0], 0.01f)); // The strongest is blocked, the other shines through its blocker
 		CHECK(lamps[4] == glm::vec3(0.0f));
+		CHECK(IsClose(lamps[6], lamps[0], 0.01f));
+		CHECK(IsClose(lamps[7], lamps[0], 0.01f));
+		CHECK(lamps[8] == glm::vec3(0.0f));
 
 		// The sun: with and without its shadow, by four points of its disk's rim, through what is cut out, and behind what is hidden.
 		std::vector<RayQueryInput> rays = { makeRay(blocked, c_Sun), makeRay(blocked, c_SunShadowed), makeRay(edge, c_SunShadowed) };

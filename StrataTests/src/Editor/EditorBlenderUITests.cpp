@@ -1252,6 +1252,13 @@ TEST_SUITE("Editor.Keymap.Hints")
 		// The Measure tool's: its snap, and the gizmo keys back to moving.
 		const std::vector<std::string> measure = KeymapHints::Build(keymap, KeymapHintArea::Measure);
 		CHECK(measure.front().ends_with("Snap the ends"));
+		// The graph editor's levels: a key that is not bound in the preset has no hint.
+		const std::vector<std::string> graph = KeymapHints::Build(keymap, KeymapHintArea::Graph);
+		CHECK(contains(graph, "Alt+Up arrow Up a level"));
+		CHECK(std::none_of(graph.begin(), graph.end(), [](const std::string& entry) { return entry.ends_with("Enter/Leave"); }));
+		EditorKeymap blender = EditorKeymap::CreateDefault();
+		REQUIRE(blender.SetPreset(EditorKeymap::c_BlenderPreset));
+		CHECK(contains(KeymapHints::Build(blender, KeymapHintArea::Graph), "Tab Enter/Leave"));
 		CHECK(contains(measure, "W/E/R Gizmo"));
 		CHECK_FALSE(contains(measure, "Left click Select"));
 		// Box select, hiding and local view, in the Scene view's line; a box being dragged has its own.

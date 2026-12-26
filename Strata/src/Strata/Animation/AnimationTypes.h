@@ -81,6 +81,20 @@ namespace Strata
 			return matrix;
 		}
 
+		// The one scale animation graphs take of an entity's: the mean of its three factors; 1 for one that is not positive and
+		// finite. Panels and commands that tell how a graph plays use it too.
+		inline float GetUniformScale(const glm::vec3& factors)
+		{
+			const float scale = (std::abs(factors.x) + std::abs(factors.y) + std::abs(factors.z)) / 3.0f;
+			return std::isfinite(scale) && scale > 0.0f ? scale : 1.0f;
+		}
+
+		// Of a world matrix.
+		inline float GetUniformScale(const glm::mat4& world)
+		{
+			return GetUniformScale(glm::vec3(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2]))));
+		}
+
 		// The product of two affine matrices (fourth rows 0, 0, 0, 1), without the work of the fourth row.
 		inline glm::mat4 MultiplyAffine(const glm::mat4& a, const glm::mat4& b)
 		{

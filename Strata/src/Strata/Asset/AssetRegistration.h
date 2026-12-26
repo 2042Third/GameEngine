@@ -76,12 +76,14 @@ namespace Strata
 		Valid
 	};
 
-	// A source file's ".meta" sidecar: its handle and import settings.
+	// A source file's ".meta" sidecar: its handle and import settings, and the numbers of a model's parts where they are not their places
+	// in the file (PartNumbers; null: none).
 	struct AssetMeta
 	{
 		AssetMetaStatus Status = AssetMetaStatus::Missing;
 		AssetHandle Handle = UUID::Null();
 		nlohmann::json Settings = nlohmann::json::object();
+		nlohmann::json PartNumbers;
 		std::string Error; // Invalid: why
 	};
 
@@ -89,8 +91,12 @@ namespace Strata
 
 	// Reads a .meta file (Missing when there is none). Any thread.
 	AssetMeta ReadAssetMeta(const std::filesystem::path& metaPath);
-	// Writes a .meta file (atomically). Any thread.
-	bool WriteAssetMeta(const std::filesystem::path& metaPath, AssetHandle handle, AssetType type, const nlohmann::json& settings);
+	// Writes a .meta file (atomically). Any thread. The part numbers of a file that is there stay as they are: an import may have written
+	// them that the caller does not know of yet; one that is not there gets `partNumbers`.
+	bool WriteAssetMeta(const std::filesystem::path& metaPath, AssetHandle handle, AssetType type, const nlohmann::json& settings, const nlohmann::json& partNumbers = {});
+	// Changes only the part numbers of a .meta file (null: removes them). Any thread. False when it is missing or invalid (it is left
+	// alone then) or cannot be written.
+	bool WriteAssetMetaPartNumbers(const std::filesystem::path& metaPath, const nlohmann::json& partNumbers);
 
 	// What a walk of the asset directory found: every file that is not hidden and not a .meta file, sorted, and every folder
 	// that is not hidden (relative to the directory, '/' separators).

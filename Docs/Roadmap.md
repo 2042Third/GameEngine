@@ -1083,10 +1083,26 @@ Open items and deferrals later waves own:
     offline conversion whatever compiled them (`c_KnownFailures` of `.github/scripts/convert_shaders_to_metal.sh`:
     "Runtime sized variables must be in device storage argument buffers"); the first `ctest -L gpu` through MoltenVK is
     the release's Mac gate.
-  - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules, in a CI try of the lane (`ci/slang-mesa*`): 529
-    of 553 GPU cases pass with Slang's modules and with glslang's alike, and the same 24 fail with both (editor viewport
-    pictures and selection, on a CPU driver). AMD's and Intel's drivers have not run them; a permanent lavapipe job (its
-    24 failures understood first) is later work.
+  - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules: CI's job "Second GPU driver"
+    ([The second GPU driver](DeveloperGuide.md#the-second-gpu-driver), wave 11) runs the GPU suites on it. Most of the 24
+    failures of wave 8's try were one bug of that driver, which the engine now goes around (a draw whose count the GPU
+    writes leaves its count to the draws after it); a second one lost surfaces to rays and ended the program (instances
+    without a structure among others, [Ray tracing](DeveloperGuide.md#ray-tracing), fixed in Mesa 26.3.2). What fails or
+    does not run there is in `StrataTests/SecondGPU.json`
+    with its reasons: 125 of the 910 cases do not run there (115 of them for global illumination, 7 for windows, two
+    long reflection strafes, a bake), six fail, and four follow the machine's speed. AMD's and Intel's drivers have not
+    run the engine. Open from it:
+    - Sharp's history clip amplifies rounding (`ClipHistoryToVariance` in `TAA.comp`). Between two colors of nearly one
+      luminance its box is almost flat along one axis, and a history a last bit outside it is pulled toward the mean: on
+      a driver that cuts half floats off where it stores them, as lavapipe does, still pixels beside such an edge stay up
+      to 2.5% off their color, steadily (0.584 for 0.600). NVIDIA's driver shows none of it; whether AMD's and Intel's
+      cut off or round is not known. The box widened by 1/512 of its bounds passes all of `GPU.SceneRenderer.TAA` on
+      lavapipe; it needs its pictures and tests on the development card before it lands.
+    - `viewport.capture` waits at most 8 frames for its exposure (`c_MaxCaptureExposureFrames`), which a slow device's
+      readbacks outlast: it then says `incomplete`. A limit by the clock would hold everywhere.
+    - "Sized highlights shimmer no more than points..." compares with a pumping of exactly 0 there and fails by 0.0003.
+    - No global illumination runs there: its scenes allow a frame 250 ms (`c_MaxGIFrameMilliseconds`, `GIScenes.cpp`). A
+      limit that asks for the device's type would let one short case join.
   - Slang's modules are not yet measured to cost what glslang's did. The lane's GPU-time gate (interleaved A/B captures of
     the 4K look-dev 84-set, glslang's modules against Slang's) gave four readings, and in each the two A runs differed by
     more than its 3% rule allows, so none counts. B/A was 1.011, 1.004, 1.045 and 1.003 for `gpuBusyMs` (the 1.045 from
@@ -1236,16 +1252,53 @@ pages named):
   1.565 ms (1.525), `PerfGPU.Editor.EditFrameNested100k` 0.600 against 0.664, `PlayFrameNested100k` 0.626 against 0.660,
   `EditFrameNested1M` 0.409 against 0.377, `ExportFrameStress` 1.56 against 1.67 and `EditFrameWorldIdle` 0.92 against
   0.74 ms (noisy on both), and `PerfGPU.Renderer.EditFrameCubes100k` and `EditFrameCubes50kNarrow` (equal, about 1.0
-  times their budgets). Wave 10's own: `Perf.Scene.IdlePlayFrame1M` 1.16 times v0.9.0's (0.1012 against 0.0870 us,
-  budget 0.0939), `PerfGPU.Renderer.EditFrameCubes100kSelected` 1.39 times (1.005 against 0.722 ms, budget 0.694) and
-  `PerfGPU.Editor.PlayFrameNested1M` about 2 times in two of three pairs (0.728 against 0.369 ms, budget 0.313).
+  times their budgets). Wave 10's own, taken up after the release (wave 11's F0; interleaved Release runs, medians, v0.9.0
+  / 0.10.0 / fixed): `Perf.Scene.IdlePlayFrame1M` 0.0867 / 0.1016 / 0.0890 us (budget 0.0939: the steps of the new systems
+  set up work before they saw there was none; a later build measured 0.1006 against 0.0952, so the fixed one is at its
+  budget and in some runs over it) and
+  `PerfGPU.Renderer.EditFrameCubes100kSelected` 0.647 / 0.943 / 0.640 ms (budget 0.694: effect gizmos walked the selection
+  every frame; single runs of the fixed one 0.53 to 0.84). In Dist that walk's removal takes the frame from 0.874 to
+  0.664 ms; the released 0.10.0 package takes 1.610 there and the same 0.43 as the others without a selection. It was built
+  by an older compiler (MSVC 14.44 against 14.50), which is the likely rest of the difference: measure the next package.
+  `PerfGPU.Editor.PlayFrameNested1M`'s 2 times shows no cost of wave 10: one build alternates between about 0.35 and
+  0.60 ms, also within one run and with every stage growing alike, 0.10.0's package as well, and the release's 0.369 and
+  0.728 are such a pair. Its budget of 0.313 stays; a measurement that tells the two states apart is open.
 - Open: GI holds 233.3 MiB a view at High against its gate's 200 (a 6 x 6 depth tile with no cells at levels 2-3,
   about 194.8 MiB, was not built together), High's GI cost reads up to 88% of its budget; with GI off a fitted room's
   walls still read 1.9 (the ruin) and 4.0 (Room 1) times the tracer's light, from a cause before the probe's own step,
-  not yet measured; the Renderer.Quality section's description names 4096-texel sun cascades for High at 1440 rows,
-  where it draws 8192; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
+  not yet measured; the Smoke preset takes 0.45-0.51 ms against its 0.4; X4's single-key rebinding was cut.
   Ragdolls, terrain and foliage, multi-viewports, nested prefabs, exported-game automation and GI's hardware rays were
   left for later by the plan (the Later list).
+- Fixed in wave 11: `PerfGPU.Streaming.FramesToSettle` reads 4 to 5 (budget 6). The stress world's terrain took 0.7 to 1 s
+  to load on its worker, nearly all of it in finding out whether it is a closed mesh.
+- Settled in wave 11, of the metrics over their budgets at 0.10.0's release (Release builds of ba279ffb, whose campaign
+  of 2026-10-27 met or set these budgets, of v0.9.0 and of wave 11's main, interleaved, the canary at 10.0 ms in all;
+  medians in that order): `PerfGPU.Renderer.Render100kCubesTAAGPU` had no regression: ba279ffb measures 1.48 ms today
+  and v0.9.0 1.56 (ambient occlusion's radius, screen shadows, the shadows and the post chain, about 0.02 ms each). The
+  1.017 its budget came from was the cube's lucky place in the geometry pool, which moved the same work between 0.95 and
+  1.89 ms. Small meshes are placed now (Docs/DeveloperGuide.md, "Batching"): 1.00 ms, and 100,000 cubes with High
+  shadows at 3840x2160 take 2.5 ms instead of 3.4.
+- `PerfGPU.Pack.StreamStressWorld` was a regression, 48 / 134 / 45 ms (budget 59.16), of the same check for closed
+  meshes (7008da5f) as `FramesToSettle`, and is fixed with it (8ee98d37; without that commit main takes 144 ms). Three
+  look like the machine's: `Perf.Asset.WarmScan10k` 654 / 674 / 695 ms (budget 455.5),
+  `PerfGPU.Editor.EditFrameNested100k` 0.43 / 0.41 / 0.43 (0.281) and `PerfGPU.Editor.ExportFrameStress` 1.12 / 1.15 /
+  1.22 (0.622): the build that met those budgets misses them as far today, in two quiet rounds and one under load (the
+  guide asks for three quiet pairs before a budget goes up). `ExportFrameStress` ran from 0.69 to 1.6 ms, so its medians
+  do not tell the builds apart. What changed on the machine is not known (the processor runs at its reference speed);
+  their budgets stay.
+- Open: in three of twenty-four runs of `PerfGPU.Renderer` one pass was 2.4 to 2.9 times slower in every case
+  that shares its targets, from the process's start to its end: once `GPU.Shadows`, 1.87 ms instead of 0.79 with High's
+  shadow maps, and twice `GPU.AO`, 1.12 and 1.13 instead of 0.40 at 4K High (and 0.76 instead of 0.26 at Medium; 0.07 as
+  ever at 1920x1080), once with the small meshes placed and once without. Moving the meshes changes nothing in it, and
+  no other pass rose as much. The cause is not known; where the driver puts a render target is the first suspect. A
+  metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
+  its budget in it, the cubes' frames at 3840x2160 stay within theirs.
+- **Open, before the next release:** three private memory budgets that wave 11's main misses. The largest part found is the
+  device with ray tracing, about 76 MB of which 13 MB are on the graphics card, set aside by the driver when acceleration structures
+  and ray queries are switched on, whether or not anything is traced (`--no-ray-tracing` leaves it out). Whether games ask
+  for it at every start, or only when a scene uses it, is to be decided; then measure again:
+  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView` 658 to 668 MB (budget 550), `PerfGPU.Streaming.RuntimePeakPrivateMemory` 652 to 670
+  (650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` 600 to 608 (550). `PeakPrivateMemoryAllResident` is at 648 of 650.
 
 ## Waves
 
@@ -1862,7 +1915,7 @@ upscaling, and nothing may need temporal accumulation to look right (TAA stays o
   separate Scene windows and panels on a second monitor, nested prefabs (a change of the prefab data model), rebinding
   single keys (wave 10 X4's cut item 12: an override layer over the presets, capture on the Keymap page, conflict
   checks), menu items as F3 search entries (a menu registry), typed trackball angles, a key to go up a level in the
-  graph editor, undo of import settings, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
+  graph editor, Ctrl+Z during a field's drag, lines wider than a pixel in `DebugDraw` (joint
   gizmos, agents' paths), a joint's anchor typed in world space and a Problems entry for joint setups, X-ray shading,
   circle select, procedural stairs and saved layouts.
 - **Creating asset documents off the frame** (wave 10 `asset-saves` moved edits, Apply, undo and redo of materials,

@@ -557,6 +557,22 @@ TEST_SUITE("Navigation.Agents")
 		REQUIRE(agents.GetPath(second, path));
 		CHECK(path.size() == 2);
 		CHECK(StepUntil(scene, agents, second, NavAgentStatus::Arrived, 900) < 900);
+
+		// The scene's last agents lose their components: the next step still runs, for the crowd to forget them.
+		REQUIRE(system.GetCrowd().GetAgentCount() == 1);
+		second.RemoveComponent<NavAgentComponent>();
+		third.RemoveComponent<NavAgentComponent>();
+		REQUIRE(scene.GetRegistry().view<NavAgentComponent>().empty());
+		StepScene(scene, 1);
+		CHECK(system.GetCrowd().GetAgentCount() == 0);
+		CHECK_FALSE(agents.HasAgent(second));
+		// Idle steps later one that is added is picked up and walks.
+		StepScene(scene, 5);
+		second.AddComponent<NavAgentComponent>();
+		REQUIRE(agents.SetDestination(second, { 10.0f, 0.0f, 6.0f }));
+		StepScene(scene, 2);
+		CHECK(system.GetCrowd().GetAgentCount() == 1);
+		CHECK(StepUntil(scene, agents, second, NavAgentStatus::Arrived, 900) < 900);
 		scene.OnRuntimeStop();
 	}
 

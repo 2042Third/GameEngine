@@ -6,7 +6,8 @@ live in the user's temporary directory: every process that shares them must see 
 TEMP on Windows), and every agent calls the main checkout's copy of this file, so that all follow one queue.
 
     python Tools/PerfLock.py --label <who> [--priority] -- <command> [arguments...]
-    python Tools/PerfLock.py --kind build --label <who> [--priority] [--slots-all] -- <command> [arguments...]
+    python Tools/PerfLock.py --kind build --label <who> [--priority] [--slots-all] [--normal-cpu-priority]
+        -- <command> [arguments...]
     python Tools/PerfLock.py --status
     python Tools/PerfLock.py --selftest
 
@@ -18,7 +19,10 @@ Two kinds of lock:
   one never hold it together (they only compete outside the queue).
 - `--kind build`: a semaphore of four slots in StrataBuildLock, one locked file a slot, for every build. --slots-all
   takes every slot (a perf hour with no build beside it). --slots changes the count only of a private semaphore
-  (--build-lock-directory), so that every caller of the shared one counts four.
+  (--build-lock-directory), so that every caller of the shared one counts four. A build runs at a CPU priority below
+  normal, with every compiler it starts, so that whoever uses the machine meanwhile (a game, an editor) goes first, and
+  MSBuild compiles in nodes of its own instead of idle ones, which keep the priority they were started at;
+  --normal-cpu-priority turns that off, and --slots-all, which is for timed runs, runs at the normal priority.
 
 Waiters are served fairly: each writes a ticket (arrival time, pid, label, class) into the lock's directory and keeps
 it locked while it lives; only the first live ticket tries to take the lock. Tickets with --priority (the GI lane, the
@@ -33,8 +37,8 @@ of processes that ended without removing theirs (their file lock is free) are sk
   object (Windows), which is ended whole when it runs out of time or the lock is interrupted. If this process is killed
   without a chance to clean up, Windows ends the job with it, and on Linux and macOS the command keeps the lock (it holds
   the lock's descriptor) until it ends. After a GPU command ends, what it left running is ended too, so nothing it
-  started measures afterwards; after a build on Windows it stays (MSBuild's nodes and the PDB server, which later builds
-  share).
+  started measures afterwards; after a build on Windows it stays (the PDB server and, of a build at the normal
+  priority, MSBuild's nodes, which later builds share).
 - Prints a line to stderr when it has to wait and whenever its place in the queue changes, naming the holders and how
   many tickets are ahead, and when it starts the command.
 - Gives the command its own standard streams, also to a windowed program on Windows (StrataEditor, StrataRuntime), which
@@ -42,8 +46,8 @@ of processes that ended without removing theirs (their file lock is free) are sk
 - --status lists both locks: their holders and the tickets waiting, in the order they will be served.
 - --lock-directory and --build-lock-directory use other locks than the user's (the self-test's private ones);
   --poll-seconds and --promote-minutes change the timing (the self-test's short waits); --selftest checks the streams
-  and the exit codes with a console and, on Windows, a windowed Python (pythonw beside the interpreter), and the
-  queue's order, under private locks.
+  and the exit codes with a console and, on Windows, a windowed Python (pythonw beside the interpreter), the CPU
+  priorities of commands and what they start, and the queue's order, under private locks.
 
 Exit codes: the command's, 75 when the lock was not acquired in time (or no ticket could be written), 124 when the
 command ran out of time, 130 when it was interrupted, 2 for usage errors. Only the standard library is used.
@@ -82,6 +86,8 @@ c_DefaultPollSeconds = 1.0
 # Below the documented waits (--wait 120 for GPU runs, 240 for builds), so that a normal waiter is promoted while it
 # still waits; at the end of its wait it would only give up and queue again at the back.
 c_DefaultPromoteMinutes = 60.0
+# How much a build yields to other programs where there are nice levels (Linux, macOS): nice's own default.
+c_BuildNiceLevel = 10
 c_TicketPrefix = 'ticket-'
 c_TicketSuffix = '.json'
 # Windows locks byte ranges, and a locked byte cannot be read by others: a ticket locks one byte far past its content,
@@ -320,13 +326,19 @@ def process_alive(pid):
 class RunningCommand:
     """The command, started in a process group of its own (POSIX) or a job object (Windows), so that it can be ended
     with everything it starts, and so that it never outlives the lock (see CommandJob; on POSIX it holds the lock's
-    descriptors, `keep`, so that its lock stays taken while it runs whatever happens to this process)."""
+    descriptors, `keep`, so that its lock stays taken while it runs whatever happens to this process). With `yields` it
+    and what it starts run at a CPU priority below normal, and MSBuild compiles in nodes the command starts and ends:
+    idle ones another build left, which it takes over by default, keep the priority they were started at."""
 
-    def __init__(self, command, keep):
+    def __init__(self, command, keep, yields=False):
         self.job = None
         if os.name != 'nt':
-            self.process = subprocess.Popen(command, start_new_session=True, pass_fds=keep)
+            self.process = subprocess.Popen(command, start_new_session=True, pass_fds=keep,
+                preexec_fn=(lambda: os.nice(c_BuildNiceLevel)) if yields else None)
             return
+        # Children inherit a class below normal. The normal one is given too, for a PerfLock started below it: what is timed
+        # must not inherit that.
+        priority_class = subprocess.BELOW_NORMAL_PRIORITY_CLASS if yields else subprocess.NORMAL_PRIORITY_CLASS
         try:
             self.job = CommandJob()
         except OSError as error:
@@ -334,10 +346,11 @@ class RunningCommand:
         # Windows hands a console program this process's standard handles by itself, but a windowed (GUI-subsystem) one
         # only those passed explicitly: without them StrataEditor --version would print nowhere. The command starts
         # suspended, so that it starts nothing before it is in the job.
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP | (c_CreateSuspended if self.job else 0)
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP | priority_class | (c_CreateSuspended if self.job else 0)
+        environment = dict(os.environ, MSBUILDDISABLENODEREUSE='1') if yields else None
         try:
             self.process = subprocess.Popen(command, stdin=standard_stream(0), stdout=standard_stream(1),
-                stderr=standard_stream(2), creationflags=flags)
+                stderr=standard_stream(2), creationflags=flags, env=environment)
         except OSError:
             self.close_job(end_processes=True)
             raise
@@ -711,13 +724,19 @@ def interrupt(signum, frame):
     raise KeyboardInterrupt
 
 
+def yields_cpu(options):
+    """Whether the command runs below the normal CPU priority: builds do, unless asked not to. Commands that are timed
+    never do: the GPU lock's and those that take every build slot."""
+    return options.kind == 'build' and not options.slots_all and not options.normal_cpu_priority
+
+
 def run_command(options, command, resource):
     print('PerfLock: %s runs %s' % (options.label, ' '.join(command)), file=sys.stderr)
     # What this process printed comes before the command's output in a file both write to.
     sys.stderr.flush()
     sys.stdout.flush()
     try:
-        running = RunningCommand(command, resource.descriptors())
+        running = RunningCommand(command, resource.descriptors(), yields_cpu(options))
     except OSError as error:
         print('PerfLock: cannot run %s: %s' % (command[0], error), file=sys.stderr)
         return 2
@@ -994,6 +1013,8 @@ def make_parser():
     parser.add_argument('--slots', type=int,
         help='slots of a private build semaphore, with --build-lock-directory (the shared one has %d)' % c_DefaultBuildSlots)
     parser.add_argument('--slots-all', action='store_true', help='take every build slot (no build runs beside the command)')
+    parser.add_argument('--normal-cpu-priority', action='store_true',
+        help='run a build at the normal CPU priority instead of below it (it then takes time from what else runs)')
     parser.add_argument('--wait', type=float, default=30.0, help='minutes to wait for the lock (default 30)')
     parser.add_argument('--limit', type=float, default=25.0, help='minutes the command may run (default 25)')
     parser.add_argument('--status', action='store_true', help='print the holders and queues of both locks and exit')
@@ -1005,7 +1026,7 @@ def make_parser():
         help='seconds between looks at the queue while waiting (default %g)' % c_DefaultPollSeconds)
     parser.add_argument('--promote-minutes', type=float, default=c_DefaultPromoteMinutes,
         help='minutes after which a normal ticket counts as priority (default %g)' % c_DefaultPromoteMinutes)
-    parser.add_argument('--selftest', action='store_true', help='check the standard streams, the exit codes and the queue')
+    parser.add_argument('--selftest', action='store_true', help='check the standard streams, the exit codes, the CPU priorities and the queue')
     parser.add_argument('command', nargs=argparse.REMAINDER, help='-- <command> [arguments...]')
     return parser
 
@@ -1020,6 +1041,8 @@ def check_options(options):
         return '--slots must be at least 1'
     if options.kind != 'build' and not options.status and (options.slots is not None or options.slots_all):
         return '--slots and --slots-all need --kind build'
+    if options.kind != 'build' and options.normal_cpu_priority:
+        return '--normal-cpu-priority needs --kind build (the GPU lock\'s commands run at the normal priority)'
     if options.slots is not None and same_directory(options.build_lock_directory, c_BuildLockDirectory):
         # Every caller of the shared semaphore must count the same slots, or a fifth build would run beside four.
         return '--slots changes the count of a private semaphore only (--build-lock-directory); the shared one has %d' % c_DefaultBuildSlots
@@ -1070,6 +1093,7 @@ def selftest_usage(work):
         (['--kind', 'build', '--slots', '0', '--build-lock-directory', os.path.join(work, 'Usage')], 2, 'at least 1'),
         (['--slots', '2', '--build-lock-directory', os.path.join(work, 'Usage')], 2, 'need --kind build'),
         (['--kind', 'build', '--slots', '2'], 2, 'private semaphore only'),
+        (['--normal-cpu-priority'], 2, 'needs --kind build'),
         (['--poll-seconds', '0'], 2, '--poll-seconds must be positive'),
         (['--lock-directory', os.path.join(blocker, 'Lock'), '--wait', '0.01'], c_ExitNotAcquired, 'cannot queue'),
     ]
@@ -1079,6 +1103,63 @@ def selftest_usage(work):
         errors = result.stderr.decode('utf-8', 'replace')
         if result.returncode != expected or message not in errors:
             failures.append('usage: %s exited %d, expected %d with %r: %r' % (arguments, result.returncode, expected, message, errors))
+    return failures
+
+
+# A command that writes its CPU priority (the priority class on Windows, elsewhere the nice level), that of a process it
+# starts, and whether MSBuild may take over other builds' nodes, to the file it is given.
+c_PriorityCommand = '''import os, subprocess, sys
+def priority():
+    if os.name != "nt":
+        return os.nice(0)
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.GetPriorityClass.argtypes = [ctypes.c_void_p]
+    return kernel.GetPriorityClass(kernel.GetCurrentProcess())
+if sys.argv[2] == "child":
+    print(priority())
+else:
+    child = subprocess.run([sys.executable, "-I", "-c", sys.argv[3], "", "child"], capture_output=True, text=True, timeout=60)
+    with open(sys.argv[1], "w") as file:
+        reuse = "own nodes" if os.environ.get("MSBUILDDISABLENODEREUSE") == "1" else "shared nodes"
+        file.write("%d %s %s" % (priority(), child.stdout.strip(), reuse))
+'''
+
+
+def selftest_cpu_priority(work):
+    """A build's command and what it starts run below the normal CPU priority; the GPU lock's command, a build asked not
+    to yield and one that takes every slot run at the normal one, on Windows also from a PerfLock started below it."""
+    failures = []
+    if os.name == 'nt':
+        normal, below = subprocess.NORMAL_PRIORITY_CLASS, subprocess.BELOW_NORMAL_PRIORITY_CLASS
+    else:
+        normal = os.nice(0)
+        below = min(normal + c_BuildNiceLevel, 19)
+    cases = [('build', ['--kind', 'build'], below, 0), ('build-normal', ['--kind', 'build', '--normal-cpu-priority'], normal, 0),
+        ('build-all', ['--kind', 'build', '--slots-all'], normal, 0), ('gpu', [], normal, 0)]
+    if os.name == 'nt':
+        # A PerfLock started below the normal priority (from a yielding build's shell) still times at the normal one.
+        cases.append(('gpu-from-below', [], normal, subprocess.BELOW_NORMAL_PRIORITY_CLASS))
+    # The nodes' setting is the caller's own where PerfLock leaves it alone.
+    environment = {name: value for name, value in os.environ.items() if name != 'MSBUILDDISABLENODEREUSE'}
+    for name, arguments, priority, start_flags in cases:
+        # MSBuild is Windows' own: elsewhere nothing is said about its nodes.
+        nodes = 'own nodes' if name == 'build' and os.name == 'nt' else 'shared nodes'
+        expected = '%d %d %s' % (priority, priority, nodes)
+        path = os.path.join(work, 'priority-%s.txt' % name)
+        result = subprocess.run([sys.executable, '-I', os.path.abspath(__file__), '--label', name, '--wait', '1', '--limit', '2',
+            '--lock-directory', os.path.join(work, 'PriorityGPU'), '--build-lock-directory', os.path.join(work, 'PriorityBuild')]
+            + arguments + ['--', sys.executable, '-I', '-c', c_PriorityCommand, path, 'parent', c_PriorityCommand],
+            stdin=subprocess.DEVNULL, capture_output=True, env=environment, creationflags=start_flags, timeout=180)
+        try:
+            with open(path, encoding='utf-8') as file:
+                found = file.read()
+        except OSError:
+            found = 'nothing'
+        if result.returncode != 0 or found != expected:
+            failures.append('cpu priority: %s exited %d and ran as %r (command, child, MSBuild), expected %r: %r' % (name,
+                result.returncode, found, expected, result.stderr.decode('utf-8', 'replace')))
     return failures
 
 
@@ -1362,12 +1443,13 @@ def selftest():
     work = tempfile.mkdtemp(prefix='PerfLockSelftest')
     try:
         failures, programs = selftest_streams(work)
+        failures += selftest_cpu_priority(work)
         failures += selftest_queue(work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for failure in failures:
         print('selftest: ' + failure, file=sys.stderr)
-    print('selftest: %s' % ('failed' if failures else 'passed (%s; the queue)' % ', '.join(programs)))
+    print('selftest: %s' % ('failed' if failures else 'passed (%s; CPU priorities; the queue)' % ', '.join(programs)))
     return 1 if failures else 0
 
 

@@ -551,6 +551,50 @@ TEST_SUITE("Editor.UI.Activity")
 		CHECK_FALSE(activity->Hidden);
 	}
 
+	TEST_CASE("Clients that come and go, as StrataCLI does for each command, move no pill of the status bar")
+	{
+		const std::filesystem::path sessions = CreateTemporaryDirectory("ActivityPillSessions");
+		ScopedEnvironmentVariable sessionOverride("STRATA_SESSION_DIR", FileSystem::ToUTF8(sessions));
+		HarnessEditor editor({}, WithFeatureProject("ActivityPill"), {}, true);
+		editor.Frames(2);
+		const std::vector<EditorSessionInfo> found = EditorSession::FindSessions(sessions);
+		REQUIRE(found.size() == 1);
+		// Measured before anyone connected, too: also the first command moves nothing.
+		editor.HoverSceneView();
+		const std::vector<std::string> places = editor.MeasureStatusPlaces();
+		CHECK(editor.GetPillText("Status.Automation").find("no agent") != std::string::npos);
+		const auto connect = [&](RpcClient& client, const std::string& name)
+		{
+			REQUIRE_MESSAGE(client.Connect(found[0].Address, found[0].Port, found[0].Token, std::chrono::milliseconds(5000), name), client.GetLastError());
+		};
+		const auto waitForText = [&editor](const std::string& text)
+		{
+			REQUIRE(editor.FramesUntil([&]() { return editor.GetPillText("Status.Automation").find(text) != std::string::npos; }));
+			editor.Frames(2);
+		};
+		for (const char* name : { "StrataCLI", "StrataCLI mcp", "Claude Code" })
+		{
+			CAPTURE(name);
+			RpcClient client;
+			connect(client, name);
+			waitForText(std::string("Agent connected \xC2\xB7 ") + name);
+			CHECK(editor.MeasureStatusPlaces() == places);
+			client.Close();
+			waitForText("no agent");
+			CHECK(editor.MeasureStatusPlaces() == places);
+		}
+		// Several count, and a name too long for the pill is shortened: the tooltip has it whole.
+		RpcClient first;
+		connect(first, "A client with a name far longer than the pill has room for");
+		waitForText("Agent connected \xC2\xB7 A client");
+		CHECK(editor.GetPillText("Status.Automation").find("room for") == std::string::npos);
+		CHECK(editor.MeasureStatusPlaces() == places);
+		RpcClient second;
+		connect(second, "StrataCLI");
+		waitForText("2 agents");
+		CHECK(editor.MeasureStatusPlaces() == places);
+	}
+
 	TEST_CASE("An agent shows in the automation pill, a viewport chip and an outline of what it changed")
 	{
 		const std::filesystem::path sessions = CreateTemporaryDirectory("ActivityPresenceSessions");

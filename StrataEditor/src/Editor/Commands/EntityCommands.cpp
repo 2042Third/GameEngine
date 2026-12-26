@@ -1,6 +1,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/EditorNavDoors.h"
 #include "Editor/EditorVisibility.h"
 #include "Editor/HierarchyView.h"
 #include "Editor/SceneBounds.h"
@@ -8,6 +9,7 @@
 #include "Editor/SceneRaycast.h"
 
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/ComponentAccess.h>
@@ -745,7 +747,8 @@ namespace Strata
 
 		registry.Register({ "component.add",
 			"Adds a component to an entity (or to every one of the entities) where it is missing and sets the given property values, in one undo "
-			"step (while playing it changes the running copy only).",
+			"step (while playing it changes the running copy only). A NavDoor added without a Size and an Offset takes them from the entity's mesh "
+			"or colliders (as navigation.fitDoor does).",
 			ObjectSchema({
 				{ "entity", EntitySchema("Entity") },
 				{ "entities", EntityArraySchema("Entities (instead of entity)") },
@@ -764,10 +767,15 @@ namespace Strata
 
 				SceneEditTransaction transaction(scene, fmt::format("Add {} to {}", info->DisplayName, SceneEdit::DescribeEntities(entities)), GetIds(entities));
 				std::string error;
+				const bool fitsDoor = info->TypeId == entt::type_id<NavDoorComponent>().hash() && (!values || (!values->contains("Size") && !values->contains("Offset")));
 				for (Entity entity : entities)
 				{
+					const bool added = !info->Has(scene.GetRegistry(), entity.GetHandle());
 					if (!ApplyComponents(entity, { { info->Name, values ? *values : nlohmann::json::object() } }, &error, &context.GetRotationHints()))
 						return RollBackEdit(transaction, error, EditorCommandError::InvalidParameters);
+					// Without a mesh or a collider to fit, the box is a usual door's.
+					if (fitsDoor && added && FitNavDoor(scene, entity))
+						entity.MarkModified<NavDoorComponent>();
 				}
 				return FinishEdit(context, transaction);
 			} });

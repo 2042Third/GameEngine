@@ -3,6 +3,7 @@
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/SceneEdit.h"
 
@@ -343,7 +344,8 @@ namespace Strata
 			"while playing it changes the running copy only). An instance whose name a sibling has gets a number ('Crate' -> 'Crate (1)'). Returns "
 			"{id (the first root), entities (every root)}; the instance stays linked to the prefab (prefab.status, prefab.apply, prefab.revert). "
 			"With instances: [{parent?, components?}] (instead of parent and components) it makes many in one undo step, at most 100,000, and "
-			"returns {instances: [{id, entities}]} in their order; instances that give only a Transform are made together, the fastest way.",
+			"returns {instances: [{id, entities}]} in their order; instances that give only a Transform are made together, the fastest way. A model "
+			"file that holds only animations (asset.info: animationsOnly) has nothing to instantiate: it fails.",
 			ObjectSchema({
 				{ "prefab", AssetSchema("Prefab or model") },
 				{ "parent", OptionalEntitySchema("Parent; null or omitted for the top level") },
@@ -375,6 +377,11 @@ namespace Strata
 				Ref<EntityTemplate> asset = std::static_pointer_cast<EntityTemplate>(AssetManager::GetActive()->LoadAssetSync(handle));
 				if (!asset)
 					return EditorCommandResult::Fail("Loading the prefab failed");
+				if (const EditorAssetManager* assets = context.GetAssetManager())
+				{
+					if (const std::optional<std::string> unplaceable = ModelClipEdit::DescribeUnplaceable(*assets, handle))
+						return EditorCommandResult::Fail(*unplaceable);
+				}
 				if (arguments.Has("instances"))
 					return InstantiateMany(context, *asset, handle, parameters["instances"], parameters["prefab"].get<std::string>());
 

@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -61,6 +62,9 @@ namespace Strata
 		glm::mat4 ViewProjection = glm::mat4(1.0f);
 		glm::mat4 UnjitteredViewProjection = glm::mat4(1.0f);
 		bool TemporalFrame = false;               // Temporal anti-aliasing resolves this frame
+		// The plane the view starts at (SceneRenderOptions::ClipPlane; FrameConstants::ClipPlane, which the shaders read), camera-
+		// relative: passes draw nothing on its negative side (with clip distances, which the device then has).
+		std::optional<glm::vec4> ClipPlane;
 
 		// The HDR target's scale: what is written to it is luminance in nits times PreExposure (as every scene pass writes).
 		float PreExposure = 1.0f;

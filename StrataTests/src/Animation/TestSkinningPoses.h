@@ -18,6 +18,7 @@ namespace Strata::Tests
 	public:
 		std::unordered_map<entt::entity, std::vector<glm::mat4>> Poses;
 		uint64_t Version = 1; // Bump after changing Poses
+		std::unordered_map<entt::entity, uint64_t> Versions; // Of single poses, as the animation system has them; others have Version
 		std::vector<entt::entity> Reported;
 
 		bool GetPose(entt::entity animator, SkeletonPose& outPose) const override
@@ -26,7 +27,8 @@ namespace Strata::Tests
 			if (it == Poses.end())
 				return false;
 			outPose.Joints = it->second;
-			outPose.Version = Version;
+			const auto version = Versions.find(animator);
+			outPose.Version = version != Versions.end() ? version->second : Version;
 			return true;
 		}
 

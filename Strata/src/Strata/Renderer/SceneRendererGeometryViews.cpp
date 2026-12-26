@@ -3,6 +3,7 @@
 
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
@@ -69,7 +70,7 @@ namespace Strata
 			layout.visibility = nvrhi::ShaderType::Pixel;
 			// Slot 1: register b0 belongs to the frame constants of the scene layout.
 			layout.bindings = { nvrhi::BindingLayoutItem::PushConstants(1, sizeof(uint32_t)) };
-			nvrhi::BindingLayoutHandle pushLayout = m_Device->createBindingLayout(layout);
+			nvrhi::BindingLayoutHandle pushLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::BindingSetDesc set;
 			set.bindings = { nvrhi::BindingSetItem::PushConstants(1, sizeof(uint32_t)) };
 			nvrhi::BindingSetHandle pushSet = pushLayout ? m_Device->createBindingSet(set, pushLayout) : nullptr;
@@ -139,7 +140,7 @@ namespace Strata
 				// Slot 1: register b0 belongs to the frame constants.
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(CulledViewParameters))
 			};
-			nvrhi::BindingLayoutHandle bindingLayout = m_Device->createBindingLayout(layout);
+			nvrhi::BindingLayoutHandle bindingLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::GraphicsPipelineHandle pipeline;
 			if (vertexShader && bindingLayout)
 			{
@@ -151,7 +152,7 @@ namespace Strata
 				desc.renderState.rasterState.setCullNone();
 				// Over everything: the boxes of what lies behind other surfaces are what the view shows.
 				desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-				pipeline = m_Device->createGraphicsPipeline(desc, m_OverlayFramebuffer->getFramebufferInfo());
+				pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_OverlayFramebuffer->getFramebufferInfo());
 			}
 			if (!pipeline)
 			{

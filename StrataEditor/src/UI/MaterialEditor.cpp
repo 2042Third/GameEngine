@@ -167,7 +167,14 @@ namespace Strata
 				else
 					ST_WARN("{}: {}", property.Name, error);
 			}
-			if (result.Finished)
+			if (result.Cancelled)
+			{
+				// The drag's previews are taken back; the file never had them.
+				if (result.Changed && !AssetEdit::SetMaterialProperty(context, material, property, value, true, &error))
+					ST_WARN("{}: {}", property.Name, error);
+				m_Pending.reset();
+			}
+			else if (result.Finished)
 			{
 				// The value as the widget left it (a drag's last frame may change nothing): saved, one undo step per edit.
 				if (!AssetEdit::SetMaterialProperty(context, material, property, value, false, &error))

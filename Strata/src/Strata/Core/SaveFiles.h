@@ -56,6 +56,8 @@ namespace Strata
 		// Saves of a shipped game: <user data>/<game directory>/Saves (Platform::GetUserDataDirectory, the name made by
 		// SaveFiles::MakeGameDirectoryName), found on first use, so that a game that never saves creates nothing.
 		static Scope<SaveDirectory> ForGame(std::string gameName);
+		// Where ForGame's saves are when `dataDirectory` is where the platform keeps the applications' per-user data. Not created.
+		static std::filesystem::path GetGameDirectory(const std::filesystem::path& dataDirectory, std::string_view gameName);
 
 		void SetDirectory(std::filesystem::path directory);
 		std::optional<std::filesystem::path> GetSaveDirectory() override;

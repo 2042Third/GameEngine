@@ -24,6 +24,9 @@ namespace Strata
 	{
 		bool Changed = false;  // The value was modified this frame
 		bool Finished = false; // An interactive edit (drag, text input) ended this frame, or a discrete one (a click) was made
+		// The edit that ended was a drag the person took back (Undo while the mouse held the field): the value is the one the drag
+		// started from, Changed says whether that differs from the value given, and there is nothing to save or record.
+		bool Cancelled = false;
 		// Vectors and rotations: the components (Euler angles) the edit changed, also when they were already at the new value
 		// for the value shown (an axis label resetting a mixed axis).
 		std::array<bool, 4> ChangedComponents = {};
@@ -58,6 +61,9 @@ namespace Strata
 		// Asset and entity properties: what the field says, dimmed, while it is empty (default "None"), e.g. the asset used in its
 		// place or what an empty reference stands for (a joint's Body A: "World"); the entity list's first row says it too.
 		std::string_view NoneLabel;
+		// Single-line text: what the field says, dimmed, while it is empty, e.g. the name used in its place. Recorded as
+		// "<ProbeKey>.Hint" while it shows.
+		std::string_view TextHint;
 		// Asset and entity properties: room the caller keeps after the field's clear button for buttons of its own (UI units).
 		float TrailingWidth = 0.0f;
 		// Rotations: the Euler angles (degrees) to show for the value, which give it (the Inspector passes the angles last typed

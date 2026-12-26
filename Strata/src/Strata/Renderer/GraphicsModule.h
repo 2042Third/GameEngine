@@ -27,6 +27,8 @@ namespace Strata
 		bool TransferQueueUploads = false;
 		// Ray queries where the GPU has them (GraphicsDeviceSpecification::RayTracing; the programs' --no-ray-tracing).
 		bool RayTracing = true;
+		// Clip distances likewise (GraphicsDeviceSpecification::ClipDistances; --no-clip-distances).
+		bool ClipDistances = true;
 	};
 
 	// The engine module of the graphics device and the Renderer: it creates the device (with a swapchain for the program's

@@ -50,6 +50,9 @@ namespace Strata
 
 		AssetMemoryUsage GetMemoryUsage() const override;
 
+		// Unique among the skeletons of this process: tells what was worked out for one from another at the same address.
+		uint64_t GetId() const { return m_Id; }
+
 		uint32_t GetJointCount() const { return static_cast<uint32_t>(m_Names.size()); }
 		const std::vector<std::string>& GetJointNames() const { return m_Names; }
 		const std::string& GetJointName(JointIndex joint) const { return m_Names[joint]; }
@@ -69,8 +72,9 @@ namespace Strata
 		// joint without children or out of range.
 		float GetChainLengthBelow(JointIndex joint) const;
 	private:
-		Skeleton() = default;
+		Skeleton();
 	private:
+		uint64_t m_Id = 0;
 		std::vector<std::string> m_Names;
 		std::vector<JointIndex> m_Parents;
 		std::vector<JointPose> m_RestPose;

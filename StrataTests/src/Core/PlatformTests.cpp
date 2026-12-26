@@ -637,6 +637,69 @@ TEST_SUITE("Core.Platform")
 		CHECK(actual == expected);
 	}
 
+	TEST_CASE("Process gives the child environment variables of its own")
+	{
+		Tests::ScopedEnvironmentVariable inherited("STRATA_TEST_INHERITED", "from the parent");
+		Tests::ScopedEnvironmentVariable replaced("STRATA_TEST_REPLACED", "from the parent");
+		ProcessSpecification specification = HelperProcess({ "--strata-test-helper=print-environment", "STRATA_TEST_INHERITED", "STRATA_TEST_REPLACED",
+			"STRATA_TEST_ADDED" });
+
+		// The parent's environment as it is.
+		Process::RunResult result = Process::Run(specification);
+		REQUIRE(result.Started);
+		CHECK(result.Output.find("STRATA_TEST_INHERITED=from the parent") != std::string::npos);
+		CHECK(result.Output.find("STRATA_TEST_REPLACED=from the parent") != std::string::npos);
+		CHECK(result.Output.find("STRATA_TEST_ADDED is not set") != std::string::npos);
+
+		// Variables added and replaced for the child; the last value of a name counts, and the parent keeps its own.
+		specification.Environment = { { "STRATA_TEST_ADDED", "first" }, { "STRATA_TEST_REPLACED", "a = b; \xC3\xA9t\xC3\xA9" },
+			{ "STRATA_TEST_ADDED", "C:/With Space/\xE5\x90\x8D" } };
+		result = Process::Run(specification);
+		REQUIRE(result.Started);
+		CHECK(result.Output.find("STRATA_TEST_INHERITED=from the parent") != std::string::npos);
+		CHECK(result.Output.find("STRATA_TEST_REPLACED=a = b; \xC3\xA9t\xC3\xA9") != std::string::npos);
+		CHECK(result.Output.find("STRATA_TEST_ADDED=C:/With Space/\xE5\x90\x8D") != std::string::npos);
+		CHECK(Platform::GetEnvVar("STRATA_TEST_REPLACED") == "from the parent");
+		CHECK_FALSE(Platform::GetEnvVar("STRATA_TEST_ADDED").has_value());
+
+#if defined(ST_PLATFORM_WINDOWS)
+		// Windows compares names without case.
+		specification.Environment = { { "Strata_Test_Replaced", "other case" } };
+		result = Process::Run(specification);
+		REQUIRE(result.Started);
+		CHECK(result.Output.find("STRATA_TEST_REPLACED=other case") != std::string::npos);
+#endif
+
+		// Names no variable can have start nothing.
+		for (const std::string& name : { std::string(), std::string("A=B"), std::string("A\0B", 3) })
+		{
+			specification.Environment = { { name, "value" } };
+			Process process;
+			CHECK_FALSE(process.Start(specification));
+			CHECK(process.GetLastError().find("environment variable") != std::string::npos);
+		}
+		specification.Environment = { { "STRATA_TEST_ADDED", std::string("a\0b", 3) } };
+		Process process;
+		CHECK_FALSE(process.Start(specification));
+	}
+
+	TEST_CASE("The system's program for an extension is a program, or nothing")
+	{
+		CHECK_FALSE(Platform::FindAssociatedProgram("").has_value());
+		CHECK_FALSE(Platform::FindAssociatedProgram("txt").has_value());
+		CHECK_FALSE(Platform::FindAssociatedProgram(".strata-no-program-opens-this").has_value());
+		// Which program opens text files is the machine's business; when there is one, it is there.
+		if (const std::optional<std::filesystem::path> program = Platform::FindAssociatedProgram(".txt"))
+		{
+			CHECK(program->is_absolute());
+			CHECK(FileSystem::IsRegularFile(*program));
+		}
+		else
+		{
+			MESSAGE("No program opens .txt files here, so none was checked");
+		}
+	}
+
 	TEST_CASE("Process timeouts terminate the child")
 	{
 		Process::RunResult result = Process::Run(HelperProcess({ "--strata-test-helper=sleep", "30000" }), std::chrono::milliseconds(200));

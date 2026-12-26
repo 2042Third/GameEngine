@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Animation/SkinnedMeshTestUtils.h"
+#include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RaySceneTestUtils.h"
@@ -31,6 +32,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <random>
 #include <span>
@@ -406,6 +408,112 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Proxies rays meet nothing of take nothing from the others, wherever they stand among them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		// More than a group of RayTracing/BuildInstances.comp writes.
+		constexpr uint32_t c_Quads = 150;
+		std::vector<Entity> quads;
+		std::vector<RenderData::RayQueryInput> rays;
+		for (uint32_t index = 0; index < c_Quads; index++)
+		{
+			const glm::vec3 position(static_cast<float>(index % 15) * 2.0f - 14.0f, static_cast<float>(index / 15) * 2.0f + 2.0f, -10.0f);
+			quads.push_back(AddMesh(scene, BuiltinAssets::QuadMesh, UUID::Null(), position, "Quad"));
+			rays.push_back(MakeQuery(position + glm::vec3(0.25f, 0.1f, 5.0f), glm::vec3(0.0f, 0.0f, -1.0f)));
+		}
+		// At what stands in for the others on a driver that must have a structure in every instance: a quad of a tenth of a
+		// millimeter that no ray's mask names.
+		const glm::vec3 standIn = RenderData::c_RayStandInPlace + glm::vec3(0.25f, 0.1f, 0.0f) * RenderData::c_RayStandInScale;
+		rays.push_back(MakeQuery(standIn + glm::vec3(0.0f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, -1.0f), RenderData::c_RayStandIn - 1));
+		rays.push_back(MakeQuery(standIn + glm::vec3(0.0f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, -1.0f), RenderData::c_RayStandIn));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+		(void)Trace(gpu, renderer, scene, camera, rays);
+		// All there; the first, the last and most between them gone, then the first half, the last half and all.
+		const auto isThere = [](uint32_t choice, uint32_t index)
+		{
+			switch (choice)
+			{
+				case 0: return true;
+				case 1: return index % 5 == 2;
+				case 2: return index >= c_Quads / 2;
+				case 3: return index < c_Quads / 2;
+				default: return false;
+			}
+		};
+		for (uint32_t choice = 0; choice < 5; choice++)
+		{
+			CAPTURE(choice);
+			for (uint32_t index = 0; index < c_Quads; index++)
+				quads[index].SetActive(isThere(choice, index));
+			const std::vector<RenderData::RayQueryResult> hits = TraceNow(gpu, renderer, scene, camera, rays);
+			uint32_t active = 0;
+			uint32_t wrong = 0;
+			for (uint32_t index = 0; index < c_Quads; index++)
+			{
+				const bool isActive = isThere(choice, index);
+				active += isActive ? 1 : 0;
+				const uint32_t expected = isActive ? static_cast<uint32_t>(static_cast<entt::entity>(quads[index])) + 1 : 0;
+				wrong += hits[index].IsHit() != isActive || hits[index].EntityID != expected ? 1 : 0;
+			}
+			CHECK(wrong == 0);
+			CHECK_FALSE(hits[c_Quads].IsHit());
+			if (active > 0 && active < c_Quads)
+				CHECK(hits[c_Quads + 1].IsHit() == !gpu.GetDevice().GetInfo().SupportsInactiveInstances);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Characters take nothing from each other either, in a scene where rays meet no other mesh")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		CharacterScene scene(assets, SkinSource(CreateSkinnedTube({ .Joints = 2, .RingsPerJoint = 1, .Sides = 4, .JointLength = 0.5f, .Radius = 0.2f })));
+		constexpr uint32_t c_Count = 24;
+		std::vector<RenderData::RayQueryInput> rays;
+		for (uint32_t index = 0; index < c_Count; index++)
+		{
+			const glm::vec3 position(static_cast<float>(index) - 12.0f, 0.0f, -5.0f);
+			scene.Add(position);
+			rays.push_back(MakeQuery(position + glm::vec3(0.01f, 0.2f, 3.0f), glm::vec3(0.0f, 0.0f, -1.0f)));
+		}
+		// At the stand-in, as above: here a character's structure.
+		const glm::vec3 standIn = RenderData::c_RayStandInPlace + glm::vec3(0.01f, 0.2f, 0.0f) * RenderData::c_RayStandInScale;
+		rays.push_back(MakeQuery(standIn + glm::vec3(0.0f, 0.0f, 0.5f), glm::vec3(0.0f, 0.0f, -1.0f), RenderData::c_RayStandIn));
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+		(void)Trace(gpu, renderer, scene.Contents, camera, rays);
+		// Most of them gone, the first and the last too; then the first half, the last half and all.
+		for (const auto& [first, end, step] : std::initializer_list<std::array<uint32_t, 3>> { { 2, c_Count, 5 }, { c_Count / 2, c_Count, 1 }, { 0, c_Count / 2, 1 }, { 0, 0, 1 } })
+		{
+			CAPTURE(first);
+			CAPTURE(end);
+			const auto isThere = [first, end, step](uint32_t index) { return index >= first && index < end && (index - first) % step == 0; };
+			for (uint32_t index = 0; index < c_Count; index++)
+				scene.Characters[index].SetActive(isThere(index));
+			const std::vector<RenderData::RayQueryResult> hits = TraceNow(gpu, renderer, scene.Contents, camera, rays);
+			for (uint32_t index = 0; index < c_Count; index++)
+			{
+				CAPTURE(index);
+				CHECK(hits[index].EntityID == (isThere(index) ? static_cast<uint32_t>(static_cast<entt::entity>(scene.Characters[index])) + 1 : 0u));
+			}
+			if (end > 0)
+				CHECK(hits[c_Count].IsHit() == !gpu.GetDevice().GetInfo().SupportsInactiveInstances);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Rays follow what changes in the frame it changes, and meet the coarsest level within the limit")
 	{
 		GPUContext gpu;
@@ -704,8 +812,8 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		AddMesh(*first, AssetHandle(0xBAD1), AssetHandle(0xBAD2), glm::vec3(3.0f, 0.0f, -10.0f), "Unknown");
 		AddMesh(*first, BuiltinAssets::CubeMesh, AssetHandle(0xBAD3), glm::vec3(-3.0f, 0.0f, -10.0f), "Unknown material");
 		AddMesh(*first, AssetHandle(0xBAD4), UUID::Null(), glm::vec3(0.0f, 0.0f, 900.0f), "Far");
-		// Nor does a skinned mesh, which rays pass through.
-		AddMesh(*first, assets.Add(CreateSkinnedTube(), "Tube"), UUID::Null(), glm::vec3(0.0f, 0.0f, -3.0f), "Tube");
+		// A skinned mesh is waited for, as others are (GPURayTracingCharacterTests).
+		AddMesh(*first, assets.Add(CreateSkinnedTube(), "Tube"), UUID::Null(), glm::vec3(2.0f, 0.0f, -3.0f), "Tube");
 		SceneRenderer renderer(ExactSpecification());
 		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
 		const SceneCamera camera = LookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
@@ -716,6 +824,7 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		CHECK(renderer.GetStats().RayScene.MeshesWaiting > 0);
 		CHECK(Trace(gpu, renderer, *first, camera, { &ray, 1 }, options)[0].IsHit());
 		CHECK(renderer.GetStats().RayTracingReady);
+		CHECK(renderer.GetStats().RayScene.Characters.Characters == 1);
 
 		// A mesh that comes later is waited for, and takes nothing back.
 		AddMesh(*first, assets.Add(MeshFactory::CreateSphere(1.0f, 24, 12), "Late"), UUID::Null(), glm::vec3(0.0f, 0.0f, -5.0f), "Late");

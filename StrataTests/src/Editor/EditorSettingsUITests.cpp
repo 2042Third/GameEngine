@@ -16,6 +16,7 @@
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/ProjectSettings.h>
+#include <Strata/Core/SaveFiles.h>
 #include <Strata/Core/SettingsRegistry.h>
 #include <Strata/Input/Input.h>
 #include <Strata/Input/InputActions.h>
@@ -26,6 +27,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -59,6 +61,39 @@ namespace
 		editor.Frames(1);
 		editor.Harness.SetKey(key, false);
 		editor.Frames(2);
+	}
+
+	// Presses the left button in an item's middle, moves the mouse 40 pixels to the right, presses Ctrl+Z and lets go.
+	void DragAndUndo(HarnessEditor& editor, std::string_view key)
+	{
+		const auto find = [key]()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+			return *item;
+		};
+		const std::string shown = find().Text;
+		const ImVec2 start = find().GetCenter();
+		editor.Harness.MoveMouse(start);
+		editor.Frames(1);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+		editor.Frames(1);
+		for (int part = 1; part <= 4; part++)
+		{
+			editor.Harness.MoveMouse(ImVec2(start.x + 10.0f * static_cast<float>(part), start.y));
+			editor.Frames(1);
+		}
+		CHECK(find().Text != shown);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+		editor.Harness.SetKey(ImGuiKey_Z, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Z, false);
+		editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+		editor.Frames(1);
+		CHECK(find().Text == shown);
+		editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		editor.Frames(2);
+		CHECK(find().Text == shown);
 	}
 
 	// Opens the Project Settings panel from the File menu.
@@ -243,6 +278,136 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		CHECK_FALSE(editor.Context().IsSceneModified());
 	}
 
+	TEST_CASE("The Game page renames the project through a dialog that says whose saves stay behind")
+	{
+		const std::filesystem::path players = CreateTemporaryDirectory("ProjectSettingsRenamePlayers");
+		EditorOptions options;
+		options.PlayerDataDirectory = players;
+		HarnessEditor editor({}, options);
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsRename");
+		const std::filesystem::path directory = editor.Context().GetProject()->GetProjectDirectory();
+		std::string error;
+		REQUIRE_MESSAGE(SaveFiles::Write(SaveDirectory::GetGameDirectory(players, "Game"), "Slot 1", std::vector<uint8_t> { 1 }, &error), error);
+		OpenProjectSettings(editor);
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Game.Name")->Text == "Game");
+		const size_t steps = editor.Context().GetUndoStack().GetCount();
+
+		REQUIRE(editor.Click("ProjectSettings.Game.Rename"));
+		editor.Frames(3);
+		REQUIRE(IsDrawn("RenameProject.Rename"));
+		// The name it has leaves nobody behind.
+		CHECK_FALSE(IsDrawn("RenameProject.Saves"));
+		// A name no project can have cannot be confirmed.
+		REQUIRE(editor.ReplaceText("RenameProject.Name", "a/b"));
+		editor.Frames(1);
+		CHECK_FALSE(UI::ItemProbe::Find("RenameProject.Rename")->Enabled);
+		REQUIRE(editor.ReplaceText("RenameProject.Name", "Star Quest"));
+		editor.Frames(1);
+		REQUIRE(IsDrawn("RenameProject.Saves"));
+		// The folder's name as the game makes it, on lines of its own, and what to do about it.
+		const std::string saves = UI::ItemProbe::Find("RenameProject.Saves")->Text;
+		CHECK_MESSAGE(saves.find("exported as \"Game\" has 1 save") != std::string::npos, saves);
+		CHECK_MESSAGE(saves.find("rename that folder to \"Star Quest\"") != std::string::npos, saves);
+		CHECK_MESSAGE(saves.find("Saves") == std::string::npos, saves);
+		REQUIRE(editor.Click("RenameProject.Rename"));
+		editor.Frames(2);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK(editor.Context().GetProject()->GetProjectFile() == directory / "Star Quest.stproj");
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Game.Name")->Text == "Star Quest");
+		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 1);
+
+		// Cancel renames nothing, and agents can show the dialog.
+		editor.Run("editor.showDialog", { { "dialog", "renameProject" } });
+		editor.Frames(3);
+		REQUIRE(editor.ReplaceText("RenameProject.Name", "Other"));
+		REQUIRE(editor.Click("RenameProject.Cancel"));
+		editor.Frames(1);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "Star Quest");
+	}
+
+	TEST_CASE("Rename Project takes a name typed at once, says why it cannot take one, and goes with its project")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsRenameKeyboard");
+		const std::filesystem::path directory = editor.Context().GetProject()->GetProjectDirectory();
+		REQUIRE(FileSystem::WriteText(directory / "Taken.stproj", "someone else's"));
+		const auto open = [&editor]()
+		{
+			editor.Run("editor.showDialog", { { "dialog", "renameProject" } });
+			editor.Frames(4);
+			REQUIRE(IsDrawn("RenameProject.Rename"));
+		};
+		const auto problem = [&editor](std::string_view name)
+		{
+			REQUIRE(editor.ReplaceText("RenameProject.Name", name));
+			editor.Frames(1);
+			CHECK_FALSE(UI::ItemProbe::Find("RenameProject.Rename")->Enabled);
+			REQUIRE(IsDrawn("RenameProject.Problem"));
+			return UI::ItemProbe::Find("RenameProject.Problem")->Text;
+		};
+		open();
+		// The name is selected: the first letter replaces it, and Enter renames.
+		editor.Harness.TypeText("Star Quest");
+		editor.Frames(1);
+		Press(editor, ImGuiKey_Enter);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "Star Quest");
+
+		open();
+		CHECK(problem("Taken").find("\"Taken.stproj\"") != std::string::npos);
+		CHECK(problem("a/b").starts_with("The name becomes file names"));
+		CHECK(FileSystem::ReadText(directory / "Taken.stproj") == "someone else's");
+		// An agent closes the project: the dialog goes, and none opens without one.
+		editor.Run("project.close");
+		editor.Frames(3);
+		CHECK_FALSE(editor.Layer->GetProjectDialogs().IsOpen());
+		CHECK_FALSE(editor.Layer->GetCommands().Execute(editor.Context(), "editor.showDialog", { { "dialog", "renameProject" } }).Success);
+	}
+
+	TEST_CASE("Without a title the Game page shows the name the game takes")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsTitleHint");
+		OpenProjectSettings(editor);
+		REQUIRE(UI::ItemProbe::Find("ProjectSettings.Game.Title.Hint").has_value());
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Game.Title.Hint")->Text == "Game");
+		editor.Run("project.setGameInfo", { { "title", "Star Quest" } });
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("ProjectSettings.Game.Title.Hint").has_value());
+	}
+
+	TEST_CASE("The Export dialog suggests a folder named after the project, and keeps one the person chose")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ExportFolder");
+		const std::filesystem::path parent = editor.Context().GetProject()->GetProjectDirectory().parent_path();
+		const auto directory = [&editor]()
+		{
+			REQUIRE(editor.Click("Toolbar.Export"));
+			editor.Frames(3);
+			const std::optional<UI::ItemProbe::Item> field = UI::ItemProbe::Find("Export.Directory");
+			REQUIRE(field);
+			REQUIRE(editor.Click("Export.Cancel"));
+			editor.Frames(2);
+			return FileSystem::FromUTF8(field->Text);
+		};
+		CHECK(directory() == parent / "Game Build");
+		editor.Run("project.rename", { { "name", "Star Quest" } });
+		CHECK(directory() == parent / "Star Quest Build");
+		REQUIRE(editor.Click("Toolbar.Export"));
+		editor.Frames(3);
+		REQUIRE(editor.ReplaceText("Export.Directory", FileSystem::ToUTF8(parent / "Mine")));
+		REQUIRE(editor.Click("Export.Cancel"));
+		editor.Frames(2);
+		editor.Run("project.rename", { { "name", "Other" } });
+		CHECK(directory() == parent / "Mine");
+	}
+
 	TEST_CASE("The Game page sets the icon through the asset picker")
 	{
 		HarnessEditor editor;
@@ -378,6 +543,11 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		CHECK(dragged == doctest::Approx(1.0 + c_Pixels * 0.01).epsilon(0.02));
 		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 2);
 
+		// A drag that Ctrl+Z takes back runs nothing.
+		DragAndUndo(editor, "ProjectSettings.Test.Simple.Speed");
+		CHECK((*editor.Context().GetProject()->GetSettings().FindSection("Test.Simple"))["Speed"].get<double>() == dragged);
+		CHECK(editor.Context().GetUndoStack().GetCount() == steps + 2);
+
 		// Text runs it once, when the edit ends; a value the section refuses changes nothing.
 		REQUIRE(editor.ReplaceText("ProjectSettings.Test.Simple.Label", "Racing"));
 		Press(editor, ImGuiKey_Enter);
@@ -475,6 +645,12 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		click(key("Action.0.Kind.Vector2"));
 		CHECK(actions().GetAction(*actions().FindAction("Jump")).Kind == InputActionKind::Vector2);
 		CHECK(bindings("Gameplay/Jump").empty());
+		// Its dead zone is a slider, and a drag that Ctrl+Z takes back changes nothing.
+		const size_t beforeDrag = editor.Context().GetUndoStack().GetCount();
+		const float deadZone = actions().GetAction(*actions().FindAction("Jump")).DeadZone;
+		DragAndUndo(editor, key("Action.0.DeadZone"));
+		CHECK(actions().GetAction(*actions().FindAction("Jump")).DeadZone == deadZone);
+		CHECK(editor.Context().GetUndoStack().GetCount() == beforeDrag);
 		click(key("Action.0.AddBinding"));
 		click(key("AddBinding.Shape"));
 		click(key("AddBinding.Shape.2D"));

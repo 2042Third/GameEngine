@@ -419,8 +419,10 @@ namespace Strata
 				auto found = m_FieldStates.find(canvas.Elements[field].Entity);
 				record = found != m_FieldStates.end() ? &found->second : nullptr;
 			}
-			const bool outline = text->OutlineWidth > 0.0f && text->OutlineColor.a > 0.0f;
-			const bool drawsGlyphs = !shown.empty() && (text->Color.a > 0.0f || outline);
+			// A text fades as one: its color's alpha is the outline's too, so what fades a label need not fade its outline beside it.
+			const glm::vec4 outlineColor(glm::vec3(text->OutlineColor), text->OutlineColor.a * std::clamp(text->Color.a, 0.0f, 1.0f));
+			const bool outline = text->OutlineWidth > 0.0f && outlineColor.a > 0.0f;
+			const bool drawsGlyphs = !shown.empty() && text->Color.a > 0.0f;
 			if (drawsGlyphs || record)
 			{
 				const UIRectComponent* rect = m_Registry->try_get<UIRectComponent>(entity);
@@ -469,7 +471,7 @@ namespace Strata
 					RenderData::UIQuad quad;
 					quad.Flags = RenderData::c_UIQuadGlyph | (font << RenderData::c_UIQuadFontShift);
 					quad.Color = PackColor(text->Color);
-					quad.BorderColor = PackColor(text->OutlineColor);
+					quad.BorderColor = PackColor(outlineColor);
 					quad.BorderWidth = outline ? std::clamp(text->OutlineWidth, 0.0f, 0.1f) : 0.0f;
 					for (const ShapedGlyph& glyph : shaped.Glyphs)
 					{

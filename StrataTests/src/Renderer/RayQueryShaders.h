@@ -15,6 +15,7 @@ namespace Strata::Tests
 		"Debug/ShadeRays.comp", // SceneRenderOptions::RayTracing's Queries (GPU.SceneRenderer.RayTracing)
 		"Debug/ShadeRaysField.comp",
 		"Debug/ShadeRaysFieldNear.comp",
+		"RayTracing/PathTrace.comp", // SceneRenderOptions::PathTracing (GPU.SceneRenderer.PathTracing)
 	};
 
 	inline bool IsRayQueryShader(std::string_view name)

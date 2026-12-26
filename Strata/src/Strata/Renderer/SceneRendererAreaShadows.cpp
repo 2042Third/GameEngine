@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/Renderer.h"
 
@@ -272,7 +273,7 @@ namespace Strata
 				// Slot 1: register b0 belongs to the frame constants.
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AreaShadowMaskParameters))
 			};
-			m_AreaShadowMaskLayout = m_Device->createBindingLayout(layout);
+			m_AreaShadowMaskLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::BindingLayoutDesc blurLayout;
 			blurLayout.visibility = nvrhi::ShaderType::Pixel;
 			blurLayout.bindings = {
@@ -282,7 +283,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(24), // The pass's source
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowBlurParameters))
 			};
-			m_AreaShadowBlurLayout = m_Device->createBindingLayout(blurLayout);
+			m_AreaShadowBlurLayout = Renderer::GetPipelines().GetBindingLayout(blurLayout);
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			nvrhi::IShader* evaluate = shaders.Get("Effects/AreaScreenShadows.frag");
 			nvrhi::IShader* blur = shaders.Get("Effects/AreaShadowsBlur.frag");
@@ -296,12 +297,12 @@ namespace Strata
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
 			// Into RG8 targets (the scratch targets of either resolution), or a layer of the masks.
 			const nvrhi::FramebufferInfo scratchInfo = nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM);
-			m_AreaShadowMaskPipeline = m_Device->createGraphicsPipeline(desc, scratchInfo);
+			m_AreaShadowMaskPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, scratchInfo);
 			desc.PS = blur;
 			desc.bindingLayouts = { m_AreaShadowBlurLayout };
-			m_AreaShadowBlurPipeline = m_Device->createGraphicsPipeline(desc, scratchInfo);
+			m_AreaShadowBlurPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, scratchInfo);
 			// The vertical pass writes its red (the visibility) into a layer of the masks.
-			m_AreaShadowBlurLayerPipeline = m_Device->createGraphicsPipeline(desc, m_AreaShadowMaskFramebuffers[0]->getFramebufferInfo());
+			m_AreaShadowBlurLayerPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_AreaShadowMaskFramebuffers[0]->getFramebufferInfo());
 			ST_CORE_VERIFY(m_AreaShadowMaskPipeline && m_AreaShadowBlurPipeline && m_AreaShadowBlurLayerPipeline,
 				"SceneRenderer: failed to create the area shadow mask pipelines");
 		}
@@ -346,9 +347,9 @@ namespace Strata
 				// Slot 1: register b0 belongs to the frame constants.
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::LocalShadowMaskParameters))
 			};
-			m_SoftShadowMaskLayout = m_Device->createBindingLayout(layout);
+			m_SoftShadowMaskLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(24)); // The blurred half-resolution mask
-			m_SoftShadowUpsampleLayout = m_Device->createBindingLayout(layout);
+			m_SoftShadowUpsampleLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			nvrhi::IShader* evaluate = shaders.Get("Effects/LocalScreenShadows.frag");
 			nvrhi::IShader* upsample = shaders.Get("Effects/LocalScreenShadowsUpsample.frag");
@@ -360,10 +361,10 @@ namespace Strata
 			desc.bindingLayouts = { m_SoftShadowMaskLayout };
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-			m_SoftShadowMaskPipeline = m_Device->createGraphicsPipeline(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM));
+			m_SoftShadowMaskPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM));
 			desc.PS = upsample;
 			desc.bindingLayouts = { m_SoftShadowUpsampleLayout };
-			m_SoftShadowUpsamplePipeline = m_Device->createGraphicsPipeline(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::R8_UNORM));
+			m_SoftShadowUpsamplePipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::R8_UNORM));
 			ST_CORE_VERIFY(m_SoftShadowMaskPipeline && m_SoftShadowUpsamplePipeline, "SceneRenderer: failed to create the soft shadow mask pipelines");
 		}
 		if (!m_SoftShadowHalf[0])
@@ -643,7 +644,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::LocalShadowRangeParameters))
 			};
-			m_LocalShadowRangeLayout = m_Device->createBindingLayout(layout);
+			m_LocalShadowRangeLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			ST_CORE_VERIFY(m_LocalShadowRangeLayout, "SceneRenderer: failed to create the local shadow ranges' layout");
 			m_LocalShadowRangePipeline = CreateComputePipeline("Scene/LocalShadowRanges.comp", m_LocalShadowRangeLayout);
 			m_LocalShadowRangeDownsamplePipeline = CreateComputePipeline("Scene/LocalShadowRangesDownsample.comp", m_LocalShadowRangeLayout);

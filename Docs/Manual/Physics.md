@@ -287,6 +287,10 @@ While the game plays, the top of the Inspector shows the joint live:
   the game plays to choose those limits. A joint that holds nothing (broken, waiting or disabled) shows a dash.
 - **Break** breaks an active joint, as if it had to hold too much (scripts hear of it), and **Repair** makes a broken one
   again at the joint entity's pose now. Both change the running game only: Stop forgets them.
+- **Held at 48 of 95 degrees by 'Hall South 2'**, below the button, on a hinge or a slider: the door has stopped before it
+  reached the angle its spring or motor drives it to, and this is what it stands against, or what it drags on, such as the
+  floor. Click it to select that. A door that opens only half way often turns its own edge into the wall it hangs in: move
+  the hinge in from the edge (a few centimeters, more for a thick door), as the First Person Kit's door has it.
 
 ### Joints for agents
 
@@ -297,6 +301,7 @@ Agents use the same operations through commands (the `world` toolset):
   "properties": {...}}`. It refuses what Connect's menu disables, changing nothing; `properties` never name the bodies
   (in any case: `bodyA` too), and a chain's `Cursor` is its median.
 - `physics.jointState` answers how each joint is set up (its bodies as physics takes them and what would keep it from
-  being simulated) and, while the game runs, its state and readings.
+  being simulated) and, while the game runs, its state and readings, with the `target` of a hinge's or slider's drive and
+  what it stands against short of that (`heldBy`).
 - `physics.breakJoint` and `physics.repairJoint` break and repair joints of the running game.
 - Joint components are edited with `component.set` as any other.

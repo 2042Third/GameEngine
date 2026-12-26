@@ -39,20 +39,22 @@ namespace Strata
 		// ratio or a fixed size), and the pixels it was rendered at.
 		const ViewportImageArea& GetImageArea() const { return m_Image; }
 		const glm::uvec2& GetRenderSize() const { return m_RenderSize; }
-		// The notice of the game's window requests the last frame showed (empty when it showed none).
+		// The notice of the game's window requests the last frame showed (empty when it showed none): c_GameWindowNoticeSeconds
+		// after each request, at the top, where it leaves the game's own hints at the bottom alone.
 		std::string_view GetShownGameWindowNotice() const { return m_GameWindowNoticeShown ? std::string_view(m_GameWindowNotice) : std::string_view(); }
 		// What the view says while the game locked the cursor (how to free it and stop the game): shown for
 		// c_MouseHintSeconds after the game took the mouse. Empty when the last frame showed none.
 		std::string_view GetShownMouseHint() const { return m_MouseHintShown ? std::string_view(c_MouseHint) : std::string_view(); }
 		static constexpr const char* c_MouseHint = "Shift+F1 frees the mouse \xC2\xB7 Ctrl+P stops the game";
 		static constexpr double c_MouseHintSeconds = 5.0;
+		static constexpr double c_GameWindowNoticeSeconds = 8.0;
 	private:
 		void DrawResolutionChip(EditorContext& context);
 		// Routes game input (Input) to the running scene only while the view is shown, focused and playing.
 		void UpdateGameInput(EditorContext& context, bool shown);
 		void DrawOverlays(EditorContext& context, ImDrawList* drawList);
 		// What the game asked of its window (EditorGameWindow), at the bottom of the image: play mode does not apply it.
-		void DrawGameWindowNotice(EditorContext& context, ImDrawList* drawList);
+		void DrawGameWindowNotice(EditorContext& context, ImDrawList* drawList, float top);
 		// What the view shows without a primary camera or screen-space UI: the message the game shows then (GameRenderer).
 		void DrawNoCamera(EditorContext& context, ImDrawList* drawList, const ImVec2& areaMin, const ImVec2& areaSize);
 	private:
@@ -66,6 +68,8 @@ namespace Strata
 		bool m_MouseHintShown = false;
 		std::string m_GameWindowNotice; // Rebuilt only when the game's window requests change
 		uint64_t m_GameWindowNoticeVersion = 0;
+		double m_GameWindowNoticeUntil = 0.0; // ImGui's time
+		uint64_t m_GameWindowNoticeSession = 0; // The play session it was shown in
 		bool m_GameWindowNoticeShown = false;
 		// The custom size's fields while the resolution menu is open.
 		int m_CustomWidth = 0;

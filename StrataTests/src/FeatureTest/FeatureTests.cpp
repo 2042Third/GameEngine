@@ -25,6 +25,7 @@
 
 #if ST_WITH_ANIMATION
 	#include "Animation/GraphTestHarness.h"
+	#include "Strata/Animation/AnimationClip.h"
 	#include "Strata/Animation/AnimationClipSetup.h"
 	#include "Strata/Animation/AnimationController.h"
 	#include "Strata/Animation/AnimationGraphResources.h"
@@ -372,6 +373,34 @@ TEST_SUITE("FeatureTest")
 		CHECK(glm::distance(position("Shoulder"), position("Elbow")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 	}
 
+	TEST_CASE("The clip kept beside the feature arm comes with it, the mirror image of the one it is made from")
+	{
+		FeatureProject project;
+		const Ref<EditorAssetManager>& manager = project.GetAssetManager();
+		const AssetHandle arm = manager->FindAssetByPath("Models/Arm.gltf");
+		REQUIRE(arm.IsValid());
+		const Ref<AnimationClip> wave = AssetManager::LoadAssetSync<AnimationClip>(DeriveSubAssetHandle(arm, "Animation/Wave"));
+		const Ref<AnimationClip> left = AssetManager::LoadAssetSync<AnimationClip>(DeriveSubAssetHandle(arm, "Animation/Wave Left"));
+		const Ref<Skeleton> skeleton = AssetManager::LoadAssetSync<Skeleton>(DeriveSubAssetHandle(arm, "Skeleton"));
+		REQUIRE(wave);
+		REQUIRE(left);
+		REQUIRE(skeleton);
+		CHECK(left->GetName() == "Wave Left");
+		CHECK(left->GetDuration() == wave->GetDuration());
+		const auto getWrist = [&](const AnimationClip& clip)
+		{
+			std::vector<JointPose> pose = skeleton->GetRestPose();
+			clip.Sample(clip.Bind(*skeleton), 0.5f, pose);
+			std::vector<glm::mat4> model(pose.size());
+			skeleton->ComputeModelTransforms(pose, model);
+			return glm::vec3(model[skeleton->FindJoint("Wrist")][3]);
+		};
+		const glm::vec3 right = getWrist(*wave);
+		const glm::vec3 mirrored = getWrist(*left);
+		CHECK(std::abs(right.x) > 0.5f);
+		CHECK(glm::length(mirrored - glm::vec3(-right.x, right.y, right.z)) < 0.01f);
+	}
+
 #endif
 
 #if ST_WITH_VFX
@@ -545,6 +574,13 @@ TEST_SUITE("FeatureTest")
 		EngineServices::ScopedProvider<IGameWindow> windowProvider(window);
 		SaveDirectory saves(CreateTemporaryDirectory("FeatureSaves"));
 		EngineServices::ScopedProvider<IGameSaves> savesProvider(saves);
+		// Its title, the feature project's (FeatureTest.stproj).
+		struct FeatureTitle final : IGameTitle
+		{
+			std::string GetTitle() override { return "Strata Feature Test"; }
+		};
+		FeatureTitle title;
+		EngineServices::ScopedProvider<IGameTitle> titleProvider(title);
 		// Its graphics options over the project's quality, kept in the same directory.
 		GameGraphicsService graphics(EngineServices::Get<IProjectSettings>(), &saves);
 		EngineServices::ScopedProvider<IGameGraphics> graphicsProvider(graphics);

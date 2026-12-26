@@ -9,6 +9,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 struct ImDrawList;
@@ -90,6 +91,9 @@ namespace Strata
 		// After the view's image is drawn (the gizmo tool draws the gizmo and applies its drag here; tools after it draw over
 		// the gizmo). True when a handle of the tool is under the mouse: a press there is the tool's, never a pick.
 		virtual bool Draw(const ViewportToolContext&) { return false; }
+		// Where the bar the tool drew last in the view's bottom left corner begins (its top, in UI units): the debug views' legend
+		// goes above it. Empty while the tool shows none.
+		virtual std::optional<float> GetCornerBarTop() const { return std::nullopt; }
 		// An operation of the tool runs (a drag): the view keeps drawing at full rate and its shortcuts wait.
 		virtual bool IsActive() const = 0;
 		// Ends what the tool holds (the view is hidden, its canvas mode shows): a running operation stays as it is. Uses no

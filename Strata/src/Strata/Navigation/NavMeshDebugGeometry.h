@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Strata/Core/UUID.h"
 #include "Strata/Math/AABB.h"
 #include "Strata/Navigation/NavMeshAsset.h"
 
@@ -16,7 +17,14 @@ namespace Strata
 	struct NavTileDebugGeometry
 	{
 		AABB Bounds;                      // The tile's polygon mesh
-		std::vector<glm::vec3> Triangles; // 3 per triangle
+		std::vector<glm::vec3> Triangles; // 3 per triangle, without the doors'
+		// The ground of the tile's doors (NavTileData::Doors), drawn as they are shut or open.
+		struct Door
+		{
+			UUID ID = UUID::Null();
+			std::vector<glm::vec3> Triangles;
+		};
+		std::vector<Door> Doors;
 		std::vector<glm::vec3> Edges;     // 2 per line: edges between polygons, and edges on the tile's border (to the next tile)
 		std::vector<glm::vec3> Borders;   // 2 per line: edges no agent crosses (walls, drops, the end of the baked area)
 	};

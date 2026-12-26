@@ -2,6 +2,7 @@
 
 #include "Editor/DisplayImage.h"
 #include "Editor/EditorCamera.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/SceneBounds.h"
 
 #include <Strata/Animation/AnimationPreview.h>
@@ -589,6 +590,20 @@ namespace Strata
 			entry.Queued = false;
 			entry.DirtySince = 0;
 			Fail(handle, key);
+			return true;
+		}
+		if (entry.Type == AssetType::Model && ModelClipEdit::CountClipsAlone(*m_Assets, handle) > 0)
+		{
+			// Its picture would show the sky alone: the type's icon, until an import gives it something to draw.
+			SetSources(handle, entry, std::move(sources));
+			entry.Key = key;
+			entry.Queued = false;
+			entry.DirtySince = 0;
+			entry.State = ThumbnailState::Unavailable;
+			entry.Image = nullptr;
+			if (entry.Texture)
+				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(entry.Texture) });
+			entry.Texture = nullptr;
 			return true;
 		}
 		const bool isScene = entry.Type != AssetType::Texture;

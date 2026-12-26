@@ -214,6 +214,9 @@ void Outpost::SetProbes(StationId station, bool active, bool raised)
 		// the boxes, so they never fall to the sky.
 		const int32_t priority = (hut ? c_HutPriority : c_YardPriority) + (raised ? 1 : 0);
 		probe.SetProperty("ReflectionProbe", "Priority", priority);
+		// The space under the hut's roof is a box of its own, a child that shows the same capture over the hut's.
+		for (Entity part : probe.GetChildren())
+			part.SetProperty("ReflectionProbe", "Priority", priority + 1);
 	}
 }
 

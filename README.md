@@ -164,6 +164,7 @@ assets, scripts, scene, play-testing, export); `.claude/skills/strata-editor-aut
 | `StrataCLI/` | The automation client and MCP server. |
 | `StrataScriptCore/` | The script SDK and ABI that game code is written against. |
 | `StrataTests/` | Tests, test script modules, and the feature test project, which uses every component and the whole script API. |
+| `Blender/` | The scripts the editor runs in Blender to bring animations back and forth (GPL-3.0-or-later, see its `README.md`). |
 | `Samples/` | Example games, made through the editor by an AI agent: `Showcase` (High Desert Outpost, the graphical showcase: a tour, a walk and a photo mode at three times of day), `ThirdPerson` (an animated robot on a platformer course, with menus), `OpenWorld` (a streamed island of 20,000 props), `PhysicsPlayground` (600 bodies to play with), `Tetris`. |
 | `.claude/skills/` | Task guides for AI agents working on the engine or making games with it. |
 

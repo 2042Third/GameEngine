@@ -1,12 +1,18 @@
 // Derived from Esoterica (MIT, c99a946): Code/EngineTools/Timeline/Timeline.cpp (filling gaps between duration items)
+#include "Editor/ClipMotion.h"
+#include "Editor/ClipPlayback.h"
 #include "Editor/ClipSetupEdit.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "Editor/ModelClipEdit.h"
 
+#include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationClipSetup.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
+#include <Strata/Asset/ModelClipFiles.h>
 #include <Strata/Reflection/PropertyJson.h>
 
 #include <algorithm>
@@ -17,7 +23,8 @@
 
 // The clip.* commands: animation clip setups (".stclip"), the events, sync track, looping and root motion of an imported
 // clip that animation graphs play. Every edit is one undo step (ClipSetupEdit::SetData), and the clip timeline makes its
-// edits through these commands.
+// edits through these commands. clip.rename, clip.mirror and clip.remove edit a model's clips themselves, in the file beside
+// the model (ModelClipEdit); clip.play shows one in the Scene view (ClipPlayback).
 
 namespace Strata
 {
@@ -453,7 +460,7 @@ namespace Strata
 
 		registry.Register({ "clip.setSyncTrack",
 			"Chooses the track of an animation clip setup whose events make its sync track (one sync event per event, from its start to the next "
-			"one's), or none (null: one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
+			"one's), or none (null: the clip's own steps when its import measured them, else one sync event spanning the clip). fillGaps (duration tracks) first stretches every event of the track to the next "
 			"one's start and the last to the clip's end, as foot phases tile a walk. One undo step. Returns the setup with the sync track it makes.",
 			ObjectSchema({ { "clip", AssetSchema("The animation clip setup (.stclip)") },
 				{ "track", { { "type", { "string", "null" } }, { "description", "The track's name, or null for no sync track" } } },
@@ -497,6 +504,174 @@ namespace Strata
 				}
 				return CommitSetup(context, handle, data, "Set sync track");
 			} });
+
+		registry.Register(MayDefer({ "clip.rename",
+			"Gives an animation clip of a glTF model another name, in one undo step. Its handle stays, so controllers, clip setups and scenes that "
+			"play it still do. The name is kept in the file beside the model (<model file>.stkeys, commit it with the model), never written into the "
+			"model, without blanks around it. Fails for a name another clip of the model has (upper and lower case count as the same). Reads and "
+			"writes in the background and answers once the clips are imported, so editor.batch refuses it. "
+			"Returns {clip, model, path (the model's), key (what its handle comes from, never changes), exists, name, origin: Model (from the "
+			"model's own file), Blender (keys from a Blender file replace or add it) or Mirror}.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip (animation.info lists a model's clips), not a clip setup") },
+				{ "name", StringSchema("Its new name") } }, { "clip", "name" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const ModelClipEdit::Target target = ModelClipEdit::ReadTarget(context, arguments, "clip");
+				const std::string name = arguments.GetString("name");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				return ModelClipEdit::Run(context, target.Model, fmt::format("Rename Clip {} to {}", target.Name, name),
+					[key = target.Key, name](ModelClipFile& file, std::span<const ModelOwnClip> own, std::string& outError) { return file.Rename(key, name, own, &outError); },
+					[target](EditorContext& context) { return ModelClipEdit::DescribeTarget(context, target); });
+			} }));
+
+		registry.Register(MayDefer({ "clip.remove",
+			"Removes an animation clip that came from Blender, or a mirrored one, from the file beside its model (<model file>.stkeys), in one undo "
+			"step. A clip the model's own file has too comes back as it is there; any other is gone, so the command fails while something uses it "
+			"(the error's data lists it: referencedBy, as asset.findReferences returns it) or another clip mirrors it. Saving the Blender file again "
+			"does not bring the removed version back until its action changes. Clips of the model's own file cannot be removed. Waits for asset edits "
+			"being saved in the background, so editor.batch refuses it. Returns what clip.rename returns; exists tells whether the model still "
+			"has the clip.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip (animation.info lists a model's clips with their origin), not a clip setup") } }, { "clip" }),
+			AfterAssetEditSaves([](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const ModelClipEdit::Target target = ModelClipEdit::ReadTarget(context, arguments, "clip");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				return ModelClipEdit::Run(context, target.Model, fmt::format("Remove Clip {}", target.Name),
+					[key = target.Key](ModelClipFile& file, std::span<const ModelOwnClip> own, std::string& outError) { return file.Remove(key, own, &outError); },
+					[target](EditorContext& context) { return ModelClipEdit::DescribeTarget(context, target); },
+					// Asked right before the edit: another command may have used the clip while the model was imported.
+					[target](EditorContext& context, std::span<const ModelOwnClip> own) -> std::optional<EditorCommandResult>
+					{
+						return ModelClipFile::IsOwn(target.Key, own) ? std::nullopt : ModelClipEdit::CheckUnused(context, target.Model, target.Clip, target.Name);
+					});
+			}) }));
+
+		registry.Register(MayDefer({ "clip.mirror",
+			"Adds a clip that is another one mirrored, left and right swapped (a step to the right from a step to the left), in one undo step. It is made "
+			"by the model's import and follows every change of the clip it mirrors. Fails for a clip that is itself a mirror and for a name another clip "
+			"of the model has. Answers once the clips are imported, so editor.batch refuses it. Returns what clip.rename returns, of the new clip, and "
+			"mirrorOf (the clip it follows).",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip to mirror (animation.info lists a model's clips), not a clip setup") },
+				{ "name", StringSchema("The new clip's name") } }, { "clip", "name" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const ModelClipEdit::Target target = ModelClipEdit::ReadTarget(context, arguments, "clip");
+				const std::string name = arguments.GetString("name");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const Ref<std::string> key = CreateRef<std::string>(); // Written by the edit, read once it ended
+				return ModelClipEdit::Run(context, target.Model, fmt::format("Mirror Clip {} as {}", target.Name, name),
+					[key, source = target.Key, name](ModelClipFile& file, std::span<const ModelOwnClip> own, std::string& outError)
+					{
+						*key = file.AddMirror(source, name, own, &outError);
+						return !key->empty();
+					},
+					[key, target](EditorContext& context)
+					{
+						ModelClipEdit::Target added = target;
+						added.Key = *key;
+						added.Clip = DeriveSubAssetHandle(target.Model, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, *key));
+						nlohmann::json result = ModelClipEdit::DescribeTarget(context, added);
+						result["mirrorOf"] = UUIDToJson(target.Clip);
+						return result;
+					});
+			} }));
+
+		registry.Register(MayDefer({ "clip.play",
+			"Plays an animation clip over and over on a character of the edited scene, without a clip setup, a selection or a graph, and without changing "
+			"the scene: on `entity`, or on the selected or first animator with the clip's skeleton. It goes on until another clip plays, clip.play with "
+			"stop, a change of the scene that is open, or play.start. Fails while the game plays, and when the scene has no such character (add the "
+			"clip's model to it). show also points the Scene view at the character when it is outside of it or tiny. Answers once the pose shows. "
+			"Returns {playing, clip, entity, duration}.",
+			ObjectSchema({ { "clip", AssetSchema("The animation clip to play, not a clip setup; not with stop") },
+				{ "entity", EntitySchema("An entity with an Animator component (default: the selected or first one the clip fits)") },
+				{ "show", BoolSchema("Point the active Scene view at the character unless it shows it well already (default false)") },
+				{ "stop", BoolSchema("End the clip that plays instead (default false)") } }),
+			[](EditorContext& context, const nlohmann::json& parameters) -> EditorCommandResult
+			{
+				CommandArguments arguments(parameters);
+				if (arguments.GetBool("stop", false))
+				{
+					if (arguments.Has("clip") || arguments.Has("entity"))
+						arguments.SetError("Parameter 'stop' ends whatever plays: give no clip or entity with it");
+					if (!arguments.IsValid())
+						return arguments.Fail();
+					context.GetClipPlayback().Stop(context);
+					return EditorCommandResult::Ok({ { "playing", false } });
+				}
+				if (!context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				if (!arguments.Has("clip") && arguments.IsValid())
+					arguments.SetError("Missing parameter 'clip'");
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const AssetHandle clip = ResolveAsset(context, arguments, "clip", AssetType::AnimationClip);
+				const Entity entity = arguments.FindEntity(*context.GetEditScene(), "entity");
+				const bool show = arguments.GetBool("show", false);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				std::string error;
+				if (!context.GetClipPlayback().Play(context, clip, entity, &error))
+					return EditorCommandResult::Fail(error);
+				return EditorCommandResult::Defer([clip, show](EditorContext& context) -> std::optional<EditorCommandResult>
+				{
+					const ClipPlayback& playback = context.GetClipPlayback();
+					if (playback.GetClip() != clip)
+						return EditorCommandResult::Fail(playback.GetError().empty() ? std::string("The clip was stopped before it showed") : playback.GetError());
+					if (!playback.IsShown())
+						return std::nullopt;
+					if (show)
+						context.GetViewport().GetActiveView().Reveal(context, context.GetActiveScene()->GetEntityByUUID(playback.GetEntity()));
+					return EditorCommandResult::Ok({ { "playing", true }, { "clip", UUIDToJson(clip) }, { "entity", UUIDToJson(playback.GetEntity()) },
+						{ "duration", playback.GetDuration() } });
+				});
+			}, EditorCommandKind::Session }));
+
+		registry.Register({ "clip.analyze",
+			"Measures what the feet of an animation clip do, as clips from Blender are measured when they are imported: when they land and pass, which "
+			"way the character steps and how fast it has to move for its planted feet not to slide. Changes nothing. Returns {clip, name, duration, "
+			"steps (false with the reason for a clip that does not loop, stands still or never lifts a foot), feet: [{time (seconds), phase: LeftFootDown, "
+			"RightFootPassing, RightFootDown or LeftFootPassing}], direction (\"forward\", \"left\", \"back and right\"...), groundVelocity: [x, z] and "
+			"groundSpeed (units of the model per second at the clip's own speed: multiply by the character's scale; a model faces +z, its left is "
+			"+x), stored (true when the clip itself carries the steps: graphs keep it in step and hear its footsteps without a clip setup)}.",
+			ObjectSchema({ { "clip", AssetSchema("An animation clip of a model (animation.info lists them), or a clip setup (its clip is measured)") } }, { "clip" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				if (!context.GetAssetManager())
+					return EditorCommandResult::Fail("No project is open (project.open or project.create)");
+				CommandArguments arguments(parameters);
+				const AssetHandle handle = ResolveAsset(context, arguments, "clip", AssetType::None);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				const AssetType type = context.GetAssetManager()->GetAssetType(handle);
+				if (type != AssetType::AnimationClip && type != AssetType::AnimationClipSetup)
+					return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'clip' names a {}, not an animation clip or clip setup", AssetTypeToString(type)));
+				std::string error;
+				const std::optional<ClipMotion> motion = ClipMotion::Measure(*context.GetAssetManager(), handle, &error);
+				if (!motion)
+					return EditorCommandResult::Fail(error);
+				nlohmann::json value = { { "clip", UUIDToJson(motion->Clip) }, { "name", motion->Name }, { "duration", motion->Duration }, { "steps", motion->Facts != nullptr } };
+				if (!motion->Facts)
+				{
+					value["reason"] = motion->Reason;
+					return EditorCommandResult::Ok(std::move(value));
+				}
+				nlohmann::json feet = nlohmann::json::array();
+				for (const ClipFootMark& mark : motion->Facts->Feet)
+					feet.push_back({ { "time", mark.Time }, { "phase", FootPhaseToString(mark.Phase) } });
+				value["feet"] = std::move(feet);
+				value["direction"] = ClipMotion::DescribeDirection(motion->Facts->GroundVelocity);
+				value["groundVelocity"] = { motion->Facts->GroundVelocity.x, motion->Facts->GroundVelocity.y };
+				value["groundSpeed"] = motion->Facts->GetGroundSpeed();
+				const Ref<AnimationClip> clip = AssetManager::LoadAssetSync<AnimationClip>(motion->Clip);
+				value["stored"] = clip && clip->GetFacts() != nullptr;
+				return EditorCommandResult::Ok(std::move(value));
+			}, EditorCommandKind::Query, EditorCommandResults::Content, true });
 
 		registry.Register({ "clip.info",
 			"Describes an animation clip setup: its content (source clip, loop, rootMotion, tracks with their events in seconds), the source clip's "

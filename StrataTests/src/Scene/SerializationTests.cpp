@@ -89,6 +89,7 @@ namespace
 		probe.BoxProjection = false;
 		probe.Intensity = 1.5f;
 		probe.Priority = -3;
+		probe.Room = true;
 		DecalComponent& decal = lights.AddComponent<DecalComponent>();
 		decal.Material = UUID(97);
 		decal.Size = glm::vec3(2.0f, 0.25f, 3.0f);
@@ -102,6 +103,16 @@ namespace
 		decal.SortOrder = -7;
 		decal.FadeStart = 15.0f;
 		decal.FadeEnd = 25.0f;
+		PlanarReflectionComponent& mirror = lights.AddComponent<PlanarReflectionComponent>();
+		mirror.Size = glm::vec2(3.0f, 1.5f);
+		mirror.Thickness = 0.1f;
+		mirror.BlendDistance = 0.0f;
+		mirror.Resolution = 1.5f;
+		mirror.MaxRoughness = 0.25f;
+		mirror.Distortion = 2.0f;
+		mirror.MaxDistance = 30.0f;
+		mirror.DrawEffects = false;
+		mirror.Priority = -4;
 		PostProcessComponent& postProcess = lights.AddComponent<PostProcessComponent>();
 		postProcess.Tonemapper = TonemapOperator::AgX;
 		postProcess.Exposure = 1.5f;
@@ -271,6 +282,7 @@ TEST_SUITE("Scene.Serialization")
 		CHECK_FALSE(probe.BoxProjection);
 		CHECK(probe.Intensity == doctest::Approx(1.5f));
 		CHECK(probe.Priority == -3);
+		CHECK(probe.Room);
 		const DecalComponent& decal = loaded.FindEntityByName("Lights").GetComponent<DecalComponent>();
 		CHECK(decal.Material == UUID(97));
 		CHECK(decal.Size == glm::vec3(2.0f, 0.25f, 3.0f));
@@ -284,6 +296,16 @@ TEST_SUITE("Scene.Serialization")
 		CHECK(decal.SortOrder == -7);
 		CHECK(decal.FadeStart == 15.0f);
 		CHECK(decal.FadeEnd == 25.0f);
+		const PlanarReflectionComponent& mirror = loaded.FindEntityByName("Lights").GetComponent<PlanarReflectionComponent>();
+		CHECK(mirror.Size == glm::vec2(3.0f, 1.5f));
+		CHECK(mirror.Thickness == doctest::Approx(0.1f));
+		CHECK(mirror.BlendDistance == 0.0f);
+		CHECK(mirror.Resolution == 1.5f);
+		CHECK(mirror.MaxRoughness == 0.25f);
+		CHECK(mirror.Distortion == 2.0f);
+		CHECK(mirror.MaxDistance == 30.0f);
+		CHECK_FALSE(mirror.DrawEffects);
+		CHECK(mirror.Priority == -4);
 
 		Entity ui = loaded.FindEntityByName("UI");
 		CHECK(ui.GetComponent<TextComponent>().Text == "Score: 0\nLine two \xE2\x9C\x93");
@@ -901,6 +923,7 @@ TEST_SUITE("Scene.Serialization")
 		CHECK(loaded.BoxProjection);
 		CHECK(loaded.Intensity == 1.0f);
 		CHECK(loaded.Priority == 0);
+		CHECK_FALSE(loaded.Room); // A scene from before rooms keeps its picture
 		// Out of range: clamped, as every ranged property is.
 		loaded = load({ { "Extents", { 0, -1, 2 } }, { "BlendDistance", -2 }, { "Intensity", -1 }, { "Priority", 5000 } }, warnings);
 		CHECK(warnings.empty());

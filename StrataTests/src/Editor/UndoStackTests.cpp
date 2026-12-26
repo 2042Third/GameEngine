@@ -99,6 +99,29 @@ namespace
 		int& m_Value;
 	};
 
+	// An edit outside the scene that something else changed since: its undo fails for good (EditorAction::DropOutdated).
+	class OutdatedAction final : public EditorAction
+	{
+	public:
+		const std::string& GetName() const override
+		{
+			static const std::string s_Name = "Outdated";
+			return s_Name;
+		}
+
+		bool Execute(std::string*) override { return true; }
+
+		bool Undo(std::string* outError) override
+		{
+			if (outError)
+				*outError = "Changed since";
+			return false;
+		}
+
+		bool ChangesScene() const override { return false; }
+		OutdatedParts DropOutdated() override { return OutdatedParts::All; }
+	};
+
 	// An edit with given entity states before and after it.
 	class EntityStatesAction final : public EditorAction
 	{
@@ -409,6 +432,108 @@ TEST_SUITE("Editor.Undo")
 		CHECK(value == 5);
 	}
 
+	TEST_CASE("DropLatest undoes the latest step for good")
+	{
+		UndoStack stack;
+		int value = 0;
+		CHECK_FALSE(stack.DropLatest());
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 100)));
+		REQUIRE(stack.Undo());
+		// The redo history goes with it: it began from the dropped step.
+		REQUIRE(stack.DropLatest());
+		CHECK(value == 1);
+		CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1" });
+		CHECK_FALSE(stack.CanRedo());
+		// A save point after the dropped step cannot be reached any more.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 5)));
+		stack.MarkSaved();
+		REQUIRE(stack.DropLatest());
+		CHECK(stack.IsModified());
+		// The next edit starts a step of its own.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		CHECK(stack.GetCount() == 2);
+
+		// A step that cannot be undone stays.
+		auto blocked = CreateScope<AddAction>(value, 3);
+		blocked->SetUndoFails(true);
+		REQUIRE(stack.Execute(std::move(blocked)));
+		std::string error;
+		CHECK_FALSE(stack.DropLatest(&error));
+		CHECK_FALSE(error.empty());
+		CHECK(stack.GetCount() == 3);
+	}
+
+	TEST_CASE("A step that is dropped or changes nothing in the end brings back what could be redone before it")
+	{
+		UndoStack stack;
+		int value = 0;
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		stack.MarkSaved();
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 100)));
+		const std::vector<std::string> history = stack.GetHistory();
+		const auto isBack = [&]()
+		{
+			CHECK(value == 1);
+			CHECK(stack.GetHistory() == history);
+			CHECK(stack.GetPosition() == 1);
+			CHECK(stack.CanRedo());
+			CHECK(stack.IsModified());
+		};
+		REQUIRE(stack.Undo());
+		REQUIRE(stack.Undo());
+
+		// A drag that is cancelled.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 3, true)));
+		CHECK_FALSE(stack.CanRedo());
+		REQUIRE(stack.DropLatest());
+		isBack();
+		// One that ends where it started.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, -2, true)));
+		isBack();
+		// The save point among them is reached again.
+		REQUIRE(stack.Redo());
+		CHECK(value == 11);
+		CHECK_FALSE(stack.IsModified());
+		REQUIRE(stack.Undo());
+
+		// Once the edit is over, dropping its step brings back nothing: it was an edit like any other.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		stack.BreakMerge();
+		REQUIRE(stack.DropLatest());
+		CHECK(value == 1);
+		CHECK_FALSE(stack.CanRedo());
+		CHECK(stack.GetCount() == 1);
+	}
+
+	TEST_CASE("Dropping a step after the save point leads back to the saved state")
+	{
+		UndoStack stack;
+		int value = 0;
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 1)));
+		stack.MarkSaved();
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 2, true)));
+		CHECK(stack.IsModified());
+		REQUIRE(stack.DropLatest());
+		CHECK_FALSE(stack.IsModified());
+
+		// A save while the dragged step is the latest: what was saved among the undone steps is on disk no more.
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 10)));
+		stack.MarkSaved();
+		REQUIRE(stack.Undo());
+		REQUIRE(stack.Execute(CreateScope<AddAction>(value, 5, true)));
+		stack.MarkSaved(stack.GetSavePoint());
+		REQUIRE(stack.DropLatest());
+		CHECK(stack.IsModified());
+		REQUIRE(stack.CanRedo());
+		REQUIRE(stack.Redo());
+		CHECK(stack.IsModified());
+	}
+
 	TEST_CASE("The save point tracks modifications")
 	{
 		int value = 0;
@@ -711,6 +836,88 @@ TEST_SUITE("Editor.Undo")
 		firstAction->SetUndoFails(false);
 		CHECK(stack.Undo());
 		CHECK(value == 0);
+	}
+
+	TEST_CASE("A step that can never be undone any more leaves the history alone, and the steps around it stay")
+	{
+		// The save point is before the step, after it, or after the step that is undone: each stays where the scene is as saved.
+		for (size_t saved = 1; saved <= 3; saved++)
+		{
+			CAPTURE(saved);
+			int value = 0;
+			UndoStack stack;
+			auto markAt = [&](size_t position)
+			{
+				if (position == saved)
+					stack.MarkSaved();
+			};
+			stack.Execute(CreateScope<AddAction>(value, 1));
+			markAt(1);
+			stack.Execute(CreateScope<OutdatedAction>());
+			markAt(2);
+			stack.Execute(CreateScope<AddAction>(value, 4));
+			markAt(3);
+			REQUIRE(stack.Undo());
+			REQUIRE(stack.IsModified() == (saved == 3));
+			const uint64_t version = stack.GetVersion();
+
+			std::string error;
+			CHECK_FALSE(stack.Undo(&error));
+			CHECK(error == "Undo of 'Outdated' failed: Changed since. This step left the history: undo again for the one before it");
+			CHECK(value == 1);
+			CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1", "Add 4" });
+			CHECK(stack.GetPosition() == 1);
+			CHECK(stack.GetVersion() != version);
+			CHECK(stack.IsModified() == (saved == 3));
+
+			// Both ways from here: what was undone after it can be redone, and the step before it undone.
+			REQUIRE(stack.Redo());
+			CHECK(value == 5);
+			CHECK(stack.IsModified() == (saved != 3));
+			REQUIRE(stack.Undo());
+			REQUIRE(stack.Undo());
+			CHECK(value == 0);
+			CHECK(stack.IsModified());
+		}
+
+		// The only step: nothing is left to undo.
+		UndoStack stack;
+		stack.Execute(CreateScope<OutdatedAction>());
+		std::string error;
+		CHECK_FALSE(stack.Undo(&error));
+		CHECK(error == "Undo of 'Outdated' failed: Changed since. This step left the history");
+		CHECK_FALSE(stack.CanUndo());
+		CHECK_FALSE(stack.CanRedo());
+	}
+
+	TEST_CASE("A group drops the members that can never be undone any more and stays a step with the rest")
+	{
+		int value = 0;
+		UndoStack stack;
+		stack.Execute(CreateScope<AddAction>(value, 1));
+		Scope<EditorActionGroup> group = CreateScope<EditorActionGroup>("Both");
+		group->Add(CreateScope<AddAction>(value, 2));
+		group->Add(CreateScope<OutdatedAction>());
+		group->Add(CreateScope<AddAction>(value, 4));
+		REQUIRE(stack.Execute(std::move(group)));
+
+		std::string error;
+		CHECK_FALSE(stack.Undo(&error));
+		CHECK(error == "Undo of 'Both' failed: Changed since. That part left the step: undo again for the rest of it");
+		CHECK(value == 7);
+		CHECK(stack.GetPosition() == 2);
+		CHECK(stack.Undo());
+		CHECK(value == 1);
+		CHECK(stack.Redo());
+		CHECK(value == 7);
+
+		// With nothing else in it, the group goes as a single step does.
+		Scope<EditorActionGroup> outdated = CreateScope<EditorActionGroup>("Alone");
+		outdated->Add(CreateScope<OutdatedAction>());
+		REQUIRE(stack.Execute(std::move(outdated)));
+		CHECK_FALSE(stack.Undo(&error));
+		CHECK(stack.GetHistory() == std::vector<std::string> { "Add 1", "Both" });
+		CHECK(stack.GetPosition() == 2);
 	}
 
 	TEST_CASE("Clearing resets history and modification state")

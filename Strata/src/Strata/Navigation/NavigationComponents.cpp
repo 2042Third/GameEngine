@@ -1,15 +1,18 @@
 #include "stpch.h"
 #include "Strata/Navigation/NavigationComponents.h"
 
+#include "Strata/Navigation/NavMeshBuilder.h"
 #include "Strata/Reflection/ComponentRegistry.h"
 #include "Strata/Reflection/PropertyOptions.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
+#include "Strata/Scene/StaticGeometry.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 
 namespace Strata
 {
@@ -56,6 +59,151 @@ namespace Strata
 			return true;
 		}
 
+		// The door's box, as the bake marks its ground (before it is grown by the agent's radius).
+		std::optional<NavDoorShape> MakeDoorShape(const NavDoorComponent& door, UUID id, const glm::mat4& world)
+		{
+			NavDoorShape shape;
+			shape.ID = id;
+			shape.World = world * glm::translate(glm::mat4(1.0f), door.Offset);
+			shape.HalfExtents = glm::abs(door.Size) * 0.5f;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				if (!std::isfinite(shape.HalfExtents[axis]) || !std::isfinite(shape.World[3][axis]))
+					return std::nullopt;
+			}
+			shape.HalfExtents = glm::min(shape.HalfExtents, glm::vec3(NavDoorComponent::c_MaxSize * 0.5f));
+			return shape;
+		}
+
+		bool DoorGizmo(const ComponentGizmoContext& context, ComponentGizmoShapes& outShapes)
+		{
+			const std::optional<NavDoorShape> door = MakeDoorShape(*static_cast<const NavDoorComponent*>(context.Component), UUID::Null(), context.World);
+			ComponentGizmoShape* shape = door ? outShapes.Add(ComponentGizmoShape::Kind::Box) : nullptr;
+			if (!shape)
+				return false;
+			// Its own colors, since a door's collider usually stands at the same place; shut, it is crossed out.
+			const bool open = static_cast<const NavDoorComponent*>(context.Component)->Open;
+			const ComponentGizmoShape::Shade shade = open ? ComponentGizmoShape::Shade::Open : ComponentGizmoShape::Shade::Shut;
+			shape->Transform = door->World;
+			shape->HalfExtents = door->HalfExtents;
+			shape->Color = shade;
+			if (open)
+				return true;
+			// Across its largest face: over the width, whichever horizontal axis that is.
+			const glm::vec3& half = door->HalfExtents;
+			const bool alongX = half.x * glm::length(glm::vec3(door->World[0])) >= half.z * glm::length(glm::vec3(door->World[2]));
+			const glm::vec3 width = alongX ? glm::vec3(half.x, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, half.z);
+			const glm::vec3 height(0.0f, half.y, 0.0f);
+			for (const float side : { -1.0f, 1.0f })
+			{
+				ComponentGizmoShape* line = outShapes.Add(ComponentGizmoShape::Kind::Segment);
+				if (!line)
+					break;
+				line->Start = glm::vec3(door->World * glm::vec4(-width * side - height, 1.0f));
+				line->End = glm::vec3(door->World * glm::vec4(width * side + height, 1.0f));
+				line->Color = shade;
+			}
+			return true;
+		}
+	}
+
+	float NavDoorComponent::GetWaitDistance() const
+	{
+		return std::isfinite(WaitDistance) ? std::clamp(WaitDistance, 0.0f, c_MaxWaitDistance) : 0.0f;
+	}
+
+	const NavDoorComponent* FindActiveNavDoor(Scene& scene, UUID door)
+	{
+		const Entity entity = scene.GetEntityByUUID(door);
+		return entity && scene.IsActiveInHierarchy(entity) ? entity.TryGetComponent<NavDoorComponent>() : nullptr;
+	}
+
+	void GatherNavDoors(Scene& scene, const AABB& bounds, std::vector<NavDoorShape>& outDoors)
+	{
+		for (const auto [handle, component, id] : scene.GetRegistry().view<NavDoorComponent, IDComponent>().each())
+		{
+			const Entity entity(handle, &scene);
+			if (!scene.IsActiveInHierarchy(entity))
+				continue;
+			std::optional<NavDoorShape> door = MakeDoorShape(component, id.ID, scene.GetWorldTransform(entity));
+			if (door && (!bounds.IsValid() || GetNavDoorBounds(*door).Intersects(bounds)))
+				outDoors.push_back(*door);
+		}
+	}
+
+	std::optional<NavDoorShape> GetNavDoorShape(Scene& scene, Entity door)
+	{
+		const NavDoorComponent* component = door.TryGetComponent<NavDoorComponent>();
+		return component ? MakeDoorShape(*component, door.GetUUID(), scene.GetWorldTransform(door)) : std::nullopt;
+	}
+
+	AABB GetNavDoorBounds(const NavDoorShape& door)
+	{
+		return AABB(-door.HalfExtents, door.HalfExtents).Transformed(door.World);
+	}
+
+	void LeaveOutNavDoors(Scene& scene, std::span<const NavDoorShape> doors, std::vector<StaticGeometryShape>& shapes)
+	{
+		if (doors.empty())
+			return;
+		// The nearest door at or above a shape's entity.
+		const auto findDoor = [&](UUID id) -> const NavDoorShape*
+		{
+			for (Entity entity = scene.GetEntityByUUID(id); entity; entity = entity.GetParent())
+			{
+				const auto door = std::find_if(doors.begin(), doors.end(), [&entity](const NavDoorShape& entry) { return entry.ID == entity.GetUUID(); });
+				if (door != doors.end())
+					return &*door;
+			}
+			return nullptr;
+		};
+		std::erase_if(shapes, [&](const StaticGeometryShape& shape)
+		{
+			const NavDoorShape* door = findDoor(shape.Entity);
+			if (!door)
+				return false;
+			// Measured in the door's space, with 5 cm to spare on each side.
+			const glm::mat4 toDoor = glm::inverse(door->World);
+			AABB bounds;
+			switch (shape.Type)
+			{
+				case StaticGeometryShape::Kind::Box:
+					bounds = AABB(-shape.Size, shape.Size).Transformed(toDoor * shape.World);
+					break;
+				case StaticGeometryShape::Kind::Sphere:
+					bounds = AABB(glm::vec3(-shape.Size.x), glm::vec3(shape.Size.x)).Transformed(toDoor * shape.World);
+					break;
+				case StaticGeometryShape::Kind::Capsule:
+				{
+					const glm::vec3 extents(shape.Size.x, shape.Size.x + shape.Size.y, shape.Size.x);
+					bounds = AABB(-extents, extents).Transformed(toDoor * shape.World);
+					break;
+				}
+				case StaticGeometryShape::Kind::Mesh:
+				{
+					if (!shape.Mesh)
+						return false;
+					const glm::mat4 meshToDoor = toDoor * shape.World;
+					for (const glm::vec3& position : shape.Mesh->Positions)
+						bounds.Expand(glm::vec3(meshToDoor * glm::vec4(position, 1.0f)));
+					break;
+				}
+			}
+			const glm::vec3 scale(glm::length(glm::vec3(door->World[0])), glm::length(glm::vec3(door->World[1])), glm::length(glm::vec3(door->World[2])));
+			const glm::vec3 reach = door->HalfExtents + 0.05f / scale;
+			if (!bounds.IsValid())
+				return false;
+			// The box's thinnest horizontal side is how thick the door is: handles stick out there.
+			const int thickness = door->HalfExtents.x * scale.x < door->HalfExtents.z * scale.z ? 0 : 2;
+			for (int axis = 0; axis < 3; axis++)
+			{
+				const bool inside = axis == thickness ? bounds.Min[axis] <= reach[axis] && bounds.Max[axis] >= -reach[axis]
+					: bounds.Min[axis] >= -reach[axis] && bounds.Max[axis] <= reach[axis];
+				if (!inside)
+					return false;
+			}
+			return true;
+		});
 	}
 
 	NavMeshBuildSettings NavMeshSurfaceComponent::GetBuildSettings() const
@@ -175,6 +323,22 @@ namespace Strata
 		{
 			return agent.Target.IsValid() ? std::string() : std::string("No Target: scripts give the destination");
 		});
+
+		ComponentRegistry::Register<NavDoorComponent>("NavDoor")
+			.DisplayName("Nav Door")
+			.Category("Navigation")
+			.Description("A door navigation agents know: the next bake marks the ground its box stands on, and while Open is off agents go round "
+				"it, or wait in front of it and walk on once it opens. The door's script sets Open. The door's own colliders do not count as walls")
+			.Property("Open", &NavDoorComponent::Open,
+				WithTooltip({}, "Whether agents may walk through. The game sets it as the door opens and shuts; it takes effect at once, without a bake"))
+			.Property("Size", &NavDoorComponent::Size,
+				WithTooltip(Range(NavDoorComponent::c_MinSize, NavDoorComponent::c_MaxSize, 0.01f), "The shut door along the entity's axes, as wide as its doorway: meters, times "
+					"the entity's Scale. Bake again after a change"))
+			.Property("Offset", &NavDoorComponent::Offset,
+				WithTooltip(Range(-c_Unbounded, c_Unbounded, 0.01f), "From the entity's origin to the middle of the door: meters, times the entity's Scale. Bake again after a change"))
+			.Property("WaitDistance", &NavDoorComponent::WaitDistance,
+				WithTooltip(Range(0.0f, NavDoorComponent::c_MaxWaitDistance, 0.05f), "Meters agents that wait keep from the door: the door's width for one that swings toward them"))
+			.Gizmo(ComponentGizmoGroup::Collider, DoorGizmo);
 	}
 
 }

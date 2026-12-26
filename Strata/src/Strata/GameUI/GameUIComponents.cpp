@@ -295,7 +295,7 @@ namespace Strata
 				{ .Tooltip = "Lines beyond the rect's height: drawn outside it, left out, or left out with \"...\" ending the last line shown" })
 			.Property("LineSpacing", &UITextComponent::LineSpacing, WithTooltip(Range(0.5f, 3.0f, 0.01f), "Times the font's line height (unitless)"))
 			.Property("OutlineWidth", &UITextComponent::OutlineWidth, WithTooltip(Range(0.0f, 0.1f, 0.001f), "A share of the font size (0.05: a twentieth of an em), at most 0.1"))
-			.Property("OutlineColor", &UITextComponent::OutlineColor, Color())
+			.Property("OutlineColor", &UITextComponent::OutlineColor, WithTooltip(Color(), "Fades with the text: its alpha is multiplied by Color's"))
 			.Property("RaycastTarget", &UITextComponent::RaycastTarget, WithTooltip({}, "Hit by the pointer, so the game does not get clicks on it"));
 		SetInactiveReasons<UITextComponent>({ "OutlineColor" }, &WithOutline);
 

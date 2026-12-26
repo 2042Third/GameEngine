@@ -1,10 +1,13 @@
 #include <doctest/doctest.h>
 
+#include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/ShadowCascades.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -298,5 +301,62 @@ TEST_SUITE("Renderer.ShadowCascades")
 				}
 			}
 		}
+	}
+
+	TEST_CASE("The cascades share as few depth textures as stay below 1 GiB each")
+	{
+		using namespace ShadowCascades;
+		for (uint32_t size = 256; size <= RendererQuality::c_MaxShadowMapSize; size *= 2)
+		{
+			CAPTURE(size);
+			for (uint32_t cascades = 1; cascades <= RenderData::c_MaxCascades; cascades++)
+			{
+				CAPTURE(cascades);
+				const uint32_t nearLayers = GetNearMapLayers(size, cascades);
+				REQUIRE(nearLayers >= 1);
+				REQUIRE(nearLayers <= cascades);
+				const uint64_t layerBytes = static_cast<uint64_t>(size) * size * c_MapBytesPerTexel;
+				CHECK(layerBytes * nearLayers < (1ull << 30));
+				CHECK(layerBytes * (cascades - nearLayers) < (1ull << 30));
+				// Two only where one would reach it.
+				CHECK((nearLayers == cascades) == (layerBytes * cascades < (1ull << 30)));
+				// Every cascade has a layer of its own, the textures none to spare.
+				std::array<uint32_t, c_MapTextures> layers = {};
+				for (uint32_t cascade = 0; cascade < cascades; cascade++)
+				{
+					const ShadowMapPlace place = GetMapPlace(cascade, nearLayers);
+					REQUIRE(place.Texture < c_MapTextures);
+					CHECK(place.Layer == layers[place.Texture]);
+					layers[place.Texture]++;
+				}
+				CHECK(layers[0] == nearLayers);
+				CHECK(layers[1] == cascades - nearLayers);
+			}
+		}
+		CHECK(GetNearMapLayers(8192, 5) == 3);
+		CHECK(GetNearMapLayers(8192, 4) == 3); // Four are exactly 1 GiB, which is slow already
+		CHECK(GetNearMapLayers(8192, 3) == 3);
+		CHECK(GetNearMapLayers(4096, 5) == 5);
+		// A limit nothing fits: halves, the larger one first.
+		CHECK(GetNearMapLayers(2048, 5, 1) == 3);
+		CHECK(GetNearMapLayers(2048, 4, 0) == 2);
+		CHECK(GetNearMapLayers(2048, 1, 1) == 1);
+	}
+
+	TEST_CASE("The cascades' occlusion culling pays by the triangles it hides, not by their share")
+	{
+		using ShadowCascades::DoesOcclusionPay;
+		const auto texels = [](uint64_t size) { return 5 * size * size; };
+		// The samples, as they were measured: only the Showcase's Medium cascades are drawn faster culled (0.03 ms).
+		CHECK(DoesOcclusionPay(1'700'000, 4 * 2048 * 2048));
+		CHECK_FALSE(DoesOcclusionPay(1'650'000, texels(4096))); // 0.05 ms slower
+		CHECK_FALSE(DoesOcclusionPay(2'450'000, texels(8192))); // 0.24 ms slower
+		CHECK_FALSE(DoesOcclusionPay(38'000, texels(8192)));    // First Person: 0.34 ms slower
+		CHECK_FALSE(DoesOcclusionPay(60'000, 4 * 2048 * 2048)); // Open World: 0.05 ms slower
+		// Nothing hidden never pays, however small the maps; enough does at any size.
+		CHECK_FALSE(DoesOcclusionPay(0, 0));
+		CHECK_FALSE(DoesOcclusionPay(0, 256 * 256, 0xFFFFFFFFu));
+		CHECK(DoesOcclusionPay(10'000'000, texels(8192)));
+		CHECK(DoesOcclusionPay(~0ull, texels(8192), 0xFFFFFFFFu));
 	}
 }

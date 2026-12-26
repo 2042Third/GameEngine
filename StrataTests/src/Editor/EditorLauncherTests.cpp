@@ -310,8 +310,9 @@ TEST_SUITE("Editor.Launcher")
 		editor.Frames(2);
 
 		REQUIRE(editor.Context().HasProject());
-		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "Tetris" / "Tetris.stproj");
-		CHECK(FileSystem::IsRegularFile(location / "Tetris" / "Scripts" / "TetrisBoard.cpp"));
+		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "My Tetris" / "My Tetris.stproj");
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "My Tetris");
+		CHECK(FileSystem::IsRegularFile(location / "My Tetris" / "Scripts" / "TetrisBoard.cpp"));
 		CHECK_FALSE(editor.Layer->IsLauncherShown());
 
 		// Again: the copy goes next to the first one.
@@ -322,7 +323,20 @@ TEST_SUITE("Editor.Launcher")
 		REQUIRE(editor.Click("OpenSample.Open"));
 		editor.Frames(2);
 		REQUIRE(editor.Context().HasProject());
-		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "Tetris 2" / "Tetris.stproj");
+		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "My Tetris 2" / "My Tetris 2.stproj");
+
+		// A copy is called what the person types: the folder, the project file and the project.
+		editor.Run("project.close");
+		editor.Frames(2);
+		REQUIRE(editor.Click("Welcome.Sample.Tetris"));
+		editor.Frames(3);
+		REQUIRE(editor.ReplaceText("OpenSample.Name", "Falling Blocks"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("OpenSample.Open"));
+		editor.Frames(2);
+		REQUIRE(editor.Context().HasProject());
+		CHECK(editor.Context().GetProject()->GetProjectFile() == location / "Falling Blocks" / "Falling Blocks.stproj");
+		CHECK(editor.Context().GetProject()->GetConfig().Name == "Falling Blocks");
 	}
 
 	TEST_CASE("Recent projects are cards that open their project and can leave the list")
@@ -647,6 +661,31 @@ TEST_SUITE("Editor.Launcher")
 		const std::optional<UI::ItemProbe::Item> off = UI::ItemProbe::Find("Viewport.PreviewLighting");
 		REQUIRE(off);
 		CHECK(off->Color == UI::ToColorU32(colors.TextSecondary));
+	}
+
+	TEST_CASE("New Project and Open Sample take a name typed at once: the field has the keyboard and its text is selected")
+	{
+		const std::filesystem::path location = CreateTemporaryDirectory("LauncherTypedName");
+		HarnessEditor editor({}, {}, MakeIniLocation(location));
+		editor.Frames(2);
+		const auto typeAndEnter = [&editor](std::string_view name)
+		{
+			editor.Frames(4);
+			editor.Harness.TypeText(name);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Enter, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Enter, false);
+			editor.Frames(3);
+			REQUIRE(editor.Context().HasProject());
+			CHECK(editor.Context().GetProject()->GetConfig().Name == name);
+			editor.Run("project.close");
+			editor.Frames(2);
+		};
+		REQUIRE(editor.Click("Welcome.NewProject"));
+		typeAndEnter("Typed Game");
+		REQUIRE(editor.Click("Welcome.Sample.Tetris"));
+		typeAndEnter("Typed Copy");
 	}
 
 	TEST_CASE("The launcher's sections share one grid and one right edge, centered in the main area")

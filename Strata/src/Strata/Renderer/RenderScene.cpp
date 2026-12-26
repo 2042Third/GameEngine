@@ -403,6 +403,9 @@ namespace Strata
 			return false;
 		if (!Renderer::IsInitialized())
 			return true;
+		// The probes' captures stream in while the GPU's copy is made: asked for first.
+		if (!renderScene.m_ProbePreload)
+			renderScene.m_ProbePreload.emplace(scene, assets);
 		// The GPU's copy too, within a frame's budget for new proxies, so that the frame that shows the scene uploads none. The
 		// frame that completed the proxies with its loading time spent leaves it to the next one.
 		if (!preparedBefore && !budget.HasTime())
@@ -414,7 +417,10 @@ namespace Strata
 		// The frame that made the copy (its buffers, their first upload and its submission) is not the one that shows the scene:
 		// that frame builds the renderers' binding sets for the copy, and the two together were the longest frame of an
 		// editor's open (0.4-0.7 ms for the copy of 100,000 empty entities alone, on a loaded machine).
-		return !made && mirror.GetDeferredProxies() == 0;
+		if (made || mirror.GetDeferredProxies() != 0 || !renderScene.m_ProbePreload->IsDone())
+			return false;
+		renderScene.m_ProbePreload.reset();
+		return true;
 	}
 
 	uint32_t RenderScene::Sync(const Ref<AssetManagerBase>& assets, uint32_t maxPending)
@@ -1558,7 +1564,7 @@ namespace Strata
 
 		for (const PoseWork& work : m_PoseWork)
 		{
-			const SkinEntry& skin = m_Skins[work.Skin];
+			SkinEntry& skin = m_Skins[work.Skin];
 			const uint32_t proxy = skin.Proxy;
 			if ((m_Flags[proxy] & RenderProxyFlags::Skinned) == 0)
 			{
@@ -1568,6 +1574,7 @@ namespace Strata
 			UpdateProxyPlacement(proxy);
 			WriteInstances(proxy);
 			RecordPaletteChange(skin.PaletteFirst, skin.PaletteCount);
+			skin.PaletteVersion = m_PaletteVersion;
 			MarkUpdated(proxy);
 		}
 		m_Stats.LastSyncPoses = static_cast<uint32_t>(m_PoseWork.size());

@@ -415,6 +415,31 @@ ST_SCRIPT_CLASS(SpawnedBody)
 	ST_SCRIPT_FIELD(Failure);
 }
 
+// Destroys its entity (or the one above it) in its first update and goes on asking for its motion in the fixed steps of the
+// frame, as a script on a thrown crate or a character does.
+class LeavingBody : public Script
+{
+public:
+	void OnUpdate(float) override
+	{
+		const Entity parent = GetEntity().GetParent();
+		(parent.IsValid() ? parent : GetEntity()).Destroy();
+	}
+
+	void OnFixedUpdate(float) override
+	{
+		if (GetEntity().HasComponent("CharacterController"))
+			GetEntity().GetCharacterController().GetVelocity();
+		else
+			GetEntity().GetRigidBody().GetLinearVelocity();
+		Record(*this, "LeavingBody", "step");
+	}
+};
+
+ST_SCRIPT_CLASS(LeavingBody)
+{
+}
+
 // Base of the scripts that run where nothing is simulated.
 class NoSimulationChecks : public CheckingScript
 {

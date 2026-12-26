@@ -315,6 +315,74 @@ TEST_SUITE("Editor.UI.Array")
 		CHECK(view.CountEntities() == entities + 3);
 	}
 
+	TEST_CASE("A right click, Escape and undo cancel a drag of the Array dialog's fields, and neither close it nor undo a step")
+	{
+		ViewportKeys view;
+		HarnessEditor& editor = view.GetEditor();
+		const size_t steps = GetUndoCount(view);
+		REQUIRE(editor.Click("Menu.Entity"));
+		REQUIRE(editor.Click("Menu.Entity.Array"));
+		const ArrayDialog& dialog = editor.Layer->GetArrayDialog();
+		editor.Frames(3);
+		REQUIRE(dialog.IsOpen());
+		enum class Cancel { RightClick, Escape, Undo };
+		auto check = [&](const std::string& field)
+		{
+			const std::string before = Probe(field).Text;
+			for (const Cancel cancel : { Cancel::RightClick, Cancel::Escape, Cancel::Undo })
+			{
+				CAPTURE(field);
+				CAPTURE(static_cast<int>(cancel));
+				// Each drag from another place: two quick clicks on one are a double click, which types.
+				const ImVec2 center = Probe(field).GetCenter();
+				const ImVec2 start(center.x + 12.0f * static_cast<float>(cancel), center.y);
+				editor.Harness.MoveMouse(start);
+				editor.Frames(2);
+				editor.Harness.SetMouseButton(ImGuiMouseButton_Left, true);
+				editor.Frames(1);
+				for (int step = 1; step <= 5; step++)
+				{
+					editor.Harness.MoveMouse(ImVec2(start.x + 12.0f * static_cast<float>(step), start.y));
+					editor.Frames(1);
+				}
+				CHECK(Probe(field).Text != before);
+				if (cancel == Cancel::RightClick)
+				{
+					editor.Harness.SetMouseButton(ImGuiMouseButton_Right, true);
+					editor.Frames(2);
+					editor.Harness.SetMouseButton(ImGuiMouseButton_Right, false);
+					editor.Frames(2);
+				}
+				else if (cancel == Cancel::Escape)
+				{
+					PressKey(editor, ImGuiKey_Escape);
+				}
+				else
+				{
+					editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+					PressKey(editor, ImGuiKey_Z);
+					editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+					editor.Frames(1);
+				}
+				CHECK(Probe(field).Text == before);
+				editor.Harness.MoveMouse(ImVec2(start.x + 120.0f, start.y));
+				editor.Frames(2);
+				editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+				editor.Frames(3);
+				REQUIRE(dialog.IsOpen());
+				CHECK(Probe(field).Text == before);
+				CHECK(GetUndoCount(view) == steps);
+			}
+		};
+		check("Array.Gap");
+		REQUIRE(editor.Click("Array.Mode.Offset"));
+		editor.Frames(2);
+		check("Array.Offset.X.Value");
+		// Without a drag Escape closes the dialog, as ever.
+		PressKey(editor, ImGuiKey_Escape);
+		CHECK_FALSE(dialog.IsOpen());
+	}
+
 	TEST_CASE("The Array dialog is filled by typing and clicking: copies, gap, Z, world axes, an offset turned about the cursor; the row is selected")
 	{
 		ViewportKeys view;

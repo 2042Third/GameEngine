@@ -172,6 +172,25 @@ namespace Strata
 		std::vector<AssetHandle> SubAssets;
 	};
 
+	// A change of an asset's import settings (SetImportSettingsInBackground), which can be taken back and made again.
+	struct ImportSettingsChange
+	{
+		// What the .meta stored before (it may leave out settings the importer has defaults for) and stores since.
+		nlohmann::json Before = nlohmann::json::object();
+		nlohmann::json After = nlohmann::json::object();
+		std::vector<std::string> Changed; // The names of the settings that differ
+
+		bool IsEmpty() const { return Changed.empty(); }
+	};
+
+	// What came of taking a change of import settings back or making it again (EditorAssetManager::ApplyImportSettingsChange).
+	enum class ImportSettingsRestore : uint8_t
+	{
+		Applied = 0,
+		Blocked, // Not now: the .meta cannot be read or written, or is gone (the file watcher writes it again)
+		Outdated // Never: the settings were changed since, the .meta names another asset or the asset left the project
+	};
+
 	// An import that failed while nobody waited for its outcome: one of the scan of a project, or of a file that changed on
 	// disk. Callers that asked for an import (ReimportAsset, the background forms) get its error themselves; these the editor
 	// tells the person about (EditorAssetManager::TakeImportFailures).
@@ -279,6 +298,42 @@ namespace Strata
 		// Thread-safe.
 		using ProjectFileReader = std::function<std::optional<std::vector<uint8_t>>(uint64_t offset, uint64_t maxBytes)>;
 		ProjectFileReader MakeProjectFileReader(const std::filesystem::path& absolutePath) const;
+	private:
+		// What background jobs share with the manager: the directories, the file lock, the wanted jobs and their results
+		// (EditorAssetManager.cpp). Jobs keep it alive and never touch the manager, which therefore never waits for them.
+		struct BackgroundWork;
+	public:
+		// A companion of a source asset (AssetImporter::GetCompanionExtensions): a file beside it that belongs to it and is no
+		// asset, such as the clips made for a model (ModelClipFile). Read and Write may run on any thread, also after the manager
+		// closed (they fail then); the main thread passes what Write did to ApplyCompanionWrite.
+		class CompanionFile
+		{
+		public:
+			// The file's bytes; nothing when there is no such file. False when it could not be read.
+			bool Read(std::optional<std::vector<uint8_t>>& outBytes, std::string* outError = nullptr) const;
+			// Replaces the file (atomically; nothing: removes it) while it still holds `expected` and its source is still beside it:
+			// another program or version control may have changed it. Fails without changing anything otherwise.
+			bool Write(const std::optional<std::vector<uint8_t>>& bytes, const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr);
+			const std::filesystem::path& GetPath() const { return m_Path; }
+			AssetHandle GetSource() const { return m_Source; }
+		private:
+			friend class EditorAssetManager;
+			Ref<BackgroundWork> m_Work;
+			AssetHandle m_Source = UUID::Null();
+			std::filesystem::path m_SourcePath;
+			std::filesystem::path m_Path;
+			uint64_t m_WrittenSize = 0; // Of what Write left, so that ApplyCompanionWrite touches no file
+			int64_t m_WrittenTime = 0;
+		};
+		// Nothing when the asset is no source of the project or its importer has no such companion.
+		std::optional<CompanionFile> GetCompanion(AssetHandle source, std::string_view extension) const;
+		// Imports the source in the background after a companion was written (only what comes from companions, when nothing else
+		// changed). The caller waits for the import (IsImportPending) and reports a failure. Main thread; touches no file.
+		void ApplyCompanionWrite(const CompanionFile& file);
+		// Write and ApplyCompanionWrite in one, on the main thread (tools, tests).
+		bool WriteCompanion(AssetHandle source, std::string_view extension, const std::optional<std::vector<uint8_t>>& bytes,
+			const std::optional<std::vector<uint8_t>>& expected, std::string* outError = nullptr);
+
 		// Thread-safe. Accepts absolute paths inside the asset directory.
 		AssetHandle FindAssetByAbsolutePath(const std::filesystem::path& path) const;
 		// Import state of a source asset (sub-assets report their parent's).
@@ -300,7 +355,13 @@ namespace Strata
 		// and the import is queued. Update applies the result and reloads what was loaded; IsImportPending tells when.
 		// Settings that equal those of the cached import find it current, so nothing is imported again. An import of the
 		// asset that is queued or running already is cancelled: this one replaces it.
-		bool SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError = nullptr);
+		// outChange gets what changed in the .meta, for an undo step (ApplyImportSettingsChange).
+		bool SetImportSettingsInBackground(AssetHandle handle, const nlohmann::json& settings, std::string* outError = nullptr,
+			ImportSettingsChange* outChange = nullptr);
+		// Takes a change of the settings back (undo) or makes it again: writes the .meta with the settings of that side and imports the
+		// asset in the background, without a caller that waits for it (a failure is in TakeImportFailures). Anything but Applied changed
+		// nothing and has its reason in outError: Outdated says what differs when the .meta is no longer as the change left it.
+		ImportSettingsRestore ApplyImportSettingsChange(AssetHandle handle, const ImportSettingsChange& change, bool undo, std::string* outError = nullptr);
 		// Like ReimportAsset, in the background (see SetImportSettingsInBackground). The import runs even when the cached one
 		// is current. Engine documents (stored as their source) are reloaded at once instead.
 		bool ReimportAssetInBackground(AssetHandle handle, std::string* outError = nullptr);
@@ -398,6 +459,9 @@ namespace Strata
 		// moving nothing, without a trash directory, for paths outside the asset directory, the asset directory itself, what
 		// is neither an asset file nor a folder, and while a background save writes a document there.
 		bool MoveToTrash(const std::string& relativePath, TrashedAssets& outTrashed, std::string* outError = nullptr);
+		// Copies files that are no assets (scripts) into a folder of a new trash folder, before they are written over or deleted, so
+		// that the person can still take them back by hand for as long as the trash keeps things.
+		bool KeepInTrash(const std::string& folder, const std::vector<std::filesystem::path>& files, std::string* outError = nullptr);
 		// Puts what MoveToTrash moved back where it was and registers its assets with their handles (imports cached with them
 		// are current again, so nothing is imported anew), then removes the trash folder. Fails, restoring nothing, when
 		// something else is at that place now or the trash folder is gone.
@@ -515,10 +579,6 @@ namespace Strata
 			AssetHandle Asset = UUID::Null();  // Of a search: the document
 		};
 
-		// What background jobs share with the manager: the directories, the file lock, the wanted jobs and their results
-		// (EditorAssetManager.cpp). Jobs keep it alive and never touch the manager, which therefore never waits for them.
-		struct BackgroundWork;
-
 		struct SourceAsset
 		{
 			AssetHandle Handle = UUID::Null();
@@ -526,6 +586,11 @@ namespace Strata
 			std::string Path; // Relative to the asset directory, '/' separators
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings = nlohmann::json::object();
+			// Of importers that keep part numbers, as the import applied last left them: the lists in use (null: none), a hash of them, and
+			// what the .meta has: the same, or what it had when it could not be written (nothing: it could not be read either).
+			nlohmann::json PartNumbers;
+			uint64_t PartNumbersHash = 0;
+			std::optional<nlohmann::json> MetaPartNumbers = nlohmann::json();
 			AssetImportInfo Import;
 			uint64_t SourceSize = 0; // File state the cached import (or registration) corresponds to
 			int64_t SourceTime = 0;
@@ -542,6 +607,13 @@ namespace Strata
 			uint64_t ReferencesGeneration = 0;
 			// The search of what it references that runs (or ran last); a newer one cancels it: one per document at a time.
 			Ref<BackgroundJob> SearchJob;
+			// The content hashes of the stored forms (its own and its sub-assets') of the import applied last: a re-import reloads
+			// only what differs from them. Empty before the first one.
+			std::unordered_map<AssetHandle, uint64_t> StoredHashes;
+			// Set by an import that stored its result (under the exclusive file lock) and replaced with a new one when a result is
+			// applied: while it is set, an import that was cancelled after it stored left forms that assets may have been loaded
+			// from meanwhile, so the next result applied reloads everything.
+			Ref<std::atomic<bool>> StoredUnapplied = CreateRef<std::atomic<bool>>(false);
 		};
 
 		// Everything an import needs, copied so imports can run on any thread.
@@ -552,9 +624,10 @@ namespace Strata
 			const AssetImporter* Importer = nullptr;
 			nlohmann::json Settings;
 			bool Force = false; // Import even when the cached import is current (a requested re-import)
-			// It replaced an import that may have stored its result before it was cancelled, unapplied: a cached import found
-			// current may be that one, which loaded assets do not hold yet, so they are reloaded.
-			bool Replaced = false;
+			// A forced import that is no answer to what the last one said: that one could not be kept after all, or this one replaces one
+			// that was asked for.
+			bool Retried = false;
+			Ref<std::atomic<bool>> StoredUnapplied; // The source's (SourceAsset); null for a scan's, which nothing loaded yet
 		};
 
 		struct ImportOutcome
@@ -565,6 +638,10 @@ namespace Strata
 			bool Success = false;
 			std::string Error;
 			std::vector<std::string> Warnings;
+			std::vector<std::string> CompanionWarnings; // See ImportResult
+			nlohmann::json CompanionDetails = nlohmann::json::object();
+			nlohmann::json PartNumbers; // In use from now on (see ImportResult), and what the .meta has now (see SourceAsset)
+			std::optional<nlohmann::json> MetaPartNumbers = nlohmann::json();
 			std::vector<ImportedSubAsset> SubAssets; // Data already written to the cache (Data is empty); with references and bounds
 			std::vector<std::string> Dependencies;   // Relative paths
 			std::vector<AssetHandle> References;     // What the asset itself references (see AssetDependencies)
@@ -572,10 +649,14 @@ namespace Strata
 			uint64_t SourceSize = 0;
 			int64_t SourceTime = 0;
 			bool FromCache = false; // The cached import was current: loaded assets already hold this data
+			bool ReloadAll = false; // Also what is unchanged: the import was asked for, or see SourceAsset::StoredUnapplied
 			// The sizes of the cache files (the asset's and each sub-asset's, in order), known to the job that wrote or checked
 			// them: applying an outcome touches no file.
 			uint64_t StoredSize = 0;
 			std::vector<uint64_t> SubAssetStoredSizes;
+			// Their content hashes; 0 where unknown (a record written before they were kept).
+			uint64_t StoredHash = 0;
+			std::vector<uint64_t> SubAssetStoredHashes;
 		};
 
 		// What an engine-native asset (stored as its source, never imported) references, from its cached record or a scan.
@@ -600,18 +681,24 @@ namespace Strata
 		AssetHandle RegisterSourceFile(const std::filesystem::path& absolutePath, bool assignNewHandle = false);
 		void UnregisterSource(AssetHandle handle, bool deleteCache);
 		void SetDependencies(SourceAsset& source, std::vector<std::string> dependencies); // Requires m_SourceMutex
+		// After a source moved from `from` with its companions: they are its dependencies where they are now. Requires m_SourceMutex.
+		void MoveCompanionDependencies(SourceAsset& source, const std::string& from);
+		// The manager wrote a companion itself: see m_AppliedCompanions. Main thread.
+		void MarkCompanionApplied(const std::filesystem::path& path);
 		std::vector<AssetHandle> GetDependents(const std::filesystem::path& absolutePath) const;
 		bool WriteMetaFile(const SourceAsset& source) const;
 		ImportRequest MakeImportRequest(const SourceAsset& source) const;
+		// Registers what an import made. `reload`: loaded assets whose stored form it changed (all of them for a forced import)
+		// take the new one; the others keep their objects.
 		void ApplyImportOutcome(ImportOutcome outcome, bool reload);
-		// Removes the cache files of sub-assets an import no longer produces, on an I/O job (no file is touched on the main
+		// Removes the cache files of sub-assets an import of `source` no longer produces, on an I/O job (no file is touched on the main
 		// thread when an import is applied).
-		void RemoveCacheFilesLater(std::vector<AssetHandle> handles);
+		void RemoveCacheFilesLater(AssetHandle source, std::vector<AssetHandle> handles);
 		// Queues an import as a background job (JobPriority::Background; hot reload); with force, also when the cached import is
 		// current. An import of the source that is queued or running read an earlier state: it is cancelled (StopImport) and
-		// this one replaces it, forced if either is. `replacing`: the caller stopped the source's import itself (see
-		// ImportRequest::Replaced). Does nothing once the manager is closed.
-		void QueueImport(AssetHandle handle, bool force = false, bool replacing = false);
+		// this one replaces it, forced if either is. `retried`: it only does over what was stopped (ImportRequest::Retried). Does
+		// nothing once the manager is closed.
+		void QueueImport(AssetHandle handle, bool force = false, bool retried = false);
 		// Submits the job QueueImport made the source's ImportJob.
 		void SubmitImport(const Ref<BackgroundJob>& job, const ImportRequest& request);
 		// Cancels the source's background import, without waiting for it, and forgets it: a queued one never starts, a running
@@ -620,8 +707,9 @@ namespace Strata
 		// Why a document a background save writes (claimed or reserved) at `relativePath`, or below it when it is a folder,
 		// cannot move or go to the trash now; empty when nothing there is being written. Requires m_SourceMutex.
 		std::string FindDocumentWriteLocked(const std::string& relativePath) const;
-		// Merges settings into the asset's and saves its .meta (an invalid .meta is never overwritten).
-		bool WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError);
+		// Merges settings into those of the asset's .meta and saves it (neither an invalid .meta nor
+		// one that names another asset is overwritten).
+		bool WriteImportSettings(AssetHandle handle, const nlohmann::json& settings, std::string* outError, ImportSettingsChange* outChange = nullptr);
 		// Engine documents are read from their source: a re-import only takes the file's current state and reloads it.
 		void ReloadDirectSource(AssetHandle handle);
 		// Queues the import of a source asset (with force, also when the cached import is current), or reloads an engine
@@ -701,6 +789,9 @@ namespace Strata
 		mutable std::mutex m_SourceMutex;
 		std::unordered_map<AssetHandle, SourceAsset> m_Sources;      // Top-level assets
 		std::unordered_map<std::string, AssetHandle> m_SourcesByPath; // Relative path -> handle
+		// The state (size and time) in which ApplyCompanionWrite or a move left the companions it imported, by relative path: the
+		// file watcher's report of the same write is no news.
+		std::unordered_map<std::string, std::pair<uint64_t, int64_t>> m_AppliedCompanions;
 		std::unordered_map<std::string, std::vector<AssetHandle>> m_DependentsByPath; // Dependency key -> importing sources
 		uint32_t m_SourcesImporting = 0;                              // Sources with an ImportJob; guarded by m_SourceMutex
 

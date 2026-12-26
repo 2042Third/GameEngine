@@ -10,6 +10,7 @@
 #include "Strata/Renderer/Font.h"
 #include "Strata/Renderer/FontAtlasCache.h"
 #include "Strata/Renderer/GPUProfiler.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
@@ -104,7 +105,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Sampler(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::UIDrawParameters))
 		};
-		m_BindingLayout = m_Device->createBindingLayout(layout);
+		m_BindingLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		nvrhi::SamplerDesc samplerDesc;
 		samplerDesc.setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 		m_Sampler = m_Device->createSampler(samplerDesc);
@@ -736,7 +737,7 @@ namespace Strata
 		desc.renderState.depthStencilState.setDepthTestEnable(world).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
 		if (world && jitteredDepth)
 			SetJitteredDepthBias(desc.renderState.rasterState);
-		nvrhi::GraphicsPipelineHandle pipeline = m_Device->createGraphicsPipeline(desc, framebufferInfo);
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
 		ST_CORE_VERIFY(pipeline, "GameUIRenderer: failed to create the UI pipeline");
 		pipelines.emplace_back(framebufferInfo, pipeline);
 		return pipeline;

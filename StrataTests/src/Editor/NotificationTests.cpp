@@ -21,10 +21,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Notifications (EditorNotifications) and their toasts (UI/Notifications).
@@ -90,6 +92,27 @@ TEST_SUITE("Editor.Notifications")
 		notifications.Dismiss(kept);
 		CHECK(notifications.IsEmpty());
 		notifications.Dismiss(info); // Gone already: nothing happens
+		CHECK(notifications.IsEmpty());
+	}
+
+	TEST_CASE("A notification that waits for the person keeps its time while the editor is not in front")
+	{
+		EditorNotifications notifications;
+		EditorNotification taken = Make(NotificationLevel::Success, "StrafeLeft is in the project");
+		taken.WaitsForPerson = true;
+		const uint64_t waiting = notifications.Post(taken);
+		notifications.Post(Make(NotificationLevel::Info, "Saved"));
+		const auto start = std::chrono::steady_clock::now();
+		const auto step = EditorNotifications::c_InfoLifetime / 2;
+		// The person poses in Blender for a long while.
+		for (int index = 1; index <= 10; index++)
+			notifications.Expire(start + step * index, false);
+		REQUIRE(notifications.GetActive().size() == 1);
+		CHECK(notifications.GetActive()[0].Id == waiting);
+		// Back in the editor it stays as long as any other.
+		notifications.Expire(start + step * 11, true);
+		CHECK(notifications.GetActive().size() == 1);
+		notifications.Expire(start + step * 13, true);
 		CHECK(notifications.IsEmpty());
 	}
 
@@ -276,6 +299,29 @@ TEST_SUITE("Editor.Notifications")
 
 TEST_SUITE("Editor.UI.Notifications")
 {
+	TEST_CASE("A toast that waits for the person is still there when they come back from another program")
+	{
+		HarnessEditor editor({}, WithFeatureProject("NotificationFocus"));
+		editor.Frames(3);
+		EditorNotifications& notifications = editor.Context().GetNotifications();
+		notifications.Clear();
+		editor.Host->WindowFocused = false;
+		EditorNotification taken = Make(NotificationLevel::Info, "Wave changed.");
+		taken.WaitsForPerson = true;
+		notifications.Post(taken);
+		notifications.Post(Make(NotificationLevel::Info, "Saved"));
+		const auto shows = [&notifications](std::string_view title)
+		{
+			return std::any_of(notifications.GetActive().begin(), notifications.GetActive().end(), [title](const EditorNotification& notification) { return notification.Title == title; });
+		};
+		// The other one's time runs out as always.
+		REQUIRE(editor.FramesUntil([&]() { return !shows("Saved"); }, std::chrono::seconds(30)));
+		CHECK(shows("Wave changed."));
+		editor.Host->WindowFocused = true;
+		editor.Frames(3);
+		CHECK(shows("Wave changed."));
+	}
+
 	TEST_CASE("A failing UI command shows a toast and a Console entry; the toast leads to the Activity panel")
 	{
 		HarnessEditor editor({}, WithFeatureProject("NotificationToasts"));

@@ -215,6 +215,9 @@ namespace Strata
 		// as the capture renderer's), so that frames the editor draws never change. Shared: a capture holds the one it renders
 		// with until it finished, also when a capture with other switches replaced it here.
 		Ref<ViewportRenderer> GetSwitchedCaptureRenderer(const CaptureRendererSwitches& switches);
+		// The renderer of a capture of the path-traced view, whose samples add up over the frames: no other capture renders with it
+		// in between (a capture that comes while another holds it gets one of its own). Kept as the switched one is.
+		Ref<ViewportRenderer> GetPathTracedCaptureRenderer(const CaptureRendererSwitches& switches);
 		// The active view's renderer when it exists (never created here).
 		const ViewportRenderer* FindRenderer() const { return GetActiveView().FindRenderer(); }
 		// The Game view's renderer when it exists (never created here).
@@ -223,6 +226,16 @@ namespace Strata
 		// default to it when the Game view keeps an aspect ratio.
 		void SetGameViewSize(const glm::uvec2& size) { m_GameViewSize = size; }
 		const glm::uvec2& GetGameViewSize() const { return m_GameViewSize; }
+
+		// The GPU time a frame of a path-traced view may spend on its samples (PathTracingOptions::FrameMilliseconds; 0: one
+		// sample), which the editor's frame loop sets by whether anybody works in it: more once nobody did for
+		// c_PathTracingRestSeconds, whether or not the editor itself idles by then.
+		static constexpr double c_PathTracingRestSeconds = 0.5;
+		static constexpr float c_RestingPathTracingMilliseconds = 25.0f;
+		// While another program has the focus, which may want the GPU.
+		static constexpr float c_UnfocusedPathTracingMilliseconds = 5.0f;
+		void SetPathTracingMilliseconds(float milliseconds) { m_PathTracingMilliseconds = milliseconds; }
+		float GetPathTracingMilliseconds() const { return m_PathTracingMilliseconds; }
 
 		// Moves view `slot`'s camera to view 1's target, distance and clip planes, keeping its axis, projection and lock: how a
 		// view the layout shows starts on a scene it has no camera of.
@@ -339,6 +352,9 @@ namespace Strata
 		Scope<ViewportRenderer> m_CaptureRenderer;
 		Ref<ViewportRenderer> m_SwitchedCaptureRenderer;
 		CaptureRendererSwitches m_CaptureSwitches; // m_SwitchedCaptureRenderer's
+		Ref<ViewportRenderer> m_PathTracedCaptureRenderer;
+		CaptureRendererSwitches m_PathTracedCaptureSwitches; // m_PathTracedCaptureRenderer's
+		float m_PathTracingMilliseconds = 0.0f;
 		PlacementPreview m_PlacementPreview;
 		EditorVisibility m_Visibility;
 		std::array<std::optional<EditorCamera>, c_MaxViews> m_LocalViewCameras;

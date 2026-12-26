@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <utility>
 
@@ -47,18 +48,38 @@ namespace
 		s_CurrentTestCase[length] = '\0';
 	}
 
+	enum class TraceMode
+	{
+		Off,
+		Starts,
+		Results
+	};
+
 	// STRATA_TEST_TRACE=1 also prints every test case as it starts (CI sets it): the last one printed before a process
-	// dies names the culprit even when the crash bypasses the signal handler below.
-	bool IsTraceEnabled()
+	// dies names the culprit even when the crash bypasses the signal handler below. STRATA_TEST_TRACE=results prints how
+	// each ended too, a line per event that reaches the reader whatever happens to the process afterwards
+	// (Tools/SecondGPU.py reads them).
+	TraceMode GetTraceMode()
 	{
 		const std::optional<std::string> value = Strata::Platform::GetEnvVar("STRATA_TEST_TRACE");
-		return value && *value == "1";
+		if (value && *value == "1")
+			return TraceMode::Starts;
+		if (value && *value == "results")
+			return TraceMode::Results;
+		return TraceMode::Off;
+	}
+
+	std::string JoinLines(std::string text)
+	{
+		std::replace(text.begin(), text.end(), '\r', ' ');
+		std::replace(text.begin(), text.end(), '\n', ' ');
+		return text;
 	}
 
 	struct CurrentTestCaseListener final : doctest::IReporter
 	{
 		explicit CurrentTestCaseListener(const doctest::ContextOptions&)
-			: m_Trace(IsTraceEnabled())
+			: m_Trace(GetTraceMode())
 		{
 		}
 
@@ -68,22 +89,75 @@ namespace
 		void test_case_start(const doctest::TestCaseData& data) override
 		{
 			SetCurrentTestCase(data.m_test_suite, data.m_name);
-			if (m_Trace)
-			{
-				std::fprintf(stderr, "[test case] %s\n", s_CurrentTestCase);
-				std::fflush(stderr);
-			}
+			if (m_Trace != TraceMode::Off)
+				PrintTrace("test case", s_CurrentTestCase);
 		}
 		void test_case_reenter(const doctest::TestCaseData&) override {}
-		void test_case_end(const doctest::CurrentTestCaseStats&) override {}
-		void test_case_exception(const doctest::TestCaseException&) override {}
+		void test_case_end(const doctest::CurrentTestCaseStats& stats) override
+		{
+			if (m_Trace != TraceMode::Results)
+				return;
+			char seconds[32] = {};
+			std::snprintf(seconds, sizeof(seconds), "%.2f", stats.seconds);
+			PrintTrace(stats.testCaseSuccess ? "passed" : "failed", seconds);
+		}
+		void test_case_exception(const doctest::TestCaseException& exception) override
+		{
+			if (m_Trace == TraceMode::Results)
+				PrintTrace("failure", JoinLines(std::string("exception: ") + exception.error_string.c_str() + FormatUnwoundContexts()));
+		}
 		void subcase_start(const doctest::SubcaseSignature&) override {}
 		void subcase_end() override {}
-		void log_assert(const doctest::AssertData&) override {}
-		void log_message(const doctest::MessageData&) override {}
+		void log_assert(const doctest::AssertData& data) override
+		{
+			if (m_Trace != TraceMode::Results || !data.m_failed || (data.m_at & doctest::assertType::is_warn))
+				return;
+			const std::string outcome = data.m_threw ? std::string(" threw ") + data.m_exception.c_str() : std::string(" is ") + data.m_decomp.c_str();
+			PrintTrace("failure", JoinLines(std::string(data.m_file) + ":" + std::to_string(data.m_line) + ": " + data.m_expr + outcome + FormatContexts()));
+		}
+		void log_message(const doctest::MessageData& data) override
+		{
+			if (m_Trace != TraceMode::Results)
+				return;
+			const std::string text = JoinLines(data.m_string.c_str());
+			// "skipped: <what the device lacks>" is what a test says that cannot run there.
+			if (text.starts_with("skipped: "))
+				PrintTrace("skipped", text.substr(std::strlen("skipped: ")));
+			else if (!(data.m_severity & doctest::assertType::is_warn))
+				PrintTrace("failure", std::string(data.m_file) + ":" + std::to_string(data.m_line) + ": " + text + JoinLines(FormatContexts()));
+		}
 		void test_case_skipped(const doctest::TestCaseData&) override {}
 	private:
-		bool m_Trace = false;
+		static void PrintTrace(const char* event, const std::string& text)
+		{
+			std::fprintf(stderr, "[%s] %s\n", event, text.c_str());
+			std::fflush(stderr);
+		}
+
+		// What the test logged around the failure (INFO, CAPTURE).
+		static std::string FormatContexts()
+		{
+			std::ostringstream stream;
+			const doctest::IContextScope* const* contexts = get_active_contexts();
+			for (int index = 0; index < get_num_active_contexts(); index++)
+			{
+				stream << (index == 0 ? "; logged: " : ", ");
+				contexts[index]->stringify(&stream);
+			}
+			return stream.str();
+		}
+
+		// The same after an exception, which has destroyed the scopes: doctest kept their texts.
+		static std::string FormatUnwoundContexts()
+		{
+			std::string text;
+			const doctest::String* contexts = get_stringified_contexts();
+			for (int index = get_num_stringified_contexts(); index > 0; index--)
+				text += (text.empty() ? "; logged: " : ", ") + std::string(contexts[index - 1].c_str());
+			return text;
+		}
+
+		TraceMode m_Trace = TraceMode::Off;
 	};
 
 #if !defined(ST_PLATFORM_WINDOWS)

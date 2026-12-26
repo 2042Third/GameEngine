@@ -9,7 +9,7 @@ namespace Strata
 	std::string GetRayQueryUnavailableReason(bool wanted, const VulkanRayTracingOffer& offer)
 	{
 		if (!wanted)
-			return "Ray tracing is switched off (--no-ray-tracing)";
+			return "Ray tracing is switched off: start without --no-ray-tracing";
 		const std::pair<bool, const char*> needed[] = {
 			{ offer.AccelerationStructureExtension, "VK_KHR_acceleration_structure" },
 			{ offer.RayQueryExtension, "VK_KHR_ray_query" },
@@ -24,7 +24,7 @@ namespace Strata
 		{
 			// The first one missing is enough to say: a card without ray tracing misses them all.
 			if (!present)
-				return fmt::format("No ray tracing: the graphics driver lacks {}", name);
+				return fmt::format("No ray tracing: the graphics driver lacks {} (a newer one may have it)", name);
 		}
 		return {};
 	}

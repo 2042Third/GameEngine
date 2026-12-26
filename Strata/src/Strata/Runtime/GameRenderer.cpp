@@ -27,6 +27,7 @@ namespace Strata
 		specification.DebugName = "Game";
 		// A game neither picks by pixel nor outlines a selection: no entity-ID buffer (a 32-bit target of the window's size).
 		specification.EntityIDs = false;
+		specification.MaxPlanarReflections = SceneRendererSpecification::c_MaxPlanarReflections; // As many as the quality says
 		m_Renderer = CreateScope<SceneRenderer>(specification);
 
 		// The message frame is a scene of its own: centered screen-space text over a plain background.
@@ -61,7 +62,7 @@ namespace Strata
 		const uint64_t version = graphics.GetVersion();
 		if (version != m_GraphicsVersion)
 		{
-			m_GraphicsQuality = RendererQuality::FromSectionValue(&graphics.GetEffectiveValue());
+			m_GraphicsQuality = RendererQuality::FromEffectiveValue(graphics.GetEffectiveValue());
 			m_GraphicsPresetSource = graphics.GetSource("Preset").value_or(GameGraphicsSource::Project);
 			m_GraphicsVersion = version;
 		}
@@ -85,6 +86,8 @@ namespace Strata
 			source = "the player's";
 		else if (graphics && m_GraphicsPresetSource == GameGraphicsSource::CommandLine)
 			source = "--quality";
+		else if (graphics && m_GraphicsPresetSource == GameGraphicsSource::Recommended)
+			source = "recommended for this graphics card";
 		if (m_LoggedPreset != quality.Preset || m_LoggedSource != source)
 		{
 			ST_CORE_INFO("Graphics quality: {} ({})", RendererQuality::PresetToString(quality.Preset), source);

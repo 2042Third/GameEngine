@@ -12,10 +12,13 @@
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/GPUProfiler.h"
 #include "Strata/Renderer/GPUSceneData.h"
+#include "Strata/Renderer/PathTracing.h"
+#include "Strata/Renderer/PlanarReflectionOrder.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/RoomList.h"
 #include "Strata/Renderer/SceneEffect.h"
 #include "Strata/Renderer/SceneOverlay.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -40,6 +43,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -137,6 +141,13 @@ namespace Strata
 		float ViewportHeight = 0.0f; // In pixels (LODSelection::GetErrorPixels)
 	};
 
+	// A plane a frame starts at (SceneRenderOptions::ClipPlane): only what lies on the side its normal points to is drawn.
+	struct SceneClipPlane
+	{
+		glm::dvec3 Point = glm::dvec3(0.0);               // A world position on it
+		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f); // Any length but 0
+	};
+
 	struct SceneRendererSpecification
 	{
 		std::string DebugName = "SceneRenderer";
@@ -183,6 +194,12 @@ namespace Strata
 		// no limit beyond RendererQuality::c_MaxShadowMapSize and the device's texture limit, which always bound it). Tests
 		// set it low to check the limit.
 		uint32_t MaxShadowMapSize = 0;
+		// The bytes each of the sun's shadow cascades' depth textures stays below, where the cascades then share two of them
+		// (ShadowCascades::GetNearMapLayers). Tests change it to compare one texture with two at the same size.
+		uint64_t ShadowMapByteLimit = ShadowCascades::c_MapTextureByteLimit;
+		// The most texels each way of the cascades' second depth texture (0: no limit). A larger one counts as an allocation the
+		// device refused: the cascades fall back to half the size each way, both textures together. Tests set it.
+		uint32_t MaxSecondShadowMapSize = 0;
 		// The largest shadow atlas of point, spot and rect lights the renderer allocates, in texels each way (0: no limit beyond
 		// the quality's size). A larger one counts as an allocation the device refused, as on a device short of memory: the atlas
 		// falls back to half the size each way, down to 2048, and below that local lights cast no shadows. Tests set it to check
@@ -199,6 +216,12 @@ namespace Strata
 		// the half-precision ambient occlusion and the B10G11R11 scene-color copy transmissive surfaces read. False uses their
 		// fallbacks (R32F, RGBA16F) on every device: tests compare them.
 		bool ExtendedStorageFormats = true;
+		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (High and Ultra:
+		// AmbientOcclusionSamples::DepthLevels). False reads the full depth at every quality, as a frame does whose levels could
+		// not be made: tests compare the two.
+		bool AmbientOcclusionDepthLevels = true;
+		// Those levels count as a texture the device refused (tests: the frame then reads the full depth, reported once).
+		bool RefuseAmbientOcclusionDepthLevels = false;
 
 		// Asset requests follow visibility: mesh renderers in the view request their mesh and materials at High priority
 		// when their projected size (bounding sphere diameter / viewport height) exceeds this fraction, at Normal priority
@@ -244,9 +267,14 @@ namespace Strata
 		// frame late). Camera cuts and a renderer's first frame start without history (the first phase draws nothing).
 		// The shadow cascades are culled alike, each against a pyramid of its own first phase's shadow map (a quarter of
 		// the cascades' size each way): casters hidden from the light behind other casters are left out. That costs GPU time of
-		// its own, so it runs while it pays: while the latest frame that culled the cascades found at least a sixteenth of
-		// their casters hidden, otherwise once every 16 frames to look again (SceneRendererStats::ShadowOcclusionCulled).
+		// its own, which grows with the cascades' texels, so it runs while it pays: while the latest frame that culled the
+		// cascades found enough triangles hidden for the maps' texels (ShadowOcclusionTexels), otherwise for a frame now and then
+		// to look again (every 16 to 128 frames: ShadowCascades::c_MinOcclusionWait; SceneRendererStats::ShadowOcclusionCulled). It
+		// is off until a first look says so.
 		bool OcclusionCulling = true;
+		// How many of the cascades' shadow map texels one triangle left out pays for (ShadowCascades::DoesOcclusionPay). Tests
+		// raise it to cull for a single hidden box.
+		uint32_t ShadowOcclusionTexels = ShadowCascades::c_OcclusionTexelsPerTriangle;
 		// The depth pyramids occlusion culling tests against are built with a minimum-filtering sampler where the device has
 		// one (GraphicsDeviceInfo::SupportsSamplerMinMax): one sample per 2x2 texels. False builds them with four loads per
 		// 2x2 on every device, as devices without one do: tests compare them.
@@ -317,12 +345,34 @@ namespace Strata
 		// first frame is complete).
 		GlobalIlluminationSettings GlobalIllumination;
 
+		// Planar reflections (PlanarReflectionComponent; DeveloperGuide "Planar reflections"): a frame draws the most
+		// important of the scene's planes in view (PlanarReflectionOrder), as many as the quality says (PlanarReflectionsLevel) but at
+		// most this many, each as one more view of the scene by a renderer of its own (ForReflection). 0 (the default: tests, tools,
+		// thumbnails and bakes): none, and a frame costs nothing for them. The programs' views ask for c_MaxPlanarReflections.
+		// PlanarReflectionScale: the pictures' size, of the viewport's each way; 0: as the quality says.
+		uint32_t MaxPlanarReflections = 0;
+		float PlanarReflectionScale = 0.0f;
+		static constexpr uint32_t c_MaxPlanarReflections = 4;
+		// The two with the quality's say.
+		uint32_t GetPlanarReflectionLimit() const;
+		float GetPlanarReflectionScale() const;
+
+		// Every frame asks for its HDR image alone (SceneRenderOptions::HDROutput): the targets of what follows it (bloom, tone
+		// mapping) are not made, and a frame that asks for more is refused.
+		bool HDROutputOnly = false;
+
 		// The editor's renderers of fixed purpose, whose quality is their own (Custom; they never follow the project's):
 		// Thumbnails draws asset thumbnails and previews (one 1024-texel cascade, every shadow view in the frame into a
 		// 2048 atlas, no fades or temporal anti-aliasing); ProbeBake draws a reflection probe bake's views at Strata
 		// 0.6.0's values, so that a bake's result never depends on a person's settings.
 		static SceneRendererSpecification ForThumbnails();
 		static SceneRendererSpecification ForBake();
+		// The renderer of a view's planar reflections: the view's specification without what a mirrored picture does not need (entity
+		// IDs, a history of its own, planes of its own, GI of its own: the view lends it its field) and with coarser shadows,
+		// occlusion and levels of detail. It follows the view's quality.
+		static SceneRendererSpecification ForReflection(const SceneRendererSpecification& view);
+		// The quality of such a view of `scale` of the viewport's size each way, from the view's own.
+		static RendererQualitySettings GetReflectionQuality(const RendererQualitySettings& view, float scale);
 	};
 
 	// A material the last frame drew, for streaming its textures at the resolution the screen needs.
@@ -432,9 +482,10 @@ namespace Strata
 	// bake before, held in memory, never in the project.
 	struct ReflectionProbeCaptureOverride
 	{
-		Entity Probe;         // An entity of the rendered scene with a ReflectionProbe component
-		Ref<Texture> Capture; // An equirectangular HDR texture, uploaded whole (until then the probe waits, counted as pending)
-		AssetHandle Key;      // Names the capture in the renderer's cube slots: a new one for every new texture
+		Entity Probe;           // An entity of the rendered scene with a ReflectionProbe component
+		Ref<Texture> Capture;   // An equirectangular HDR texture, uploaded whole (until then the probe waits, counted as pending)
+		AssetHandle Key;        // Names the capture in the renderer's cube slots: a new one for every new texture
+		Ref<Texture> RoomLight; // In place of ReflectionProbeComponent::RoomLight, uploaded whole; null: none
 	};
 
 	// The rays a frame traces beyond what its settings ask for (SceneRenderOptions::RayTracing; SceneRendererRayTracing.cpp).
@@ -512,6 +563,21 @@ namespace Strata
 		// wrong place (lookdev.patch). (The procedural sky's disk is part of its environment cube, as for every surface's image
 		// light, and surfaces keep the image light's specular.)
 		bool ProbeCapture = false;
+		// The frame starts at this plane: surfaces, transparent ones and particles are cut off behind it, exactly, and what lies
+		// behind it is culled, while the lights there and the shadows cast from there stay (a mirrored view's scene: what stands
+		// behind the mirror must not show in it). World-space text and canvases, which a frame with HDROutput does not draw, are not
+		// cut. The outdoor air (haze, height fog) begins at the plane too, its distances still measured from the camera. Needs
+		// GraphicsDeviceInfo::SupportsClipDistance: on a device without it Render fails.
+		std::optional<SceneClipPlane> ClipPlane;
+		// The faces of the scene's lights show: the atmosphere's sun disk, and the glow of area lights' surfaces
+		// (LightSurfaceComponent), which are black without. Off in a mirrored view: a light's highlight on the mirror is its face's
+		// reflection already.
+		bool LightSources = true;
+		// The scene's planar reflections are drawn where the renderer has them (SceneRendererSpecification::MaxPlanarReflections). Off, the
+		// frame shows their surfaces with the other reflections, and the memory they take goes.
+		bool PlanarReflections = true;
+		// The modules' effects (particles) are drawn. Off, no effect pass runs in the frame, as in a ProbeCapture.
+		bool DrawEffects = true;
 		// Probes shown with these captures instead of their own (a probe without a Capture of its own too); the span must stay
 		// valid during Render.
 		std::span<const ReflectionProbeCaptureOverride> ReflectionProbeCaptures;
@@ -611,6 +677,43 @@ namespace Strata
 		LightingViewColors LightingColors;
 
 		SceneRayTracingOptions RayTracing;
+		// The path-traced view instead of the lit image (PathTracing.h).
+		PathTracingOptions PathTracing;
+	};
+
+	// One of the scene's planar reflections as a renderer's latest frame saw it (SceneRenderer::GetPlanarReflections).
+	struct PlanarReflection
+	{
+		entt::entity Entity = entt::null;
+		PlanarReflectionOrder::State State = PlanarReflectionOrder::State::OutsideView;
+		PlanarReflectionOrder::Plane Plane;
+		float Coverage = 0.0f; // Share of the screen it covers
+		// How much of the reflection shows: 1, falling to 0 toward the component's MaxDistance and, by time, in the plane that loses
+		// its place to another; one that was seen without its reflection rises from 0 (SceneRenderer::c_PlanarFadeSeconds, where
+		// lighting updates spread over frames; a camera cut shows every plane as it stays).
+		float Fade = 0.0f;
+		double Distance = 0.0; // Meters from the camera to its nearest point
+		// Drawn planes: the camera that saw the reflection and what it saw, in Size texels: luminance in nits times the frame's
+		// pre-exposure (RGBA16F) and depth (reversed-Z). A point the plane shows at (u, v) of Camera's view of the scene (without the
+		// frame's own jitter) lies at (1 - u, v) + Jitter / Size of them: in frames temporal anti-aliasing resolves the picture is
+		// jittered too, by Jitter of its own texels (+y down): the frame's own offset, turned left to right as the picture is. At the
+		// view's size each pixel then finds its sample at a texel's center, and a smaller picture gives the history what a single one
+		// cannot hold. The textures are valid until the renderer's next frame.
+		SceneCamera Camera;
+		glm::vec2 Jitter = glm::vec2(0.0f);
+		glm::uvec2 Size = glm::uvec2(0);
+		nvrhi::ITexture* Color = nullptr;
+		nvrhi::ITexture* Depth = nullptr;
+		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), BlurredLevels levels of each
+		// from half the picture's size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is.
+		// They are written as the frame shows the plane.
+		nvrhi::ITexture* Blurred = nullptr;
+		nvrhi::ITexture* Nearness = nullptr;
+		uint32_t BlurredLevels = 0;
+		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
+		// velocity target); null otherwise. PreviousPlane is where the plane was then.
+		nvrhi::ITexture* Motion = nullptr;
+		PlanarReflectionOrder::Plane PreviousPlane;
 	};
 
 	struct SceneRendererStats
@@ -622,6 +725,7 @@ namespace Strata
 		bool RayTracing = false;
 		bool RayTracingReady = false;
 		RaySceneStats RayScene;
+		PathTracingStats PathTracing; // SceneRenderOptions::PathTracing
 
 		bool Rendered = false; // False when the last Render call drew nothing (see Render)
 		// The GPU culled and drew the opaque and alpha-masked instances and the shadows (SceneRendererSpecification::GPUDriven):
@@ -636,8 +740,13 @@ namespace Strata
 		// The frame's requests came from the GPU's visibility feedback (SceneRendererSpecification::VisibilityFeedback); its
 		// VisibleProxies and CulledInstances then count only the proxies the CPU still looked at.
 		bool FeedbackRequests = false;
-		// The frame's cascades were occlusion culled (SceneRendererSpecification::OcclusionCulling, while it pays).
+		// The frame's cascades were occlusion culled (SceneRendererSpecification::OcclusionCulling, while it pays); never in a frame
+		// that kept every cascade.
 		bool ShadowOcclusionCulled = false;
+		uint32_t PlanarReflections = 0; // Planes drawn for the frame, each a view of the scene (their own draws are not counted here)
+		uint32_t PlanarReflectionsFading = 0; // Of those, planes whose Fade still changes by time: the image is not what it settles at
+		uint32_t PlanarViews = 0;             // Renderers kept for planes, in view or not
+		uint32_t RetiredPlanarViews = 0;      // Those of planes that went, until the GPU has finished with them
 		uint32_t DrawCalls = 0;       // Draw calls of the forward passes (opaque and transparent)
 		uint32_t OpaqueDrawCalls = 0; // Of those, opaque batches: also the draw calls of the depth prepass
 		uint32_t ShadowDrawCalls = 0; // Draw calls into the shadow cascades
@@ -801,6 +910,9 @@ namespace Strata
 		uint32_t ReflectionProbes = 0;
 		uint32_t ReflectionProbeConversions = 0;
 		uint32_t ReflectionProbesPending = 0;
+		uint32_t RoomLights = 0; // Of ReflectionProbes, the rooms lit by place (ReflectionProbeComponent::RoomLight)
+		// The rooms the frame kept the haze and the fog out of (RoomList): 0 in a frame with neither.
+		uint32_t Rooms = 0;
 		// Whether the frame traced screen-space reflections (PostProcessComponent::ScreenSpaceReflections, scaled by
 		// RendererQualitySettings::Reflections): Checkerboard only with temporal anti-aliasing, from the second frame of its
 		// history on (they read the previous frame's resolved image); Spatial and SpatialHigh with or without it, from the
@@ -940,6 +1052,9 @@ namespace Strata
 		uint32_t SizeCulledProxies = 0; // In the frustum, below RendererQualitySettings::MinProjectedPixels
 		uint32_t OccludedProxies = 0;  // In the frustum, hidden behind what the view draws (SceneRendererSpecification::OcclusionCulling)
 		uint32_t OccludedCasters = 0;  // In a cascade's box, hidden behind what the cascade draws (summed over cascades)
+		// The triangles of those casters in the cascades the frame drew (not in those kept from the frame before), drawn by its first
+		// phase or not: what leaving them out saves the next frame.
+		uint64_t OccludedCasterTriangles = 0;
 		uint32_t SubTexelCasters = 0;
 		uint32_t SkinnedInstances = 0;
 		uint32_t Lights = 0;           // Point, spot and rect lights in the view (all of them: no SceneRendererSpecification::MaxLights)
@@ -1044,6 +1159,10 @@ namespace Strata
 		nvrhi::ITexture* GetNormalTexture() const { return m_NormalTexture; }
 		nvrhi::ITexture* GetEntityIDTexture() const { return m_EntityIDTexture; } // Null without one (SceneRendererSpecification::EntityIDs)
 		nvrhi::ITexture* GetAmbientOcclusionTexture() const { return m_AOTexture; } // 1 = unoccluded
+		// The depth's levels High's and Ultra's ambient occlusion reads (Effects/AODepthMips.comp: R32F, RenderData::
+		// c_AODepthLevels levels, the viewport's size rounded up to whole groups); null until a frame needs them, and again once a
+		// quality without them or a new size released them.
+		nvrhi::ITexture* GetAmbientOcclusionDepthTexture() const { return m_AODepthTexture; }
 		// The atmosphere's transmittance and sky-view tables (RGBA16_FLOAT, Include/Atmosphere.slang): null while the sky is not
 		// the atmosphere.
 		nvrhi::ITexture* GetAtmosphereTransmittanceTable() const { return m_Atmosphere ? m_Atmosphere->Transmittance.Get() : nullptr; }
@@ -1118,9 +1237,16 @@ namespace Strata
 		// The local light shadows' depth atlas (RendererQualitySettings::LocalShadowAtlasSize): null until a frame draws a
 		// point or spot light that casts shadows, and again once the render targets are released.
 		nvrhi::ITexture* GetLocalShadowAtlas() const { return m_LocalShadowAtlas; }
-		// The sun's shadow cascades' depth array (Quality.ShadowCascades layers): null until a frame draws a shadowed sun, and
-		// again once the cascades were released (a zero viewport releases them with the render targets).
-		nvrhi::ITexture* GetShadowMap() const { return m_ShadowMap; }
+		// Where a cascade of the sun's shadow lies: a layer of one of the renderer's depth arrays (Quality.ShadowCascades layers in
+		// all, in two textures where one would reach 1 GiB: ShadowCascades::GetNearMapLayers). Everything that names the maps asks
+		// here. No texture until a frame draws a shadowed sun, again once the cascades were released (a zero viewport releases them
+		// with the render targets), and for a cascade the maps do not hold.
+		struct ShadowMapLayer
+		{
+			nvrhi::ITexture* Texture = nullptr;
+			uint32_t Layer = 0;
+		};
+		ShadowMapLayer GetShadowMapLayer(uint32_t cascade) const;
 		// The cascades' depth ranges (Include/Shadows.slang, Scene/ShadowRanges.comp): made and released with the shadow map.
 		nvrhi::ITexture* GetShadowRanges() const { return m_ShadowRanges; }
 		// The sun's screen-space shadow mask the forward pass read (RG8_UNORM: red the square root of the sun's visibility, green
@@ -1193,14 +1319,21 @@ namespace Strata
 
 		// Automatic exposure adapts gradually; this makes the next frame jump to the scene's brightness (camera cuts, scene loads,
 		// a capture's first frame) and starts the pre-exposure again from 1 (SceneRendererStats::PreExposure).
+		// While reflection probes in view wait for their captures (SceneRendererStats::ReflectionProbesPending) the sky lights
+		// their rooms, so every frame jumps until the first without one, for at most c_MaxExposureResetWait seconds.
 		void ResetExposureAdaptation()
 		{
-			m_ResetExposure = true;
+			JumpExposureAdaptation();
 			m_ResetPreExposure = true;
 		}
+		static constexpr float c_MaxExposureResetWait = 1.0f;
 		// Only the jump of ResetExposureAdaptation: the next frame's automatic exposure is the brightness it meters, and the
 		// pre-exposure keeps its value (the later frames of a capture, each metered alone, wait for it to settle).
-		void JumpExposureAdaptation() { m_ResetExposure = true; }
+		void JumpExposureAdaptation()
+		{
+			m_ResetExposure = true;
+			m_ExposureResetWait = 0.0f;
+		}
 		// Stops of headroom the automatic pre-exposure keeps above the metered exposure (SceneRendererStats::PreExposure).
 		static constexpr int32_t c_PreExposureHeadroomStops = 2;
 		// The pre-exposure stays within 2^-c_MaxPreExposureStops and 2^c_MaxPreExposureStops.
@@ -1236,6 +1369,16 @@ namespace Strata
 		// it draws use these.
 		LODCriteria GetLODCriteria() const;
 		const SceneRendererStats& GetStats() const { return m_Stats; }
+		// The active planar reflections of the scene of the latest frame, drawn or not and why (empty where the specification asks for
+		// none).
+		std::span<const PlanarReflection> GetPlanarReflections() const { return m_PlanarReflections; }
+		// Whether what the scene's planes need is made: one that comes into view is drawn in its first frame. True without planes.
+		bool ArePlanarReflectionsReady() const { return m_PlanarReflectionsReady; }
+		// The renderer that drew a plane's view in the latest frame, for its statistics (null: the plane was not drawn). It renders for
+		// this one: never call its Render.
+		SceneRenderer* FindPlanarRenderer(entt::entity plane);
+		// How long a plane's reflection takes to come or go by time (PlanarReflection::Fade).
+		static constexpr float c_PlanarFadeSeconds = 0.25f;
 		// The GPU's side of the latest frame whose GPU work completed (2-3 frames late; Render resolves them without waiting).
 		const SceneRendererGPUStats& GetGPUStats() const { return m_GPUStats; }
 		// Resolves the GPU stats of the frames rendered so far; with `wait`, waits for the GPU first so the last frame's are
@@ -1363,6 +1506,9 @@ namespace Strata
 			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
 			// sets it from the frame, so frames without decals draw with the shaders of before them.
 			bool Decals = false;
+			// Every pass that draws meshes in the view of a frame with a clip plane (m_ClipPlane): the vertex shaders that write the
+			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
+			bool Clipped = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -1681,7 +1827,9 @@ namespace Strata
 		struct ReflectionProbeSlot
 		{
 			AssetHandle Capture = 0;             // 0: free
+			AssetHandle RoomLight = 0;           // The light by place converted with it (ReflectionProbeComponent::RoomLight); 0: none
 			std::weak_ptr<const Texture> Source; // The texture object converted into it (expired or another: not converted)
+			std::weak_ptr<const Texture> RoomLightSource; // And its light by place's
 			uint64_t LastUsed = 0;               // The latest gather (m_ReflectionProbeGathers) that used it
 		};
 		struct ReflectionProbeState
@@ -1691,6 +1839,7 @@ namespace Strata
 			// The slots' irradiance cubes (RenderData::c_ReflectionProbeIrradianceSize across, a cube per slot, RGBA16_FLOAT).
 			// The scene binding sets follow Array, which is made and released with it.
 			nvrhi::TextureHandle Irradiance;
+			nvrhi::TextureHandle RoomLight; // The room probes' light by place: RenderData::c_RoomLightGrid points a slot
 			std::vector<ReflectionProbeSlot> Slots;
 		};
 		// A capture the frame converts (its texture, held by the frame) into a slot.
@@ -1698,6 +1847,7 @@ namespace Strata
 		{
 			uint32_t Slot = 0;
 			Ref<Texture> Source;
+			Ref<Texture> RoomLight; // Null: none
 		};
 
 		void CreateResources();
@@ -1781,6 +1931,8 @@ namespace Strata
 		nvrhi::ITexture* GetBoundReflectionProbes() const;
 		// What they bind as the probes' irradiance cubes (the same state's as GetBoundReflectionProbes), the black array without.
 		nvrhi::ITexture* GetBoundReflectionProbeIrradiance() const;
+		// What they bind as the room probes' light by place (the same state's), the black 3D texture without.
+		nvrhi::ITexture* GetBoundRoomLight() const;
 		// The frame's reflection probes (SceneRendererReflectionProbes.cpp), on the CPU after the lights: the strongest in view,
 		// their captures resolved and held whole until converted, the conversions the frame records and the probes it shades
 		// with (those whose capture is converted, or is this frame; after a new resolution, those the old cubes show until the
@@ -1793,6 +1945,10 @@ namespace Strata
 		bool EnsureReflectionProbeResources();
 		// Writes the frame's probe list into the probe buffer (when it has probes, or the previous upload had some).
 		void UploadReflectionProbes(nvrhi::ICommandList* commandList);
+		// Lists the scene's rooms in view for a frame with haze or fog (m_Rooms, FrameConstants::SkyParams); every room, in view or
+		// not, with `everyRay` (rays that do not start at the camera, or a bake). UploadRooms writes the list into the room buffer.
+		void SetRooms(Scene& scene, const SceneCamera& camera, bool everyRay, RenderData::FrameConstants& frame);
+		void UploadRooms(nvrhi::ICommandList* commandList, const RenderData::FrameConstants& frame);
 		// Converts the frame's captures into their slots (GPU.Reflections) of the cubes being filled (m_ReflectionProbesNext, else
 		// m_ReflectionProbes): each into a cube with its levels, prefiltered into the slot's levels, and integrated into the slot's
 		// irradiance cube.
@@ -1802,10 +1958,12 @@ namespace Strata
 		// Releases one set of cubes (through Renderer::ReleaseDeferred: frames in flight may sample them) and empties it.
 		static void ReleaseReflectionProbeState(std::optional<ReflectionProbeState>& state);
 		// The prepass's framebuffer of the frame: with the velocity target in a frame with motion vectors, and the surface target
-		// in one with screen-space reflections.
+		// in one with screen-space or planar reflections.
 		nvrhi::IFramebuffer* GetPrepassFramebuffer() const
 		{
-			return m_ReflectionFrame ? m_SurfacePrepassFramebuffer.Get() : m_MotionFrame ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get();
+			if (IsSurfaceFrame())
+				return m_MotionFrame ? m_SurfacePrepassFramebuffer.Get() : m_SurfaceStillFramebuffer.Get();
+			return m_MotionFrame ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get();
 		}
 		// Screen-space reflections' targets, their prepass framebuffer, the trace's layout, pipeline and binding sets (per history
 		// texture), made by the first frame that traces them; false (reported) when they cannot be created. Checkerboard
@@ -1823,10 +1981,39 @@ namespace Strata
 		// Hands every screen-space reflection resource of the viewport's size (both modes', with the color copy's history) to
 		// `released`: with the render targets, and when the quality's Reflections mode changes.
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
+		// The surface target and the prepass framebuffer that writes it, with the velocity target or without; made once.
+		bool EnsureSurfaceTarget(bool motion);
+		// The frame's prepass writes the surface target, for the reflections that read it.
+		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
+		// The traces' binding sets.
+		bool CreateScreenReflectionSets();
+		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* traced);
+		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
+		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
+		bool PreparePlanarSurfaces(bool atOnce);
+		// Has the prepass's other form compiled: with the surface target for one without, and the other way around.
+		bool PrepareSurfaceTwin(const PipelineKey& key);
+		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc(bool moving) const;
+		nvrhi::ComputePipelineDesc GetPlanarTemporalDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarMergeDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarPictureDesc(bool downsample) const;
+		void CreatePlanarSurfacePipelines(bool moving);
+		// The binding set of the resolve that follows the reflected images, reading the history's texture `index`.
+		nvrhi::IBindingSet* GetPlanarTemporalSet(uint32_t index);
+		// What the pass needs of a drawn plane in a frame of `camera`.
+		RenderData::PlanarSurfaceData GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component, const SceneCamera& camera) const;
+		// Lays the frame's planes (m_PlanarSurfaces) on the surfaces that take them, and what the screen-space trace found below them.
+		bool ComposePlanarSurfaces(nvrhi::ICommandList* commandList);
+		// Writes the levels rough surfaces read of a picture (PlanarReflection::Blurred), the frame's `plane`-th.
+		void BlurPlanarPicture(nvrhi::ICommandList* commandList, uint32_t plane);
+		bool MergeScreenReflections(nvrhi::ICommandList* commandList);
+		void ReleasePlanarSurfaces(std::vector<nvrhi::ResourceHandle>& released);
 		// What the scene binding sets bind at SRV 18: the reflections' target once made, else a black texture.
 		nvrhi::ITexture* GetBoundScreenReflections() const;
 		// The scene-color copy, its layout, pipeline and binding sets (one per level), made by the first frame that draws a
 		// transmissive surface; false (reported) when they cannot be created.
+		void CreateSceneColorLayout();
+		nvrhi::ComputePipelineDesc GetSceneColorDesc() const;
 		bool EnsureSceneColorResources();
 		// Copies the HDR image (the opaque surfaces and the sky) into the scene-color copy's levels (Effects/SceneColorCopy.comp,
 		// in GPU.Transparent), before the glass that reads it; in frames that copy for spatial reflections
@@ -1840,6 +2027,11 @@ namespace Strata
 		// target with its prepass framebuffer; with `keepContents` a buffer that grows keeps what it held (copied at the frame's
 		// start, RecordMotionGrowth). False (logged) when they cannot be created.
 		bool EnsureMotionResources(bool keepContents);
+		// Its shaders, the velocity target and the framebuffers that write it.
+		bool EnsureMotionTargets();
+		// The buffers of the previous frame's instances and joints the scene's binding sets name.
+		nvrhi::IBuffer* GetBoundPreviousInstances() const;
+		nvrhi::IBuffer* GetBoundPreviousPalette() const;
 		void RecordMotionGrowth(nvrhi::ICommandList* commandList);
 		// After the frame's draws: copies into the motion history what the scene's GPU copy wrote since the renderer's previous
 		// frame, or all of it with `full`.
@@ -1886,11 +2078,19 @@ namespace Strata
 		void ExecuteFrame(nvrhi::ICommandList* commandList);
 		void ReleaseOldestFrameConstants();
 		// Ambient occlusion (SceneRendererAmbientOcclusion.cpp): its layout and pipelines (verified), its targets of the viewport's
-		// size (false when they cannot be made), and its passes (GTAO, then the blur).
+		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
+		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
+		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
 		void CreateAmbientOcclusionResources();
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
+		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
+		nvrhi::BindingSetHandle CreateAmbientOcclusionSet(nvrhi::ITexture* input, nvrhi::ITexture* output);
+		bool EnsureAmbientOcclusionDepth();
+		// The denoiser's form for frames with a clip plane (m_ClipPlane), whose surface occludes though the frame leaves it out.
+		nvrhi::ComputePipelineDesc GetClippedDenoiseDesc() const;
 		void ReleaseAmbientOcclusionTargets(std::vector<nvrhi::ResourceHandle>& released);
-		void RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		void ReleaseAmbientOcclusionDepth(std::vector<nvrhi::ResourceHandle>& released);
+		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Post-processing (SceneRendererPost.cpp). The pipelines and layouts of the exposure, bloom, tone mapping and FXAA,
 		// verified (CreateResources).
 		void CreatePostResources();
@@ -1986,6 +2186,14 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
+		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
+		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
+		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of
+		// a pass whose targets come late come with them.
+		nvrhi::IFramebuffer* GetScenePassFramebuffer(const PipelineKey& key) const;
+		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
+		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
+		bool PrepareScenePipeline(const PipelineKey& key);
 		// A scene pixel shader's box specialization (Include/MaterialTextures.slang's c_BoxProjectedDraws set), made once.
 		nvrhi::IShader* GetBoxSpecialization(nvrhi::IShader* shader);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
@@ -2089,21 +2297,35 @@ namespace Strata
 		void UploadBoxWorldOffsets(nvrhi::ICommandList* commandList, const glm::vec3& cameraPosition, bool bufferRecreated);
 		// Tells the scene's ISkinningPoses which animators' meshes the frame drew (or would have, unposed).
 		void ReportVisibleAnimators(Scene& scene);
+		// The same of the characters only rays meet: what stands behind the camera shows in a mirror.
+		void ReportTracedAnimators(Scene& scene);
 		// Uploads the range of a draw list that differs from the list the buffer holds (`uploaded`), which then holds the new one.
 		uint64_t UploadDrawList(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, std::vector<uint32_t>& list, std::vector<uint32_t>& uploaded, bool full);
 		// The same for any list of plain records (compared bytewise).
 		template<typename T>
 		uint64_t UploadChangedRange(nvrhi::ICommandList* commandList, nvrhi::IBuffer* buffer, std::vector<T>& list, std::vector<T>& uploaded, bool full);
 
-		// The cascades' depth ranges for a new shadow map of `size` texels and `layers` layers (m_ShadowRanges, its binding
+		// The cascades' depth textures: the first holds the first cascades, the second the others (null while one holds all).
+		using ShadowMapTextures = std::array<nvrhi::TextureHandle, ShadowCascades::c_MapTextures>;
+		// The cascades' depth textures of `size` texels for `layers` cascades, the first of `nearLayers` layers; false when the
+		// device refuses either (neither is kept then).
+		bool CreateShadowMapTextures(uint32_t size, uint32_t layers, uint32_t nearLayers, ShadowMapTextures& outMaps);
+		// What the scene's binding sets name as the cascades' two textures: the maps (the first in both slots while it holds every
+		// cascade), or the dummy without shadows.
+		std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> GetBoundShadowMaps() const;
+		// The first cascade of a depth texture and how many of the frame's cascades (m_CascadeCount) it holds.
+		std::pair<uint32_t, uint32_t> GetShadowMapCascades(uint32_t texture) const;
+		// Clears the layers of the cascades in `cascadeMask` to the far plane.
+		void ClearShadowMapLayers(nvrhi::ICommandList* commandList, uint32_t cascadeMask);
+		// The cascades' depth ranges for new shadow maps of `size` texels and `layers` layers (m_ShadowRanges, its binding
 		// sets); false when they cannot be made (nothing is kept then).
-		bool CreateShadowRanges(nvrhi::ITexture* shadowMap, uint32_t size, uint32_t layers);
+		bool CreateShadowRanges(const ShadowMapTextures& shadowMaps, uint32_t size, uint32_t layers, uint32_t nearLayers);
 		// Builds the depth ranges of the cascade layers in `layerMask` from the shadow map (Scene/ShadowRanges.comp), right
 		// after they were drawn.
 		void BuildShadowRanges(nvrhi::ICommandList* commandList, uint32_t layerMask);
-		// Makes the cascades' depth array (Quality.ShadowCascades layers of m_ShadowMapSize) and their framebuffers once.
+		// Makes the cascades' depth arrays (Quality.ShadowCascades layers of m_ShadowMapSize) and their framebuffers once.
 		bool EnsureShadowMap();
-		// Releases the cascades' depth array with what references it (framebuffers, depth pyramids and their sets, the cached
+		// Releases the cascades' depth arrays with what references it (framebuffers, depth pyramids and their sets, the cached
 		// cascades), through Renderer::ReleaseDeferred; the next frame that draws a shadowed sun makes them again.
 		void ReleaseShadowMap();
 		// Drops the atmosphere's environment maps and its spare and refreshing ones through Renderer::ReleaseDeferred, so its
@@ -2280,6 +2502,114 @@ namespace Strata
 		void PrepareGPUCulling(const RenderScene& renderScene, const SceneCamera& camera);
 		// The camera's view without its translation: what scene shaders transform camera-relative positions with.
 		static glm::mat4 GetRelativeView(const SceneCamera& camera);
+		// A jitter in pixels (+y down) as the offset in clip space (+y up) at the viewport's size.
+		glm::vec2 GetJitterClip(const glm::vec2& jitter) const;
+		// Planar reflections (SceneRendererPlanarReflections.cpp). A mirrored view: a renderer that keeps the plane it drew latest.
+		struct PlanarView
+		{
+			Scope<SceneRenderer> Renderer;
+			entt::entity Entity = entt::null;
+			uint64_t DrawnRender = 0; // This renderer's GetRenderCount after the latest frame it was drawn for
+			uint64_t MadeRender = 0;  // And after the frame that made its targets for its first picture, which the next frame draws
+			float Weight = 1.0f;      // The part of the plane's Fade that goes by time
+			PlanarReflectionOrder::Plane Plane; // Where the plane was in that frame
+			// PlanarReflection::Blurred and Nearness, and the binding set that writes each of their levels, with what the first reads.
+			nvrhi::TextureHandle Blurred;
+			nvrhi::TextureHandle Nearness;
+			std::vector<nvrhi::BindingSetHandle> LevelSets;
+			std::array<nvrhi::ITexture*, 4> LevelsBound = {};
+		};
+		// One whose planes have gone, until the GPU has finished with it: destroying a renderer waits for the device otherwise.
+		struct RetiredPlanarView
+		{
+			Scope<SceneRenderer> Renderer;
+			nvrhi::EventQueryHandle Done;
+		};
+		// The global illumination field of the view a mirrored view belongs to: what the previous frame of that view shaded with.
+		struct LentField
+		{
+			RenderData::GIFieldConstants Constants; // Relative to Camera
+			glm::dvec3 Camera = glm::dvec3(0.0);
+			std::array<nvrhi::ITexture*, 12> Textures = {}; // GetBoundGITextures
+			float Intensity = 1.0f;
+		};
+		// What the view a mirrored view belongs to lends it for a frame.
+		struct LentView
+		{
+			// The frame is a mirrored view's: its GPU time is the planar reflections'.
+			bool Mirrored = false;
+			std::optional<LentField> Field;
+			// The computed sky of its previous frame (EnvironmentMaps): never written by the borrower (BorrowEnvironment).
+			Ref<const EnvironmentMaps> Environment;
+			// Where temporal anti-aliasing resolves the view's frame: its offset of the sequence, in the borrower's own texels, and the
+			// turn of its noise.
+			bool Temporal = false;
+			glm::vec2 Jitter = glm::vec2(0.0f);
+			float NoiseTurn = 0.0f;
+			// Its frame has motion vectors, and so has the borrower's: against the view's previous frame, whose instances and joints the
+			// view still holds, and the borrower's own previous camera. MotionHistory: both are of the frame before this one.
+			bool Motion = false;
+			bool MotionHistory = false;
+			nvrhi::IBuffer* PreviousInstances = nullptr;
+			nvrhi::IBuffer* PreviousPalette = nullptr;
+		};
+		// What RenderPlanarReflections works with, kept so that frames allocate nothing.
+		struct PlanarCandidate
+		{
+			const PlanarReflectionComponent* Component = nullptr;
+			bool Whole = false; // The screen's edges cut nothing off it (PlanarReflectionOrder::Visibility::Whole)
+		};
+		struct PlanarScratch
+		{
+			std::vector<PlanarCandidate> Candidates; // Beside m_PlanarReflections
+			std::vector<PlanarReflectionOrder::Rank> Ranks;
+			std::vector<uint32_t> Ranked; // The entries of m_PlanarReflections the ranks belong to
+			std::vector<uint32_t> Selected;
+			std::vector<entt::entity> Shown;
+		};
+		// Draws the scene's planes that show into pictures of their own, in command lists that execute before this frame's.
+		void RenderPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, bool cameraCut);
+		void DrawPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, bool cameraCut);
+		// Fills m_PlanarReflections and the scratch's candidates and ranks with the scene's active planes as this frame's camera sees
+		// them; false when the scene has none, active or not.
+		bool GatherPlanarReflections(Scene& scene, const SceneCamera& camera, bool supported);
+		// One plane's view at the frame's camera; fills the reflection's camera, size and textures. False when its renderer drew nothing.
+		bool RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection);
+		// Makes the buffer of the frame's planes, which the screen-space traces name too, planes or not: it stays with the renderer.
+		bool EnsurePlanarSurfaceBuffer();
+		// Has the targets made that hold a drawn picture's blurred levels, and what writes them. False, reported, without them.
+		bool EnsurePictureLevels(PlanarView& planarView, const PlanarReflection& reflection);
+		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
+		// `decals`: the scene has some.
+		bool EnsurePlanarViews(uint32_t count, bool decals);
+		// Whether a view can draw in this frame: it has targets, and not only just for its first picture.
+		bool CanDrawPlanarView(const PlanarView& view) const;
+		// Has what a mirrored view draws with where this renderer draws with `key` compiled; true once it is there.
+		bool PrepareMirroredPipeline(const PipelineKey& key);
+		// The view of a plane, or one no plane of `shown` holds, of `size` texels if one is; null while every view is taken.
+		PlanarView* AssignPlanarView(entt::entity entity, const glm::uvec2& size, std::span<const entt::entity> shown);
+		void RetirePlanarViews(size_t kept = 0);
+		void ReleaseRetiredPlanarViews();
+		static bool IsMirroredPass(Pass pass);
+		// The key a mirrored view draws with where this renderer draws with `key`.
+		static PipelineKey GetMirroredKey(const PipelineKey& key);
+		// The field to lend (none without global illumination, and until a frame of it is complete), and the constants of a lent one
+		// relative to a camera of this renderer's own.
+		std::optional<LentField> GetLentField() const;
+		static RenderData::GIFieldConstants MoveField(const LentField& field, const glm::dvec3& camera);
+		LentView GetLentView() const;
+		// Takes the lent environment when it is of the sky's kind. Without one a renderer that had borrowed lets go of it, so that
+		// what it computes next goes into maps of its own.
+		bool BorrowEnvironment(bool atmosphere);
+		// The frame's clip plane from the options, relative to the camera (m_ClipPlane). False, reported, for one without a
+		// direction and on a device without clip distances.
+		bool SetClipPlane(const SceneCamera& camera, const std::optional<SceneClipPlane>& plane);
+		// What the view culls with: the camera's frustum, starting at the frame's clip plane where it has one (a little before it:
+		// c_ClipCullMargin), in the world and relative to the camera.
+		Frustum GetCullFrustum(const SceneCamera& camera) const;
+		Frustum GetRelativeCullFrustum(const SceneCamera& camera) const;
+		nvrhi::IShader* GetClippedVertexShader(bool skinned, bool velocity);
 		// Sizes the culling buffers for the frame; `outRecreated` when one was replaced (the binding sets follow).
 		bool EnsureCullBuffers(bool& outRecreated);
 		bool CreateCullBindingSet();
@@ -2320,6 +2650,9 @@ namespace Strata
 		// Creates the cascades' depth pyramids once the shadow map exists (GPU-driven renderers); false when that failed.
 		bool EnsureShadowPyramid();
 		void RunShadowOcclusionPhase(nvrhi::ICommandList* commandList);
+		// Whether the frame culls its cascades by occlusion, once the ones it keeps are known (m_CachedCascadeMask) and before its
+		// culling's constants are uploaded: a frame that keeps them all does not, and is no look.
+		void SettleShadowOcclusion();
 		// The cascades the frame keeps from the previous one (SceneRendererSpecification::CacheShadowCascades), after the frame's
 		// uploads; the cache holds nothing until CommitShadowCache, once the frame's command list was executed.
 		uint32_t PrepareShadowCache(const RenderScene& renderScene, const SceneCamera& camera);
@@ -2354,6 +2687,20 @@ namespace Strata
 			GPUPassTimer& gpuTimer);
 		bool TraceRayQueries(nvrhi::ICommandList* commandList, std::span<const RenderData::RayQueryInput> queries, GPUPassTimer& gpuTimer);
 		void ReleaseRayTracing();
+		// The path-traced view (SceneRendererPathTracing.cpp). What it needs of the ray tracing scene; empty when the frame does not
+		// ask for it.
+		static std::optional<RaySceneSettings> GetPathTracingScene(const SceneRenderOptions& options);
+		// Traces the frame's samples and writes the picture over the HDR image, after everything that draws into it; false when the
+		// frame shows the normal picture (not asked, not ready yet, or failed, which is reported). Lets go of everything when the
+		// frame does not ask.
+		bool RenderPathTracing(nvrhi::ICommandList* commandList, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,
+			const RenderData::FrameConstants& frame, const PostProcessComponent& postProcess, GPUPassTimer& gpuTimer);
+		bool EnsurePathTracingResources(std::string& outError);
+		// Lists the lights paths meet for the shader when the scene's lights changed, and what else the pipeline that traces is bound to.
+		bool UpdatePathLamps(nvrhi::ICommandList* commandList, const RenderScene& renderScene, std::string& outError);
+		bool EnsurePathTraceSet(std::string& outError);
+		void CountPathTracingGaps(const RenderScene& renderScene);
+		void ReleasePathTracing(std::vector<nvrhi::ResourceHandle>& released);
 		// Prepares the effect passes of the frame (SceneEffect.h); true when one of them records work.
 		bool PrepareEffectPasses(Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, const RenderData::FrameConstants& frame,
 			nvrhi::ICommandList* commandList, GPUPassTimer& gpuTimer);
@@ -2556,14 +2903,17 @@ namespace Strata
 		// The frame's procedural sky's horizon radiance (its HorizonColor times its intensity), which lights height fog; unset
 		// when no procedural sky lights the scene (UpdateEnvironment).
 		std::optional<glm::vec3> m_SkyHorizon;
-		nvrhi::TextureHandle m_ShadowMap;      // Depth array, one layer per cascade (created on first use)
-		uint32_t m_ShadowMapLayers = 0;        // Its layers (the cascades it was made for)
+		ShadowMapTextures m_ShadowMaps;        // Depth arrays, one layer per cascade (created on first use, together)
+		uint32_t m_ShadowMapLayers = 0;        // Their layers (the cascades they were made for)
+		uint32_t m_ShadowMapNearLayers = 0;    // Of those, the first texture's (ShadowCascades::GetNearMapLayers)
 		nvrhi::TextureHandle m_DummyShadowMap; // Bound while no shadows are rendered
-		nvrhi::ITexture* m_BoundShadowMap = nullptr;
+		std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> m_BoundShadowMaps = {};
 		// The cascades' depth ranges (R32_UINT, a layer per cascade, RenderData::c_ShadowRangeLevels levels; made and released
-		// with the shadow map, built for the layers a frame draws: they belong to the cascade cache), a binding set per level,
-		// the pipelines that build them, and what the scene binding sets name (a dummy without shadows).
+		// with the shadow maps, built for the layers a frame draws: they belong to the cascade cache), a binding set of the first
+		// level per depth texture (its layers, into their cascades' ranges) and one per level after it (every layer), the pipelines
+		// that build them, and what the scene binding sets name (a dummy without shadows).
 		nvrhi::TextureHandle m_ShadowRanges;
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> m_ShadowRangeMapSets;
 		std::vector<nvrhi::BindingSetHandle> m_ShadowRangeSets;
 		nvrhi::BindingLayoutHandle m_ShadowRangeLayout;
 		nvrhi::ComputePipelineHandle m_ShadowRangePipeline;
@@ -2585,7 +2935,7 @@ namespace Strata
 		nvrhi::BindingSetHandle m_ScreenShadowSet;
 		nvrhi::BindingSetHandle m_ContactShadowSet;
 		std::array<nvrhi::BindingSetHandle, 2> m_ScreenShadowBlurSets;
-		const nvrhi::ITexture* m_ScreenShadowBoundMap = nullptr;
+		std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> m_ScreenShadowBoundMaps = {};
 		const nvrhi::ITexture* m_ScreenShadowBoundRanges = nullptr;
 		nvrhi::ITexture* m_BoundScreenShadows = nullptr;
 		std::vector<nvrhi::FramebufferHandle> m_ShadowFramebuffers;
@@ -2624,6 +2974,8 @@ namespace Strata
 		std::vector<RenderData::BoxWorldOffset> m_BoxWorldBuild;
 		std::vector<RenderData::BoxWorldOffset> m_BoxWorldUploaded;
 		nvrhi::BufferHandle m_ReflectionProbeBuffer;  // RenderData::ReflectionProbeBuffer
+		nvrhi::BufferHandle m_RoomBuffer;             // RenderData::RoomBuffer
+		RoomList m_Rooms;                             // The frame's
 		// Reflection probes: the cube array and its slots (null without probes), the conversion's layout and pipeline (made with
 		// the first probe), the holds that keep captures whole until converted (by capture), the frame's list and conversions,
 		// and how many probes the latest upload listed. Gathers are counted on their own: a frame that fails after its gather
@@ -2632,6 +2984,8 @@ namespace Strata
 		uint64_t m_ReflectionProbeGathers = 0;
 		nvrhi::BindingLayoutHandle m_ProbeIrradianceLayout;
 		nvrhi::ComputePipelineHandle m_ProbeIrradiancePipeline;
+		nvrhi::BindingLayoutHandle m_RoomLightLayout;
+		nvrhi::ComputePipelineHandle m_RoomLightPipeline;
 		// A hold lasts until the frame after the last one whose gathers waited for its capture (Renderer::GetFrameNumber): a
 		// renderer drawing several views per frame (a probe bake's six) keeps what any of them waits for until the streamer's
 		// next update, which runs between frames.
@@ -2641,6 +2995,7 @@ namespace Strata
 			uint64_t Frame = 0;
 		};
 		std::unordered_map<AssetHandle, ReflectionProbeHold> m_ReflectionProbeHolds;
+		std::unordered_set<AssetHandle> m_WarnedRoomLights; // The RoomLight assets that are none, each logged once
 		std::vector<RenderData::ReflectionProbeData> m_ReflectionProbeList;
 		std::vector<ReflectionProbeConversion> m_ReflectionProbeConversions;
 		// The cubes at a new ReflectionProbeResolution while they are filled (null otherwise): made by the first gather with a
@@ -2845,7 +3200,14 @@ namespace Strata
 		nvrhi::BindingSetHandle m_GTAOBindingSet;
 		nvrhi::BindingSetHandle m_AODenoiseBindingSet;
 		nvrhi::ComputePipelineHandle m_GTAOPipeline;
+		nvrhi::TextureHandle m_AODepthTexture; // The depth's levels (GetAmbientOcclusionDepthTexture)
+		nvrhi::BindingLayoutHandle m_AODepthLayout;
+		nvrhi::BindingSetHandle m_AODepthBindingSet;    // Writes the levels
+		nvrhi::BindingSetHandle m_GTAOLevelsBindingSet; // GTAO's with the levels
+		nvrhi::ComputePipelineHandle m_AODepthPipeline;
+		nvrhi::ComputePipelineHandle m_GTAOLevelsPipeline;
 		nvrhi::ComputePipelineHandle m_AODenoisePipeline;
+		nvrhi::ComputePipelineHandle m_AODenoiseClippedPipeline; // GetClippedDenoiseDesc, made by the first such frame
 
 		// Post-processing (SceneRendererPost.cpp; the temporal history's own post sets below belong to the TAA's resources)
 		nvrhi::BindingLayoutHandle m_TonemapBindingLayout;
@@ -2954,6 +3316,7 @@ namespace Strata
 		nvrhi::BindingSetHandle m_DepthOfFieldTonemapSet;
 		nvrhi::FramebufferHandle m_LDRFramebuffer;
 		bool m_ResetExposure = true;
+		float m_ExposureResetWait = 0.0f; // Seconds the jump has waited for reflection probes (c_MaxExposureResetWait)
 		// The frame's histogram was counted before its effects drew (glowing particles never move the exposure); UpdateExposure
 		// meters it and clears the flag.
 		bool m_HistogramRecorded = false;
@@ -2991,6 +3354,7 @@ namespace Strata
 		uint64_t m_TemporalDeviceFrame = 0;
 		uint64_t m_TemporalSceneId = 0;
 		glm::vec2 m_TemporalJitterClip = glm::vec2(0.0f);
+		float m_NoiseTurn = 0.0f; // The frame's turn of the per-pixel noise (FrameConstants::TemporalParams.z)
 		bool m_ResetHistory = false;
 		uint32_t m_HistoryResets = 0;
 		// The history's two textures, used in turn: the newest image is m_HistoryIndex's, whose binding sets of the exposure, the
@@ -3136,6 +3500,79 @@ namespace Strata
 		bool m_CulledViewFrame = false; // The frame shows the culled debug view: its culling records what it leaves out
 		// The frame's SceneRenderOptions::ExcludeProxyBits (those some entity has) and RequireProxyBits
 		ProxyVisibilityFilter m_ProxyFilter;
+		// The frame's clip plane (SceneRenderOptions::ClipPlane), camera-relative: its unit normal and the camera's signed distance
+		// from it. Culling keeps what comes within c_ClipCullMargin meters behind it, so that rounded bounds never lose a surface
+		// that the plane itself shows.
+		std::optional<glm::vec4> m_ClipPlane;
+		static constexpr float c_ClipCullMargin = 0.01f;
+		// Planar reflections (RenderPlanarReflections)
+		std::vector<PlanarReflection> m_PlanarReflections;
+		std::vector<PlanarView> m_PlanarViews;
+		std::vector<RetiredPlanarView> m_RetiredPlanarViews;
+		uint64_t m_PlanarSceneId = 0;     // RenderScene::GetId of the scene whose planes the views are for (0: none)
+		// By whether a frame has motion vectors, as its pipelines are others then: m_RenderCount before that scene's first such frame with
+		// planes (nothing is known of what it draws with before), and whether the mirrored views have theirs.
+		std::array<std::optional<uint64_t>, 2> m_PlanarFormRenders;
+		std::array<bool, 2> m_PlanarPipelinesReady = {};
+		bool m_PlanarDecals = false; // The mirrored views' pipelines are prepared in the forms with decals too
+		bool m_PlanarReflectionsReady = true; // Every view's renderer has drawn a frame
+		uint32_t m_PlanarPendingAssets = 0; // What the frame's mirrored views still load
+		PlanarScratch m_PlanarScratch;
+		std::vector<entt::entity> m_PlanarWaiting; // Planes the latest frame showed without their reflections
+		std::optional<std::chrono::steady_clock::time_point> m_LastPlanarFadeTime;
+		// Their surfaces (SceneRendererPlanarSurfaces.cpp): the frame shows a plane, what the pass knows of its planes and their
+		// pictures in the same order, the target the forward pass reads (rgb the reflected light times the weight, a the weight), and
+		// the pipelines and binding sets of the pass and the merge, with the textures these name.
+		struct PlanarPicture
+		{
+			nvrhi::ITexture* Color = nullptr;
+			nvrhi::ITexture* Depth = nullptr;
+			nvrhi::ITexture* Motion = nullptr; // Null in a frame without motion vectors
+			nvrhi::ITexture* Blurred = nullptr; // PlanarReflection::Blurred
+			nvrhi::ITexture* Nearness = nullptr;
+			size_t View = 0; // Of m_PlanarViews
+		};
+		// The prepass's pipelines compiled in both forms, with the surface target and without: for frames with motion vectors or for
+		// those without.
+		enum class SurfaceForms : uint8_t
+		{
+			None,
+			Still,
+			Moving
+		};
+		static constexpr size_t c_PlanarSetTextures = 4 + 5 * RenderData::c_MaxPlanarSurfaces;
+		bool m_PlanarFrame = false;
+		RenderData::PlanarSurfaceBuffer m_PlanarSurfaces;
+		std::array<PlanarPicture, RenderData::c_MaxPlanarSurfaces> m_PlanarPictures;
+		SurfaceForms m_PlanarSurfaceForms = SurfaceForms::None;
+		nvrhi::TextureHandle m_PlanarSurfaceTexture;
+		nvrhi::BufferHandle m_PlanarSurfaceBuffer;
+		// In frames temporal anti-aliasing resolves the pass writes where each pixel's reflected image was a frame ago too, and the
+		// resolve's form that follows it takes the plain one's place: [1] of the pass's shaders, layouts and pipelines.
+		nvrhi::TextureHandle m_PlanarMotionTexture;
+		std::array<nvrhi::ShaderHandle, 2> m_PlanarSurfaceShaders;
+		nvrhi::ShaderHandle m_PlanarMergeShader;
+		nvrhi::ShaderHandle m_PlanarTemporalShader;
+		// The levels of a picture that rough surfaces read: from the picture, and [1] from the level above.
+		std::array<nvrhi::ShaderHandle, 2> m_PlanarPictureShaders;
+		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarPictureLayouts;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_PlanarPicturePipelines;
+		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarSurfaceLayouts;
+		nvrhi::BindingLayoutHandle m_PlanarMergeLayout;
+		nvrhi::BindingLayoutHandle m_PlanarTemporalLayout;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_PlanarSurfacePipelines;
+		nvrhi::ComputePipelineHandle m_PlanarTemporalPipeline;
+		std::array<nvrhi::BindingSetHandle, 2> m_PlanarTemporalSets; // By the history texture read, as m_TemporalResolveSets
+		nvrhi::ComputePipelineHandle m_PlanarMergePipeline;
+		nvrhi::BindingSetHandle m_PlanarSurfaceSet;
+		std::array<nvrhi::ITexture*, c_PlanarSetTextures> m_PlanarSetBound = {};
+		nvrhi::BindingSetHandle m_PlanarMergeSet;
+		nvrhi::ITexture* m_PlanarMergeBound = nullptr;
+		LentView m_Lent;                      // Set around a mirrored view's frame by the renderer it belongs to
+		bool m_EnvironmentBorrowed = false;   // m_Environment is a lent one: another renderer writes its maps
+		bool m_SceneGoesOn = false;           // The frame before drew this frame's render scene, or the one it is a clone of
+		float m_FieldIntensity = 1.0f;        // The latest frame's ReflectionParams.z
+		bool m_SubmittedWorkDone = false;     // The GPU has finished all this renderer submitted: its destructor need not wait
 		nvrhi::BindingLayoutHandle m_CullBindingLayout;
 		nvrhi::ComputePipelineHandle m_CullViewPipeline;
 		nvrhi::ComputePipelineHandle m_CullShadowPipeline;
@@ -3209,7 +3646,9 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint32_t MeshSlots = 0;
 			uint32_t MaterialSlots = 0;
-			bool ShadowOcclusion = false; // The frame culled its cascades by occlusion with history (its counters say whether that paid)
+			// The texels of the cascades' maps in a frame that culled them by occlusion with history (its counters say whether that
+			// paid); 0 for a frame that did not.
+			uint64_t ShadowOcclusionTexels = 0;
 		};
 		std::array<CounterReadback, c_GPURecordCount> m_CounterReadbacks;
 		uint32_t m_CounterReadbackIndex = 0;
@@ -3234,19 +3673,22 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_DepthPyramidLayout;
 		nvrhi::ComputePipelineHandle m_DepthPyramidPipeline;
 		nvrhi::SamplerHandle m_DepthPyramidSampler; // A minimum filter where the device has one (samplerFilterMinmax)
-		// The cascades' depth pyramids (a layer each, level 0 a quarter of the shadow map each way) with a binding set per level
-		// (over every layer), and what the culling binds while there is none.
+		// The cascades' depth pyramids (a layer each, level 0 a quarter of the shadow map each way) with a binding set of level 0
+		// per depth texture and one per level after it (every layer), and what the culling binds while there is none.
 		nvrhi::TextureHandle m_ShadowPyramid;
 		nvrhi::ComputePipelineHandle m_ShadowPyramidPipeline; // Scene/HZBBuildArray.comp
 		nvrhi::TextureHandle m_DummyShadowPyramid;
 		nvrhi::ITexture* m_CullBoundShadowPyramid = nullptr;
 		uint32_t m_ShadowPyramidSize = 0; // Level 0
 		uint32_t m_ShadowPyramidLevels = 0;
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> m_ShadowPyramidMapSets;
 		std::vector<nvrhi::BindingSetHandle> m_ShadowPyramidSets;
-		// Whether the latest frame whose counters arrived and that culled the cascades by occlusion found enough of their
-		// casters hidden (true until one did), and the latest frame that culled them (RenderCount + 1 while rendering).
-		bool m_ShadowOcclusionPays = true;
+		// Whether the latest frame whose counters arrived and that culled the cascades by occlusion found enough triangles hidden
+		// (false until one did), the latest frame that culled them (RenderCount + 1 while rendering; 0: none yet), and the frames
+		// after it until the next look while it does not pay.
+		bool m_ShadowOcclusionPays = false;
 		uint64_t m_ShadowOcclusionRender = 0;
+		uint32_t m_ShadowOcclusionWait = ShadowCascades::c_MinOcclusionWait;
 		bool m_ShadowOcclusionMeasured = false; // The frame culls its cascades by occlusion, with history
 		// Shadow cascade caching (SceneRendererSpecification::CacheShadowCascades): what each cascade's layer was drawn for
 		// (the camera, the light and the cascade's square), what the casters were drawn with, the proxy log's version read, and
@@ -3269,7 +3711,7 @@ namespace Strata
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureUploadVersion = 0; // While the scene has alpha-masked materials (0 otherwise)
 			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
-			nvrhi::ITexture* ShadowMap = nullptr;
+			std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> ShadowMaps = {};
 			bool operator==(const ShadowCacheContent&) const = default;
 		};
 		std::array<ShadowCacheKey, RenderData::c_MaxCascades> m_ShadowCacheKeys = {};
@@ -3319,6 +3761,9 @@ namespace Strata
 		MotionCamera m_MotionCamera;
 		nvrhi::TextureHandle m_VelocityTexture;
 		nvrhi::FramebufferHandle m_MotionPrepassFramebuffer; // The prepass's attachments and the velocity target
+		// Scene/Mesh*Clipped.vert by skinned + 2 * velocity, made by the first pipeline that needs each: a device without clip
+		// distances must never be given one.
+		std::array<nvrhi::ShaderHandle, 4> m_ClippedVertexShaders;
 		nvrhi::ShaderHandle m_MeshVelocityVertexShader;
 		nvrhi::ShaderHandle m_SkinnedMeshVelocityVertexShader;
 		nvrhi::ShaderHandle m_PrepassVelocityPixelShader;
@@ -3332,9 +3777,11 @@ namespace Strata
 		nvrhi::TextureHandle m_SurfaceTexture;
 		nvrhi::TextureHandle m_ScreenReflectionTexture;
 		nvrhi::FramebufferHandle m_SurfacePrepassFramebuffer;
+		nvrhi::FramebufferHandle m_SurfaceStillFramebuffer; // Without the velocity target: planar reflections in frames without motion vectors
 		nvrhi::ShaderHandle m_PrepassSurfacePixelShader;
 		// Its form that marks light surfaces (ST_PREPASS_LIGHT_SURFACES), drawn in frames with a rect light (m_AreaLightsFrame)
 		nvrhi::ShaderHandle m_PrepassSurfaceAreaPixelShader;
+		nvrhi::ShaderHandle m_PrepassSurfaceStillPixelShader;
 		nvrhi::BindingLayoutHandle m_ScreenReflectionLayout;
 		nvrhi::ComputePipelineHandle m_ScreenReflectionPipeline;
 		// The traces' forms that leave light surfaces out (ST_SSR_LIGHT_SURFACES), run in frames with a rect light
@@ -3365,6 +3812,7 @@ namespace Strata
 		// storage formats), the copy's pipeline and its binding sets, one per level, and the texture the scene binding sets name.
 		nvrhi::TextureHandle m_SceneColorTexture;
 		nvrhi::Format m_SceneColorFormat = nvrhi::Format::RGBA16_FLOAT;
+		nvrhi::ShaderHandle m_SceneColorShader;
 		nvrhi::BindingLayoutHandle m_SceneColorLayout;
 		nvrhi::ComputePipelineHandle m_SceneColorPipeline;
 		std::vector<nvrhi::BindingSetHandle> m_SceneColorSets;
@@ -3475,6 +3923,41 @@ namespace Strata
 		nvrhi::BufferHandle m_RayQueryResults;
 		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
 		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
+		bool m_RayTracingFailed = false; // It could not be made the last time, which the log says once
+		// The path-traced view (SceneRendererPathTracing.cpp): its image and samples, made by the first frame that traces paths and
+		// let go by the first that does not; the pipelines are kept.
+		struct PathTracingState
+		{
+			nvrhi::TextureHandle Accumulation;
+			nvrhi::BindingSetHandle TraceSet; // Set 3 of the pipeline that traces
+			nvrhi::BufferHandle NoAtmosphere; // Stands for the atmosphere's constants in frames without haze
+			// The lights paths meet (Include/PathLights.slang's u_PathLamps): the drawn ones but for effects' own, then the light
+			// surfaces that show one.
+			nvrhi::BufferHandle Lamps;
+			std::vector<uint32_t> LampWords;
+			std::vector<RenderData::LightRecord> LampRecords; // As the list was made of them
+			uint32_t LampCount = 0;
+			uint32_t LightSurfaces = 0;      // Where the words of the light surfaces start; 0: none shows a light
+			uint64_t LampsVersion = 0;       // Changes when one of the lights does
+			uint64_t LightsSceneId = 0;      // The scene's lights that were looked at last (RenderLights::GetVersion)
+			uint64_t LightsVersion = 0;
+			uint64_t LightsProxyVersion = 0; // RenderScene::GetProxyVersion, which the light surfaces follow
+			nvrhi::BindingSetHandle ShowSet;
+			nvrhi::FramebufferHandle Target;  // The HDR image alone
+			glm::uvec2 Size = glm::uvec2(0);
+			PathTracing::Progress Samples;
+			PathTracing::Budget FrameBudget;
+			uint64_t MeasuredRecord = 0; // The latest m_ResolvedGPURecord handed to FrameBudget
+			bool Arriving = false;       // The latest frame's scene had new objects still on their way to the GPU
+		};
+		Scope<PathTracingState> m_PathTracing;
+		nvrhi::BindingLayoutHandle m_PathTraceLayout;
+		nvrhi::BindingLayoutHandle m_PathShowLayout;
+		nvrhi::ComputePipelineHandle m_PathTracePipeline;
+		nvrhi::ShaderHandle m_PathShowPixelShader;
+		std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>> m_PathShowPipelines;
+		uint32_t m_PathTracingPause = 0; // Frames without the view before an image that could not be made is tried again
+		bool m_PathTracingFailed = false; // It could not be made the last time, which the log says once
 	};
 
 }

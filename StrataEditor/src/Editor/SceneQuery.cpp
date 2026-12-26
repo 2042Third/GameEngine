@@ -81,6 +81,12 @@ namespace Strata
 				return entry.Loaded.get();
 			}
 
+			// Get, for who keeps the mesh past the call.
+			Ref<const Mesh> Share(uint32_t proxy)
+			{
+				return Get(proxy) ? m_Meshes[m_RenderScene->GetMeshSlot(proxy)].Loaded : nullptr;
+			}
+
 			// Whether the proxy's mesh will never be hit on its triangles when Get returned null: no such mesh (or not a mesh), a
 			// failed load, or a loaded mesh that keeps no triangles on the CPU. False while it is still loading (Get requested it).
 			bool IsMissing(uint32_t proxy) const
@@ -666,6 +672,30 @@ namespace Strata
 			}
 			std::stable_sort(hits.begin(), hits.end(), [](const SceneRayHit& a, const SceneRayHit& b) { return a.Distance < b.Distance; });
 			return hits;
+		}
+
+		std::vector<SceneSurface> CollectSurfaces(Scene& scene, const glm::vec3& center, float radius, const SceneQueryFilter& filter)
+		{
+			std::vector<SceneSurface> surfaces;
+			if (!(radius > 0.0f) || !std::isfinite(radius))
+				return surfaces;
+			AssetManagerBase* assets = nullptr;
+			RenderScene& renderScene = SyncRenderScene(scene, assets);
+			QueryScratch& scratch = t_ListScratch;
+			scratch.Proxies.clear();
+			renderScene.GetSpatialIndex().QuerySphere(center, radius, scratch.Proxies);
+			std::sort(scratch.Proxies.begin(), scratch.Proxies.end());
+			scratch.Proxies.erase(std::unique(scratch.Proxies.begin(), scratch.Proxies.end()), scratch.Proxies.end());
+			MeshCacheScope meshes(scratch.Meshes, assets, renderScene);
+			for (const uint32_t proxy : scratch.Proxies)
+			{
+				if (renderScene.GetMeshSlot(proxy) == RenderScene::c_InvalidIndex || !GetCandidate(scene, renderScene, proxy, filter))
+					continue;
+				SceneSurface surface { meshes.Cache.Share(proxy), renderScene.GetWorldTransform(proxy), renderScene.GetWorldBounds(proxy), false };
+				surface.Missing = !surface.Triangles && meshes.Cache.IsMissing(proxy);
+				surfaces.push_back(std::move(surface));
+			}
+			return surfaces;
 		}
 
 		std::vector<Entity> QueryFrustum(Scene& scene, const SceneQueryView& view, const SceneScreenRect& rect, const SceneQueryFilter& filter)

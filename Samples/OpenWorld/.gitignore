@@ -1,2 +1,4 @@
 # Strata intermediate files (import cache, builds)
 /.strata/
+# Backups Blender writes beside a .blend file it saves over
+*.blend[0-9]*

@@ -163,6 +163,14 @@ namespace Strata
 		ViewportRenderer* FindRenderer() { return m_Renderer.get(); }
 		const ViewportRenderer* FindRenderer() const { return m_Renderer.get(); }
 
+		// The path-traced view (ViewportDebugView::PathTraced) shows the normal picture for now, keeping its samples, to compare the
+		// two. Not saved.
+		bool ShowsNormalPicture() const { return m_ShowNormalPicture; }
+		// Opens the path-traced view, or flips the open one between its picture and the normal one.
+		void FlipPathTraced();
+		// Shows `view`, the path-traced one with its own picture.
+		void SetDebugView(ViewportDebugView view);
+
 		// The view was drawn at `now` (its panel rendered it): the release waits again.
 		void MarkShown(Clock::time_point now) { m_LastShown = now; }
 		// When the view was last drawn; nothing before its first time.
@@ -175,9 +183,11 @@ namespace Strata
 		// Frames the entities (with their descendants) in the view's camera, or the whole scene when the span is empty.
 		// False (camera unchanged) when there is nothing to frame.
 		bool Focus(EditorContext& context, std::span<const Entity> entities);
+		// Frames an entity (with its descendants) unless it can be looked at already: its middle is in the view and it is no speck.
+		void Reveal(EditorContext& context, Entity entity);
 		// The view's first look at the active scene: a free view looks along the scene's primary camera (keeping its
 		// orientation when there is none), an axis view keeps its axis; both fit the scene's renderable content
-		// (EditorCamera::FitBounds). outPendingMeshes receives meshes that were still loading (placeholder boxes stood in for
+		// (EditorCamera::FitBounds) but for surroundings far larger than the rest (SceneBounds::GetContentBounds). outPendingMeshes receives meshes that were still loading (placeholder boxes stood in for
 		// them). False (camera unchanged) for a scene without active entities.
 		bool FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes = nullptr);
 
@@ -255,6 +265,7 @@ namespace Strata
 		// The camera of a state file without per-scene cameras, for the first scene that opens without one.
 		std::optional<EditorCamera> m_UnassignedCamera;
 		ViewportSettings m_Settings;
+		bool m_ShowNormalPicture = false;
 		glm::uvec2 m_Size = { 0, 0 };
 		Scope<ViewportRenderer> m_Renderer;
 		std::optional<Clock::time_point> m_LastShown;

@@ -61,19 +61,6 @@ namespace Strata
 			return true;
 		}
 
-		// Names Windows reserves for devices, invalid as file names on that platform (with any extension).
-		bool IsReservedFileName(std::string_view name)
-		{
-			std::string base = StringUtils::ToLower(name.substr(0, name.find('.')));
-			for (const char* reserved : { "con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
-				"lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9" })
-			{
-				if (base == reserved)
-					return true;
-			}
-			return false;
-		}
-
 		// Script settings must name a valid source directory and module (an empty module name is derived later).
 		bool ValidateScriptSettings(const ProjectScriptSettings& settings, std::string* outError)
 		{
@@ -152,7 +139,7 @@ namespace Strata
 
 	bool Project::IsValidName(std::string_view name)
 	{
-		if (name.empty() || name.size() > 128 || name.front() == ' ' || name.back() == ' ' || name.back() == '.' || IsReservedFileName(name)
+		if (name.empty() || name.size() > 128 || name.front() == ' ' || name.back() == ' ' || name.back() == '.' || FileSystem::IsReservedDeviceName(name)
 			|| HasControlCharacters(name))
 		{
 			return false;
@@ -196,7 +183,8 @@ namespace Strata
 			return fail(fmt::format("Could not create the project directories in '{}'", FileSystem::ToUTF8(projectDirectory)));
 
 		const std::filesystem::path gitIgnore = projectDirectory / ".gitignore";
-		if (!FileSystem::Exists(gitIgnore) && !FileSystem::WriteText(gitIgnore, "# Strata intermediate files (import cache, builds)\n/.strata/\n"))
+		if (!FileSystem::Exists(gitIgnore) && !FileSystem::WriteText(gitIgnore, "# Strata intermediate files (import cache, builds)\n/.strata/\n"
+			"# Backups Blender writes beside a .blend file it saves over\n*.blend[0-9]*\n"))
 			return fail(fmt::format("Could not write '{}'", FileSystem::ToUTF8(gitIgnore)));
 
 		std::string saveError;
@@ -431,6 +419,23 @@ namespace Strata
 	std::filesystem::path Project::GetScriptSourceDirectory() const
 	{
 		return (GetProjectDirectory() / FileSystem::FromUTF8(m_Config.Scripts.SourceDirectory)).lexically_normal();
+	}
+
+	ProjectIdentity Project::GetIdentity() const
+	{
+		return { m_Config.Name, m_ProjectFile, GetScriptModuleName() };
+	}
+
+	ProjectIdentity Project::MakeIdentity(const std::string& name) const
+	{
+		return { name, GetProjectDirectory() / FileSystem::FromUTF8(name + std::string(c_FileExtension)), GetScriptModuleName() };
+	}
+
+	void Project::SetIdentity(const ProjectIdentity& identity)
+	{
+		m_Config.Name = identity.Name;
+		m_Config.Scripts.ModuleName = identity.ScriptModuleName;
+		m_ProjectFile = identity.File;
 	}
 
 	std::string Project::GetScriptModuleName() const

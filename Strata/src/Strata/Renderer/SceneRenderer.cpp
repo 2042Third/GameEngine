@@ -11,6 +11,7 @@
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/Mesh.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
 #include "Strata/Renderer/Renderer.h"
@@ -241,7 +242,7 @@ namespace Strata
 		desc.CS = Renderer::GetShaderLibrary().Get(shader);
 		desc.bindingLayouts = { layout };
 		ST_CORE_VERIFY(desc.CS, "SceneRenderer: shader {} is missing", shader);
-		return m_Device->createComputePipeline(desc);
+		return Renderer::GetPipelines().GetComputePipeline(desc);
 	}
 
 	SceneRendererSpecification SceneRendererSpecification::ForThumbnails()
@@ -299,7 +300,8 @@ namespace Strata
 
 	SceneRenderer::~SceneRenderer()
 	{
-		Renderer::GetGraphicsDevice().WaitForIdle();
+		if (!m_SubmittedWorkDone)
+			Renderer::GetGraphicsDevice().WaitForIdle();
 	}
 
 	void SceneRenderer::CreateResources()
@@ -382,7 +384,7 @@ namespace Strata
 
 		// The scene's input layouts, each exactly what its vertex shaders read (SceneVertexLayouts.h; shadow passes read
 		// position, UV and the skin only). Draws still bind all three vertex buffers; a layout may leave one unread. A shader
-		// of each layout, in SceneVertexLayout's order, for createInputLayout.
+		// of each layout, in SceneVertexLayout's order, for GetInputLayout.
 		const nvrhi::ShaderHandle layoutShaders[c_SceneVertexLayoutCount] = { m_MeshVertexShader, m_SkinnedMeshVertexShader, m_ShadowVertexShader,
 			m_SkinnedShadowVertexShader };
 		for (size_t layout = 0; layout < c_SceneVertexLayoutCount; layout++)
@@ -390,7 +392,7 @@ namespace Strata
 			std::vector<nvrhi::VertexAttributeDesc> attributes;
 			for (SceneVertexAttribute attribute : GetSceneVertexAttributes(static_cast<SceneVertexLayout>(layout)))
 				attributes.push_back(GetVertexAttributeDesc(attribute));
-			m_SceneInputLayouts[layout] = m_Device->createInputLayout(attributes.data(), static_cast<uint32_t>(attributes.size()), layoutShaders[layout]);
+			m_SceneInputLayouts[layout] = Renderer::GetPipelines().GetInputLayout(attributes, layoutShaders[layout]);
 		}
 
 		nvrhi::BindingLayoutDesc sceneLayout;
@@ -424,6 +426,7 @@ namespace Strata
 			// The motion history's instances and joint matrices (SceneRenderOptions::MotionVectors): the previous frame's.
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(20),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(21),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(23), // The planes the frame shows (RenderData::PlanarSurfaceBuffer, Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(27),          // The atmosphere's sky-view table (Include/Atmosphere.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(28),          // The sun's screen-space shadow mask (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(29),          // Aerial perspective's volume (Include/AerialPerspective.slang)
@@ -454,18 +457,21 @@ namespace Strata
 			// The frame's decals and their lists per light cluster (Include/Decals.slang; the decal forms of the opaque pass)
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(67),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(68),
+			nvrhi::BindingLayoutItem::Texture_SRV(85), // The sun shadow cascades' second depth texture (Include/Shadows.slang; its first is 7)
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(86), // The scene's rooms (RenderData::RoomBuffer, Include/Rooms.slang)
+			nvrhi::BindingLayoutItem::Texture_SRV(89), // The room probes' light by place (Include/ReflectionProbes.slang)
 			nvrhi::BindingLayoutItem::Sampler(0).setSize(RenderData::c_SamplerCount),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Sampler(9),
 			nvrhi::BindingLayoutItem::Sampler(10)
 		};
-		m_SceneBindingLayout = m_Device->createBindingLayout(sceneLayout);
+		m_SceneBindingLayout = Renderer::GetPipelines().GetBindingLayout(sceneLayout);
 
 		nvrhi::BindingLayoutDesc shadowPushLayout;
 		shadowPushLayout.visibility = nvrhi::ShaderType::Vertex;
 		// Slot 1: register b0 belongs to the frame constants of the scene layout.
 		shadowPushLayout.bindings = { nvrhi::BindingLayoutItem::PushConstants(1, sizeof(uint32_t)) };
-		m_ShadowPushLayout = m_Device->createBindingLayout(shadowPushLayout);
+		m_ShadowPushLayout = Renderer::GetPipelines().GetBindingLayout(shadowPushLayout);
 		nvrhi::BindingSetDesc shadowPushSet;
 		shadowPushSet.bindings = { nvrhi::BindingSetItem::PushConstants(1, sizeof(uint32_t)) };
 		m_ShadowPushBindingSet = m_Device->createBindingSet(shadowPushSet, m_ShadowPushLayout);
@@ -552,6 +558,12 @@ namespace Strata
 			.setInitialState(nvrhi::ResourceStates::ShaderResource)
 			.setKeepInitialState(true)
 			.setDebugName(m_Specification.DebugName + ".ReflectionProbes"));
+		m_RoomBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
+			.setByteSize(sizeof(RenderData::RoomBuffer))
+			.setStructStride(sizeof(glm::vec4))
+			.setInitialState(nvrhi::ResourceStates::ShaderResource)
+			.setKeepInitialState(true)
+			.setDebugName(m_Specification.DebugName + ".Rooms"));
 
 		m_FrameConstantBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(sizeof(RenderData::FrameConstants))
@@ -601,7 +613,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(21),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0)
 		};
-		m_ClusterBindingLayout = m_Device->createBindingLayout(clusterLayout);
+		m_ClusterBindingLayout = Renderer::GetPipelines().GetBindingLayout(clusterLayout);
 		nvrhi::BindingLayoutDesc decalClusterLayout;
 		decalClusterLayout.visibility = nvrhi::ShaderType::Compute;
 		decalClusterLayout.bindings = {
@@ -609,7 +621,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0)
 		};
-		m_DecalClusterBindingLayout = m_Device->createBindingLayout(decalClusterLayout);
+		m_DecalClusterBindingLayout = Renderer::GetPipelines().GetBindingLayout(decalClusterLayout);
 
 		m_CommandList = m_Device->createCommandList();
 		CreateAmbientOcclusionResources();
@@ -644,7 +656,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1)
 		};
-		m_CascadeFitBindingLayout = m_Device->createBindingLayout(fitLayout);
+		m_CascadeFitBindingLayout = Renderer::GetPipelines().GetBindingLayout(fitLayout);
 		m_CascadeFitPipeline = CreateComputePipeline("Scene/CascadeFit.comp", m_CascadeFitBindingLayout);
 		nvrhi::BindingSetDesc fitSet;
 		fitSet.bindings = {
@@ -675,14 +687,14 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::TemporalParameters))
 		};
-		m_TemporalBindingLayout = m_Device->createBindingLayout(temporalLayout);
+		m_TemporalBindingLayout = Renderer::GetPipelines().GetBindingLayout(temporalLayout);
 		m_TemporalPipeline = CreateComputePipeline("PostProcess/TAA.comp", m_TemporalBindingLayout);
 
 		const bool inputLayoutsCreated = std::all_of(m_SceneInputLayouts.begin(), m_SceneInputLayouts.end(),
 			[](const nvrhi::InputLayoutHandle& layout) { return layout != nullptr; });
 		ST_CORE_VERIFY(inputLayoutsCreated && m_SceneBindingLayout && m_FrameConstantBuffer && m_GIFieldConstantBuffer && m_CommandList && m_ShadowPushBindingSet
 			&& m_PointClampSampler && m_LinearClampSampler && m_EquirectSampler && m_ShadowCompareSampler && m_DummyShadowMap && m_DummyShadowRanges && m_DummyLocalShadowAtlas
-			&& m_DummyLocalShadowRanges && m_DummyAreaShadowMasks && m_LocalShadowBuffer && m_ReflectionProbeBuffer && m_ClusterBuffer
+			&& m_DummyLocalShadowRanges && m_DummyAreaShadowMasks && m_LocalShadowBuffer && m_ReflectionProbeBuffer && m_RoomBuffer && m_ClusterBuffer
 			&& m_ClusterBindingLayout && m_ClusterPipeline
 			&& m_TemporalBindingLayout && m_TemporalPipeline, "SceneRenderer: failed to create GPU resources");
 		CreateIBLResources();
@@ -715,7 +727,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::IBLParameters))
 		};
-		m_IBLBindingLayout = m_Device->createBindingLayout(layoutDesc);
+		m_IBLBindingLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
 
 		auto createPipeline = [&](const char* name)
 		{
@@ -724,7 +736,7 @@ namespace Strata
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = shader;
 			desc.bindingLayouts = { m_IBLBindingLayout };
-			nvrhi::ComputePipelineHandle pipeline = m_Device->createComputePipeline(desc);
+			nvrhi::ComputePipelineHandle pipeline = Renderer::GetPipelines().GetComputePipeline(desc);
 			ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create the {} pipeline", name);
 			return pipeline;
 		};
@@ -738,12 +750,12 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ProceduralSkyParameters))
 		};
-		m_ProceduralSkyBindingLayout = m_Device->createBindingLayout(proceduralLayoutDesc);
+		m_ProceduralSkyBindingLayout = Renderer::GetPipelines().GetBindingLayout(proceduralLayoutDesc);
 		nvrhi::ComputePipelineDesc proceduralDesc;
 		proceduralDesc.CS = shaders.Get("IBL/ProceduralSky.comp");
 		ST_CORE_VERIFY(proceduralDesc.CS && m_ProceduralSkyBindingLayout, "SceneRenderer: the procedural sky shader or its layout is missing");
 		proceduralDesc.bindingLayouts = { m_ProceduralSkyBindingLayout };
-		m_ProceduralSkyPipeline = m_Device->createComputePipeline(proceduralDesc);
+		m_ProceduralSkyPipeline = Renderer::GetPipelines().GetComputePipeline(proceduralDesc);
 		ST_CORE_VERIFY(m_ProceduralSkyPipeline, "SceneRenderer: failed to create the IBL/ProceduralSky.comp pipeline");
 		m_IrradiancePipeline = createPipeline("IBL/Irradiance.comp");
 		m_PrefilterPipeline = createPipeline("IBL/Prefilter.comp");
@@ -1070,10 +1082,14 @@ namespace Strata
 		{
 			m_EnvironmentHold = nullptr;
 			const RenderData::ProceduralSkyParameters parameters = GetProceduralSkyParameters(*skyLight, frame);
-			if (!m_Environment || !m_Environment->Procedural || *m_Environment->Procedural != parameters)
-				GenerateProceduralSky(commandList, parameters);
-			else if (m_Environment->PrefilteredSize != m_Specification.Quality.EnvironmentResolution)
-				ResizePrefilteredMap(commandList);
+			// A mirrored view takes the sky the view it belongs to computed.
+			if (!BorrowEnvironment(false))
+			{
+				if (!m_Environment || !m_Environment->Procedural || *m_Environment->Procedural != parameters)
+					GenerateProceduralSky(commandList, parameters);
+				else if (m_Environment->PrefilteredSize != m_Specification.Quality.EnvironmentResolution)
+					ResizePrefilteredMap(commandList);
+			}
 		}
 		else
 		{
@@ -1154,19 +1170,20 @@ namespace Strata
 		nvrhi::ITexture* blackCube = Renderer::GetBlackCubeTexture();
 		nvrhi::ITexture* environmentCube = GetEnvironmentCube();
 		const bool hasEnvironment = environmentCube != nullptr;
-		nvrhi::ITexture* shadowMap = m_ShadowMap ? m_ShadowMap.Get() : m_DummyShadowMap.Get();
+		const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> shadowMaps = GetBoundShadowMaps();
+		const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> noShadowMaps = { m_DummyShadowMap.Get(), m_DummyShadowMap.Get() };
 		nvrhi::ITexture* shadowRanges = m_ShadowRanges ? m_ShadowRanges.Get() : m_DummyShadowRanges.Get();
 		nvrhi::ITexture* localShadowAtlas = m_LocalShadowAtlas ? m_LocalShadowAtlas.Get() : m_DummyLocalShadowAtlas.Get();
 		nvrhi::ITexture* localShadowRanges = m_LocalShadowRanges ? m_LocalShadowRanges.Get() : m_DummyLocalShadowRanges.Get();
 		nvrhi::ITexture* areaShadowMasks = m_AreaShadowMaskArray ? m_AreaShadowMaskArray.Get() : m_DummyAreaShadowMasks.Get();
 		nvrhi::ITexture* localShadowBackAtlas = m_LocalShadowBackAtlas ? m_LocalShadowBackAtlas.Get() : m_DummyLocalShadowAtlas.Get();
-		// Without a motion history the scene's own buffers stand in (nothing reads them then).
-		nvrhi::IBuffer* previousInstances = m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer();
-		nvrhi::IBuffer* previousPalette = m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer();
+		nvrhi::IBuffer* previousInstances = GetBoundPreviousInstances();
+		nvrhi::IBuffer* previousPalette = GetBoundPreviousPalette();
 		nvrhi::ITexture* skyView = GetBoundSkyView();
 		nvrhi::ITexture* aerialVolume = GetBoundAerialVolume();
 		nvrhi::ITexture* probeArray = GetBoundReflectionProbes();
 		nvrhi::ITexture* probeIrradiance = GetBoundReflectionProbeIrradiance();
+		nvrhi::ITexture* roomLight = GetBoundRoomLight();
 		nvrhi::ITexture* screenReflections = GetBoundScreenReflections();
 		nvrhi::ITexture* sceneColor = GetBoundSceneColor();
 		const std::array<nvrhi::ITexture*, 12> giTextures = GetBoundGITextures();
@@ -1174,8 +1191,8 @@ namespace Strata
 		// The shadow pass reads the same resources except for its own draw list (and never the shadow maps it draws into, nor the
 		// decals' cluster lists: binding those would make the shadow draws wait for the lists' build, which may run beside them).
 		nvrhi::ITexture* screenShadows = GetBoundScreenShadows();
-		auto create = [&](nvrhi::IBuffer* drawList, nvrhi::ITexture* boundShadowMap, nvrhi::ITexture* boundRanges, nvrhi::ITexture* boundAtlas,
-			nvrhi::ITexture* boundMask, nvrhi::ITexture* boundLocalRanges, nvrhi::ITexture* boundAreaMasks, nvrhi::ITexture* boundBackAtlas,
+		auto create = [&](nvrhi::IBuffer* drawList, const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures>& boundShadowMaps,
+			nvrhi::ITexture* boundRanges, nvrhi::ITexture* boundAtlas, nvrhi::ITexture* boundMask, nvrhi::ITexture* boundLocalRanges, nvrhi::ITexture* boundAreaMasks, nvrhi::ITexture* boundBackAtlas,
 			nvrhi::IBuffer* decalClusters)
 		{
 			nvrhi::BindingSetDesc desc;
@@ -1191,6 +1208,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(19, sceneColor),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(20, previousInstances),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(21, previousPalette),
+				// Read only in frames that show planes, which is when SRV 18 changes too.
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(23, m_PlanarFrame ? m_PlanarSurfaceBuffer : m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(27, skyView),
 				nvrhi::BindingSetItem::Texture_SRV(28, boundMask),
 				nvrhi::BindingSetItem::Texture_SRV(29, aerialVolume, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
@@ -1223,10 +1242,13 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(4, hasEnvironment ? m_Environment->Prefiltered.Get() : blackCube),
 				nvrhi::BindingSetItem::Texture_SRV(5, m_BRDFLut),
 				nvrhi::BindingSetItem::Texture_SRV(6, hasEnvironment ? environmentCube : blackCube),
-				nvrhi::BindingSetItem::Texture_SRV(7, boundShadowMap),
+				nvrhi::BindingSetItem::Texture_SRV(7, boundShadowMaps[0]),
+				nvrhi::BindingSetItem::Texture_SRV(85, boundShadowMaps[1]),
 				nvrhi::BindingSetItem::Texture_SRV(8, boundAtlas),
 				nvrhi::BindingSetItem::Texture_SRV(9, probeArray, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(10, m_ReflectionProbeBuffer),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(86, m_RoomBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(89, roomLight, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
 				nvrhi::BindingSetItem::Texture_SRV(53, probeIrradiance, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::TextureCubeArray),
 				nvrhi::BindingSetItem::Texture_SRV(11, m_AOTexture),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(12, m_ClusterBuffer),
@@ -1239,16 +1261,16 @@ namespace Strata
 				desc.bindings.push_back(nvrhi::BindingSetItem::Sampler(0, m_MaterialSamplers[index]).setArrayElement(index));
 			return m_Device->createBindingSet(desc, m_SceneBindingLayout);
 		};
-		m_SceneBindingSet = create(m_DrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks, localShadowBackAtlas,
+		m_SceneBindingSet = create(m_DrawListBuffer, shadowMaps, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks, localShadowBackAtlas,
 			m_DecalClusterBuffer);
-		m_ShadowBindingSet = create(m_ShadowDrawListBuffer, m_DummyShadowMap, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
+		m_ShadowBindingSet = create(m_ShadowDrawListBuffer, noShadowMaps, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
 			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas, m_ShadowDecalClusterBuffer);
 		// The GPU-driven path's passes read the draw list its culling writes.
 		const bool gpuSets = m_GPUDrawListBuffer != nullptr;
-		m_GPUSceneBindingSet = gpuSets ? create(m_GPUDrawListBuffer, shadowMap, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks,
+		m_GPUSceneBindingSet = gpuSets ? create(m_GPUDrawListBuffer, shadowMaps, shadowRanges, localShadowAtlas, screenShadows, localShadowRanges, areaShadowMasks,
 			localShadowBackAtlas, m_DecalClusterBuffer)
 			: nullptr;
-		m_GPUShadowBindingSet = gpuSets ? create(m_GPUDrawListBuffer, m_DummyShadowMap, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
+		m_GPUShadowBindingSet = gpuSets ? create(m_GPUDrawListBuffer, noShadowMaps, m_DummyShadowRanges, m_DummyLocalShadowAtlas, Renderer::GetWhiteTexture(),
 			m_DummyLocalShadowRanges, m_DummyAreaShadowMasks, m_DummyLocalShadowAtlas, m_ShadowDecalClusterBuffer) : nullptr;
 
 		nvrhi::BindingSetDesc clusterSet;
@@ -1270,7 +1292,7 @@ namespace Strata
 		m_BoundEnvironmentCube = environmentCube;
 		m_BoundIrradiance = GetIrradianceMap();
 		m_BoundPrefiltered = GetPrefilteredMap();
-		m_BoundShadowMap = shadowMap;
+		m_BoundShadowMaps = shadowMaps;
 		m_BoundShadowRanges = shadowRanges;
 		m_BoundScreenShadows = screenShadows;
 		m_BoundLocalShadowAtlas = localShadowAtlas;
@@ -1295,7 +1317,22 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::EnsureMotionResources(bool keepContents)
+	nvrhi::IBuffer* SceneRenderer::GetBoundPreviousInstances() const
+	{
+		if (m_Lent.PreviousInstances)
+			return m_Lent.PreviousInstances;
+		// Without a motion history the scene's own buffers stand in (nothing reads them then).
+		return m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer();
+	}
+
+	nvrhi::IBuffer* SceneRenderer::GetBoundPreviousPalette() const
+	{
+		if (m_Lent.PreviousPalette)
+			return m_Lent.PreviousPalette;
+		return m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer();
+	}
+
+	bool SceneRenderer::EnsureMotionTargets()
 	{
 		if (!m_MotionCopyPipeline)
 		{
@@ -1307,12 +1344,12 @@ namespace Strata
 				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::MotionCopyParameters))
 			};
-			m_MotionCopyLayout = m_Device->createBindingLayout(layout);
+			m_MotionCopyLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get("Scene/MotionCopy.comp");
 			desc.bindingLayouts = { m_MotionCopyLayout };
 			ST_CORE_VERIFY(desc.CS && m_MotionCopyLayout, "SceneRenderer: the motion copy shader is missing");
-			m_MotionCopyPipeline = m_Device->createComputePipeline(desc);
+			m_MotionCopyPipeline = Renderer::GetPipelines().GetComputePipeline(desc);
 			ST_CORE_VERIFY(m_MotionCopyPipeline, "SceneRenderer: failed to create the motion copy pipeline");
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			m_MeshVelocityVertexShader = shaders.Get("Scene/MeshVelocity.vert");
@@ -1363,6 +1400,15 @@ namespace Strata
 				return false;
 			}
 		}
+		return true;
+	}
+
+	bool SceneRenderer::EnsureMotionResources(bool keepContents)
+	{
+		if (!EnsureMotionTargets())
+			return false;
+		if (m_Lent.Motion)
+			return true; // The history is the view's
 		if (!keepContents)
 		{
 			m_GrownPreviousInstances = nullptr;
@@ -1866,64 +1912,134 @@ namespace Strata
 		}
 		m_HistoryPreExposure = m_PreExposure;
 		nvrhi::ComputeState state;
-		state.pipeline = m_TemporalPipeline;
-		state.bindings = { m_TemporalResolveSets[m_HistoryIndex] };
+		// Where the frame shows planes the resolve follows their images; without a binding set for it (reported) the surfaces alone.
+		nvrhi::IBindingSet* planar = m_PlanarFrame ? GetPlanarTemporalSet(m_HistoryIndex) : nullptr;
+		state.pipeline = planar ? m_PlanarTemporalPipeline : m_TemporalPipeline;
+		state.bindings = { planar ? planar : m_TemporalResolveSets[m_HistoryIndex].Get() };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch(DispatchGroups(m_ViewportSize.x), DispatchGroups(m_ViewportSize.y), 1);
 		m_HistoryIndex = 1 - m_HistoryIndex;
 	}
 
-	bool SceneRenderer::EnsureShadowMap()
+	SceneRenderer::ShadowMapLayer SceneRenderer::GetShadowMapLayer(uint32_t cascade) const
 	{
-		if (m_ShadowMap)
-			return true;
+		if (cascade >= m_ShadowMapLayers)
+			return {};
+		const ShadowMapPlace place = ShadowCascades::GetMapPlace(cascade, m_ShadowMapNearLayers);
+		return ShadowMapLayer { m_ShadowMaps[place.Texture].Get(), place.Layer };
+	}
 
+	std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> SceneRenderer::GetBoundShadowMaps() const
+	{
+		nvrhi::ITexture* first = m_ShadowMaps[0] ? m_ShadowMaps[0].Get() : m_DummyShadowMap.Get();
+		return { first, m_ShadowMaps[1] ? m_ShadowMaps[1].Get() : first };
+	}
+
+	std::pair<uint32_t, uint32_t> SceneRenderer::GetShadowMapCascades(uint32_t texture) const
+	{
+		const uint32_t nearCascades = std::min(m_CascadeCount, m_ShadowMapNearLayers);
+		return texture == 0 ? std::pair { 0u, nearCascades } : std::pair { m_ShadowMapNearLayers, m_CascadeCount - nearCascades };
+	}
+
+	void SceneRenderer::ClearShadowMapLayers(nvrhi::ICommandList* commandList, uint32_t cascadeMask)
+	{
+		const uint32_t allLayers = (1u << m_ShadowMapLayers) - 1u;
+		if ((cascadeMask & allLayers) == allLayers)
+		{
+			// Whole textures: one clear each.
+			for (const nvrhi::TextureHandle& shadowMap : m_ShadowMaps)
+			{
+				if (shadowMap)
+					commandList->clearDepthStencilTexture(shadowMap, nvrhi::AllSubresources, true, 0.0f, false, 0);
+			}
+			return;
+		}
+		for (uint32_t cascade = 0; cascade < m_ShadowMapLayers; cascade++)
+		{
+			if ((cascadeMask & (1u << cascade)) == 0)
+				continue;
+			const ShadowMapLayer layer = GetShadowMapLayer(cascade);
+			commandList->clearDepthStencilTexture(layer.Texture, nvrhi::TextureSubresourceSet(0, 1, layer.Layer, 1), true, 0.0f, false, 0);
+		}
+	}
+
+	bool SceneRenderer::CreateShadowMapTextures(uint32_t size, uint32_t layers, uint32_t nearLayers, ShadowMapTextures& outMaps)
+	{
+		outMaps = {};
 		nvrhi::TextureDesc desc;
-		// A layer per cascade the quality draws (a renderer drawing one cascade, thumbnails, keeps a quarter of four).
-		const uint32_t layers = m_Specification.Quality.ShadowCascades;
-		desc.width = m_RequestedShadowMapSize;
-		desc.height = m_RequestedShadowMapSize;
-		desc.arraySize = layers;
+		desc.width = size;
+		desc.height = size;
 		desc.dimension = nvrhi::TextureDimension::Texture2DArray;
 		desc.format = nvrhi::Format::D32;
 		desc.isRenderTarget = true;
-		desc.debugName = m_Specification.DebugName + ".ShadowMap";
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
 		desc.keepInitialState = true;
-		nvrhi::TextureHandle shadowMap = m_Device->createTexture(desc);
-		// Large sizes (Ultra's 8192: 1 GiB for four layers) may not fit the device's memory: half the size each way, down to
-		// 1024, rather than no shadows. The size made is the one every reader uses until a resize or a change of the
-		// resolution tries the requested one again.
-		while (!shadowMap && desc.width > c_MinFallbackShadowMapSize)
-		{
-			desc.width /= 2;
-			desc.height /= 2;
-			shadowMap = m_Device->createTexture(desc);
-		}
-		if (!shadowMap)
+		ShadowMapTextures maps;
+		desc.arraySize = nearLayers;
+		desc.debugName = m_Specification.DebugName + ".ShadowMap";
+		maps[0] = m_Device->createTexture(desc);
+		if (!maps[0])
 			return false;
-		if (desc.width != m_RequestedShadowMapSize && !m_ShadowMapFallbackReported)
+		if (nearLayers < layers)
+		{
+			if (m_Specification.MaxSecondShadowMapSize != 0 && size > m_Specification.MaxSecondShadowMapSize)
+				return false;
+			desc.arraySize = layers - nearLayers;
+			desc.debugName = m_Specification.DebugName + ".ShadowMapFar";
+			maps[1] = m_Device->createTexture(desc);
+			if (!maps[1])
+				return false;
+		}
+		outMaps = std::move(maps);
+		return true;
+	}
+
+	bool SceneRenderer::EnsureShadowMap()
+	{
+		if (m_ShadowMaps[0])
+			return true;
+
+		// A layer per cascade the quality draws (a renderer drawing one cascade, thumbnails, keeps a quarter of four).
+		const uint32_t layers = m_Specification.Quality.ShadowCascades;
+		uint32_t size = m_RequestedShadowMapSize;
+		uint32_t nearLayers = ShadowCascades::GetNearMapLayers(size, layers, m_Specification.ShadowMapByteLimit);
+		ShadowMapTextures shadowMaps;
+		bool created = CreateShadowMapTextures(size, layers, nearLayers, shadowMaps);
+		// Large sizes (Ultra's 8192: 1.25 GiB for five layers) may not fit the device's memory: half the size each way, down to
+		// 1024, rather than no shadows, for every cascade (either texture's failure is both's). The size made is the one every
+		// reader uses until a resize or a change of the resolution tries the requested one again.
+		while (!created && size > c_MinFallbackShadowMapSize)
+		{
+			size /= 2;
+			nearLayers = ShadowCascades::GetNearMapLayers(size, layers, m_Specification.ShadowMapByteLimit);
+			created = CreateShadowMapTextures(size, layers, nearLayers, shadowMaps);
+		}
+		if (!created)
+			return false;
+		if (size != m_RequestedShadowMapSize && !m_ShadowMapFallbackReported)
 		{
 			m_ShadowMapFallbackReported = true;
-			m_Errors.Report(fmt::format("the {}-texel sun shadow cascades could not be allocated; using {}", m_RequestedShadowMapSize, desc.width));
+			m_Errors.Report(fmt::format("the {}-texel sun shadow cascades could not be allocated; using {}", m_RequestedShadowMapSize, size));
 		}
-		m_ShadowMapSize = desc.width;
+		m_ShadowMapSize = size;
 
 		std::vector<nvrhi::FramebufferHandle> framebuffers;
 		for (uint32_t cascade = 0; cascade < layers; cascade++)
 		{
 			nvrhi::FramebufferDesc framebuffer;
-			framebuffer.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(shadowMap).setArraySlice(cascade));
+			const ShadowMapPlace place = ShadowCascades::GetMapPlace(cascade, nearLayers);
+			framebuffer.setDepthAttachment(nvrhi::FramebufferAttachment().setTexture(shadowMaps[place.Texture]).setArraySlice(place.Layer));
 			framebuffers.push_back(m_Device->createFramebuffer(framebuffer));
 			if (!framebuffers.back())
 				return false;
 		}
 		// The cascades' depth ranges, which the filter needs: without them, no shadows.
-		if (!CreateShadowRanges(shadowMap, desc.width, layers))
+		if (!CreateShadowRanges(shadowMaps, size, layers, nearLayers))
 			return false;
-		m_ShadowMap = shadowMap;
+		m_ShadowMaps = std::move(shadowMaps);
 		m_ShadowMapLayers = layers;
+		m_ShadowMapNearLayers = nearLayers;
 		m_ShadowFramebuffers = std::move(framebuffers);
 		// Without the cascades' pyramids the cascades are drawn whole (no occlusion culling): a limitation, not a failure.
 		if (!EnsureShadowPyramid())
@@ -1936,7 +2052,7 @@ namespace Strata
 		return m_ScreenShadowTextures[0] ? m_ScreenShadowTextures[0].Get() : Renderer::GetWhiteTexture();
 	}
 
-	bool SceneRenderer::CreateShadowRanges(nvrhi::ITexture* shadowMap, uint32_t size, uint32_t layers)
+	bool SceneRenderer::CreateShadowRanges(const ShadowMapTextures& shadowMaps, uint32_t size, uint32_t layers, uint32_t nearLayers)
 	{
 		if (!m_ShadowRangePipeline)
 		{
@@ -1945,9 +2061,10 @@ namespace Strata
 			layout.bindings = {
 				nvrhi::BindingLayoutItem::Texture_SRV(0),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Sampler(0),
 				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters))
 			};
-			m_ShadowRangeLayout = m_Device->createBindingLayout(layout);
+			m_ShadowRangeLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			ST_CORE_VERIFY(m_ShadowRangeLayout, "SceneRenderer: failed to create the shadow ranges' layout");
 			m_ShadowRangePipeline = CreateComputePipeline("Scene/ShadowRanges.comp", m_ShadowRangeLayout);
 			m_ShadowRangeDownsamplePipeline = CreateComputePipeline("Scene/ShadowRangesDownsample.comp", m_ShadowRangeLayout);
@@ -1967,22 +2084,38 @@ namespace Strata
 		nvrhi::TextureHandle ranges = m_Device->createTexture(desc);
 		if (!ranges)
 			return false;
-		// A binding set per level, over every layer (a dispatch builds the level of each cascade): level 0 reads the shadow map.
-		std::vector<nvrhi::BindingSetHandle> sets;
-		for (uint32_t level = 0; level < RenderData::c_ShadowRangeLevels; level++)
+		const auto createSet = [this](const nvrhi::BindingSetItem& source, const nvrhi::BindingSetItem& destination)
 		{
 			nvrhi::BindingSetDesc set;
-			set.bindings = {
-				level == 0 ? nvrhi::BindingSetItem::Texture_SRV(0, shadowMap, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, layers))
-					: nvrhi::BindingSetItem::Texture_SRV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level - 1, 1, 0, layers)),
-				nvrhi::BindingSetItem::Texture_UAV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level, 1, 0, layers)),
-				nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters))
-			};
-			sets.push_back(m_Device->createBindingSet(set, m_ShadowRangeLayout));
+			set.bindings = { source, destination, nvrhi::BindingSetItem::Sampler(0, m_PointClampSampler),
+				nvrhi::BindingSetItem::PushConstants(0, sizeof(RenderData::ShadowRangeParameters)) };
+			return m_Device->createBindingSet(set, m_ShadowRangeLayout);
+		};
+		// Level 0 reads the shadow maps: a set per texture, whose layers it writes to their cascades' ranges alone (so the two
+		// dispatches write apart, and need no barrier between them).
+		std::array<nvrhi::BindingSetHandle, ShadowCascades::c_MapTextures> mapSets;
+		for (uint32_t texture = 0; texture < mapSets.size(); texture++)
+		{
+			if (!shadowMaps[texture])
+				continue;
+			const uint32_t first = texture == 0 ? 0u : nearLayers;
+			const uint32_t count = texture == 0 ? nearLayers : layers - nearLayers;
+			mapSets[texture] = createSet(nvrhi::BindingSetItem::Texture_SRV(0, shadowMaps[texture], nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, count)),
+				nvrhi::BindingSetItem::Texture_UAV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, first, count)));
+			if (!mapSets[texture])
+				return false;
+		}
+		// A set per level after it, over every layer (a dispatch builds the level of each cascade).
+		std::vector<nvrhi::BindingSetHandle> sets;
+		for (uint32_t level = 1; level < RenderData::c_ShadowRangeLevels; level++)
+		{
+			sets.push_back(createSet(nvrhi::BindingSetItem::Texture_SRV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level - 1, 1, 0, layers)),
+				nvrhi::BindingSetItem::Texture_UAV(0, ranges, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(level, 1, 0, layers))));
 			if (!sets.back())
 				return false;
 		}
 		m_ShadowRanges = std::move(ranges);
+		m_ShadowRangeMapSets = std::move(mapSets);
 		m_ShadowRangeSets = std::move(sets);
 		return true;
 	}
@@ -1992,24 +2125,35 @@ namespace Strata
 		if (layerMask == 0)
 			return;
 		commandList->beginMarker("ShadowRanges");
-		// Level by level, every layer of the mask in one dispatch; NVRHI places the barriers between the levels (each reads the
-		// one below through its own binding set).
+		// Level by level, every layer of the mask in one dispatch (level 0: one per depth texture); NVRHI places the barriers between
+		// the levels (each reads the one below through its own binding set).
 		glm::uvec2 source(m_ShadowMapSize);
 		glm::uvec2 destination(std::max((m_ShadowMapSize + RenderData::c_ShadowRangeCellTexels - 1) / RenderData::c_ShadowRangeCellTexels, 1u));
-		for (uint32_t level = 0; level < RenderData::c_ShadowRangeLevels; level++)
+		const auto dispatch = [&](nvrhi::IComputePipeline* pipeline, nvrhi::IBindingSet* set, uint32_t layers, uint32_t mask)
 		{
 			nvrhi::ComputeState state;
-			state.pipeline = level == 0 ? m_ShadowRangePipeline : m_ShadowRangeDownsamplePipeline;
-			state.bindings = { m_ShadowRangeSets[level] };
+			state.pipeline = pipeline;
+			state.bindings = { set };
 			commandList->setComputeState(state);
 			RenderData::ShadowRangeParameters parameters = {};
 			parameters.SourceSize = source;
 			parameters.DestinationSize = destination;
-			parameters.LayerMask = layerMask;
+			parameters.LayerMask = mask;
 			commandList->setPushConstants(&parameters, sizeof(parameters));
-			commandList->dispatch((destination.x + 7) / 8, (destination.y + 7) / 8, m_CascadeCount);
+			commandList->dispatch((destination.x + 7) / 8, (destination.y + 7) / 8, layers);
+		};
+		for (uint32_t texture = 0; texture < m_ShadowRangeMapSets.size(); texture++)
+		{
+			const auto [first, count] = GetShadowMapCascades(texture);
+			const uint32_t mask = (layerMask >> first) & ((1u << count) - 1u);
+			if (mask != 0)
+				dispatch(m_ShadowRangePipeline, m_ShadowRangeMapSets[texture], count, mask);
+		}
+		for (const nvrhi::BindingSetHandle& set : m_ShadowRangeSets)
+		{
 			source = destination;
 			destination = glm::max((destination + 1u) / 2u, glm::uvec2(1));
+			dispatch(m_ShadowRangeDownsamplePipeline, set, m_CascadeCount, layerMask);
 		}
 		commandList->endMarker();
 	}
@@ -2023,16 +2167,22 @@ namespace Strata
 				released.emplace_back(handle.Get());
 			handle = nullptr;
 		};
-		release(m_ShadowMap);
+		for (nvrhi::TextureHandle& shadowMap : m_ShadowMaps)
+			release(shadowMap);
 		for (nvrhi::FramebufferHandle& framebuffer : m_ShadowFramebuffers)
 			release(framebuffer);
 		m_ShadowFramebuffers.clear();
 		release(m_ShadowRanges);
+		for (nvrhi::BindingSetHandle& set : m_ShadowRangeMapSets)
+			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ShadowRangeSets)
 			release(set);
 		m_ShadowRangeSets.clear();
 		m_ShadowMapLayers = 0;
+		m_ShadowMapNearLayers = 0;
 		release(m_ShadowPyramid);
+		for (nvrhi::BindingSetHandle& set : m_ShadowPyramidMapSets)
+			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ShadowPyramidSets)
 			release(set);
 		m_ShadowPyramidSets.clear();
@@ -2042,17 +2192,18 @@ namespace Strata
 		// The screen-space shadows' evaluation reads the cascades and their ranges: made again by the next frame with them, also
 		// when a new texture gets a released one's address.
 		release(m_ScreenShadowSet);
-		m_ScreenShadowBoundMap = nullptr;
+		m_ScreenShadowBoundMaps = {};
 		m_ScreenShadowBoundRanges = nullptr;
 		Renderer::ReleaseDeferred(std::move(released));
 		InvalidateShadowCache();
 		// The scene's binding sets, which read the cascades, are made again by the next frame's comparison, even when a new
 		// texture gets the released one's address.
-		m_BoundShadowMap = nullptr;
+		m_BoundShadowMaps = {};
 		m_BoundShadowRanges = nullptr;
 		// The cascades' occlusion culling starts again: its history named the released layers.
-		m_ShadowOcclusionPays = true;
+		m_ShadowOcclusionPays = false;
 		m_ShadowOcclusionRender = 0;
+		m_ShadowOcclusionWait = ShadowCascades::c_MinOcclusionWait;
 		m_ResetVisibility = true;
 	}
 
@@ -2115,6 +2266,9 @@ namespace Strata
 			ReleaseMotionBlurTargets(released);
 		if (quality.DepthOfField == SceneEffectChoice::Off)
 			ReleaseDepthOfFieldTargets(released);
+		// The depth's levels ambient occlusion reads at High and Ultra: likewise.
+		if (!RendererQuality::GetAmbientOcclusionSamples(quality.AmbientOcclusionQuality).DepthLevels)
+			ReleaseAmbientOcclusionDepth(released);
 		// Global illumination: released at once on a new layout (or Off); the next frame that wants it starts the clipmap over.
 		if (quality.GlobalIllumination != current.GlobalIllumination && m_GI)
 			ReleaseGlobalIllumination(released);
@@ -2296,7 +2450,7 @@ namespace Strata
 
 	void SceneRenderer::DrawShadows(nvrhi::ICommandList* commandList, uint32_t cascadeCount)
 	{
-		commandList->clearDepthStencilTexture(m_ShadowMap, nvrhi::AllSubresources, true, 0.0f, false, 0);
+		ClearShadowMapLayers(commandList, ~0u);
 		const float mapSize = static_cast<float>(m_ShadowMapSize);
 		// Batches are sorted by cascade first: the ones of cascades beyond the count (none) end the list.
 		size_t count = 0;
@@ -2390,8 +2544,11 @@ namespace Strata
 			// and the sun's cascades too, which a resize keeps. A minimized window never gets here: the application skips its
 			// frames, and its renderers keep what they hold.
 			ReleaseRenderTargets();
+			ReleaseRayTracing();
 			ReleaseReflectionProbes();
 			ReleaseShadowMap();
+			for (PlanarView& view : m_PlanarViews)
+				view.Renderer->SetViewportSize(0, 0); // Until the next frame (EnsurePlanarViews)
 			std::vector<nvrhi::ResourceHandle> released;
 			ReleaseLightingViewResources(released);
 			Renderer::ReleaseDeferred(std::move(released));
@@ -2426,6 +2583,7 @@ namespace Strata
 		release(m_NormalTexture);
 		release(m_EntityIDTexture);
 		ReleaseGlobalIllumination(released);
+		ReleasePathTracing(released);
 		release(m_HDRTexture);
 		release(m_ReactiveTexture);
 		release(m_OutputTexture);
@@ -2472,6 +2630,7 @@ namespace Strata
 		m_LightingStatsIrradiance = nullptr;
 		// Screen-space reflections' targets (made again by the next frame that traces them).
 		ReleaseScreenReflections(released);
+		ReleasePlanarSurfaces(released);
 		// The scene-color copy (made again by the next frame that draws glass).
 		release(m_SceneColorTexture);
 		for (nvrhi::BindingSetHandle& set : m_SceneColorSets)
@@ -2564,7 +2723,7 @@ namespace Strata
 		if (!CreateDepthPyramid())
 			return fail("depth pyramid");
 		std::string failure;
-		if (!CreatePostTargets(width, height, failure))
+		if (!m_Specification.HDROutputOnly && !CreatePostTargets(width, height, failure))
 			return fail(failure.c_str());
 		return true;
 	}
@@ -2612,10 +2771,68 @@ namespace Strata
 		// Include/MaterialTextures.slang's c_BoxProjectedDraws (specialization constant 0), a 32-bit boolean: the driver drops the
 		// other projection's code from each form, so draws of mesh-projected materials keep the registers they had.
 		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, 1);
-		nvrhi::ShaderHandle specialized = m_Device->createShaderSpecialization(shader, &constant, 1);
+		nvrhi::ShaderHandle specialized = Renderer::GetPipelines().GetShaderSpecialization(shader, constant);
 		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for box projections", shader->getDesc().debugName);
 		m_BoxShaders.emplace_back(shader, specialized);
 		return specialized;
+	}
+
+	nvrhi::IShader* SceneRenderer::GetClippedVertexShader(bool skinned, bool velocity)
+	{
+		static constexpr std::array<const char*, 4> s_Names = { "Scene/MeshClipped.vert", "Scene/MeshSkinnedClipped.vert", "Scene/MeshVelocityClipped.vert",
+			"Scene/MeshSkinnedVelocityClipped.vert" };
+		const size_t index = (skinned ? 1u : 0u) + (velocity ? 2u : 0u);
+		nvrhi::ShaderHandle& shader = m_ClippedVertexShaders[index];
+		if (!shader)
+			shader = Renderer::GetShaderLibrary().Get(s_Names[index]);
+		ST_CORE_VERIFY(shader, "SceneRenderer: shader {} is missing", s_Names[index]);
+		return shader;
+	}
+
+	bool SceneRenderer::SetClipPlane(const SceneCamera& camera, const std::optional<SceneClipPlane>& plane)
+	{
+		m_ClipPlane.reset();
+		if (!plane)
+			return true;
+		const glm::dvec3 normal(plane->Normal);
+		const double length = glm::length(normal);
+		const glm::dvec3 unit = length > 0.0 ? normal / length : glm::dvec3(0.0);
+		const double distance = glm::dot(unit, glm::dvec3(camera.Position) - plane->Point);
+		if (!(length > 0.0) || !std::isfinite(length) || !std::isfinite(distance))
+		{
+			m_Errors.Report("the frame's clip plane has no direction or is not finite");
+			return false;
+		}
+		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsClipDistance)
+		{
+			m_Errors.Report("a frame with a clip plane needs clip distances, which this device does not have");
+			return false;
+		}
+		m_ClipPlane = glm::vec4(glm::vec3(unit), static_cast<float>(distance));
+		return true;
+	}
+
+	Frustum SceneRenderer::GetCullFrustum(const SceneCamera& camera) const
+	{
+		Frustum frustum(camera.Projection * camera.View);
+		if (m_ClipPlane)
+		{
+			// In world space, in double: the camera-relative plane moved by the camera. Bounds far from the origin are rounded, so
+			// culling keeps a little more than the plane does; the clip distances cut exactly.
+			const glm::dvec3 position(camera.Position);
+			const double margin = c_ClipCullMargin + 1e-6 * glm::length(position);
+			const double distance = static_cast<double>(m_ClipPlane->w) - glm::dot(glm::dvec3(glm::vec3(*m_ClipPlane)), position) + margin;
+			frustum.ReplaceNearPlane(glm::vec4(glm::vec3(*m_ClipPlane), static_cast<float>(distance)));
+		}
+		return frustum;
+	}
+
+	Frustum SceneRenderer::GetRelativeCullFrustum(const SceneCamera& camera) const
+	{
+		Frustum frustum(camera.Projection * GetRelativeView(camera));
+		if (m_ClipPlane)
+			frustum.ReplaceNearPlane(*m_ClipPlane + glm::vec4(0.0f, 0.0f, 0.0f, c_ClipCullMargin));
+		return frustum;
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
@@ -2624,11 +2841,14 @@ namespace Strata
 		// the surface target the form that marks light surfaces.
 		PipelineKey key = requested;
 		key.AreaLights = m_AreaLightsFrame && (key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
-			|| (key.PassType == Pass::Prepass && key.Surface));
+			|| (key.PassType == Pass::Prepass && key.Surface && key.Velocity));
 		// Those with the field's gather of a frame whose near probes are in use take its near twins.
 		key.NearProbes = m_NearFieldFrame && key.Field;
 		// The opaque pass of a frame with decals in view takes the forms that lay them.
 		key.Decals = m_DecalsFrame && key.PassType == Pass::Opaque;
+		const bool castersPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadow
+			|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
+		key.Clipped = m_ClipPlane.has_value() && !castersPass;
 		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
 		// none): the others share one pipeline.
 		key.BoxProjected = requested.BoxProjected
@@ -2641,10 +2861,24 @@ namespace Strata
 				return pipeline;
 		}
 
+		// A mirrored view needs its form of the pipeline next: compiled on a worker beside this one.
+		if (!m_PlanarViews.empty() && IsMirroredPass(key.PassType))
+			PrepareMirroredPipeline(key);
+		// And a frame that begins or ceases to show a plane the prepass's other form.
+		if (m_PlanarSurfaceForms != SurfaceForms::None)
+			PrepareSurfaceTwin(key);
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(DescribeScenePipeline(key),
+			GetScenePassFramebuffer(key)->getFramebufferInfo());
+		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
+		m_ScenePipelines.emplace_back(key, pipeline);
+		return pipeline;
+	}
+
+	nvrhi::GraphicsPipelineDesc SceneRenderer::DescribeScenePipeline(const PipelineKey& key)
+	{
 		const bool backFacePass = key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
 		const bool localShadowPass = key.PassType == Pass::LocalShadow || key.PassType == Pass::LocalShadowMasked || backFacePass;
 		const bool shadowPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || localShadowPass;
-		const bool selectionMask = key.PassType == Pass::SelectionMask;
 		nvrhi::GraphicsPipelineDesc desc;
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
 		if (localShadowPass)
@@ -2653,6 +2887,8 @@ namespace Strata
 			desc.VS = shadowPass ? m_SkinnedShadowVertexShader : (key.Velocity ? m_SkinnedMeshVelocityVertexShader : m_SkinnedMeshVertexShader);
 		else
 			desc.VS = shadowPass ? m_ShadowVertexShader : (key.Velocity ? m_MeshVelocityVertexShader : m_MeshVertexShader);
+		if (key.Clipped)
+			desc.VS = GetClippedVertexShader(key.Skinned, key.Velocity);
 		// The layout follows the vertex shader (the shader library names each shader by its entry), so that no pass
 		// can give a shader attributes it does not read.
 		const std::optional<SceneVertexLayout> vertexLayout = FindSceneVertexLayout(desc.VS->getDesc().debugName);
@@ -2679,7 +2915,9 @@ namespace Strata
 		switch (key.PassType)
 		{
 			case Pass::Prepass:
-				if (key.Surface)
+				if (key.Surface && !key.Velocity)
+					desc.PS = m_PrepassSurfaceStillPixelShader;
+				else if (key.Surface)
 					desc.PS = key.AreaLights ? m_PrepassSurfaceAreaPixelShader : m_PrepassSurfacePixelShader;
 				else
 					desc.PS = key.Velocity ? m_PrepassVelocityPixelShader : m_PrepassPixelShader;
@@ -2802,14 +3040,30 @@ namespace Strata
 			}
 		}
 
-		nvrhi::IFramebuffer* framebuffer = localShadowPass ? m_LocalShadowFramebuffer.Get() : shadowPass ? m_ShadowFramebuffers[0].Get()
-			: (key.PassType == Pass::Prepass ? (key.Surface ? m_SurfacePrepassFramebuffer.Get() : key.Velocity ? m_MotionPrepassFramebuffer.Get() : m_PrepassFramebuffer.Get())
-			: (selectionMask ? m_SelectionMaskFramebuffer.Get() : key.PassType == Pass::Wireframe ? m_OverlayFramebuffer.Get()
-			: (key.PassType == Pass::Glass ? (key.Velocity ? m_GlassMotionFramebuffer.Get() : m_GlassFramebuffer.Get()) : m_ForwardFramebuffer.Get())));
-		nvrhi::GraphicsPipelineHandle pipeline = m_Device->createGraphicsPipeline(desc, framebuffer->getFramebufferInfo());
-		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a scene pipeline");
-		m_ScenePipelines.emplace_back(key, pipeline);
-		return pipeline;
+		return desc;
+	}
+
+	nvrhi::IFramebuffer* SceneRenderer::GetScenePassFramebuffer(const PipelineKey& key) const
+	{
+		switch (key.PassType)
+		{
+			case Pass::Prepass:
+				if (key.Surface)
+					return key.Velocity ? m_SurfacePrepassFramebuffer : m_SurfaceStillFramebuffer;
+				return key.Velocity ? m_MotionPrepassFramebuffer : m_PrepassFramebuffer;
+			case Pass::Shadow:
+			case Pass::ShadowMasked:           return m_ShadowFramebuffers[0];
+			case Pass::LocalShadow:
+			case Pass::LocalShadowMasked:
+			case Pass::LocalShadowBack:
+			case Pass::LocalShadowBackMasked:  return m_LocalShadowFramebuffer;
+			case Pass::Glass:                  return key.Velocity ? m_GlassMotionFramebuffer : m_GlassFramebuffer;
+			case Pass::SelectionMask:          return m_SelectionMaskFramebuffer;
+			case Pass::Wireframe:              return m_OverlayFramebuffer;
+			case Pass::Opaque:
+			case Pass::Transparent:            return m_ForwardFramebuffer;
+		}
+		return nullptr;
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache,
@@ -2834,7 +3088,7 @@ namespace Strata
 		desc.bindingLayouts = layouts;
 		desc.renderState.rasterState.setCullNone();
 		desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-		nvrhi::GraphicsPipelineHandle pipeline = m_Device->createGraphicsPipeline(desc, framebufferInfo);
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
 		ST_CORE_VERIFY(pipeline, "SceneRenderer: failed to create a fullscreen pipeline");
 		cache.emplace_back(framebufferInfo, pipeline);
 		return pipeline;
@@ -2929,7 +3183,7 @@ namespace Strata
 
 		// Point, spot and rect lights: frustum culled by the bounding sphere of the region they reach, then ranked by
 		// relevance (lights containing the camera first, then by the projected size of that sphere), whatever their type.
-		const Frustum frustum(camera.Projection * camera.View);
+		const Frustum frustum = GetCullFrustum(camera);
 		const std::span<const RenderData::LightRecord> records = lights.GetRecords();
 		for (uint32_t index = 0; index < records.size(); index++)
 		{
@@ -3030,7 +3284,7 @@ namespace Strata
 		}
 		// Blended transparent surfaces have no EQUAL test to agree with and write no motion: the plain shaders.
 		const bool velocity = m_MotionFrame && pass != Pass::Transparent;
-		const bool surface = m_ReflectionFrame && pass == Pass::Prepass;
+		const bool surface = IsSurfaceFrame() && pass == Pass::Prepass;
 		const bool field = m_FieldFrame && (pass == Pass::Opaque || pass == Pass::Transparent);
 		DrawBuckets(commandList, state, drawn, firstArgument,
 			[pass, velocity, surface, field](const SceneDrawBatch& batch)
@@ -3103,6 +3357,11 @@ namespace Strata
 		ReleaseFrameAssets();
 		m_SceneGPU = nullptr; // Its mirror may go before the next frame (RenderSceneGPUCache::BeginFrame)
 		return rendered;
+	}
+
+	glm::vec2 SceneRenderer::GetJitterClip(const glm::vec2& jitter) const
+	{
+		return glm::vec2(2.0f * jitter.x / static_cast<float>(m_ViewportSize.x), -2.0f * jitter.y / static_cast<float>(m_ViewportSize.y));
 	}
 
 	glm::vec2 SceneRenderer::GetTemporalJitter(uint32_t phase)
@@ -3225,6 +3484,13 @@ namespace Strata
 			m_Errors.Report("a frame with HDROutput has no target: its result is the HDR texture");
 			return false;
 		}
+		if (m_Specification.HDROutputOnly && !options.HDROutput)
+		{
+			m_Errors.Report("a renderer of HDR images alone (SceneRendererSpecification::HDROutputOnly) cannot finish a frame: ask for HDROutput");
+			return false;
+		}
+		if (!SetClipPlane(camera, options.ClipPlane))
+			return false;
 
 		// The scene's render proxies follow what changed since the last frame (world transforms included), and their mesh
 		// layouts what the asset manager loaded.
@@ -3242,6 +3508,7 @@ namespace Strata
 			// A clone of the render scene the renderer saw counts on from the source's updates (it copied their count).
 			const bool seenBefore = m_ProxyUpdatesScene == renderScene.GetId() || (m_ProxyUpdatesScene != 0 && m_ProxyUpdatesScene == renderScene.GetCloneSource());
 			m_Stats.ProxyUpdates = static_cast<uint32_t>(totalUpdates - (seenBefore ? m_ProxyUpdatesSeen : 0));
+			m_SceneGoesOn = seenBefore;
 			m_ProxyUpdatesScene = renderScene.GetId();
 			m_ProxyUpdatesSeen = totalUpdates;
 			m_Assets.BeginFrame(assets);
@@ -3300,9 +3567,9 @@ namespace Strata
 		// too) and drew this render scene or the one it is a clone of (the same slots).
 		// Motion blur asks for motion vectors on every frame it is wanted, so the motion history goes on.
 		const bool motionBlurWanted = options.MotionBlur && !options.HDROutput && postProcess.MotionBlur && postProcess.MotionBlurShutterAngle > 0.0f;
-		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted;
+		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || motionBlurWanted || m_Lent.Motion;
 		const bool motionHistory = m_MotionFrame && m_MotionRender != 0 && m_MotionRender == m_RenderCount
-			&& (m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
+			&& (m_Lent.Motion ? m_Lent.MotionHistory : m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
 		bool motionFailed = false;
 		if (m_MotionFrame)
 		{
@@ -3350,8 +3617,7 @@ namespace Strata
 			m_TemporalSceneId = renderScene.GetId();
 			m_ResetHistory = false;
 			m_Stats.Jitter = GetTemporalJitter((m_TemporalFrames - 1) % c_TemporalJitterPhases);
-			// Clip space's +Y is up, the jitter's +y down.
-			jitterClip = glm::vec2(2.0f * m_Stats.Jitter.x / static_cast<float>(m_ViewportSize.x), -2.0f * m_Stats.Jitter.y / static_cast<float>(m_ViewportSize.y));
+			jitterClip = GetJitterClip(m_Stats.Jitter);
 			m_TemporalJitterClip = jitterClip;
 		}
 		m_Stats.TemporalAntiAliasing = m_TemporalFrame;
@@ -3378,6 +3644,21 @@ namespace Strata
 		}
 		m_Stats.ScreenSpaceReflections = m_ReflectionFrame;
 		m_Stats.ScreenSpaceReflectionsPending = m_ReflectionCopyFrame && !m_ReflectionFrame;
+
+		// Per-pixel noise turns by the golden ratio's fraction of a turn each frame of the history (from its reset on, so captures
+		// are deterministic): the frames the history averages sample the turn evenly.
+		m_NoiseTurn = m_TemporalFrame ? static_cast<float>(std::fmod(static_cast<double>(m_TemporalFrames - 1) * 0.6180339887498949, 1.0)) : 0.0f;
+
+		// The scene's mirrors, drawn before this frame with the exposure it has, its jitter and noise, and the sky and the field its
+		// previous frame lit surfaces with.
+		RenderPlanarReflections(scene, renderScene, camera, options, cameraCut);
+		if (m_Lent.Temporal)
+		{
+			// A mirrored view of a frame temporal anti-aliasing resolves takes that frame's place in the sequence.
+			m_Stats.Jitter = m_Lent.Jitter;
+			jitterClip = GetJitterClip(m_Lent.Jitter);
+			m_NoiseTurn = m_Lent.NoiseTurn;
+		}
 
 		// Global illumination (experimental) runs where the scene's Post Process asks for it at a quality row other than Off, and
 		// for its views (at the row's layout; a view at Off shows what High gives); a frame that wants none releases it, so
@@ -3410,7 +3691,7 @@ namespace Strata
 		RenderData::FrameConstants frame = {};
 		frame.View = GetRelativeView(camera);
 		frame.Projection = camera.Projection;
-		if (m_TemporalFrame)
+		if (m_TemporalFrame || m_Lent.Temporal)
 			frame.Projection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * camera.Projection;
 		frame.ViewProjection = frame.Projection * frame.View;
 		frame.InverseView = glm::inverse(frame.View);
@@ -3419,18 +3700,25 @@ namespace Strata
 		frame.JitterParams = glm::vec4(jitterClip, previousJitterClip);
 		// Built in double, from the same products, so a camera that did not move gives the same matrix twice (no motion).
 		frame.UnjitteredViewProjection = glm::mat4(glm::dmat4(camera.Projection) * glm::dmat4(frame.View));
+		if (m_Lent.Temporal)
+		{
+			// Nothing resolves a mirrored view's picture before it is sampled with its offset taken out: what other frames draw after
+			// their resolve, at the pixels of no jitter, lands in this one with everything else.
+			frame.JitterParams = glm::vec4(0.0f);
+			frame.UnjitteredViewProjection = frame.ViewProjection;
+		}
 		frame.PreviousViewProjection = frame.UnjitteredViewProjection;
 		if (m_Stats.MotionHistory)
 		{
 			const glm::dvec3 offset = glm::dvec3(camera.Position) - glm::dvec3(m_MotionCamera.Position);
 			frame.PreviousViewProjection = glm::mat4(glm::dmat4(m_MotionCamera.Projection) * glm::dmat4(m_MotionCamera.RelativeView)
 				* glm::translate(glm::dmat4(1.0), offset));
+			// A mirrored view's motion vectors leave its offset out: both ends of them have this frame's.
+			if (m_Lent.Temporal)
+				frame.PreviousViewProjection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * frame.PreviousViewProjection;
 		}
-		// Per-pixel noise turns by the golden ratio's fraction of a turn each frame of the history (from its reset on, so captures
-		// are deterministic): the frames the history averages sample the turn evenly.
-		const double noiseTurn = m_TemporalFrame ? std::fmod(static_cast<double>(m_TemporalFrames - 1) * 0.6180339887498949, 1.0) : 0.0;
-		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, static_cast<float>(noiseTurn), 0.0f);
-		frame.ReflectionParams = glm::vec4(m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
+		frame.ReflectionParams = glm::vec4(m_PlanarFrame ? 2.0f : m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);
 		frame.CameraForward = glm::vec4(glm::length(forward) > 1e-6f ? glm::normalize(forward) : glm::vec3(0.0f, 0.0f, -1.0f), camera.Orthographic ? 1.0f : 0.0f);
@@ -3471,7 +3759,7 @@ namespace Strata
 		CollectLights(scene, renderScene, camera, preview, frame);
 		const auto extractionStart = std::chrono::steady_clock::now();
 		// The CPU's culling works in world space (the spatial index holds world bounds).
-		const Frustum frustum(camera.Projection * camera.View);
+		const Frustum frustum = GetCullFrustum(camera);
 		// What the frame requests: the GPU's visibility feedback where it can tell (SceneRendererSpecification::
 		// VisibilityFeedback), else the CPU's walk of the view.
 		if (cameraCut)
@@ -3617,6 +3905,7 @@ namespace Strata
 			m_Stats.CascadeCount = 0;
 			degraded = true;
 		}
+		frame.ShadowBias.w = static_cast<float>(m_ShadowMapNearLayers);
 		// Opaque surfaces take the sun's shadow from the screen-space mask: without it, no surface does (transparent ones neither).
 		if (frame.ShadowParams.w > 0.0f && !EnsureScreenShadowResources())
 		{
@@ -3635,17 +3924,18 @@ namespace Strata
 			m_Specification.SpecularAntiAliasing ? 1.0f : 0.0f, options.ProbeCapture ? 1.0f : 0.0f);
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
-			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade), 0u, 0u, 0u);
+			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade)
+			| (options.LightSources ? 0u : RenderData::c_CaptureNoLightFaces), 0u, 0u, 0u);
+		frame.ClipPlane = m_ClipPlane.value_or(glm::vec4(0.0f));
 
-		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMap != (m_ShadowMap ? m_ShadowMap.Get() : m_DummyShadowMap.Get())
+		bool buffersRecreated = !m_SceneBindingSet || m_BoundShadowMaps != GetBoundShadowMaps()
 			|| m_BoundShadowRanges != (m_ShadowRanges ? m_ShadowRanges.Get() : m_DummyShadowRanges.Get()) || m_BoundScreenShadows != GetBoundScreenShadows()
 			|| m_BoundLocalShadowAtlas != (m_LocalShadowAtlas ? m_LocalShadowAtlas.Get() : m_DummyLocalShadowAtlas.Get())
 			|| m_BoundLocalShadowRanges != (m_LocalShadowRanges ? m_LocalShadowRanges.Get() : m_DummyLocalShadowRanges.Get())
 			|| m_BoundAreaShadowMasks != (m_AreaShadowMaskArray ? m_AreaShadowMaskArray.Get() : m_DummyAreaShadowMasks.Get())
 			|| m_BoundLocalShadowBackAtlas != (m_LocalShadowBackAtlas ? m_LocalShadowBackAtlas.Get() : m_DummyLocalShadowAtlas.Get())
 			|| m_BoundSceneGPUVersion != m_SceneGPU->GetBufferVersion()
-			|| m_BoundPreviousInstances != (m_PreviousInstances ? m_PreviousInstances.Get() : m_SceneGPU->GetInstanceBuffer())
-			|| m_BoundPreviousPalette != (m_PreviousPalette ? m_PreviousPalette.Get() : m_SceneGPU->GetPaletteBuffer());
+			|| m_BoundPreviousInstances != GetBoundPreviousInstances() || m_BoundPreviousPalette != GetBoundPreviousPalette();
 		bool drawListsRecreated = false;
 		bool cullRecreated = false;
 		const bool buffersReady = (!m_GPUDrivenFrame || EnsureCullBuffers(cullRecreated))
@@ -3707,15 +3997,18 @@ namespace Strata
 		// The GPU's time per pass: each stage runs from its first command to the next stage's.
 		const RendererGPUStages& gpuStages = RendererGPUStages::Get();
 		GPUPassTimer gpuTimer(commandList, gpuStages.Setup, &BeginGPURecord());
+		if (m_Lent.Mirrored)
+			gpuTimer.CountAs(gpuStages.PlanarReflections); // The view's own stages stay the view's
 		if (m_GrownPreviousInstances || m_GrownPreviousPalette)
 			RecordMotionGrowth(commandList);
 		if (!UpdateEnvironment(scene, preview, frame, commandList))
 			degraded = true; // The atmosphere's tables could not be made (reported); the scene has no environment
-		if (options.ProbeCapture)
-			frame.SunDiskDirection.w = 0.0f; // No disk in a probe's capture (SceneRenderOptions::ProbeCapture)
+		if (options.ProbeCapture || !options.LightSources)
+			frame.SunDiskDirection.w = 0.0f; // No disk in a probe's capture or a mirrored view (SceneRenderOptions)
 		SetHeightFog(scene, camera, frame);
 		if (!SetAerialPerspective(camera, frame))
 			degraded = true; // Reported; the frame is drawn without the haze
+		SetRooms(scene, camera, options.ProbeCapture || GetPathTracingScene(options), frame);
 		// The texture table's changed entries (textures that streamed levels moved to other bindless slots) before anything
 		// samples them; a table that grew has a new buffer, which the binding sets follow.
 		TextureTable& textureTable = Renderer::GetTextureTable();
@@ -3748,12 +4041,20 @@ namespace Strata
 			frame.ReflectionParams.z = std::isfinite(postProcess.GlobalIlluminationIntensity)
 				? std::clamp(postProcess.GlobalIlluminationIntensity, 0.0f, 4.0f) : 1.0f;
 		}
+		// A mirrored view joins the field of the view it belongs to.
+		if (m_Lent.Field)
+		{
+			m_GIFieldConstants = MoveField(*m_Lent.Field, glm::dvec3(camera.Position));
+			frame.ReflectionParams.y = 1.0f;
+			frame.ReflectionParams.z = m_Lent.Field->Intensity;
+		}
+		m_FieldIntensity = frame.ReflectionParams.z;
 		// Only such a frame, and one that shows a GI view (which samples the field wherever it shows), draws with the forward
 		// shaders that hold the field's gather (PipelineKey::Field).
 		m_FieldFrame = frame.ReflectionParams.y > 0.0f || forwardView == SceneLightingView::GlobalIllumination || forwardView == SceneLightingView::OpenShare;
 		m_Stats.GlobalIlluminationShaded = m_FieldFrame;
 		// The near probes are read where they ran this frame (GIFieldConstants::NearSize.w: Ultra's, and not pending).
-		m_NearFieldFrame = m_FieldFrame && m_GIFrame && m_GIFieldConstants.NearSize.w > 0.0f;
+		m_NearFieldFrame = m_FieldFrame && (m_GIFrame || m_Lent.Field) && m_GIFieldConstants.NearSize.w > 0.0f;
 		m_Stats.GINearProbesShaded = m_NearFieldFrame;
 		WriteFrameConstants(commandList, frame);
 		UploadBoxWorldOffsets(commandList, camera.Position, buffersRecreated);
@@ -3762,6 +4063,10 @@ namespace Strata
 		if (!m_LocalShadowData.empty())
 			commandList->writeBuffer(m_LocalShadowBuffer, m_LocalShadowData.data(), m_LocalShadowData.size() * sizeof(RenderData::LocalShadowData));
 		UploadReflectionProbes(commandList);
+		if (frame.SkyParams.z > 0.0f)
+			UploadRooms(commandList, frame);
+		if (m_PlanarFrame)
+			commandList->writeBuffer(m_PlanarSurfaceBuffer, &m_PlanarSurfaces, offsetof(RenderData::PlanarSurfaceBuffer, Planes) + m_PlanarSurfaces.Counts.x * sizeof(RenderData::PlanarSurfaceData));
 		if (!m_Lights.empty())
 		{
 			commandList->writeBuffer(m_LightBuffer, m_Lights.data(), m_Lights.size() * sizeof(RenderData::LightData));
@@ -3774,10 +4079,12 @@ namespace Strata
 			commandList->writeBuffer(m_DecalBoundsBuffer, m_FrameDecalBounds.data(), m_FrameDecalBounds.size() * sizeof(RenderData::DecalBounds));
 		}
 		PrepareRayTracing(renderScene, camera, options, commandList, gpuTimer);
+		if (m_RayTracingFrame)
+			ReportTracedAnimators(scene);
 		// The effect passes cull and upload with the frame's constants and binding sets (SceneEffect.h); a renderer without
 		// passes, or whose passes have nothing to do, records nothing more.
 		// Probe captures call none: effects are never baked into a probe.
-		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture;
+		const bool effectPasses = !m_EffectPasses.empty() && !options.ProbeCapture && options.DrawEffects;
 		const bool effectWork = effectPasses && PrepareEffectPasses(scene, camera, options, frame, commandList, gpuTimer);
 		m_ReactiveFrame = false;
 
@@ -3788,6 +4095,7 @@ namespace Strata
 			m_CachedCascadeMask = frame.ShadowParams.w > 0.0f ? PrepareShadowCache(renderScene, camera) : 0u;
 			m_CullConstants.CachedCascades = m_CachedCascadeMask;
 			m_Stats.CachedCascadeMask = m_CachedCascadeMask;
+			SettleShadowOcclusion();
 			if (!UploadCullTables(commandList))
 			{
 				gpuTimer.End();
@@ -3923,7 +4231,8 @@ namespace Strata
 		{
 			gpuTimer.Next(gpuStages.AO);
 			commandList->beginMarker("AmbientOcclusion");
-			RenderAmbientOcclusion(commandList, postProcess);
+			if (!RenderAmbientOcclusion(commandList, postProcess))
+				degraded = true; // Reported; the occlusion reads the full depth
 			commandList->endMarker();
 		}
 		if (m_GIFrame)
@@ -3944,7 +4253,7 @@ namespace Strata
 			}
 			commandList->endMarker();
 		}
-		if (!m_ReflectionProbeConversions.empty() || m_ReflectionFrame)
+		if (!m_ReflectionProbeConversions.empty() || m_ReflectionFrame || m_PlanarFrame)
 		{
 			gpuTimer.Next(gpuStages.Reflections);
 			commandList->beginMarker("Reflections");
@@ -3953,6 +4262,22 @@ namespace Strata
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)
 				TraceScreenReflections(commandList, postProcess);
+			// The planes, then what was traced below them. Not before the traces: with their passes in front, the traces' resolve, whose groups share much
+			// memory, took up to five times as long in some processes (3.1 ms for two planes at 3840x2160 instead of 1.5; RTX 5090, driver 621.01).
+			if (m_PlanarFrame)
+			{
+				gpuTimer.Next(gpuStages.PlanarReflections);
+				if (!ComposePlanarSurfaces(commandList))
+				{
+					m_Errors.Report("failed to create the planar reflections' binding set; their surfaces are not up to date");
+					degraded = true;
+				}
+				if (m_ReflectionFrame && !MergeScreenReflections(commandList))
+				{
+					m_Errors.Report("failed to create the reflections' merge binding set; screen-space reflections do not show beside planar ones");
+					degraded = true;
+				}
+			}
 			commandList->endMarker();
 		}
 		// The effects' compute work, with the depth, the light clusters, the shadows and the GI field ready.
@@ -3990,7 +4315,7 @@ namespace Strata
 				desc.renderState.rasterState.setCullNone();
 				// The fullscreen triangle lies at depth 0 (the far plane with reversed-Z): it covers only empty pixels.
 				desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-				skyboxPipeline = m_Device->createGraphicsPipeline(desc, m_ForwardFramebuffer->getFramebufferInfo());
+				skyboxPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_ForwardFramebuffer->getFramebufferInfo());
 				ST_CORE_VERIFY(skyboxPipeline, "SceneRenderer: failed to create the skybox pipeline");
 			}
 			nvrhi::GraphicsState skyState;
@@ -4060,10 +4385,17 @@ namespace Strata
 		// After every pass that reads the history: it now holds this frame for the next.
 		if (m_MotionFrame)
 		{
-			gpuTimer.Next(gpuStages.TAA);
-			commandList->beginMarker("MotionCopy");
-			RecordMotionCopy(commandList, renderScene, !motionHistory);
-			commandList->endMarker();
+			if (m_Lent.Motion)
+			{
+				m_MotionRender = m_RenderCount + 1; // The view keeps the instances; the camera is its own
+			}
+			else
+			{
+				gpuTimer.Next(gpuStages.TAA);
+				commandList->beginMarker("MotionCopy");
+				RecordMotionCopy(commandList, renderScene, !motionHistory);
+				commandList->endMarker();
+			}
 			m_MotionCamera = MotionCamera { frame.View, camera.Projection, camera.Position };
 			if (m_TemporalFrame)
 			{
@@ -4073,11 +4405,12 @@ namespace Strata
 				m_TemporalResolved = true;
 			}
 		}
+		const bool pathTraced = RenderPathTracing(commandList, renderScene, camera, options, frame, postProcess, gpuTimer);
 		if (options.HDROutput)
 		{
 			// The HDR image is the result: what loads counts as for any frame, nothing is post-processed or composed.
 			const AssetResolveStats& assetStats = m_Assets.GetStats();
-			m_Stats.PendingAssets = assetStats.Pending + m_Stats.Effects.PendingAssets;
+			m_Stats.PendingAssets = assetStats.Pending + m_Stats.Effects.PendingAssets + m_PlanarPendingAssets;
 			m_Stats.RequestsByVisibility = assetStats.Requested;
 			m_Stats.PrefetchRequests = assetStats.Prefetched;
 			m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
@@ -4101,7 +4434,10 @@ namespace Strata
 		// output on frames seen through a lens (perspective views, unless the players turned it off), and the motion blur's on
 		// frames that blur: not without a motion history (the first frame, a resize, another render scene) or on a camera cut,
 		// whose motion spans the cut.
-		const bool resolved = m_TemporalResolved;
+		// The path-traced picture is in the HDR image, its edges smoothed by its own samples: nothing resolves or sharpens it.
+		const bool resolved = m_TemporalResolved && !pathTraced;
+		if (pathTraced)
+			postProcess.AntiAliasing = false;
 		PostSource postSource = resolved ? PostSource::History : PostSource::HDR;
 		if (options.Lens && !camera.Orthographic && m_Specification.Quality.DepthOfField != SceneEffectChoice::Off)
 		{
@@ -4161,7 +4497,8 @@ namespace Strata
 		// Requested before the statistics count what is pending: a color lookup that loads leaves the frame incomplete.
 		nvrhi::ITexture* colorLookup = ResolveColorLookup(postProcess);
 		const AssetResolveStats& assetStats = m_Assets.GetStats();
-		m_Stats.PendingAssets = assetStats.Pending + textStats.PendingFonts + m_Stats.Overlays.PendingAssets + m_Stats.Effects.PendingAssets;
+		m_Stats.PendingAssets = assetStats.Pending + textStats.PendingFonts + m_Stats.Overlays.PendingAssets + m_Stats.Effects.PendingAssets
+			+ m_PlanarPendingAssets;
 		m_Stats.RequestsByVisibility = assetStats.Requested;
 		m_Stats.PrefetchRequests = assetStats.Prefetched;
 		m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
@@ -4286,7 +4623,7 @@ namespace Strata
 		nvrhi::BindingLayoutDesc gridLayout;
 		gridLayout.visibility = nvrhi::ShaderType::Pixel;
 		gridLayout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0), nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::GridParameters)) };
-		m_GridBindingLayout = m_Device->createBindingLayout(gridLayout);
+		m_GridBindingLayout = Renderer::GetPipelines().GetBindingLayout(gridLayout);
 		nvrhi::BindingSetDesc gridSet;
 		gridSet.bindings = { nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer), nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::GridParameters)) };
 		m_GridBindingSet = m_Device->createBindingSet(gridSet, m_GridBindingLayout);
@@ -4298,7 +4635,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::OutlineParameters))
 		};
-		m_OutlineBindingLayout = m_Device->createBindingLayout(outlineLayout);
+		m_OutlineBindingLayout = Renderer::GetPipelines().GetBindingLayout(outlineLayout);
 
 		nvrhi::BindingLayoutDesc statusTintLayout;
 		statusTintLayout.visibility = nvrhi::ShaderType::Pixel;
@@ -4307,12 +4644,12 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::StatusTintParameters))
 		};
-		m_StatusTintBindingLayout = m_Device->createBindingLayout(statusTintLayout);
+		m_StatusTintBindingLayout = Renderer::GetPipelines().GetBindingLayout(statusTintLayout);
 
 		nvrhi::BindingLayoutDesc debugLineLayout;
 		debugLineLayout.visibility = nvrhi::ShaderType::Vertex;
 		debugLineLayout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0) };
-		m_DebugLineBindingLayout = m_Device->createBindingLayout(debugLineLayout);
+		m_DebugLineBindingLayout = Renderer::GetPipelines().GetBindingLayout(debugLineLayout);
 		nvrhi::BindingSetDesc debugLineSet;
 		debugLineSet.bindings = { nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer) };
 		m_DebugLineBindingSet = m_Device->createBindingSet(debugLineSet, m_DebugLineBindingLayout);
@@ -4322,7 +4659,7 @@ namespace Strata
 			nvrhi::VertexAttributeDesc().setName("COLOR").setFormat(nvrhi::Format::RGBA8_UNORM).setBufferIndex(0)
 				.setOffset(offsetof(DebugLineVertex, Color)).setElementStride(sizeof(DebugLineVertex))
 		};
-		m_DebugLineInputLayout = m_Device->createInputLayout(lineAttributes, static_cast<uint32_t>(std::size(lineAttributes)), m_DebugLineVertexShader);
+		m_DebugLineInputLayout = Renderer::GetPipelines().GetInputLayout(lineAttributes, m_DebugLineVertexShader);
 
 		bool recreated = false;
 		const bool buffersCreated = EnsureBufferCapacity(m_SelectionBuffer, 64, sizeof(uint32_t), "Selection", recreated)
@@ -4418,7 +4755,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(0),
 				nvrhi::BindingLayoutItem::Texture_SRV(1)
 			};
-			m_MotionViewLayout = m_Device->createBindingLayout(layout);
+			m_MotionViewLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::IShader* pixelShader = Renderer::GetShaderLibrary().Get("Overlay/MotionView.frag");
 			ST_CORE_VERIFY(pixelShader && m_MotionViewLayout, "SceneRenderer: the motion view shader is missing");
 			// Blended over the image without the depth attachment the other overlays test against: it reads the depth.
@@ -4436,7 +4773,7 @@ namespace Strata
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.blendState.setRenderTarget(0, blend);
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-			m_MotionViewPipeline = m_Device->createGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
+			m_MotionViewPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
 			ST_CORE_VERIFY(m_MotionViewPipeline, "SceneRenderer: failed to create the motion view pipeline");
 		}
 		if (!m_MotionViewBindingSet)
@@ -4544,6 +4881,7 @@ namespace Strata
 		effectFrame.ViewProjection = frame.ViewProjection;
 		effectFrame.UnjitteredViewProjection = frame.UnjitteredViewProjection;
 		effectFrame.TemporalFrame = m_TemporalFrame;
+		effectFrame.ClipPlane = m_ClipPlane;
 		effectFrame.PreExposure = m_PreExposure;
 		effectFrame.ExposureBuffer = m_ExposureWritten && !options.HDROutput ? m_ExposureBuffer.Get() : nullptr;
 		effectFrame.StepAlpha = scene.GetStepAlpha();
@@ -4628,40 +4966,40 @@ namespace Strata
 			desc.renderState.blendState.setRenderTarget(0, blend);
 			desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
 			const nvrhi::FramebufferInfo& info = m_OverlayFramebuffer->getFramebufferInfo();
-			m_GridPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_GridPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 
 			desc.PS = m_OutlinePixelShader;
 			desc.bindingLayouts = { m_OutlineBindingLayout };
 			desc.renderState.depthStencilState.setDepthTestEnable(false);
-			m_OutlinePipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_OutlinePipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.PS = m_OutlineMaskPixelShader;
-			m_OutlineMaskPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_OutlineMaskPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 
 			desc.PS = m_StatusTintPixelShader;
 			desc.bindingLayouts = { m_StatusTintBindingLayout };
-			m_StatusTintPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_StatusTintPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 
 			desc.primType = nvrhi::PrimitiveType::LineList;
 			desc.inputLayout = m_DebugLineInputLayout;
 			desc.VS = m_DebugLineVertexShader;
 			desc.PS = m_DebugLinePixelShader;
 			desc.bindingLayouts = { m_DebugLineBindingLayout };
-			m_DebugLinePipelines[static_cast<size_t>(DebugDrawDepth::OnTop)] = m_Device->createGraphicsPipeline(desc, info);
+			m_DebugLinePipelines[static_cast<size_t>(DebugDrawDepth::OnTop)] = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.renderState.depthStencilState.setDepthTestEnable(true);
-			m_DebugLinePipelines[static_cast<size_t>(DebugDrawDepth::Tested)] = m_Device->createGraphicsPipeline(desc, info);
+			m_DebugLinePipelines[static_cast<size_t>(DebugDrawDepth::Tested)] = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			SetJitteredDepthBias(desc.renderState.rasterState);
-			m_JitteredDebugLinePipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_JitteredDebugLinePipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 
 			// Debug triangles: the lines' shaders, filled, from both sides, blended like them.
 			desc.primType = nvrhi::PrimitiveType::TriangleList;
 			desc.renderState.rasterState = nvrhi::RasterState();
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.depthStencilState.setDepthTestEnable(false);
-			m_DebugTrianglePipelines[static_cast<size_t>(DebugDrawDepth::OnTop)] = m_Device->createGraphicsPipeline(desc, info);
+			m_DebugTrianglePipelines[static_cast<size_t>(DebugDrawDepth::OnTop)] = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.renderState.depthStencilState.setDepthTestEnable(true);
-			m_DebugTrianglePipelines[static_cast<size_t>(DebugDrawDepth::Tested)] = m_Device->createGraphicsPipeline(desc, info);
+			m_DebugTrianglePipelines[static_cast<size_t>(DebugDrawDepth::Tested)] = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			SetJitteredDepthBias(desc.renderState.rasterState);
-			m_JitteredDebugTrianglePipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_JitteredDebugTrianglePipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			ST_CORE_VERIFY(m_GridPipeline && m_OutlinePipeline && m_OutlineMaskPipeline && m_StatusTintPipeline && m_DebugLinePipelines[0] && m_DebugLinePipelines[1]
 				&& m_JitteredDebugLinePipeline && m_DebugTrianglePipelines[0] && m_DebugTrianglePipelines[1] && m_JitteredDebugTrianglePipeline,
 				"SceneRenderer: failed to create the overlay pipelines");

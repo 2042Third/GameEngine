@@ -112,6 +112,35 @@ namespace Strata
 		return c_InvalidOffset;
 	}
 
+	uint32_t RangeAllocator::AllocateFrom(uint32_t size, uint32_t start)
+	{
+		if (size == 0)
+			return c_InvalidOffset;
+		uint32_t lowest = c_InvalidOffset;
+		uint32_t result = c_InvalidOffset;
+		for (const auto& [offset, rangeSize] : m_Free)
+		{
+			if (rangeSize < size)
+				continue;
+			if (lowest == c_InvalidOffset)
+				lowest = offset;
+			const uint32_t first = std::max(offset, start);
+			if (static_cast<uint64_t>(first) + size <= static_cast<uint64_t>(offset) + rangeSize)
+			{
+				result = first;
+				break;
+			}
+		}
+		if (result == c_InvalidOffset)
+			result = lowest;
+		if (result == c_InvalidOffset)
+			return c_InvalidOffset;
+		CarveFree(result, size);
+		m_Allocations.emplace(result, Allocation { size, 1 });
+		m_Used += size;
+		return result;
+	}
+
 	bool RangeAllocator::Free(uint32_t offset)
 	{
 		const auto allocation = m_Allocations.find(offset);

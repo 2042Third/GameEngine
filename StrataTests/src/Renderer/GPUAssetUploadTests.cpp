@@ -3,6 +3,7 @@
 #include "Renderer/GPUTestUtils.h"
 #include "Strata/Renderer/BindlessTextureTable.h"
 #include "Strata/Renderer/GPUUploadQueue.h"
+#include "Strata/Renderer/GeometryPool.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/MeshFactory.h"
 #include "Strata/Renderer/Renderer.h"
@@ -14,6 +15,7 @@
 #include <chrono>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <vector>
 
 using namespace Strata;
@@ -856,6 +858,70 @@ TEST_SUITE("GPU.Assets.Uploads")
 		CHECK(std::memcmp(gpuGeometry->Attributes.data(), attributes.data(), attributeBytes) == 0);
 		REQUIRE(gpuGeometry->Indices.size() == indexBytes);
 		CHECK(std::memcmp(gpuGeometry->Indices.data(), indices.data(), indexBytes) == 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A mesh the geometry pool must grow for waits for a frame without other uploads before it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const Ref<GeometryPool> pool = Renderer::GetGeometryPool();
+		REQUIRE(pool);
+		SettleDevice(gpu); // Ranges freed by earlier tests come back
+		// Takes every free range of the arena, the largest first.
+		std::vector<GeometryHandle> taken;
+		const auto fillPool = [&]()
+		{
+			for (uint32_t vertices = pool->GetVertexCapacity(GeometryArena::Static); vertices > 0; vertices /= 2)
+			{
+				while (pool->HasRoomFor(GeometryArena::Static, vertices, 1))
+				{
+					taken.push_back(pool->Allocate(GeometryArena::Static, vertices, 1, 0).Handle);
+					REQUIRE(taken.back() != c_InvalidGeometry);
+				}
+			}
+		};
+		const auto finalize = [&](Mesh& mesh, bool mayWait, bool firstOfFrame, float& uploadMs)
+		{
+			RendererUploadContext& upload = Renderer::GetUploadContext();
+			upload.Begin();
+			AssetFinalizeContext context { &upload, nullptr };
+			context.MayWait = mayWait;
+			context.FirstOfFrame = firstOfFrame;
+			context.UploadMs = &uploadMs;
+			const AssetFinalizeResult result = mesh.FinalizeOnMainThread(context);
+			upload.Submit();
+			gpu.GetDevice().WaitForIdle();
+			return result;
+		};
+
+		fillPool();
+		const uint32_t growths = pool->GetStats().Growths;
+		const Ref<Mesh> mesh = MeshFactory::CreateCube();
+		// After another asset's uploads: the pool stays, nothing is spent.
+		float uploadMs = 0.5f;
+		CHECK(finalize(*mesh, true, false, uploadMs) == AssetFinalizeResult::Pending);
+		CHECK(pool->GetStats().Growths == growths);
+		CHECK(uploadMs == 0.5f);
+		// First in its frame: the pool grows, on the frame's upload time.
+		uploadMs = 0.0f;
+		CHECK(finalize(*mesh, true, true, uploadMs) == AssetFinalizeResult::Done);
+		CHECK(pool->GetStats().Growths > growths);
+		CHECK(uploadMs > 0.0f);
+		// A load that finishes at once has no later frame to wait for.
+		fillPool();
+		const uint32_t grown = pool->GetStats().Growths;
+		const Ref<Mesh> immediate = MeshFactory::CreateCube();
+		uploadMs = 0.5f;
+		CHECK(finalize(*immediate, false, false, uploadMs) == AssetFinalizeResult::Done);
+		CHECK(pool->GetStats().Growths > grown);
+		const std::optional<MeshGeometryBytes> geometry = ReadMeshGeometry(gpu, *immediate);
+		REQUIRE(geometry);
+		CHECK(std::memcmp(geometry->Positions.data(), immediate->GetPositions().data(), geometry->Positions.size()) == 0);
+
+		for (const GeometryHandle handle : taken)
+			pool->Free(handle);
+		SettleDevice(gpu);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

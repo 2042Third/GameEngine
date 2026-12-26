@@ -278,7 +278,13 @@ namespace Strata
 		// Greyed, the fields say why where the person looks: on the number they wanted to change.
 		if (!known && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
 			UI::Tooltip(m_Problem);
-		if (known && result.Changed)
+		if (result.Cancelled)
+		{
+			// Nothing was applied: measured again, and mixed sizes show as mixed again.
+			m_Changed = {};
+			m_Valid = false;
+		}
+		else if (known && result.Changed)
 		{
 			// The field shows the size it is given while it is dragged; the entities change when the edit ends.
 			const glm::vec3 edited = std::get<glm::vec3>(value);
@@ -292,7 +298,7 @@ namespace Strata
 				}
 			}
 		}
-		if (result.Finished)
+		if (result.Finished && !result.Cancelled)
 		{
 			for (int axis = 0; axis < 3; axis++)
 			{

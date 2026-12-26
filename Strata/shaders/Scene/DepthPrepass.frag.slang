@@ -11,8 +11,9 @@
 // previous frame (Scene/MeshVelocity.vert), in UV units, into the attachment after the others. With ST_SELECTION_MASK
 // (Scene/SelectionMask.frag) it writes only 1 into a mask where a surface is drawn, with the same tests: the selection mask
 // SceneRenderer draws the selected instances into, with the camera's own matrices, for their outline under temporal
-// anti-aliasing. With ST_PREPASS_SURFACE (Scene/DepthPrepassSurface.frag, DepthPrepassNoEntityIDsSurface.frag; always with
-// ST_VELOCITY) it also writes the surface target screen-space reflections trace from, after the velocity: the normal-mapped
+// anti-aliasing. With ST_PREPASS_SURFACE (Scene/DepthPrepassSurface.frag, DepthPrepassNoEntityIDsSurface.frag with ST_VELOCITY,
+// DepthPrepassSurfaceStill.frag, DepthPrepassNoEntityIDsSurfaceStill.frag without) it also writes the surface target screen-space
+// and planar reflections read, after the others: the normal-mapped
 // view-space normal (octahedral), the roughness and the metallic factor, as the forward pass shades them (unlit surfaces:
 // roughness 1, nothing to reflect). With ST_PREPASS_LIGHT_SURFACES too (DepthPrepassSurfaceLightSurfaces.frag,
 // DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag: frames with a rect light) the face of an area light
@@ -129,7 +130,9 @@ struct ST_Output
 #elif defined(ST_VELOCITY)
 	[[vk::location(2)]] float2 o_Velocity : SV_Target2;
 #endif
-#if defined(ST_PREPASS_SURFACE) && defined(ST_NO_ENTITY_IDS)
+#if defined(ST_PREPASS_SURFACE) && defined(ST_NO_ENTITY_IDS) && !defined(ST_VELOCITY)
+	[[vk::location(1)]] float4 o_Surface : SV_Target1;
+#elif defined(ST_PREPASS_SURFACE) && (defined(ST_NO_ENTITY_IDS) || !defined(ST_VELOCITY))
 	[[vk::location(2)]] float4 o_Surface : SV_Target2;
 #elif defined(ST_PREPASS_SURFACE)
 	[[vk::location(3)]] float4 o_Surface : SV_Target3;

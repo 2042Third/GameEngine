@@ -60,7 +60,9 @@ namespace
 
 	// The headers EditorContext.h (included by about a hundred editor and test objects) declares instead of including:
 	// it uses their types only by reference, pointer or owning pointer, so an edit of one rebuilds only its own users.
-	constexpr std::array<std::string_view, 7> c_EditorContextDeclares = {
+	constexpr std::array<std::string_view, 9> c_EditorContextDeclares = {
+		"Editor/Blender/BlenderJob.h",
+		"Editor/Blender/BlenderProgram.h",
 		"Editor/CommandJournal.h",
 		"Editor/EditorPreferences.h",
 		"Editor/ExternalEditor.h",

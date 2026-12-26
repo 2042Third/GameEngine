@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -57,6 +58,10 @@ namespace Strata
 		// CPU seconds the last frame cost (Application::GetLastFrameWorkTime): without the waits for the GPU, the display
 		// and the frame rate cap.
 		virtual double GetLastFrameWorkTime() const = 0;
+
+		// Opens a file with the program the system has for its type (Platform::OpenWithDefaultApplication): a page in the
+		// browser. False when there is none.
+		virtual bool OpenWithDefaultApplication(const std::filesystem::path& file) = 0;
 
 		// Reads the window back at the end of the next rendered frame (with the UI) and passes the image to the callback on
 		// the main thread; the image is empty when nothing can be captured. Blocks that frame on the GPU (--screenshot).

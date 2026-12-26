@@ -1,6 +1,7 @@
 #include "UI/AnimationAssetViews.h"
 
 #include "Editor/AssetEdit.h"
+#include "Editor/ClipMotion.h"
 #include "Editor/EditorContext.h"
 #include "UI/AnimationGraphEditor.h"
 #include "UI/EditorFonts.h"
@@ -11,10 +12,13 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Animation/AnimationClip.h>
+#include <Strata/Animation/AnimationTypes.h>
 #include <Strata/Animation/Graph/AnimationGraphDefinition.h>
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Core/StringUtils.h>
+#include <Strata/Scene/Scene.h>
 
 #include <imgui.h>
 
@@ -22,6 +26,7 @@
 #include <cfloat>
 #include <cmath>
 #include <locale>
+#include <optional>
 #include <span>
 #include <sstream>
 
@@ -213,7 +218,7 @@ namespace Strata
 		ImGui::EndChild();
 	}
 
-	void AnimationAssetViews::DrawClip(AssetHandle handle)
+	void AnimationAssetViews::DrawClip(EditorContext& context, AssetHandle handle)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const Ref<AnimationClip> clip = AssetManager::GetAsset<AnimationClip>(handle);
@@ -226,6 +231,24 @@ namespace Strata
 		ImGui::TextColored(colors.TextSecondary, "%.2f s \xC2\xB7 %zu channels \xC2\xB7 %llu keys \xC2\xB7 %zu joints", clip->GetDuration(), channels.size(),
 			static_cast<unsigned long long>(clip->GetKeyCount()), clip->GetTargetNames().size());
 		UI::ItemProbe::Record("AssetInspector.Clip.Summary", true, 0, fmt::format("{}", channels.size()));
+		const EditorAssetManager* assets = context.GetAssetManager();
+		if (const std::optional<ClipMotion> motion = assets ? ClipMotion::Find(*assets, handle) : std::nullopt)
+		{
+			std::string steps = "No steps: " + motion->Reason;
+			if (motion->Facts)
+			{
+				// In metres for a character of the scene with this skeleton, in the model's units without one.
+				const Ref<Scene>& scene = context.GetActiveScene();
+				const Entity character = m_Characters.FindBySkeleton(*scene, ClipMotion::FindSkeleton(*assets, handle));
+				const std::string pace = character
+					? fmt::format("covering {:.2f} m a second at the size of '{}'", motion->Facts->GetGroundSpeed() * AnimationMath::GetUniformScale(scene->GetWorldTransform(character)),
+						character.GetName())
+					: fmt::format("covering {:.2f} of the model's units a second", motion->Facts->GetGroundSpeed());
+				steps = fmt::format("Steps {}, {}{}", ClipMotion::DescribeDirection(motion->Facts->GroundVelocity), pace, clip->GetFacts() ? "; its footsteps raise events" : "");
+			}
+			ImGui::TextWrapped("%s", steps.c_str());
+			UI::ItemProbe::Record("AssetInspector.Clip.Steps", true, 0, steps);
+		}
 		if (channels.empty())
 			return;
 

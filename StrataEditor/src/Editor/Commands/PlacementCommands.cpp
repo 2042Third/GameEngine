@@ -6,6 +6,7 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorVisibility.h"
+#include "Editor/ModelClipEdit.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/SceneQuery.h"
 #include "Editor/SceneRaycast.h"
@@ -303,7 +304,12 @@ namespace Strata
 					return std::nullopt;
 				}
 				if (!job.TemplateResident)
+				{
+					// Asked once, when its import is known to be applied.
+					if (const std::optional<std::string> unplaceable = ModelClipEdit::DescribeUnplaceable(*assets, job.Asset))
+						return EditorCommandResult::Fail(*unplaceable + ": nothing was placed");
 					job.TemplateResident = now;
+				}
 			}
 			if (!effect)
 				measured = context.GetAssetBounds().Measure(*assets, job.Asset);
@@ -547,7 +553,8 @@ namespace Strata
 			"(after that it places by the size known so far: bounds.pending true). Returns {id (the root), entities (every root), placedOn: "
 			"surface | grid | inFront | point, hitEntity (null unless surface), point, normal, translation, bounds {min, max, size, center, "
 			"pending}, snapped, view}; while playing it changes the running copy only. What is hidden for editing is never a surface, and with "
-			"viewport or view (with a ray: the view whose ghost it is) neither is what that view's local view does not show.",
+			"viewport or view (with a ray: the view whose ghost it is) neither is what that view's local view does not show. A model file that holds "
+			"only animations (asset.info: animationsOnly) has nothing to place: it fails.",
 			ObjectSchema({
 				{ "asset", AssetSchema("The prefab, model, mesh or particle effect to place") },
 				{ "ray", RaySchema("Place where this ray lands (one of ray, viewport, point)") },

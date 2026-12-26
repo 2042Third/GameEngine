@@ -747,7 +747,11 @@ TEST_SUITE("Editor.UI.Shaping")
 		rig.GetEditor().Frames(2);
 		CHECK_FALSE(rig.GetTool().IsActive());
 		CHECK(Same(rig.GetTransform(), typed));
-		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 1);
+		// No step of its own, and the one undone before it can still be redone.
+		CHECK(rig.GetContext().GetUndoStack().GetPosition() == 1);
+		CHECK(rig.GetContext().GetUndoStack().GetHistory().size() == 2);
+		REQUIRE(rig.GetContext().Redo());
+		CHECK(rig.GetSize(0) > 3.2f);
 	}
 
 	TEST_CASE("Shift lands the dragged face on the surface under the mouse, never on the box being resized")

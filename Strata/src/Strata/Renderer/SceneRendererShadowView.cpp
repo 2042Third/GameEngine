@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 
 #include <algorithm>
@@ -32,7 +33,7 @@ namespace Strata
 				// Slot 1: register b0 belongs to the frame constants.
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ShadowViewParameters))
 			};
-			m_ShadowViewLayout = m_Device->createBindingLayout(layout);
+			m_ShadowViewLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::IShader* pixelShader = Renderer::GetShaderLibrary().Get("Overlay/ShadowView.frag");
 			ST_CORE_VERIFY(pixelShader && m_ShadowViewLayout, "SceneRenderer: the shadow view shader is missing");
 			// Blended over the image as the motion view is, without the depth attachment: it reads the depth.
@@ -50,7 +51,7 @@ namespace Strata
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.blendState.setRenderTarget(0, blend);
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-			m_ShadowViewPipeline = m_Device->createGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
+			m_ShadowViewPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
 
 			nvrhi::BindingLayoutDesc countLayout;
 			countLayout.visibility = nvrhi::ShaderType::Compute;
@@ -60,7 +61,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(22),
 				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0)
 			};
-			m_ShadowViewCountLayout = m_Device->createBindingLayout(countLayout);
+			m_ShadowViewCountLayout = Renderer::GetPipelines().GetBindingLayout(countLayout);
 			ST_CORE_VERIFY(m_ShadowViewPipeline && m_ShadowViewCountLayout, "SceneRenderer: failed to create the shadow view pipeline");
 			m_ShadowViewCountPipeline = CreateComputePipeline("Debug/ShadowViewStats.comp", m_ShadowViewCountLayout);
 			ST_CORE_VERIFY(m_ShadowViewCountPipeline, "SceneRenderer: failed to create the shadow view's count pipeline");

@@ -37,6 +37,9 @@ namespace Strata
 	public:
 		virtual ~SettingsPage() = default;
 
+		// Whether the page begins with an introduction of its own: the window then leaves out the section's description.
+		virtual bool HasIntroduction() const { return false; }
+
 		// Draws the page in `width`, every frame while it shows.
 		virtual void Draw(EditorPanelContext& context, float width) = 0;
 	};

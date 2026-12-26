@@ -5,6 +5,7 @@
 #include "Strata/Renderer/DebugDraw.h"
 #include "Strata/Renderer/Font.h"
 #include "Strata/Renderer/FontAtlasCache.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
@@ -41,7 +42,7 @@ namespace Strata
 			nvrhi::VertexAttributeDesc().setName("COLOR").setFormat(nvrhi::Format::RGBA8_UNORM).setBufferIndex(0)
 				.setOffset(offsetof(TextVertex, Color)).setElementStride(sizeof(TextVertex))
 		};
-		m_InputLayout = m_Device->createInputLayout(attributes, static_cast<uint32_t>(std::size(attributes)), m_VertexShader);
+		m_InputLayout = Renderer::GetPipelines().GetInputLayout(attributes, m_VertexShader);
 
 		// Slot 1 for the push constants: register b0 belongs to the frame constants.
 		nvrhi::BindingLayoutDesc layout;
@@ -52,7 +53,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Sampler(15),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::TextParameters))
 		};
-		m_BindingLayout = m_Device->createBindingLayout(layout);
+		m_BindingLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		nvrhi::SamplerDesc samplerDesc;
 		samplerDesc.setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 		m_Sampler = m_Device->createSampler(samplerDesc);
@@ -274,12 +275,12 @@ namespace Strata
 		// World-space text is hidden behind scene geometry (reversed-Z) without changing the depth.
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
 		Pipelines pipelines;
-		pipelines.World = m_Device->createGraphicsPipeline(desc, framebufferInfo);
+		pipelines.World = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
 		nvrhi::GraphicsPipelineDesc jittered = desc;
 		SetJitteredDepthBias(jittered.renderState.rasterState);
-		pipelines.JitteredWorld = m_Device->createGraphicsPipeline(jittered, framebufferInfo);
+		pipelines.JitteredWorld = Renderer::GetPipelines().GetGraphicsPipeline(jittered, framebufferInfo);
 		desc.renderState.depthStencilState.setDepthTestEnable(false);
-		pipelines.Screen = m_Device->createGraphicsPipeline(desc, framebufferInfo);
+		pipelines.Screen = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
 		ST_CORE_VERIFY(pipelines.World && pipelines.JitteredWorld && pipelines.Screen, "TextRenderer: failed to create the text pipelines");
 		m_Pipelines.emplace_back(framebufferInfo, pipelines);
 		return choose(pipelines);

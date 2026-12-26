@@ -3,9 +3,14 @@
 
 #include "Strata/Animation/AnimationTypes.h"
 #include "Strata/Asset/BuiltinAssets.h"
+#include "Strata/Asset/ModelClipFiles.h"
+#include "Strata/Asset/PartNumbers.h"
+#include "Strata/Asset/ResampledClipCheck.h"
+#include "Strata/Asset/RestPoseCheck.h"
 #include "Strata/Asset/TextureImporter.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/Core/JsonUtils.h"
+#include "Strata/Core/StringUtils.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Reflection/PropertyOptions.h"
 #include "Strata/Renderer/Material.h"
@@ -20,6 +25,8 @@
 #if ST_WITH_ANIMATION
 	#include "Strata/Animation/AnimationClip.h"
 	#include "Strata/Animation/AnimationComponents.h"
+	#include "Strata/Animation/ClipAnalysis.h"
+	#include "Strata/Animation/ClipMirror.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
 
@@ -35,7 +42,9 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
+#include <span>
 #include <unordered_set>
 
 namespace Strata
@@ -79,6 +88,7 @@ namespace Strata
 			bool BaseColorFactorsAreSRGB = false; // The file's base color factors hold sRGB-encoded values: converted to linear
 			bool ImportCameras = true;
 			bool ImportLights = true;
+			bool KeepPartNumbers = true; // Known parts of a file whose order changed keep their numbers (PartNumbers)
 			uint32_t MaxTextureSize = 0;
 			TextureCompression Compression = TextureCompression::Auto; // Of the model's textures
 			TextureQuality Quality = TextureQuality::High;
@@ -123,6 +133,7 @@ namespace Strata
 			settings.BaseColorFactorsAreSRGB = JsonUtils::GetBool(json, "BaseColorFactorsAreSRGB", settings.BaseColorFactorsAreSRGB);
 			settings.ImportCameras = JsonUtils::GetBool(json, "ImportCameras", settings.ImportCameras);
 			settings.ImportLights = JsonUtils::GetBool(json, "ImportLights", settings.ImportLights);
+			settings.KeepPartNumbers = JsonUtils::GetBool(json, "KeepPartNumbers", settings.KeepPartNumbers);
 			settings.MaxTextureSize = static_cast<uint32_t>(std::min<uint64_t>(JsonUtils::GetUInt(json, "MaxTextureSize", 0), TextureImporter::c_MaxImageDimension));
 			if (const nlohmann::json* compression = JsonUtils::Find(json, "TextureCompression"))
 			{
@@ -195,6 +206,8 @@ namespace Strata
 			try
 			{
 				const auto* context = static_cast<const FileReadContext*>(fileOptions->user_data);
+				if (!context->Context)
+					return cgltf_result_file_not_found; // A document that may name no files (the keys of a clip)
 				std::optional<std::vector<uint8_t>> bytes = ReadImportDependency(*context->Context, *context->Result, FileSystem::FromUTF8(path));
 				if (!bytes)
 					return cgltf_result_file_not_found;
@@ -293,6 +306,31 @@ namespace Strata
 			return nodes;
 		}
 
+#if ST_WITH_ANIMATION
+		// A file's clips with their keys: an animation's name where only one has it, else its index.
+		std::vector<ModelOwnClip> ListClips(const cgltf_data& data)
+		{
+			std::map<std::string_view, uint32_t> nameCounts;
+			for (cgltf_size index = 0; index < data.animations_count; index++)
+			{
+				if (const char* name = data.animations[index].name; name && name[0])
+					nameCounts[name]++;
+			}
+			std::vector<ModelOwnClip> clips;
+			clips.reserve(data.animations_count);
+			for (cgltf_size index = 0; index < data.animations_count; index++)
+			{
+				const char* name = data.animations[index].name;
+				const bool named = name && name[0];
+				ModelOwnClip clip;
+				clip.Key = named && nameCounts[name] == 1 ? std::string(name) : std::to_string(index);
+				clip.Name = named ? std::string(name) : fmt::format("Animation{}", index);
+				clips.push_back(std::move(clip));
+			}
+			return clips;
+		}
+#endif
+
 		struct CgltfDataDeleter
 		{
 			void operator()(cgltf_data* data) const { cgltf_free(data); }
@@ -316,6 +354,16 @@ namespace Strata
 				AssetHandle Handle = UUID::Null();
 				bool Skinned = false;
 			};
+
+#if ST_WITH_ANIMATION
+			// A clip the model has, and what became of it (null: left out).
+			struct ImportedClip
+			{
+				const ModelClipFile::ListedClip* Listed;
+				Ref<AnimationClip> Clip;
+				ModelClipOrigin Origin; // What it was made from: the model's own animation where Blender's keys could not be used
+			};
+#endif
 		public:
 			GltfImport(const ImportContext& context, ImportResult& result)
 				: m_Context(context), m_Result(result)
@@ -327,6 +375,7 @@ namespace Strata
 				m_Settings = ReadSettings(m_Context.Settings, m_Result.Warnings);
 				if (!Load(outError))
 					return false;
+				NumberParts();
 
 				// A cancelled import stops between a model's materials (whose textures take the longest) and meshes.
 				if (m_Settings.ImportMaterials)
@@ -352,10 +401,11 @@ namespace Strata
 						continue;
 					// One mesh per skin it is drawn with (glTF lets nodes draw a mesh with different skins, or without one).
 					const std::vector<const cgltf_skin*>& skins = m_MeshSkins[index];
+					const uint32_t number = m_Parts->Get(ModelPartKind::Mesh, index);
 					for (size_t use = 0; use < skins.size(); use++)
 					{
-						const std::string key = use == 0 ? fmt::format("Mesh/{}", index)
-							: fmt::format("Mesh/{}/{}", index, skins[use] ? fmt::format("Skin/{}", cgltf_skin_index(m_Data.get(), skins[use])) : std::string("Rigid"));
+						const std::string key = use == 0 ? fmt::format("Mesh/{}", number)
+							: fmt::format("Mesh/{}/{}", number, skins[use] ? fmt::format("Skin/{}", cgltf_skin_index(m_Data.get(), skins[use])) : std::string("Rigid"));
 						ImportMesh(index, skins[use], key);
 					}
 				}
@@ -370,11 +420,154 @@ namespace Strata
 					return Fail(outError, "cancelled");
 				if (!BuildModel(outError))
 					return false;
+				m_Result.Details = m_Parts->GetDetails();
+				m_Result.PartNumbers = m_Parts->GetTable();
+				if (std::string warning = m_Parts->GetWarning(); !warning.empty())
+					m_Result.Warnings.push_back(std::move(warning));
+#if ST_WITH_ANIMATION
+				if (m_Skeleton)
+				{
+					CheckRestPose();
+					CheckClipLengths();
+					CheckStrayMeshes();
+				}
+#endif
 
 				for (const std::string& feature : m_SkippedFeatures)
 					m_Result.Warnings.push_back(fmt::format("Not imported: {}", feature));
 				return true;
 			}
+
+#if ST_WITH_ANIMATION
+			// Whether Blender cut the clips to its scene's frames (ResampledClipCheck).
+			void CheckClipLengths()
+			{
+				std::vector<ResampledClipCheck::ModelClip> clips;
+				for (const auto& [key, clip] : m_OwnClips)
+					clips.push_back({ clip->GetName(), clip.get() });
+				if (std::string warning = ResampledClipCheck::Run(*m_Skeleton, clips, m_Data->asset.generator ? m_Data->asset.generator : ""); !warning.empty())
+					Warn(warning);
+			}
+
+			// Whether a character came with a mesh that is none of it, as the cube every new scene of Blender starts with: a mesh at the
+			// top of the file that no bone moves, no clip and no skin. A file with many of them is a scene, not a character.
+			void CheckStrayMeshes()
+			{
+				constexpr size_t c_MostStrays = 3;
+				bool character = false;
+				std::vector<uint8_t> moved(m_Data->nodes_count, 0); // By an animation, or a joint
+				for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					character = character || (node.mesh && node.skin && m_NodeSelection[index] == GltfNodeSelection::Imported && HasSkinAttributes(*node.mesh));
+				}
+				if (!character)
+					return;
+				for (const cgltf_skin& skin : std::span(m_Data->skins, m_Data->skins_count))
+				{
+					for (cgltf_size joint = 0; joint < skin.joints_count; joint++)
+						moved[cgltf_node_index(m_Data.get(), skin.joints[joint])] = 1;
+				}
+				for (const cgltf_animation& animation : std::span(m_Data->animations, m_Data->animations_count))
+				{
+					for (cgltf_size channel = 0; channel < animation.channels_count; channel++)
+					{
+						if (const cgltf_node* target = animation.channels[channel].target_node)
+							moved[cgltf_node_index(m_Data.get(), target)] = 1;
+					}
+				}
+				std::vector<std::string> strays;
+				for (const cgltf_node* root : GetRootNodes())
+				{
+					if (!root->mesh || GetSelection(*root) != GltfNodeSelection::Imported)
+						continue;
+					bool alone = true;
+					std::vector<const cgltf_node*> open { root };
+					for (size_t index = 0; index < open.size() && alone; index++)
+					{
+						const cgltf_node& node = *open[index];
+						alone = !node.skin && !moved[cgltf_node_index(m_Data.get(), &node)] && open.size() <= m_Data->nodes_count;
+						open.insert(open.end(), node.children, node.children + node.children_count);
+					}
+					if (alone)
+						strays.push_back(StringUtils::MakeValidUTF8(GetNodeName(root->name, cgltf_node_index(m_Data.get(), root))));
+				}
+				if (strays.empty() || strays.size() > c_MostStrays)
+					return;
+				for (const std::string& stray : strays)
+				{
+					const bool cube = stray == "Cube";
+					Warn(fmt::format("'{}' is a mesh beside the armature and no part of the character, but comes into every scene with it{}. Delete it in Blender and export again, or write "
+						"{} into Exclude Nodes", stray, cube ? ": it looks like the cube a new scene in Blender starts with" : "", stray));
+				}
+			}
+
+			// Whether the bones are in the pose they were in (RestPoseCheck).
+			void CheckRestPose()
+			{
+				std::vector<RestPoseCheck::ModelClip> clips;
+				for (const auto& [key, clip] : m_OwnClips)
+					clips.push_back({ key, clip.get() });
+				RestPoseCheck::Import import;
+				import.Joints = m_Skeleton.get();
+				import.Scale = m_Settings.Scale;
+				import.Generator = m_Data->asset.generator ? m_Data->asset.generator : "";
+				import.Clips = clips;
+				import.Last = m_Context.LastDetails && m_Context.LastDetails->is_object() ? JsonUtils::Find(*m_Context.LastDetails, "RestPose") : nullptr;
+				import.ReadLastSubAsset = m_Context.ReadLastSubAsset;
+				import.Accept = m_Context.SameFileRequested;
+				std::string warning;
+				m_Result.Details["RestPose"] = RestPoseCheck::Run(import, warning);
+				if (!warning.empty())
+					m_Result.Warnings.push_back(std::move(warning));
+			}
+#endif
+
+			// Only the clips (AssetImporter::ImportCompanions).
+			bool RunClips(std::string* outError)
+			{
+				m_Settings = ReadSettings(m_Context.Settings, m_Result.Warnings);
+				if (!Load(outError))
+					return false;
+				NumberParts();
+#if ST_WITH_ANIMATION
+				ImportSkeleton(); // The clips' joints
+				m_Result.SubAssets.clear();
+				ImportAnimations();
+#endif
+				return !m_Context.IsCancelled() || Fail(outError, "cancelled");
+			}
+
+#if ST_WITH_ANIMATION
+			// The clip in a .glb that Blender exported, its channels named after the file's nodes (GltfImporter::ReadClip).
+			Ref<AnimationClip> RunClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError)
+			{
+				m_FileData.assign(glb.begin(), glb.end());
+				std::string reason;
+				if (!Parse(reason))
+				{
+					Fail(outError, reason);
+					return nullptr;
+				}
+				if (m_Data->animations_count == 0)
+				{
+					Fail(outError, "it has no animation");
+					return nullptr;
+				}
+				std::vector<JointIndex> nodeJoints(m_Data->nodes_count, c_NoJoint);
+				for (cgltf_size node = 0; node < m_Data->nodes_count && node < c_NoJoint; node++)
+				{
+					if (!m_Data->nodes[node].name)
+						continue;
+					nodeJoints[node] = static_cast<JointIndex>(m_JointNames.size());
+					m_JointNames.emplace_back(m_Data->nodes[node].name);
+				}
+				Ref<AnimationClip> clip = CreateClip(action, *m_Data, FindAction(action), nodeJoints);
+				if (!clip)
+					Fail(outError, m_Warnings->empty() ? std::string("its animation cannot be used") : m_Warnings->back());
+				return clip;
+			}
+#endif
 		private:
 			bool Load(std::string* outError)
 			{
@@ -383,8 +576,19 @@ namespace Strata
 					return Fail(outError, "cannot read the file");
 				// cgltf references the binary chunk of .glb files in place: the bytes must outlive the parsed data.
 				m_FileData = std::move(*fileData);
-
 				m_FileContext.Context = &m_Context;
+				std::string reason;
+				return Parse(reason) || Fail(outError, reason);
+			}
+
+			// Parses and validates m_FileData, which may name other files only when m_FileContext has a context.
+			bool Parse(std::string& outReason)
+			{
+				auto fail = [&outReason](std::string reason)
+				{
+					outReason = std::move(reason);
+					return false;
+				};
 				m_FileContext.Result = &m_Result;
 				cgltf_options options = {};
 				options.file.read = ReadFile;
@@ -395,13 +599,13 @@ namespace Strata
 				cgltf_result result = cgltf_parse(&options, m_FileData.data(), m_FileData.size(), &data);
 				m_Data.reset(data);
 				if (result != cgltf_result_success)
-					return Fail(outError, fmt::format("parsing failed ({})", ResultToString(result)));
+					return fail(fmt::format("parsing failed ({})", ResultToString(result)));
 
 				for (cgltf_size index = 0; index < m_Data->extensions_required_count; index++)
 				{
 					const std::string_view extension = m_Data->extensions_required[index];
 					if (std::find(std::begin(c_SupportedExtensions), std::end(c_SupportedExtensions), extension) == std::end(c_SupportedExtensions))
-						return Fail(outError, fmt::format("requires the unsupported extension {}", extension));
+						return fail(fmt::format("requires the unsupported extension {}", extension));
 				}
 				for (cgltf_size index = 0; index < m_Data->extensions_used_count; index++)
 				{
@@ -413,24 +617,79 @@ namespace Strata
 				const std::string sourcePath = FileSystem::ToUTF8(m_Context.SourcePath);
 				result = cgltf_load_buffers(&options, m_Data.get(), sourcePath.c_str());
 				if (result != cgltf_result_success)
-					return Fail(outError, fmt::format("loading buffers failed ({}); referenced files must be inside the asset directory", ResultToString(result)));
+					return fail(fmt::format("loading buffers failed ({}); referenced files must be inside the asset directory", ResultToString(result)));
 
 				// cgltf_validate trusts declared sizes in its own (unchecked) arithmetic and walks every node's parent
 				// chain: check the layout and bound the hierarchy first. Compressed views are decoded before anything reads them.
 				std::string structureError;
 				if (!DecodeCompressedViews(structureError) || !ValidateLayout(structureError))
-					return Fail(outError, structureError);
+					return fail(structureError);
 				SelectNodes();
 				CollectMeshSkins();
 				if (!ValidateGeometryBudget(structureError) || !ValidateHierarchy(structureError))
-					return Fail(outError, structureError);
+					return fail(structureError);
 
 				result = cgltf_validate(m_Data.get());
 				if (result != cgltf_result_success)
-					return Fail(outError, fmt::format("validation failed ({})", ResultToString(result)));
+					return fail(fmt::format("validation failed ({})", ResultToString(result)));
 
 				m_Options = options;
 				return true;
+			}
+
+			// The numbers the parts' handles are made from: the file's order, or by name what they were before (PartNumbers).
+			void NumberParts()
+			{
+				const nlohmann::json last = m_Context.LastDetails.value_or(nlohmann::json());
+				const PartNumbers::Sources sources = { last, !m_Context.LastDetails, m_Context.PartNumbers, m_Context.PartNumbersPulled,
+					m_Data->asset.generator ? m_Data->asset.generator : "" };
+				m_Parts.emplace(sources, m_Settings.KeepPartNumbers);
+				const auto assign = [this](ModelPartKind kind, cgltf_size count, const auto& getName)
+				{
+					std::vector<std::string> names(count);
+					for (cgltf_size index = 0; index < count; index++)
+						names[index] = getName(index);
+					m_Parts->Assign(kind, std::move(names));
+				};
+				const auto text = [](const char* name) { return std::string(name ? name : ""); };
+				assign(ModelPartKind::Mesh, m_Data->meshes_count, [&](cgltf_size index) { return text(m_Data->meshes[index].name); });
+				assign(ModelPartKind::Material, m_Data->materials_count, [&](cgltf_size index) { return text(m_Data->materials[index].name); });
+				assign(ModelPartKind::Animation, m_Data->animations_count, [&](cgltf_size index) { return text(m_Data->animations[index].name); });
+				assign(ModelPartKind::Image, m_Data->images_count, [&](cgltf_size index)
+				{
+					// An image without a name is known by its file's.
+					const cgltf_image& image = m_Data->images[index];
+					std::string name = text(image.name);
+					if (name.empty() && image.uri && !std::string_view(image.uri).starts_with("data:"))
+					{
+						name = image.uri;
+						name.resize(cgltf_decode_uri(name.data()));
+						name = name.substr(name.find_last_of("/\\") + 1);
+					}
+					// Blender names an image by its file, and writes the name without the extension: only one of these, since what follows a
+					// dot is otherwise a part of the name ("Wood.Normal", "Wood.001").
+					for (const std::string_view extension : { ".png", ".jpg", ".jpeg", ".webp", ".ktx2" })
+					{
+						if (name.size() > extension.size() && StringUtils::ToLower(std::string_view(name).substr(name.size() - extension.size())) == extension)
+						{
+							name.resize(name.size() - extension.size());
+							break;
+						}
+					}
+					return name;
+				});
+
+				std::vector<uint8_t> joints(m_Data->nodes_count, 0);
+				for (cgltf_size skin = 0; skin < m_Data->skins_count; skin++)
+				{
+					for (cgltf_size joint = 0; joint < m_Data->skins[skin].joints_count; joint++)
+						joints[cgltf_node_index(m_Data.get(), m_Data->skins[skin].joints[joint])] = 1;
+				}
+				assign(ModelPartKind::Node, m_Data->nodes_count, [&](cgltf_size index)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					return fmt::format("{} {}", node.mesh ? "Mesh" : joints[index] ? "Joint" : "Node", text(node.name));
+				});
 			}
 
 			// EXT_meshopt_compression: a view's data is stored compressed in another buffer (the view's own buffer is then only
@@ -735,7 +994,7 @@ namespace Strata
 
 			void Warn(const std::string& message)
 			{
-				m_Result.Warnings.push_back(message);
+				m_Warnings->push_back(message);
 			}
 
 			std::string GetName(const char* name, std::string_view kind, cgltf_size index) const
@@ -850,7 +1109,8 @@ namespace Strata
 					settings.Filter = texture.sampler->mag_filter == cgltf_filter_type_nearest ? TextureFilter::Nearest : TextureFilter::Linear;
 				}
 
-				const std::string key = fmt::format("Texture/{}/{}/{}{}", imageIndex, TextureUsageToString(usage), static_cast<int>(settings.Wrap), static_cast<int>(settings.Filter));
+				const std::string key = fmt::format("Texture/{}/{}/{}{}", m_Parts->Get(ModelPartKind::Image, imageIndex), TextureUsageToString(usage),
+					static_cast<int>(settings.Wrap), static_cast<int>(settings.Filter));
 				auto existing = m_TextureHandles.find(key);
 				if (existing != m_TextureHandles.end())
 					return existing->second;
@@ -940,7 +1200,7 @@ namespace Strata
 						m_SkippedFeatures.insert("texture coordinate rotation (KHR_texture_transform)");
 				}
 
-				const std::string key = fmt::format("Material/{}", index);
+				const std::string key = fmt::format("Material/{}", m_Parts->Get(ModelPartKind::Material, index));
 				ImportedSubAsset subAsset;
 				subAsset.Key = key;
 				subAsset.Name = name;
@@ -1225,7 +1485,7 @@ namespace Strata
 						std::string name = GetName(node->name, "Node", nodeIndex);
 						if (!usedNames.insert(name).second)
 						{
-							name = fmt::format("{}_{}", name, nodeIndex);
+							name = fmt::format("{}_{}", name, m_Parts->Get(ModelPartKind::Node, nodeIndex));
 							while (!usedNames.insert(name).second)
 								name += "_";
 						}
@@ -1270,6 +1530,7 @@ namespace Strata
 				subAsset.Type = AssetType::Skeleton;
 				subAsset.Data = skeleton->Serialize();
 				m_Result.SubAssets.push_back(std::move(subAsset));
+				m_Skeleton = std::move(skeleton);
 				m_SkeletonHandle = DeriveSubAssetHandle(m_Context.Handle, "Skeleton");
 
 				for (cgltf_size skinIndex = 0; skinIndex < m_Data->skins_count; skinIndex++)
@@ -1739,88 +2000,334 @@ namespace Strata
 			// Animations
 			////////////////////////////////////////////////////////////////////////////////
 
-			// One clip per animation ("Animation/<name>", or "Animation/<index>" for animations without a unique name), of the
-			// channels that move nodes of the skeleton; keys interpolation reproduces are reduced.
+			// The model's clips: one per animation of its file ("Animation/<name>", or "Animation/<index>" for animations without a
+			// unique name) and those kept beside it (ModelClipFile), of the channels that move nodes of the skeleton; keys
+			// interpolation reproduces are reduced.
 			void ImportAnimations()
 			{
+				m_Warnings = &m_Result.CompanionWarnings;
+				// Read first, whatever the model is: the import depends on it from then on, also while there is none.
+				const ModelClipFile clipFile = ReadClipFile();
+				if (!clipFile.Blend.empty())
+					m_Result.CompanionDetails["Blend"] = clipFile.Blend;
 				if (m_NodeJoints.empty())
-					return; // No skeleton: nothing an animation could move was imported
-				std::map<std::string, uint32_t> nameCounts;
+				{
+					// No skeleton: nothing an animation could move was imported.
+					if (std::any_of(clipFile.Clips.begin(), clipFile.Clips.end(), [](const ModelClip& clip) { return clip.Origin != ModelClipOrigin::Model; }))
+						Warn(fmt::format("The clips in '{}' were not imported: the model has no joints they could move", GetClipFileName()));
+					m_Warnings = &m_Result.Warnings;
+					return;
+				}
+				const std::vector<ModelOwnClip> own = ListClips(*m_Data);
+				nlohmann::json ownClips = nlohmann::json::array();
+				for (const ModelOwnClip& clip : own)
+					ownClips.push_back({ { "Key", StringUtils::MakeValidUTF8(clip.Key) }, { "Name", StringUtils::MakeValidUTF8(clip.Name) } });
+				m_Result.CompanionDetails["OwnClips"] = std::move(ownClips);
+				m_Result.CompanionDetails["Bones"] = m_Data->skins_count > 0;
 				for (cgltf_size index = 0; index < m_Data->animations_count; index++)
 				{
-					if (m_Data->animations[index].name && m_Data->animations[index].name[0])
-						nameCounts[m_Data->animations[index].name]++;
+					const cgltf_animation& animation = m_Data->animations[index];
+					if (std::any_of(animation.channels, animation.channels + animation.channels_count,
+							[](const cgltf_animation_channel& channel) { return channel.target_path == cgltf_animation_path_type_weights; }))
+						m_SkippedFeatures.insert("morph target animation");
+				}
+				for (cgltf_size index = 0; index < m_Data->nodes_count; index++)
+				{
+					const cgltf_node& node = m_Data->nodes[index];
+					if (m_NodeSelection[index] == GltfNodeSelection::Imported && ((node.camera && m_Settings.ImportCameras) || (node.light && m_Settings.ImportLights)))
+						m_Result.CompanionDetails["CamerasOrLights"] = true;
 				}
 
-				for (cgltf_size animationIndex = 0; animationIndex < m_Data->animations_count; animationIndex++)
+				const std::vector<ModelClipFile::ListedClip> list = clipFile.List(own);
+				std::vector<ImportedClip> clips;
+				clips.reserve(list.size());
+				for (size_t index = 0; index < list.size(); index++)
 				{
+					const ModelClipFile::ListedClip& listed = list[index];
+					// The model's own clips come first, in the file's order.
+					const cgltf_animation* animation = index < own.size() ? &m_Data->animations[index] : nullptr;
+					Ref<AnimationClip> clip;
+					ModelClipOrigin origin = listed.Origin;
+					if (listed.Origin == ModelClipOrigin::Blender)
+						clip = ReadClipKeys(*listed.Entry);
+					if (!clip && animation && !m_Context.IsCancelled())
+					{
+						clip = CreateClip(listed.Name, *m_Data, *animation, m_NodeJoints);
+						origin = ModelClipOrigin::Model;
+						if (clip && listed.Origin == ModelClipOrigin::Blender)
+							Warn(fmt::format("The model's own clip plays as '{}' instead", listed.Name));
+					}
 					if (m_Context.IsCancelled())
 						return; // Run fails the import
-					const cgltf_animation& animation = m_Data->animations[animationIndex];
-					const std::string name = GetName(animation.name, "Animation", animationIndex);
-					const bool uniqueName = animation.name && animation.name[0] && nameCounts[animation.name] == 1;
-					const std::string key = uniqueName ? fmt::format("Animation/{}", name) : fmt::format("Animation/{}", animationIndex);
+					clips.push_back({ &listed, std::move(clip), origin });
+				}
+				MirrorClips(clips);
+				MeasureClips(clips);
+				if (m_Context.IsCancelled())
+					return;
 
-					std::vector<AnimationChannelData> channels;
-					std::set<std::pair<JointIndex, int>> animated;
-					for (cgltf_size channelIndex = 0; channelIndex < animation.channels_count; channelIndex++)
+				// The animator plays the first clip of the model's own file, whatever lies beside it: the model never depends on it.
+				// First is what was first when the file was imported first.
+				for (const size_t index : m_Parts->GetOrder(ModelPartKind::Animation))
+				{
+					if (m_DefaultClip.IsValid())
+						break;
+					bool imports = clips[index].Clip != nullptr;
+					if (imports && clips[index].Origin != ModelClipOrigin::Model)
 					{
-						// A long baked animation is seconds of unpacking and key reduction: checked per channel, and within the
-						// reduction.
-						if (m_Context.IsCancelled())
-							return; // Run fails the import
-						const cgltf_animation_channel& source = animation.channels[channelIndex];
-						if (source.target_path == cgltf_animation_path_type_weights)
-						{
-							m_SkippedFeatures.insert("morph target animation");
-							continue;
-						}
-						std::optional<AnimationChannelData> channel = ReadChannel(source, name);
-						if (!channel)
-							continue;
-						const JointIndex joint = m_NodeJoints[cgltf_node_index(m_Data.get(), source.target_node)];
-						if (!animated.insert({ joint, static_cast<int>(channel->Path) }).second)
-						{
-							Warn(fmt::format("Animation '{}' animates the {} of '{}' twice; the first channel is kept", name, AnimationPathToString(channel->Path), channel->Target));
-							continue;
-						}
-						if (!AnimationClip::ReduceKeys(*channel, [this]() { return m_Context.IsCancelled(); }))
-							return; // Cancelled: Run fails the import
-						channels.push_back(std::move(*channel));
+						std::vector<std::string> ignored;
+						m_Warnings = &ignored;
+						imports = CreateClip(list[index].Name, *m_Data, m_Data->animations[index], m_NodeJoints) != nullptr;
+						m_Warnings = &m_Result.CompanionWarnings;
 					}
-					if (channels.empty())
-					{
-						Warn(fmt::format("Animation '{}' has no channel that moves a node; skipped", name));
-						continue;
-					}
+					if (imports)
+						m_DefaultClip = DeriveSubAssetHandle(m_Context.Handle, fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, own[index].Key));
+				}
 
-					std::string error;
-					Ref<AnimationClip> clip = AnimationClip::Create(name, std::move(channels), &error);
-					if (!clip)
-					{
-						Warn(fmt::format("Animation '{}' skipped: {}", name, error));
+				nlohmann::json origins = nlohmann::json::object(); // Of the clips that are not the model's own
+				nlohmann::json mirrors = nlohmann::json::object(); // What the mirrored ones were made from
+				for (const ImportedClip& clip : clips)
+				{
+					if (!clip.Clip)
 						continue;
-					}
 					ImportedSubAsset subAsset;
-					subAsset.Key = key;
-					subAsset.Name = name;
+					subAsset.Key = fmt::format("{}{}", ModelClipFile::c_SubAssetPrefix, clip.Listed->Key);
+					subAsset.Name = clip.Listed->Name;
 					subAsset.Type = AssetType::AnimationClip;
-					subAsset.Data = clip->Serialize();
+					subAsset.Data = clip.Clip->Serialize();
+					if (clip.Origin == ModelClipOrigin::Model)
+						m_OwnClips.emplace_back(subAsset.Key, clip.Clip);
 					m_Result.SubAssets.push_back(std::move(subAsset));
-					m_ClipHandles.push_back(DeriveSubAssetHandle(m_Context.Handle, key));
+					if (clip.Origin != ModelClipOrigin::Model)
+						origins[StringUtils::MakeValidUTF8(clip.Listed->Key)] = ModelClipOriginToString(clip.Origin);
+					if (clip.Origin == ModelClipOrigin::Mirror)
+						mirrors[StringUtils::MakeValidUTF8(clip.Listed->Key)] = StringUtils::MakeValidUTF8(clip.Listed->Entry->MirrorOf);
+				}
+				m_Result.CompanionDetails["Origins"] = std::move(origins);
+				if (!mirrors.empty())
+					m_Result.CompanionDetails["Mirrors"] = std::move(mirrors);
+				m_Warnings = &m_Result.Warnings;
+			}
+
+			// The clips beside the model; none when there is no such file or it cannot be read.
+			ModelClipFile ReadClipFile()
+			{
+				const std::optional<std::vector<uint8_t>> bytes = ReadImportCompanion(m_Context, m_Result, std::string(ModelClipFile::c_Extension));
+				std::string error;
+				std::optional<ModelClipFile> file = bytes ? ModelClipFile::Deserialize(*bytes, &error) : std::nullopt;
+				if (bytes && !file)
+				{
+					Warn(fmt::format("The clips in '{}' were not imported: {}. The model has only the clips of its own file until this one is back from version control, "
+						"or opened with the Strata that wrote it", GetClipFileName(), error));
+				}
+				return file ? std::move(*file) : ModelClipFile();
+			}
+
+			std::string GetClipFileName() const { return FileSystem::ToUTF8(GetModelClipFilePath(m_Context.SourcePath).filename()); }
+
+			// A clip from the keys Blender exported for it; null, with a warning, when they cannot be used.
+			Ref<AnimationClip> ReadClipKeys(const ModelClip& clip)
+			{
+				if (clip.Keys.empty())
+				{
+					Warn(fmt::format("The keys of the clip '{}' in '{}' are damaged and were not imported: bring the file back from version control", clip.Name, GetClipFileName()));
+					return nullptr;
+				}
+				ImportResult ignored;
+				GltfImport keys(m_Context, ignored);
+				keys.m_FileData = clip.Keys;
+				std::string reason;
+				if (!keys.Parse(reason))
+				{
+					Warn(fmt::format("The keys of the clip '{}' from Blender were not imported: {}", clip.Name, reason));
+					return nullptr;
+				}
+				if (keys.m_Data->animations_count == 0)
+				{
+					Warn(fmt::format("The clip '{}' from Blender has no animation", clip.Name));
+					return nullptr;
+				}
+
+				// Its nodes are the model's joints by name, whatever their order.
+				std::map<std::string_view, JointIndex> joints;
+				for (size_t joint = 0; joint < m_JointNames.size(); joint++)
+					joints.emplace(m_JointNames[joint], static_cast<JointIndex>(joint));
+				std::vector<JointIndex> nodeJoints(keys.m_Data->nodes_count, c_NoJoint);
+				for (cgltf_size node = 0; node < keys.m_Data->nodes_count; node++)
+				{
+					const auto joint = joints.find(keys.m_Data->nodes[node].name ? std::string_view(keys.m_Data->nodes[node].name) : std::string_view());
+					if (joint != joints.end())
+						nodeJoints[node] = joint->second;
+				}
+				const cgltf_animation& animation = keys.FindAction(clip.Action);
+				std::vector<std::string> unknown;
+				for (cgltf_size channel = 0; channel < animation.channels_count; channel++)
+				{
+					const cgltf_node* node = animation.channels[channel].target_node;
+					if (!node || nodeJoints[cgltf_node_index(keys.m_Data.get(), node)] != c_NoJoint)
+						continue;
+					std::string name = node->name ? std::string(node->name) : std::string("(unnamed)");
+					if (std::find(unknown.begin(), unknown.end(), name) == unknown.end())
+						unknown.push_back(std::move(name));
+				}
+				if (!unknown.empty())
+				{
+					constexpr size_t c_MaxNamed = 3;
+					std::string names;
+					for (size_t index = 0; index < std::min(unknown.size(), c_MaxNamed); index++)
+						names += fmt::format("{}'{}'", index > 0 ? ", " : "", unknown[index]);
+					if (unknown.size() > c_MaxNamed)
+						names += fmt::format(" and {} more", unknown.size() - c_MaxNamed);
+					Warn(fmt::format("The clip '{}' from Blender moves {}, which are no joints of the model: left out", clip.Name, names));
+				}
+				return CreateClip(clip.Name, *keys.m_Data, animation, nodeJoints, true);
+			}
+
+			// The animation of an action, in a file that has one at least. Exporters may add other actions that move the same bones: the
+			// one asked for goes by its name.
+			const cgltf_animation& FindAction(const std::string& action) const
+			{
+				const cgltf_animation* const first = m_Data->animations;
+				const cgltf_animation* const end = first + m_Data->animations_count;
+				const cgltf_animation* const named = std::find_if(first, end, [&action](const cgltf_animation& candidate) { return candidate.name && action == candidate.name; });
+				return named != end ? *named : *first;
+			}
+
+			// Makes the mirrored clips of the list from the clips they follow.
+			void MirrorClips(std::vector<ImportedClip>& clips)
+			{
+				std::optional<ClipMirror> mirror;
+				for (ImportedClip& clip : clips)
+				{
+					const ModelClipFile::ListedClip& listed = *clip.Listed;
+					if (listed.Origin != ModelClipOrigin::Mirror || clip.Clip)
+						continue;
+					const auto source = std::find_if(clips.begin(), clips.end(), [&](const ImportedClip& other)
+					{
+						return other.Listed->Key == listed.Entry->MirrorOf && other.Listed->Origin != ModelClipOrigin::Mirror;
+					});
+					if (source == clips.end())
+					{
+						Warn(fmt::format("The clip '{}' mirrors '{}', which the model does not have; left out", listed.Name, listed.Entry->MirrorOf));
+						continue;
+					}
+					if (!source->Clip)
+					{
+						Warn(fmt::format("The clip '{}' is left out too, because it mirrors '{}'", listed.Name, source->Listed->Name));
+						continue;
+					}
+					if (!mirror)
+						mirror.emplace(*m_Skeleton, CollectInverseBind());
+					std::string error;
+					std::optional<std::vector<AnimationChannelData>> channels = mirror->Mirror(*source->Clip, [this]() { return m_Context.IsCancelled(); }, &error);
+					for (size_t index = 0; channels && index < channels->size(); index++)
+						AnimationClip::ReduceKeys((*channels)[index], [this]() { return m_Context.IsCancelled(); });
+					if (m_Context.IsCancelled())
+						return;
+					clip.Clip = channels ? AnimationClip::Create(listed.Name, std::move(*channels), &error) : nullptr;
+					if (!clip.Clip)
+						Warn(fmt::format("The mirrored clip '{}' was not made: {}", listed.Name, error));
 				}
 			}
 
-			// A channel of a node of the skeleton: its sampler's times and values (cubic splines: three per key).
-			std::optional<AnimationChannelData> ReadChannel(const cgltf_animation_channel& source, const std::string& animationName)
+			// Stores in the clips that are not the model's own what their feet do (ClipAnalysis), so that they keep step with others.
+			// The model's own stay as they are: a game that plays them would hear footsteps it never had.
+			void MeasureClips(std::vector<ImportedClip>& clips)
+			{
+				std::optional<ClipAnalysis> analysis;
+				for (ImportedClip& clip : clips)
+				{
+					if (!clip.Clip || clip.Origin == ModelClipOrigin::Model)
+						continue;
+					if (!analysis)
+						analysis.emplace(*m_Skeleton);
+					std::optional<ClipFacts> facts = analysis->Analyze(*clip.Clip, nullptr, [this]() { return m_Context.IsCancelled(); });
+					if (m_Context.IsCancelled())
+						return;
+					std::string error;
+					if (facts && !clip.Clip->SetFacts(std::move(*facts), &error))
+						Warn(fmt::format("The steps of the clip '{}' were not measured: {}", clip.Listed->Name, error));
+				}
+			}
+
+			// Per joint the inverse bind matrix of the first skin that binds it.
+			std::vector<std::optional<glm::mat4>> CollectInverseBind() const
+			{
+				std::vector<std::optional<glm::mat4>> matrices(m_JointNames.size());
+				for (cgltf_size skin = 0; skin < m_Data->skins_count; skin++)
+				{
+					const auto binding = m_Skins.find(&m_Data->skins[skin]);
+					for (size_t joint = 0; binding != m_Skins.end() && joint < binding->second.Joints.size(); joint++)
+					{
+						std::optional<glm::mat4>& matrix = matrices[binding->second.Joints[joint]];
+						if (!matrix)
+							matrix = binding->second.InverseBindMatrices[joint];
+					}
+				}
+				return matrices;
+			}
+
+			// The clip of an animation of `data` (the model's file, or a clip's keys), whose nodes move the joints `nodeJoints` names;
+			// null, with a warning, when nothing of it can be used, and once cancelled. `fromStart`: the first key moves to 0 and the
+			// others with it (an action that starts at frame 1, or a hundred frames into the timeline).
+			Ref<AnimationClip> CreateClip(const std::string& name, const cgltf_data& data, const cgltf_animation& animation, const std::vector<JointIndex>& nodeJoints,
+				bool fromStart = false)
+			{
+				std::vector<AnimationChannelData> channels;
+				std::set<std::pair<JointIndex, int>> animated;
+				for (cgltf_size channelIndex = 0; channelIndex < animation.channels_count; channelIndex++)
+				{
+					// A long baked animation is seconds of unpacking and key reduction: checked per channel, and within the
+					// reduction.
+					if (m_Context.IsCancelled())
+						return nullptr;
+					const cgltf_animation_channel& source = animation.channels[channelIndex];
+					if (source.target_path == cgltf_animation_path_type_weights)
+						continue; // ImportAnimations says so of the model's own
+					const JointIndex joint = source.target_node ? nodeJoints[cgltf_node_index(&data, source.target_node)] : c_NoJoint;
+					std::optional<AnimationChannelData> channel = joint != c_NoJoint ? ReadChannel(source, m_JointNames[joint], name) : std::nullopt;
+					if (!channel)
+						continue;
+					if (!animated.insert({ joint, static_cast<int>(channel->Path) }).second)
+					{
+						Warn(fmt::format("Animation '{}' animates the {} of '{}' twice; the first channel is kept", name, AnimationPathToString(channel->Path), channel->Target));
+						continue;
+					}
+					if (!AnimationClip::ReduceKeys(*channel, [this]() { return m_Context.IsCancelled(); }))
+						return nullptr;
+					channels.push_back(std::move(*channel));
+				}
+				if (channels.empty())
+				{
+					Warn(fmt::format("Animation '{}' has no channel that moves a node; skipped", name));
+					return nullptr;
+				}
+				if (fromStart)
+				{
+					float start = channels.front().Times.front();
+					for (const AnimationChannelData& channel : channels)
+						start = std::min(start, channel.Times.front());
+					for (AnimationChannelData& channel : channels)
+					{
+						for (float& time : channel.Times)
+							time -= start;
+					}
+				}
+				std::string error;
+				Ref<AnimationClip> clip = AnimationClip::Create(name, std::move(channels), &error);
+				if (!clip)
+					Warn(fmt::format("Animation '{}' skipped: {}", name, error));
+				return clip;
+			}
+
+			// A channel that moves `joint`: its sampler's times and values (cubic splines: three per key).
+			std::optional<AnimationChannelData> ReadChannel(const cgltf_animation_channel& source, const std::string& joint, const std::string& animationName)
 			{
 				const cgltf_animation_sampler* sampler = source.sampler;
-				if (!source.target_node || !sampler || !sampler->input || !sampler->output
-					|| m_NodeJoints[cgltf_node_index(m_Data.get(), source.target_node)] == c_NoJoint)
+				if (!sampler || !sampler->input || !sampler->output)
 					return std::nullopt;
 				AnimationChannelData channel;
-				const JointIndex joint = m_NodeJoints[cgltf_node_index(m_Data.get(), source.target_node)];
-				channel.Target = m_JointNames[joint];
+				channel.Target = joint;
 				cgltf_type valueType = cgltf_type_vec3;
 				switch (source.target_path)
 				{
@@ -1872,6 +2379,7 @@ namespace Strata
 					for (float& value : channel.Values)
 						value *= m_Settings.Scale;
 				}
+				AnimationClip::AlignRotationKeys(channel);
 				return channel;
 			}
 #endif
@@ -2076,7 +2584,8 @@ namespace Strata
 						continue;
 					}
 					// Entity ids derive from the model handle, so re-imports produce the same ids.
-					Entity entity = scene.CreateEntityWithUUID(DeriveSubAssetHandle(m_Context.Handle, fmt::format("Node/{}", nodeIndex)), GetName(node.name, "Node", nodeIndex));
+					const UUID id = DeriveSubAssetHandle(m_Context.Handle, fmt::format("Node/{}", m_Parts->Get(ModelPartKind::Node, nodeIndex)));
+					Entity entity = scene.CreateEntityWithUUID(id, GetName(node.name, "Node", nodeIndex));
 					if (!entity)
 					{
 						outError = "the model has more nodes than a scene can hold";
@@ -2143,7 +2652,7 @@ namespace Strata
 					// The model's animator: its skeleton, playing the first animation (a controller can take over).
 					AnimatorComponent& animator = root.AddComponent<AnimatorComponent>();
 					animator.Skeleton = m_SkeletonHandle;
-					animator.Clip = m_ClipHandles.empty() ? UUID::Null() : m_ClipHandles.front();
+					animator.Clip = m_DefaultClip;
 				}
 #else
 				if (m_Data->animations_count > 0)
@@ -2160,6 +2669,7 @@ namespace Strata
 		private:
 			const ImportContext& m_Context;
 			ImportResult& m_Result;
+			std::vector<std::string>* m_Warnings = &m_Result.Warnings;
 			ImportSettings m_Settings;
 			std::vector<GltfNodeSelection> m_NodeSelection; // Per node of the file (SelectNodes)
 			std::vector<uint8_t> m_MeshLeftOut;             // Per mesh: only nodes left out draw it (CollectMeshSkins)
@@ -2167,6 +2677,8 @@ namespace Strata
 			cgltf_options m_Options = {};
 			std::vector<uint8_t> m_FileData; // Declared before m_Data: destroyed after it
 			std::unique_ptr<cgltf_data, CgltfDataDeleter> m_Data;
+
+			std::optional<PartNumbers> m_Parts; // NumberParts
 
 			std::map<std::string, AssetHandle> m_TextureHandles;
 			std::map<const cgltf_material*, AssetHandle> m_MaterialHandles;
@@ -2180,7 +2692,11 @@ namespace Strata
 			std::vector<glm::mat4> m_JointRestModel; // Per joint, its rest transform relative to the model's root
 			AssetHandle m_SkeletonHandle = UUID::Null();
 			std::map<const cgltf_skin*, MeshSkinBinding> m_Skins; // Empty joints: the skin cannot be used
-			std::vector<AssetHandle> m_ClipHandles;
+#if ST_WITH_ANIMATION
+			AssetHandle m_DefaultClip = UUID::Null(); // What the model's animator plays
+			Ref<Skeleton> m_Skeleton;
+			std::vector<std::pair<std::string, Ref<AnimationClip>>> m_OwnClips; // Of the model's own animations, by their sub-assets' keys
+#endif
 		};
 
 	}
@@ -2196,6 +2712,7 @@ namespace Strata
 			{ "BaseColorFactorsAreSRGB", false },
 			{ "ImportCameras", true },
 			{ "ImportLights", true },
+			{ "KeepPartNumbers", true },
 			{ "MaxTextureSize", 0 },
 			{ "TextureCompression", TextureCompressionToString(TextureCompression::Auto) },
 			{ "TextureQuality", TextureQualityToString(TextureQuality::High) },
@@ -2256,7 +2773,10 @@ namespace Strata
 					"separated by commas, * for any run of characters and ? for one, in either case. Empty: every node")
 			.String("ExcludeNodes", "").DisplayName("Exclude Nodes")
 				.Tooltip("Leave these nodes out, with everything under them (e.g. a character's spare weapons): node names separated by "
-					"commas, * for any run of characters and ? for one, in either case. Meshes only they draw are not imported");
+					"commas, * for any run of characters and ? for one, in either case. Meshes only they draw are not imported")
+			.Bool("KeepPartNumbers", defaults.KeepPartNumbers).DisplayName("Keep Parts in Place")
+				.Tooltip("When the file is exported again and lists its meshes, materials and nodes in another order, as Blender may write them, "
+					"find each by its name: what scenes and prefabs use stays the same part. Off takes the order of the file as it is now");
 		return properties;
 	}
 
@@ -2426,6 +2946,115 @@ namespace Strata
 	{
 		GltfImport import(context, result);
 		return import.Run(outError);
+	}
+
+	std::vector<std::string> GltfImporter::GetCompanionExtensions() const
+	{
+		return { std::string(ModelClipFile::c_Extension) };
+	}
+
+	bool GltfImporter::IsFromCompanions(std::string_view subAssetKey) const
+	{
+		return subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix);
+	}
+
+	std::optional<std::vector<uint8_t>> GltfImporter::MoveCompanion(std::string_view extension, std::span<const uint8_t> bytes, const std::filesystem::path& from,
+		const std::filesystem::path& to, const std::function<std::filesystem::path(const std::filesystem::path&)>& findMoved) const
+	{
+		if (extension != ModelClipFile::c_Extension)
+			return std::nullopt;
+		std::vector<std::string> damaged;
+		std::optional<ModelClipFile> file = ModelClipFile::Deserialize(bytes, nullptr, &damaged);
+		// Written again, clips whose keys are damaged would lose them for good.
+		if (!file || file->Blend.empty() || !damaged.empty())
+			return std::nullopt;
+		const std::filesystem::path before = ModelClipFile::ResolveLink(file->Blend, from.parent_path());
+		if (before.empty())
+			return std::nullopt;
+		const std::filesystem::path folder = to.parent_path().lexically_normal();
+		const std::string link = FileSystem::ToUTF8(findMoved(before).lexically_relative(folder));
+		if (link == file->Blend || ModelClipFile::ResolveLink(link, folder).empty())
+			return std::nullopt;
+		file->Blend = link;
+		return file->Serialize();
+	}
+
+	bool GltfImporter::ImportCompanions(const ImportContext& context, ImportResult& result, std::string* outError) const
+	{
+		return GltfImport(context, result).RunClips(outError);
+	}
+
+	ModelClipOrigin GltfImporter::FindClipOrigin(const nlohmann::json& importRecord, std::string_view subAssetKey)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		const nlohmann::json* origins = details && details->is_object() ? JsonUtils::Find(*details, "Origins") : nullptr;
+		if (!origins || !origins->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
+			return ModelClipOrigin::Model;
+		const std::string text = JsonUtils::GetString(*origins, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
+		for (ModelClipOrigin origin : { ModelClipOrigin::Blender, ModelClipOrigin::Mirror })
+		{
+			if (text == ModelClipOriginToString(origin))
+				return origin;
+		}
+		return ModelClipOrigin::Model;
+	}
+
+	std::string GltfImporter::FindMirrorSource(const nlohmann::json& importRecord, std::string_view subAssetKey)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		const nlohmann::json* mirrors = details && details->is_object() ? JsonUtils::Find(*details, "Mirrors") : nullptr;
+		if (!mirrors || !mirrors->is_object() || !subAssetKey.starts_with(ModelClipFile::c_SubAssetPrefix))
+			return {};
+		return JsonUtils::GetString(*mirrors, std::string(subAssetKey.substr(ModelClipFile::c_SubAssetPrefix.size())));
+	}
+
+	bool GltfImporter::HasBones(const nlohmann::json& importRecord)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		return details && details->is_object() && JsonUtils::GetBool(*details, "Bones", false);
+	}
+
+	std::string GltfImporter::FindBlend(const nlohmann::json& importRecord)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		std::string link = details && details->is_object() ? JsonUtils::GetString(*details, "Blend") : std::string();
+		return ModelClipFile::IsLink(link) ? link : std::string(); // The record lies in the project's folder
+	}
+
+	Ref<AnimationClip> GltfImporter::ReadClip(std::span<const uint8_t> glb, const std::string& action, std::string* outError)
+	{
+#if ST_WITH_ANIMATION
+		const ImportContext context;
+		ImportResult ignored;
+		return GltfImport(context, ignored).RunClip(glb, action, outError);
+#else
+		(void)glb;
+		(void)action;
+		if (outError)
+			*outError = "Strata was built without animation";
+		return nullptr;
+#endif
+	}
+
+	bool GltfImporter::HasCamerasOrLights(const nlohmann::json& importRecord)
+	{
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		return details && details->is_object() && JsonUtils::GetBool(*details, "CamerasOrLights", false);
+	}
+
+	std::vector<ModelOwnClip> GltfImporter::FindOwnClips(const nlohmann::json& importRecord)
+	{
+		std::vector<ModelOwnClip> clips;
+		const nlohmann::json* details = JsonUtils::Find(importRecord, "CompanionDetails");
+		const nlohmann::json* own = details && details->is_object() ? JsonUtils::Find(*details, "OwnClips") : nullptr;
+		if (!own || !own->is_array())
+			return clips;
+		for (const nlohmann::json& clip : *own)
+		{
+			if (clip.is_object())
+				clips.push_back({ JsonUtils::GetString(clip, "Key"), JsonUtils::GetString(clip, "Name") });
+		}
+		return clips;
 	}
 
 	uint64_t GltfImporter::EstimateImportMemory(const ImportEstimateSource& source, const nlohmann::json& settings) const

@@ -101,8 +101,8 @@ namespace Strata
 		// it drew (the tree's row for a rename started there, else the tile or list row, else the tree's row); nullopt while
 		// none of them is in view.
 		std::optional<ItemRect> GetRenameTileRect() const;
-		// The name a grid tile of the asset showed in the last frame it was drawn, cut to the tile's width (empty when it was not
-		// drawn): for tests.
+		// The name a grid tile of the asset showed in the last frame it was drawn, cut to the tile's width, a '\n' between two
+		// lines (empty when it was not drawn): for tests.
 		std::string GetShownTileTitle(AssetHandle asset) const;
 		// The selection: an asset (null when a folder or nothing is selected) and a folder (empty when none is).
 		AssetHandle GetSelectedAsset() const { return m_Selected; }
@@ -126,6 +126,8 @@ namespace Strata
 			std::string Title;    // The name a tile shows (without the file's extension)
 			std::string ListName; // The list's name column: icon and file name
 			std::string TypeName;
+			std::string TypeTooltip; // Its type, and what it holds where that is less than usual
+			std::string Unplaceable; // Why a model cannot be added to the scene; empty: it can
 		};
 
 		void DrawToolbar(EditorPanelContext& context, EditorAssetManager& assets);
@@ -144,7 +146,7 @@ namespace Strata
 		// The interactions of an item just drawn (its selectable is the last item; `activated`: what it returned): selection,
 		// double-click, drag and drop, context menu, tooltip.
 		void HandleItem(EditorPanelContext& context, size_t index, bool activated);
-		void DrawItemMenu(EditorPanelContext& context, const AssetBrowserItem& item);
+		void DrawItemMenu(EditorPanelContext& context, const AssetBrowserItem& item, const ItemLabels& labels);
 		// A folder's context menu; `inTree` for the folder tree's (its Rename opens the name field over the tree's row).
 		void DrawFolderMenu(EditorPanelContext& context, const std::string& folder, bool inTree = false);
 		void DrawBackgroundMenu(EditorPanelContext& context);
@@ -183,19 +185,24 @@ namespace Strata
 		void CreateEffect(EditorPanelContext& context, EditorAssetManager& assets, std::string_view preset);
 		// Once the effect CreateEffect asked for is written: selects it and renames it in place, if its project is still open.
 		void FollowCreatedEffect(EditorPanelContext& context);
-		void RebuildLabels();
+		void RebuildLabels(const EditorAssetManager* assets);
 		// Once the folder rename the runner ran ended: the selection and the open folder follow a moved folder.
 		void FollowFolderRename();
-		// The item's tile title, cut with an ellipsis to the width (cached per width).
-		const std::string& GetTileTitle(size_t index, float width);
+		// The item's tile title for this width, in up to two lines (UI::WrapName) or one (cached until either changes).
+		const std::string& GetTileTitle(size_t index, float width, bool twoLines);
+		// Whether a title of the listing is wider than the width: the tiles then have room for two lines.
+		bool HasLongTitle(float width);
 	private:
 		AssetBrowserView m_View;
 		const EditorAssetManager* m_ViewAssets = nullptr; // The manager the view was built for
 		uint64_t m_ViewProjectGeneration = 0;             // And its project (EditorContext::GetProjectGeneration)
 		std::vector<ItemLabels> m_Labels;                // Per item of the view
 		std::vector<std::string> m_FolderLabels;         // Per folder row of the view
-		std::vector<std::string> m_TileTitles;           // Per item, cut to m_TileTitleWidth
+		std::vector<std::string> m_TileTitles;           // Per item, for m_TileTitleWidth and m_TileTitlesWrap
 		float m_TileTitleWidth = 0.0f;
+		bool m_TileTitlesWrap = false;
+		std::optional<bool> m_HasLongTitle; // For m_LongTitleWidth
+		float m_LongTitleWidth = 0.0f;
 
 		ViewMode m_Mode = ViewMode::Grid;
 		float m_TileScale = c_DefaultTileScale;

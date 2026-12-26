@@ -6,6 +6,8 @@
 // confidence of a hit. The includer declares u_Depth (the prepass's depth), u_Normals (its geometric view-space normals,
 // octahedral), u_Surface (its surface target) and Include/Scene.slang's frame constants and samplers first.
 
+#include "Include/PlanarSurfaces.slang"
+
 static const float c_FarDistance = 10000.0; // How far rays away from the camera reach before the screen's edges cut them
 // How far behind a surface a ray may be at the first point behind it and still hit it: what the ray's depth changed by
 // since its previous point (it crossed the surface in between), plus the larger of these margins (the surface's own depth
@@ -15,6 +17,43 @@ static const float c_ThicknessScale = 0.02;
 // A hit whose ray would have gone on beyond the screen's edge fades over the last this fraction of the screen's smaller side
 // the ray has left to its exit: what it would have met there is unknown.
 static const float c_EdgeFade = 0.1;
+
+// The planes the frame shows, in frames that show some (ReflectionParams.x above 1).
+StructuredBuffer<PlanarSurfaceBuffer> u_PlanarSurfaces : register(t28);
+
+// Whether planes claim all of a pixel's reflection (GetPlaneClaim): Effects/PlanarSurfacesMerge.comp then shows none of a trace's.
+bool IsClaimedByPlane(int2 pixel)
+{
+	float depth = u_Depth.Load(int3(pixel, 0)).r;
+	if (depth <= 0.0)
+		return false;
+	float4 relative = mul(u_Frame.InverseViewProjection, float4(UVToNDC((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw), depth, 1.0));
+	float3 position = relative.xyz / relative.w;
+	float3 geometricNormal = mul((float3x3)(u_Frame.InverseView), OctahedralDecode(u_Normals.Load(int3(pixel, 0)).xy));
+	float roughness = u_Surface.Load(int3(pixel, 0)).z;
+	uint count = min(u_PlanarSurfaces[0].PlaneCounts.x, ST_MAX_PLANAR_SURFACES);
+	for (uint index = 0u; index < count; index++)
+	{
+		if (GetPlaneClaim(u_PlanarSurfaces[0].Planes[index], position, geometricNormal, roughness) >= 1.0)
+			return true;
+	}
+	return false;
+}
+
+// Whether planes claim every pixel this one's trace reaches: the pixel and, where the result is spread or sampled between pixels, the
+// corners of that reach. Nothing found here would show.
+bool IsOwnedByPlane(int2 pixel, int2 size, int reach)
+{
+	if (!IsClaimedByPlane(pixel))
+		return false;
+	for (uint corner = 0u; corner < 4u; corner++)
+	{
+		int2 offset = int2((corner & 1u) != 0u ? reach : -reach, (corner & 2u) != 0u ? reach : -reach);
+		if (!IsClaimedByPlane(clamp(pixel + offset, int2(0), size - 1)))
+			return false;
+	}
+	return true;
+}
 
 // The view distance (along the camera's forward axis) of a depth: the inverse projection's z and w rows do not depend on x and
 // y (the jitter only offsets them). Only for depths in front of the far plane (above 0, reversed-Z).

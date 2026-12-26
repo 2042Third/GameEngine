@@ -1,0 +1,3 @@
+{"Strata":{"Format":"Prefab","Version":1},"Prefab":{"EntityCount":1,"Entities":[
+{"Components":{"BoxCollider":{"HalfExtents":[1,1.1,1],"Offset":[0,1.1,0]},"Name":{"Name":"Save Point"},"RigidBody":{"AngularDamping":0.05,"CenterOfMassOffset":[0,0,0],"ContinuousCollision":false,"Friction":0.5,"GravityScale":1,"IsTrigger":true,"Layer":0,"LinearDamping":0.05,"LockRotationX":false,"LockRotationY":false,"LockRotationZ":false,"Mass":1,"Restitution":0,"Type":"Static"},"Script":{"Scripts":[{"Class":"SavePoint","Fields":{}}]},"Transform":{"Rotation":[0,0,0,1],"Scale":[1,1,1],"Translation":[0,0,0]}},"ID":"258F0B2190DD82F1"}
+]}}

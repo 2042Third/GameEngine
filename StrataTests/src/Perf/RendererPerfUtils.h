@@ -131,4 +131,32 @@ namespace Strata::Tests::Perf
 		return measurement.GPU->MedianMs;
 	}
 
+	// What a frame costs more than another, in milliseconds.
+	struct FrameCostDifference
+	{
+		double CPUMs = 0.0;
+		double GPUMs = 0.0; // 0 without timestamps
+	};
+
+	// The median difference of the two frames' costs over `rounds` pairs of runs, one of each in turn: what the machine does
+	// meanwhile (clocks, other programs) meets both alike. A negative one is a measurement that failed, never a gain.
+	inline FrameCostDifference MeasureDifference(GPUContext& gpu, const std::function<void()>& base, const std::function<void()>& changed, int rounds = 7)
+	{
+		std::vector<double> cpu;
+		std::vector<double> busy;
+		for (int round = 0; round < rounds; round++)
+		{
+			const FrameMeasurement without = MeasureFrames(gpu, 10, 60, base);
+			const FrameMeasurement with = MeasureFrames(gpu, 10, 60, changed);
+			cpu.push_back(with.CPU.MedianMs - without.CPU.MedianMs);
+			if (Renderer::GetGraphicsDevice().GetInfo().SupportsTimestamps)
+				busy.push_back(MeasureGPU(with) - MeasureGPU(without));
+		}
+		FrameCostDifference difference;
+		difference.CPUMs = Summarize(cpu).MedianMs;
+		if (!busy.empty())
+			difference.GPUMs = Summarize(busy).MedianMs;
+		return difference;
+	}
+
 }

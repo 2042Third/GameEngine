@@ -64,6 +64,7 @@ include(StrataCompilerOptions)
 include(StrataLayers)
 include(StrataShaders)
 include(StrataEmbeddedFiles)
+include(StrataManual)
 
 add_subdirectory(Strata/vendor)
 add_subdirectory(StrataScriptCore)

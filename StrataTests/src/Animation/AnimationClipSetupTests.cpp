@@ -185,6 +185,38 @@ namespace
 
 TEST_SUITE("Animation.ClipSetup")
 {
+	TEST_CASE("The tracks of a clip's feet hold a phase from each mark to the next, and a footstep where a foot lands")
+	{
+		const ClipFacts facts { { { 0.1f, FootPhase::LeftFootDown }, { 0.4f, FootPhase::RightFootPassing }, { 0.7f, FootPhase::RightFootDown }, { 1.0f, FootPhase::LeftFootPassing } },
+			glm::vec2(0.0f, 1.0f) };
+		AnimationClipSetupData data;
+		data.Clip = c_SourceClip;
+		for (AnimationEventTrack& track : AnimationClip::MakeFeetTracks(facts, 1.2f))
+			data.Tracks.push_back(std::move(track));
+		std::string error;
+		CHECK_MESSAGE(AnimationClipSetup::Validate(data, &error), error);
+		REQUIRE(data.Tracks.size() == 2);
+		const AnimationEventTrack& feet = data.Tracks[0];
+		CHECK(data.FindSyncTrack() == &feet);
+		CHECK(feet.Type == AnimationEventType::Foot);
+		CHECK(feet.Kind == AnimationEventTrackKind::Duration);
+		REQUIRE(feet.Events.size() == 4);
+		for (size_t index = 0; index < 4; index++)
+		{
+			CAPTURE(index);
+			CHECK(feet.Events[index].Foot == facts.Feet[index].Phase);
+			CHECK(feet.Events[index].StartTime == facts.Feet[index].Time);
+			CHECK(feet.Events[index].StartTime + feet.Events[index].Duration == doctest::Approx(index < 3 ? facts.Feet[index + 1].Time : 1.2f)); // The last to the clip's end
+		}
+		const AnimationEventTrack& footsteps = data.Tracks[1];
+		CHECK_FALSE(footsteps.IsSyncTrack);
+		REQUIRE(footsteps.Events.size() == 2);
+		CHECK(footsteps.Events[0].StartTime == 0.1f);
+		CHECK(footsteps.Events[1].StartTime == 0.7f);
+		CHECK(footsteps.Events[0].ID == AnimationClip::c_FootstepEvent);
+		CHECK(footsteps.Events[1].ID == AnimationClip::c_FootstepEvent);
+	}
+
 	TEST_CASE("Clip setup documents round-trip every track type, kind and option, with events sorted by start")
 	{
 		const AnimationClipSetupData data = MakeWalkSetup();

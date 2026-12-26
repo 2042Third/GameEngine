@@ -24,6 +24,7 @@ TEST_SUITE("Project")
 		std::optional<std::string> gitIgnore = FileSystem::ReadText(directory / ".gitignore");
 		REQUIRE(gitIgnore);
 		CHECK(gitIgnore->find("/.strata/") != std::string::npos);
+		CHECK(gitIgnore->find("*.blend[0-9]*") != std::string::npos);
 
 		project->GetConfig().StartScene = UUID(0xABCDEF);
 		project->GetConfig().AssetDirectory = "Content/Assets";

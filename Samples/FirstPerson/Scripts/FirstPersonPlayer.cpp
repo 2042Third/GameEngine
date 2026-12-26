@@ -2,6 +2,7 @@
 
 #include "Door.h"
 #include "FirstPerson.h"
+#include "HUD.h"
 #include "Lever.h"
 
 #include <algorithm>
@@ -39,6 +40,8 @@ void FirstPersonPlayer::OnCreate()
 		Assets::RequestLoad(ThrowSound);
 	if (LandSound)
 		Assets::RequestLoad(LandSound);
+	if (HudPrefab)
+		Assets::RequestLoad(HudPrefab);
 	FirstPerson::ApplySettings();
 	Input::SetCursorMode(FirstPerson::IsDemo() ? CursorMode::Normal : CursorMode::Locked);
 	// The facing the player was placed with (the rotation gizmo's turn about +Y) is where it looks and respawns facing.
@@ -128,8 +131,13 @@ void FirstPersonPlayer::Look(float deltaTime)
 		(StickDegreesPerSecond * settings.GamepadSensitivity * deltaTime);
 	// Mouse +Y is down the screen; the stick's +Y is pushed up. Both look up unless inverted.
 	Yaw -= mouse.x + stick.x;
-	Yaw = std::fmod(Yaw, 360.0f);
-	Pitch = std::clamp(Pitch + invert * (stick.y - mouse.y), -MaxPitch, MaxPitch);
+	SetView(Yaw, Pitch + invert * (stick.y - mouse.y));
+}
+
+void FirstPersonPlayer::SetView(float yaw, float pitch)
+{
+	Yaw = std::fmod(yaw, 360.0f);
+	Pitch = std::clamp(pitch, -MaxPitch, MaxPitch);
 	GetTransform().SetEulerAngles(glm::vec3(0.0f, glm::radians(Yaw), 0.0f));
 	if (Camera.IsValid())
 		Camera.GetTransform().SetEulerAngles(glm::vec3(glm::radians(Pitch), 0.0f, 0.0f));
@@ -349,8 +357,7 @@ void FirstPersonPlayer::Respawn()
 	GetEntity().GetCharacterController().Teleport(SpawnPosition);
 	m_Velocity = glm::vec3(0.0f);
 	GetEntity().GetCharacterController().Move(m_Velocity);
-	Yaw = SpawnYaw;
-	Pitch = 0.0f;
+	SetView(SpawnYaw, 0.0f);
 	Respawns++;
 	Log::Info("FirstPerson: respawned (", Respawns, ")");
 }
@@ -366,18 +373,31 @@ void FirstPersonPlayer::TrackDevice()
 void FirstPersonPlayer::SetPrompt(const std::string& action, std::string_view control, bool usable)
 {
 	const std::string text = action.empty() || control.empty() ? action : "[" + std::string(control) + "]  " + action;
-	if (text != Prompt)
+	if (m_PromptShown && text == Prompt && usable == m_Usable)
+		return;
+	Prompt = text;
+	m_Usable = usable;
+	ShowPrompt();
+}
+
+void FirstPersonPlayer::ShowPrompt()
+{
+	HUD* hud = HUD::Find();
+	if (!hud && HudPrefab && !m_HudBrought)
 	{
-		Prompt = text;
-		if (Hint.IsValid())
-			Hint.GetUI().SetText(Prompt);
+		if (!Assets::IsLoaded(HudPrefab))
+		{
+			Assets::RequestLoad(HudPrefab); // The next update asks again
+		}
+		else if (Scene::Instantiate(HudPrefab).IsValid())
+		{
+			m_HudBrought = true;
+			hud = HUD::Find();
+		}
 	}
-	const int32_t crosshairState = usable ? 1 : 0;
-	if (Crosshair.IsValid() && crosshairState != m_CrosshairState)
-	{
-		m_CrosshairState = crosshairState;
-		Crosshair.GetUI().SetColor(usable ? glm::vec4(1.0f, 1.0f, 1.0f, 0.95f) : glm::vec4(1.0f, 1.0f, 1.0f, 0.45f));
-	}
+	if (hud)
+		hud->SetPrompt(Prompt, m_Usable);
+	m_PromptShown = hud || !HudPrefab;
 }
 
 void FirstPersonPlayer::GetEyeRay(glm::vec3& origin, glm::vec3& direction) const
@@ -390,8 +410,7 @@ void FirstPersonPlayer::GetEyeRay(glm::vec3& origin, glm::vec3& direction) const
 ST_SCRIPT_CLASS(FirstPersonPlayer)
 {
 	ST_SCRIPT_FIELD(Camera);
-	ST_SCRIPT_FIELD(Hint);
-	ST_SCRIPT_FIELD(Crosshair);
+	ST_SCRIPT_FIELD(HudPrefab);
 	ST_SCRIPT_FIELD(TakeOverView);
 	ST_SCRIPT_FIELD(WalkSpeed);
 	ST_SCRIPT_FIELD(RunSpeed);

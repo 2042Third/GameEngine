@@ -16,7 +16,10 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <optional>
 #include <string_view>
+#include <utility>
+#include <vector>
 
 // The physics joints of a PhysicsWorld (see Physics/PhysicsJointComponents.h, IJointControl and DeveloperGuide "Joints"):
 // records per joint entity, made and refreshed in joint entity order after the bodies of a round of changes, re-created when
@@ -39,6 +42,14 @@ namespace Strata
 		constexpr float c_GrabDampingRatio = 1.0f;
 		constexpr float c_GrabWeights = 100.0f;
 		constexpr float c_StandardGravity = 9.81f;
+		// A driven hinge or slider counts as held (PhysicsJointDrive::HeldBy) at least this far from its drive's target
+		// (degrees, meters) and at most this fast (per second, and at most c_HeldMotorShare of its motor's speed): what a spring
+		// settling by itself or a drive under way, however slow, is not.
+		constexpr float c_HeldAngle = 1.0f;
+		constexpr float c_HeldDistance = 0.01f;
+		constexpr float c_HeldMotorShare = 0.5f;
+		// What presses against a drive names what holds it from this part of all that acts against it; below, friction does.
+		constexpr float c_HeldPressShare = 0.01f;
 
 		//////////////////////////////////////////////////////////////////////////
 		// Descriptions
@@ -1084,6 +1095,132 @@ namespace Strata
 			}
 		}
 
+		// Where the drive takes a hinge's or slider's coordinate, in box3d's units (see PhysicsJointDrive::Target).
+		std::optional<float> FindDriveTarget(const JointDescription& description)
+		{
+			if (description.EnableSpring && description.Hertz > 0.0f)
+				return description.EnableLimit ? std::clamp(description.Target, description.Lower, description.Upper) : description.Target;
+			if (description.EnableMotor && description.MotorSpeed != 0.0f && description.EnableLimit)
+				return description.MotorSpeed > 0.0f ? description.Upper : description.Lower;
+			return std::nullopt;
+		}
+
+		// What an entity's contacts do along a hinge's or slider's coordinate, as torque about the axis or force along it, in the
+		// impulses of the last sub-step: the units compare only with each other.
+		struct ContactEffort
+		{
+			UUID Entity;
+			float Press = 0.0f; // By pressing against the body (a wall a door stands against)
+			float Drag = 0.0f;  // By friction (a floor the door's edge drags on)
+		};
+
+		// Adds up what acts on `body` along the coordinate by the entity it touches. `side` is 1 for body B, whose motion the
+		// coordinate measures, and -1 for body A. Nothing for a static or kinematic body: contacts do not move it, so what presses
+		// on it (a crate on the building a lift hangs from) does nothing to the joint.
+		void AddContactEfforts(PhysicsWorldData& data, const JointRecord& record, b3BodyId body, float side, const glm::vec3& anchor, const glm::vec3& axis,
+			std::vector<ContactEffort>& efforts)
+		{
+			const int capacity = b3Body_GetType(body) == b3_dynamicBody ? b3Body_GetContactCapacity(body) : 0;
+			if (capacity <= 0)
+				return;
+			std::vector<b3ContactData>& contacts = data.ContactScratch;
+			contacts.resize(static_cast<size_t>(capacity));
+			const int count = b3Body_GetContactData(body, contacts.data(), capacity);
+			for (int index = 0; index < count; index++)
+			{
+				const b3ContactData& contact = contacts[static_cast<size_t>(index)];
+				const b3BodyId bodyA = b3Shape_GetBody(contact.shapeIdA);
+				const bool first = B3_ID_EQUALS(bodyA, body);
+				const b3BodyId other = first ? b3Shape_GetBody(contact.shapeIdB) : bodyA;
+				const ShapeSlot* slot = ResolveShape(data, first ? contact.shapeIdB : contact.shapeIdA);
+				// The joint's other body is no obstacle: its limits say how far the two go.
+				if (!slot || B3_ID_EQUALS(other, record.BodyA) || B3_ID_EQUALS(other, record.BodyB))
+					continue;
+				const glm::vec3 center = ToGlm(b3Body_GetWorldCenter(bodyA));
+				// Along the coordinate of a force on this body at `arm` from the anchor; the contact has what shape A does to shape B.
+				const float sign = first ? -side : side;
+				const auto along = [&](const glm::vec3& arm, const glm::vec3& force)
+				{
+					return sign * glm::dot(axis, record.Type == PhysicsJointType::Hinge ? glm::cross(arm, force) : force);
+				};
+				float press = 0.0f;
+				float drag = 0.0f;
+				for (int manifoldIndex = 0; manifoldIndex < contact.manifoldCount; manifoldIndex++)
+				{
+					const b3Manifold& manifold = contact.manifolds[manifoldIndex];
+					if (manifold.pointCount <= 0)
+						continue;
+					const glm::vec3 normal = ToGlm(manifold.normal);
+					glm::vec3 middle(0.0f); // Where the friction acts
+					for (int point = 0; point < manifold.pointCount; point++)
+					{
+						const glm::vec3 arm = center + ToGlm(manifold.points[point].anchorA) - anchor;
+						press += along(arm, manifold.points[point].normalImpulse * normal);
+						middle += arm / static_cast<float>(manifold.pointCount);
+					}
+					drag += along(middle, ToGlm(manifold.frictionImpulse));
+					if (record.Type == PhysicsJointType::Hinge)
+						drag += sign * manifold.twistImpulse * glm::dot(axis, normal);
+				}
+				auto known = std::find_if(efforts.begin(), efforts.end(), [slot](const ContactEffort& effort) { return effort.Entity == slot->Entity; });
+				if (known == efforts.end())
+					known = efforts.insert(efforts.end(), ContactEffort { slot->Entity });
+				known->Press += press;
+				known->Drag += drag;
+			}
+		}
+
+		// The target of a hinge's or slider's drive and what keeps the joint at rest short of it.
+		PhysicsJointDrive ReadDrive(PhysicsWorldData& data, const JointRecord& record)
+		{
+			PhysicsJointDrive drive;
+			const bool hinge = record.Type == PhysicsJointType::Hinge;
+			if (!hinge && record.Type != PhysicsJointType::Slider)
+				return drive;
+			const std::optional<float> target = FindDriveTarget(record.Applied);
+			if (target)
+				drive.Target = hinge ? glm::degrees(*target) : *target;
+			// Which way the drive pushes the coordinate; a motor without limits pushes on forever.
+			const float tolerance = hinge ? c_HeldAngle : c_HeldDistance;
+			const bool motor = record.Applied.EnableMotor && record.Applied.MotorSpeed != 0.0f;
+			if (!drive.Target && !motor)
+				return drive;
+			PhysicsJointReading reading;
+			ReadJoint(record, reading);
+			const float missing = drive.Target ? *drive.Target - reading.Value : std::copysign(FLT_MAX, record.Applied.MotorSpeed);
+			float restSpeed = tolerance;
+			if (motor)
+				restSpeed = std::min(restSpeed, c_HeldMotorShare * std::abs(hinge ? glm::degrees(record.Applied.MotorSpeed) : record.Applied.MotorSpeed));
+			if (std::abs(missing) < tolerance || std::abs(reading.Speed) > restSpeed)
+				return drive;
+			const glm::vec3 anchor = ToGlm(b3Body_GetWorldPoint(record.BodyA, record.LocalFrameA.p));
+			const glm::vec3 axis = glm::normalize(ToGlm(b3Body_GetRotation(record.BodyA)) * ToGlm(record.LocalFrameA.q)
+				* glm::conjugate(GetJointAxes(record.Type)) * glm::vec3(0.0f, 1.0f, 0.0f));
+			std::vector<ContactEffort> efforts;
+			AddContactEfforts(data, record, record.BodyB, 1.0f, anchor, axis, efforts);
+			AddContactEfforts(data, record, record.BodyA, -1.0f, anchor, axis, efforts);
+			// What presses hardest against the drive, unless friction holds nearly all of it: a door that reached a wall with its
+			// edge on the floor is stopped by the wall, however the two share the drive's effort at rest.
+			const float against = missing > 0.0f ? -1.0f : 1.0f;
+			float held = 0.0f;
+			const ContactEffort* pressing = nullptr;
+			const ContactEffort* hardest = nullptr;
+			for (const ContactEffort& effort : efforts)
+			{
+				const float press = against * effort.Press;
+				const float whole = press + against * effort.Drag;
+				held += std::max(whole, 0.0f);
+				if (press > 0.0f && (!pressing || press > against * pressing->Press))
+					pressing = &effort;
+				if (whole > 0.0f && (!hardest || whole > against * (hardest->Press + hardest->Drag)))
+					hardest = &effort;
+			}
+			const ContactEffort* holder = pressing && against * pressing->Press >= c_HeldPressShare * held ? pressing : hardest;
+			if (holder)
+				drive.HeldBy = data.OwnerScene->GetEntityByUUID(holder->Entity);
+			return drive;
+		}
+
 		// Breaks an active joint: its box3d joint goes (its force and torque read first) and its event is queued.
 		void BreakRecord(PhysicsWorldData& data, entt::entity handle, JointRecord& record)
 		{
@@ -1364,6 +1501,14 @@ namespace Strata
 		if (readings && record->State == PhysicsJointState::Active && B3_IS_NON_NULL(record->JointID))
 			ReadJoint(*record, reading);
 		return reading;
+	}
+
+	PhysicsJointDrive PhysicsWorld::GetJointDrive(Entity joint) const
+	{
+		const JointRecord* record = FindJointRecord(*m_Data, joint);
+		if (!record || record->State != PhysicsJointState::Active || B3_IS_NULL(record->JointID))
+			return {};
+		return ReadDrive(*m_Data, *record);
 	}
 
 	std::optional<PhysicsJointFrames> PhysicsWorld::GetJointFrames(Entity joint) const

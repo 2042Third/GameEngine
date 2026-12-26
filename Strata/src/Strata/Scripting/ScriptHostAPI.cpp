@@ -1197,6 +1197,18 @@ namespace Strata
 			return queries;
 		}
 
+		// Whether the entity goes at the end of the frame (with one above it, too). The simulation lets it go at the next fixed
+		// step, but its scripts still run in the frame's others: that they find no body then is no mistake of theirs.
+		bool IsBeingDestroyed(const Scene& scene, Entity entity)
+		{
+			for (Entity current = entity; current.IsValid(); current = current.GetParent())
+			{
+				if (scene.IsPendingDestroy(current))
+					return true;
+			}
+			return false;
+		}
+
 		// The entity a body function acts on, reporting why it cannot: the entity does not exist, has no body in the
 		// simulation, or (dynamicOnly) its body is not dynamic.
 		Entity RequireBody(ScriptSystem& system, StrataScriptEntityID id, bool dynamicOnly, const char* function)
@@ -1212,8 +1224,11 @@ namespace Strata
 			}
 			if (!motion->HasBody(entity))
 			{
-				system.ReportProblem(function, fmt::format("'{}' has no body in the physics simulation (bodies are active entities with a RigidBody "
-					"component and colliders)", entity.GetName()));
+				if (!IsBeingDestroyed(system.GetScene(), entity))
+				{
+					system.ReportProblem(function, fmt::format("'{}' has no body in the physics simulation (bodies are active entities with a RigidBody "
+						"component and colliders)", entity.GetName()));
+				}
 				return {};
 			}
 			// Colliders without a RigidBody component are static bodies of their own.
@@ -1498,8 +1513,11 @@ namespace Strata
 			}
 			if (!outCharacters->HasCharacterController(entity))
 			{
-				system.ReportProblem(function, fmt::format("'{}' is no character controller (character controllers are active entities with an enabled "
-					"CharacterController component and no RigidBody)", entity.GetName()));
+				if (!IsBeingDestroyed(system.GetScene(), entity))
+				{
+					system.ReportProblem(function, fmt::format("'{}' is no character controller (character controllers are active entities with an enabled "
+						"CharacterController component and no RigidBody)", entity.GetName()));
+				}
 				return {};
 			}
 			return entity;
@@ -1810,6 +1828,26 @@ namespace Strata
 				}
 				system->GetScene().RequestSceneLoad(UUID(scene));
 				return true;
+			});
+		}
+
+		uint64_t HostGetGameTitle(StrataScriptContext* context, char* buffer, uint64_t capacity)
+		{
+			return HostCall("GetGameTitle", uint64_t(0), [&]() -> uint64_t
+			{
+				ScriptSystem* system = ResolveContext(context, "GetGameTitle");
+				// Without a program that names its game (a scene played by a tool) there is no title: an answer, not a mistake.
+				IGameTitle* game = system ? EngineServices::Get<IGameTitle>() : nullptr;
+				return game ? CopyText(game->GetTitle(), buffer, capacity) : 0;
+			});
+		}
+
+		StrataScriptAssetHandle HostGetRunningScene(StrataScriptContext* context)
+		{
+			return HostCall("GetRunningScene", StrataScriptAssetHandle(0), [&]() -> StrataScriptAssetHandle
+			{
+				ScriptSystem* system = ResolveContext(context, "GetRunningScene");
+				return system ? static_cast<uint64_t>(system->GetScene().GetSourceAsset()) : 0;
 			});
 		}
 
@@ -3036,7 +3074,8 @@ namespace Strata
 
 		static_assert(StrataScriptGraphicsOptionSource_Project == static_cast<uint32_t>(GameGraphicsSource::Project)
 			&& StrataScriptGraphicsOptionSource_Player == static_cast<uint32_t>(GameGraphicsSource::Player)
-			&& StrataScriptGraphicsOptionSource_CommandLine == static_cast<uint32_t>(GameGraphicsSource::CommandLine),
+			&& StrataScriptGraphicsOptionSource_CommandLine == static_cast<uint32_t>(GameGraphicsSource::CommandLine)
+			&& StrataScriptGraphicsOptionSource_Recommended == static_cast<uint32_t>(GameGraphicsSource::Recommended),
 			"The graphics options' sources are the ABI's");
 
 		IGameGraphics* RequireGameGraphics(ScriptSystem& system, const char* function)
@@ -3828,36 +3867,54 @@ namespace Strata
 			return navigation;
 		}
 
-		int32_t HostNavFindPath(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
-			uint32_t* outCount)
+		// NavFindPath and NavFindPathAndDoor (`function`).
+		int32_t FindNavPath(const char* function, StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints,
+			uint32_t capacity, uint32_t* outCount, StrataScriptEntityID* outDoor)
 		{
-			return HostCall("NavFindPath", int32_t(StrataScriptNavPathStatus_Invalid), [&]() -> int32_t
+			return HostCall(function, int32_t(StrataScriptNavPathStatus_Invalid), [&]() -> int32_t
 			{
 				if (outCount)
 					*outCount = 0;
-				ScriptSystem* system = ResolveContext(context, "NavFindPath");
-				const std::optional<glm::vec3> start = system ? ReadVector3(*system, from, "start", "NavFindPath") : std::nullopt;
-				const std::optional<glm::vec3> goal = start ? ReadVector3(*system, to, "goal", "NavFindPath") : std::nullopt;
+				if (outDoor)
+					*outDoor = 0;
+				ScriptSystem* system = ResolveContext(context, function);
+				const std::optional<glm::vec3> start = system ? ReadVector3(*system, from, "start", function) : std::nullopt;
+				const std::optional<glm::vec3> goal = start ? ReadVector3(*system, to, "goal", function) : std::nullopt;
 				if (!goal)
 					return StrataScriptNavPathStatus_Invalid;
 				if (!outPoints && capacity > 0)
 				{
-					system->ReportProblem("NavFindPath", "the points pointer is null but the capacity is not 0");
+					system->ReportProblem(function, "the points pointer is null but the capacity is not 0");
 					return StrataScriptNavPathStatus_Invalid;
 				}
-				INavigationQueries* navigation = RequireNavigation(*system, "NavFindPath");
+				INavigationQueries* navigation = RequireNavigation(*system, function);
 				if (!navigation)
 					return StrataScriptNavPathStatus_Invalid;
 				// Kept from call to call: scripts that ask every frame allocate nothing.
 				std::vector<glm::vec3>& points = t_NavPathScratch;
-				const NavPathStatus status = navigation->FindPath(*start, *goal, points, areaMask);
+				UUID door = UUID::Null();
+				const NavPathStatus status = navigation->FindPath(*start, *goal, points, areaMask, &door);
 				const uint32_t count = static_cast<uint32_t>(points.size());
 				for (uint32_t index = 0; index < std::min(count, capacity); index++)
 					WriteVector3(points[index], outPoints + size_t(index) * 3);
 				if (outCount)
 					*outCount = count;
+				if (outDoor)
+					*outDoor = static_cast<uint64_t>(door);
 				return static_cast<int32_t>(status);
 			});
+		}
+
+		int32_t HostNavFindPath(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
+			uint32_t* outCount)
+		{
+			return FindNavPath("NavFindPath", context, from, to, areaMask, outPoints, capacity, outCount, nullptr);
+		}
+
+		int32_t HostNavFindPathAndDoor(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
+			uint32_t* outCount, StrataScriptEntityID* outDoor)
+		{
+			return FindNavPath("NavFindPathAndDoor", context, from, to, areaMask, outPoints, capacity, outCount, outDoor);
 		}
 
 		bool HostNavFindClosestPoint(StrataScriptContext* context, const float position[3], float maxDistance, float outPoint[3])
@@ -3956,7 +4013,8 @@ namespace Strata
 			&& static_cast<uint32_t>(NavAgentStatus::Moving) == StrataScriptNavAgentStatus_Moving
 			&& static_cast<uint32_t>(NavAgentStatus::Arrived) == StrataScriptNavAgentStatus_Arrived
 			&& static_cast<uint32_t>(NavAgentStatus::NoPath) == StrataScriptNavAgentStatus_NoPath
-			&& static_cast<uint32_t>(NavAgentStatus::Stopped) == StrataScriptNavAgentStatus_Stopped, "NavAgentGetState numbers NavAgentStatus as the ABI does");
+			&& static_cast<uint32_t>(NavAgentStatus::Stopped) == StrataScriptNavAgentStatus_Stopped
+			&& static_cast<uint32_t>(NavAgentStatus::Waiting) == StrataScriptNavAgentStatus_Waiting, "NavAgentGetState numbers NavAgentStatus as the ABI does");
 
 		// The scene's agents and the entity an agent function acts on, reporting why it cannot: the scene plays without
 		// navigation, the entity does not exist or is no agent.
@@ -4053,6 +4111,17 @@ namespace Strata
 				outState->RemainingDistance = state->RemainingDistance;
 				outState->Flags = state->HasDestination ? static_cast<uint32_t>(StrataScriptNavAgentFlag_HasDestination) : 0u;
 				return true;
+			});
+		}
+
+		StrataScriptEntityID HostNavAgentGetDoor(StrataScriptContext* context, StrataScriptEntityID entity)
+		{
+			return HostCall("NavAgentGetDoor", StrataScriptEntityID(0), [&]() -> StrataScriptEntityID
+			{
+				ScriptSystem* system = ResolveContext(context, "NavAgentGetDoor");
+				const std::optional<AgentTarget> target = system ? RequireAgent(*system, entity, "NavAgentGetDoor") : std::nullopt;
+				const std::optional<NavAgentState> state = target ? target->Agents->GetState(target->Agent) : std::nullopt;
+				return state ? static_cast<uint64_t>(state->Door) : 0;
 			});
 		}
 
@@ -4289,7 +4358,11 @@ namespace Strata
 	X(NavAgentResume) \
 	X(NavAgentWarp) \
 	X(NavAgentGetState) \
-	X(NavAgentGetPath)
+	X(NavAgentGetPath) \
+	X(GetGameTitle) \
+	X(GetRunningScene) \
+	X(NavFindPathAndDoor) \
+	X(NavAgentGetDoor)
 
 		struct HostFunctionEntry
 		{

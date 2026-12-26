@@ -94,7 +94,8 @@ namespace Strata
 
 		// An import of it (of a sub-asset: of its file) is queued or running, or not applied yet: what is loaded is the old
 		// import's, while the stamp may be the new one's already (new settings are saved before the import starts). Measured
-		// again once the import is applied, which publishes the asset.
+		// again once the import is applied, which changes the manager's versions (it publishes the asset only when its stored form
+		// changed).
 		if (assets.IsImportPending(asset))
 			result.Pending = true;
 

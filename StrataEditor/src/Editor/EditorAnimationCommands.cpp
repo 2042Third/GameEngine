@@ -18,6 +18,8 @@
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
+#include <Strata/Asset/GltfImporter.h>
+#include <Strata/Asset/ModelClipFiles.h>
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
@@ -441,7 +443,8 @@ namespace Strata
 			} });
 
 		registry.Register({ "animation.info",
-			"Describes animation data. asset: a model (its skeleton and animation clips with names, durations and joints), a skeleton (its joints and "
+			"Describes animation data. asset: a model (its skeleton and animation clips with names, durations, joints and origin: Model for the clips "
+			"of its own file, Blender and Mirror for those kept beside it in <model file>.stkeys), a skeleton (its joints and "
 			"parents), an animation clip (duration and channels) or an animation controller (parameters, states with their clips, transitions). "
 			"entity: an entity's Animator (its assets and, while the scene plays, the current state, normalized time, whether it blends and the "
 			"parameter values; for an animation graph controller: graph true, every parameter's value, the nodes its latest update ran (activeNodes, "
@@ -485,6 +488,7 @@ namespace Strata
 						// The model's own animation data: its sub-assets.
 						nlohmann::json skeletons = nlohmann::json::array();
 						nlohmann::json clips = nlohmann::json::array();
+						const std::optional<nlohmann::json> record = context.GetAssetManager() ? context.GetAssetManager()->GetImportRecord(handle) : std::nullopt;
 						for (const AssetMetadata& metadata : manager->GetAllMetadata())
 						{
 							if (metadata.Parent != handle)
@@ -497,7 +501,10 @@ namespace Strata
 							else if (metadata.Type == AssetType::AnimationClip)
 							{
 								if (Ref<AnimationClip> clip = AssetManager::LoadAssetSync<AnimationClip>(metadata.Handle))
+								{
 									clips.push_back(DescribeClip(metadata.Handle, *clip, false));
+									clips.back()["origin"] = ModelClipOriginToString(record ? GltfImporter::FindClipOrigin(*record, metadata.SubAssetKey) : ModelClipOrigin::Model);
+								}
 							}
 						}
 						return EditorCommandResult::Ok({ { "asset", UUIDToJson(handle) }, { "type", "Model" }, { "skeletons", std::move(skeletons) },

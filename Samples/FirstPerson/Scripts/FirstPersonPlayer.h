@@ -11,15 +11,14 @@
 // and respawns where it started (facing as it was placed) when it falls below KillHeight or holds Respawn. Interact uses
 // what the crosshair is on: a Door or a Lever script, or a dynamic body light enough to carry, which Physics::Grab holds in
 // front of the camera (its turn relative to the player's facing kept, so it stays level); Interact again drops it, Throw
-// throws it. The HUD's Hint names the control and what it does, for the device used last; the Crosshair brightens over
-// what can be used. In the main menu's demo (FirstPerson::IsDemo) a DemoTour drives it through SetDemoInput instead of
-// the player's input.
+// throws it. The scene's HUD (HudPrefab when it has none) names the control and what it does, for the device used last, and
+// brightens its crosshair over what can be used. In the main menu's demo (FirstPerson::IsDemo) a DemoTour drives it
+// through SetDemoInput instead of the player's input.
 class FirstPersonPlayer : public Strata::Script
 {
 public:
 	Strata::Entity Camera;              // A child at eye height: it pitches, the player yaws
-	Strata::Entity Hint;                // A UIText under the crosshair
-	Strata::Entity Crosshair;           // A UIImage at the screen's center
+	Strata::AssetHandle HudPrefab;      // The HUD to bring along when the scene has no entity named "HUD" (none: no HUD)
 	// The game shows the first primary camera of the scene's hierarchy, and hears through the first audio listener: in a scene
 	// of your own that has a camera before the player (a new scene's "Main Camera"), the player makes it no longer primary
 	// and silences its listener while it plays, so the game shows and hears Camera. Untick to keep the scene's cameras as
@@ -68,6 +67,9 @@ public:
 	void OnUpdate(float deltaTime) override;
 	void OnLateUpdate(float deltaTime) override;
 
+	// Turns the player and its camera at once (degrees, as Yaw and Pitch): a respawn, a restored save. The fields alone show
+	// a frame later, once Look has read them.
+	void SetView(float yaw, float pitch);
 	// The demo's input for the next update (used only while FirstPerson::IsDemo()): the Move action's value and an Interact
 	// press.
 	void SetDemoInput(const glm::vec2& move, bool interact);
@@ -84,6 +86,8 @@ private:
 	void Respawn();
 	void TrackDevice();
 	void SetPrompt(const std::string& action, std::string_view control, bool usable);
+	// Shows the prompt in the scene's HUD; makes one from HudPrefab when the scene has none.
+	void ShowPrompt();
 	void GetEyeRay(glm::vec3& origin, glm::vec3& direction) const;
 private:
 	static constexpr float c_Never = std::numeric_limits<float>::infinity();
@@ -99,7 +103,9 @@ private:
 	glm::quat m_HoldOffset = glm::quat(1.0f, 0.0f, 0.0f, 0.0f); // The held body's rotation relative to the player
 	glm::vec3 m_HoldPoint = glm::vec3(0.0f);  // Where it was grabbed, in the body's space
 	float m_Stuck = 0.0f;                     // Seconds the held body has been far from the hand
-	int32_t m_CrosshairState = -1;            // 1 bright, 0 dim, -1 not set yet
+	bool m_Usable = false;                    // The prompt is of something that can be used
+	bool m_PromptShown = false;               // The HUD shows the prompt as it is
+	bool m_HudBrought = false;                // The scene's HUD was made from HudPrefab
 	glm::vec2 m_DemoMove = glm::vec2(0.0f);
 	bool m_DemoInteract = false;
 };

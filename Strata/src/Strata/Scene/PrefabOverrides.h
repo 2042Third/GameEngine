@@ -74,6 +74,12 @@ namespace Strata
 		// Whether the list overrides a property (or the whole component, or the entity).
 		bool IsOverridden(const std::vector<PrefabOverride>& overrides, UUID entity, std::string_view component, std::string_view property = {});
 
+		// Whether entities of an instance (MakeTemplate's) hold a name or a mesh that `part` now gives to others: a model whose file
+		// lists its parts in another order, imported without part numbers. Values the instance overrides tell nothing.
+		bool IsRenumbered(const nlohmann::json& instancePart, const nlohmann::json& part, const std::vector<PrefabOverride>& overrides);
+		// How many entities both have that hang below another parent in one than in the other.
+		size_t CountMoved(const nlohmann::json& instancePart, const nlohmann::json& part);
+
 		// The parts of a prefab's snapshots before and after a change, for the instances made from them: each part extracted
 		// (PrefabInstances::ExtractTemplate) and the new one's version (PrefabInstances::GetPartVersion) worked out once,
 		// however many instances share it. Without `previous`, Previous stays null. Both snapshots must outlive the cache.
@@ -108,12 +114,16 @@ namespace Strata
 		// entities the prefab added are made unless a Removed override says otherwise, ones it removed go unless the instance
 		// added them (what the instance keeps below a removed entity moves up to the nearest one that stays, keeping its place
 		// in the world). The overrides are its recorded list, or (none recorded) how it differs from `previousPart`; afterwards
-		// the list is worked out against `nextPart`. `beforeChange` is called with each entity before it changes or goes (undo
-		// tracking). The root's transform and name stay. The instance is serialized at most twice (before, when no list is
+		// the list is worked out against `nextPart`. `beforeChange` is called with each entity before it changes or goes, and with
+		// those whose place among their siblings may change (undo tracking). The root's transform and name stay. The instance is serialized at most twice (before, when no list is
 		// recorded, and after, when something changed): callers mark it synced with outResult.ContentHash instead of hashing
 		// it again. False, with the reason, when `nextPart` lacks the root's template or the scene cannot hold what it adds.
+		// Entities the prefab moved below another parent (a model exported again whose parts have other numbers) move with it, one the
+		// instance moved itself stays. Lists do not say what an instance moved, so where `previousPart` is the instance as it is,
+		// callers turn `moveEntities` off to leave every entity where it stands, unless the part's ids name other parts than they
+		// did (IsRenumbered): then the instance's hierarchy means nothing to it.
 		bool Propagate(Scene& scene, Entity root, const nlohmann::json& previousPart, const nlohmann::json& nextPart, PropagateResult& outResult,
-			const std::function<void(UUID)>& beforeChange = {}, std::string* outError = nullptr);
+			const std::function<void(UUID)>& beforeChange = {}, std::string* outError = nullptr, bool moveEntities = true);
 
 		// Gives one entity of an instance its prefab entity's value of a component (absent there: the component goes), or of one
 		// property (`property` not empty; a script: "<Class>" for a whole script, "<Class>.<Field>" for a field, whose stored

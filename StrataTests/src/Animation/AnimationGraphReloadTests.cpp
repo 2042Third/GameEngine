@@ -63,29 +63,6 @@ namespace
 		return std::vector<uint8_t>(text.begin(), text.end());
 	}
 
-	// Adds the graph event `event` to the Clip node of every state named `state` under `json` (an upgraded document).
-	void AddStateGraphEvent(Json& json, const std::string& state, const std::string& event)
-	{
-		if (json.is_object())
-		{
-			if (json.contains("Name") && json["Name"] == state && json.contains("Graph"))
-			{
-				for (Json& node : json["Graph"]["Nodes"])
-				{
-					if (node["Type"] == "Clip")
-						node["Properties"]["GraphEvents"] = Json::array({ Json { { "EventID", event } } });
-				}
-			}
-			for (auto& [key, value] : json.items())
-				AddStateGraphEvent(value, state, event);
-		}
-		else if (json.is_array())
-		{
-			for (Json& value : json)
-				AddStateGraphEvent(value, state, event);
-		}
-	}
-
 	// Idle (2 s, or the clip `idle`), Walk (1 s) and Jump (0.5 s), without transitions: what plays changes only when asked.
 	// With `stride`, Walk emits the graph event Stride while it plays.
 	std::vector<uint8_t> StoreForced(uint64_t idle = AnimationTestAssets::Idle, bool stride = false)

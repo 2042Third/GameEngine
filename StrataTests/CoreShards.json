@@ -1,5 +1,5 @@
 {
-	"Description": "How CTest runs the StrataTests suites: the suites of their own CTests (OwnTests, each running the suites its Suites filters match and its Exclude filters do not), then StrataTests.Core in shards, one CTest StrataTests.Core.<Name> (label core) per shard, running the suites its Suites filters match and its Exclude filters do not (doctest filters: * and ? wildcards, case-insensitive). Every suite runs in exactly one shard or own CTest; Testing.Shards fails naming the suites in none or in two, so a new suite prefix gets a shard here, and naming the test cases outside any TEST_SUITE, which no shard runs. Suites ending in .Sweep run a sample of their corruption sweep in their shard and the whole sweep again in StrataTests.Fuzz (FuzzSuites, Release and Dist). Keep each shard under about 60 s in Debug.",
+	"Description": "How CTest runs the StrataTests suites: the suites of their own CTests (OwnTests, each running the suites its Suites filters match and its Exclude filters do not), then StrataTests.Core in shards, one CTest StrataTests.Core.<Name> (label core) per shard, running the suites its Suites filters match and its Exclude filters do not (doctest filters: * and ? wildcards, case-insensitive). Every suite runs in exactly one shard, own CTest or named run (NamedRuns: suites no CTest runs, because they take minutes to make something to look at, never tests: a CTest tests the code that makes it; Run names the file that runs them, by their full names); Testing.Shards fails naming the suites in none or in two, so a new suite prefix gets a shard here, and naming the test cases outside any TEST_SUITE, which no shard runs. Suites ending in .Sweep run a sample of their corruption sweep in their shard and the whole sweep again in StrataTests.Fuzz (FuzzSuites, Release and Dist). Keep each shard under about 60 s in Debug.",
 	"OwnTests": [
 		{ "Test": "StrataTests.GPU", "Suites": [ "GPU*" ], "Exclude": [ "GPU.SceneRenderer.GlobalIllumination*" ] },
 		{ "Test": "StrataTests.GPU.GlobalIllumination", "Suites": [ "GPU.SceneRenderer.GlobalIllumination*" ] },
@@ -10,6 +10,9 @@
 		{ "Test": "StrataTests.PerfGPU", "Suites": [ "PerfGPU.*" ], "Exclude": [ "PerfGPU.Samples*" ] },
 		{ "Test": "StrataTests.PerfGPU.Samples", "Suites": [ "PerfGPU.Samples*" ] },
 		{ "Test": "StrataTests.FeatureTest", "Suites": [ "FeatureTest", "Editor.FeatureTest" ] }
+	],
+	"NamedRuns": [
+		{ "Run": "Tools/ReferencePictures.py", "Suites": [ "ReferencePictures" ] }
 	],
 	"FuzzSuites": [ "*.Sweep" ],
 	"Shards": [
@@ -47,7 +50,9 @@
 		},
 		{ "Name": "EditorMigration", "Suites": [ "Editor.ProjectMigration" ] },
 		{ "Name": "EditorWorlds", "Suites": [ "Editor.Validation", "Editor.World*", "Editor.Saves" ] },
-		{ "Name": "EditorAnimation", "Suites": [ "Editor.Animation*", "Editor.Clip*", "Editor.GameFlow" ] },
+		{ "Name": "EditorAnimation", "Suites": [ "Editor.Animation*", "Editor.GameFlow" ] },
+		{ "Name": "EditorClips", "Suites": [ "Editor.Clip*" ], "Exclude": [ "Editor.ClipMovement*" ] },
+		{ "Name": "EditorClipMovement", "Suites": [ "Editor.ClipMovement*" ] },
 		{ "Name": "EditorCommands", "Suites": [ "Editor.Commands", "Editor.Input*", "Editor.Prefab*", "Editor.ProjectSettings", "Editor.Import*", "Editor.Viewport" ] },
 		{
 			"Name": "Editor",

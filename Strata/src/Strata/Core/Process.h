@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -29,6 +30,10 @@ namespace Strata
 		std::filesystem::path Executable;
 		std::vector<std::string> Arguments; // UTF-8
 		std::filesystem::path WorkingDirectory; // Empty inherits the current directory
+		// Environment variables (UTF-8 names and values) the child has besides this process's, in place of those of the same
+		// name (Windows: names compare without case); of a name given twice the last value counts. This process's own
+		// environment is left alone. Start fails for an empty name, or one that holds '=' or a null character.
+		std::vector<std::pair<std::string, std::string>> Environment;
 		ProcessOutputMode Output = ProcessOutputMode::Capture;
 		// The child's stdin is a pipe written through Process::WriteInput and ended by CloseInput (e.g. to talk to a
 		// program that reads requests from stdin). Requires captured or discarded output. Without it, stdin is the null

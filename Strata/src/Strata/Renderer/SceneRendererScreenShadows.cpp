@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 
 #include <algorithm>
@@ -48,7 +49,8 @@ namespace Strata
 			layout.visibility = nvrhi::ShaderType::Pixel;
 			layout.bindings = {
 				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(7),           // The cascades' shadow map
+				nvrhi::BindingLayoutItem::Texture_SRV(7),           // The cascades' shadow maps
+				nvrhi::BindingLayoutItem::Texture_SRV(85),
 				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(17), // The cascades
 				nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
 				nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
@@ -56,7 +58,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
 				nvrhi::BindingLayoutItem::Sampler(9)
 			};
-			m_ScreenShadowLayout = m_Device->createBindingLayout(layout);
+			m_ScreenShadowLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 			nvrhi::BindingLayoutDesc contactLayout;
 			contactLayout.visibility = nvrhi::ShaderType::Pixel;
 			contactLayout.bindings = {
@@ -68,7 +70,7 @@ namespace Strata
 				// Slot 1: register b0 belongs to the frame constants.
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowParameters))
 			};
-			m_ContactShadowLayout = m_Device->createBindingLayout(contactLayout);
+			m_ContactShadowLayout = Renderer::GetPipelines().GetBindingLayout(contactLayout);
 			nvrhi::BindingLayoutDesc blurLayout;
 			blurLayout.visibility = nvrhi::ShaderType::Pixel;
 			blurLayout.bindings = {
@@ -78,7 +80,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(24), // The pass's source
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowBlurParameters))
 			};
-			m_ScreenShadowBlurLayout = m_Device->createBindingLayout(blurLayout);
+			m_ScreenShadowBlurLayout = Renderer::GetPipelines().GetBindingLayout(blurLayout);
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			nvrhi::IShader* evaluate = shaders.Get("Effects/ScreenShadows.frag");
 			nvrhi::IShader* blur = shaders.Get("Effects/ScreenShadowsBlur.frag");
@@ -93,23 +95,25 @@ namespace Strata
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
 			const nvrhi::FramebufferInfo& info = m_ScreenShadowFramebuffers[0]->getFramebufferInfo();
-			m_ScreenShadowPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_ScreenShadowPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.PS = blur;
 			desc.bindingLayouts = { m_ScreenShadowBlurLayout };
-			m_ScreenShadowBlurPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_ScreenShadowBlurPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			desc.PS = contact;
 			desc.bindingLayouts = { m_ContactShadowLayout };
-			m_ContactShadowPipeline = m_Device->createGraphicsPipeline(desc, info);
+			m_ContactShadowPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, info);
 			ST_CORE_VERIFY(m_ScreenShadowPipeline && m_ScreenShadowBlurPipeline && m_ContactShadowPipeline,
 				"SceneRenderer: failed to create the screen-space shadow pipelines");
 		}
-		// The evaluation names the shadow map and its ranges, which the cascades' release (a quality change) replaces.
-		if (!m_ScreenShadowSet || m_ScreenShadowBoundMap != m_ShadowMap.Get() || m_ScreenShadowBoundRanges != m_ShadowRanges.Get())
+		// The evaluation names the shadow maps and their ranges, which the cascades' release (a quality change) replaces.
+		const std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> shadowMaps = GetBoundShadowMaps();
+		if (!m_ScreenShadowSet || m_ScreenShadowBoundMaps != shadowMaps || m_ScreenShadowBoundRanges != m_ShadowRanges.Get())
 		{
 			nvrhi::BindingSetDesc desc;
 			desc.bindings = {
 				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
-				nvrhi::BindingSetItem::Texture_SRV(7, m_ShadowMap),
+				nvrhi::BindingSetItem::Texture_SRV(7, shadowMaps[0]),
+				nvrhi::BindingSetItem::Texture_SRV(85, shadowMaps[1]),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(17, m_CascadeBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
 				nvrhi::BindingSetItem::Texture_SRV(23, m_NormalTexture),
@@ -120,7 +124,7 @@ namespace Strata
 			m_ScreenShadowSet = m_Device->createBindingSet(desc, m_ScreenShadowLayout);
 			if (!m_ScreenShadowSet)
 				return false;
-			m_ScreenShadowBoundMap = m_ShadowMap.Get();
+			m_ScreenShadowBoundMaps = shadowMaps;
 			m_ScreenShadowBoundRanges = m_ShadowRanges.Get();
 		}
 		if (!m_ContactShadowSet)
@@ -179,7 +183,7 @@ namespace Strata
 			released.emplace_back(m_ContactShadowSet.Get());
 		m_ScreenShadowSet = nullptr;
 		m_ContactShadowSet = nullptr;
-		m_ScreenShadowBoundMap = nullptr;
+		m_ScreenShadowBoundMaps = {};
 		m_ScreenShadowBoundRanges = nullptr;
 	}
 

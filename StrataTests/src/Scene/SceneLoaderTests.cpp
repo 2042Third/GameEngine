@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Scene/SceneLoaderTestUtils.h"
+#include "Scene/SceneReadGate.h"
 #include "Scene/SceneTestUtils.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Scene/Components.h"
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -27,45 +29,47 @@ using namespace Strata::Tests;
 namespace
 {
 
-	// Watches the reads of a scene asset's document on a thread of its own (SceneReadProgress, polled every millisecond):
-	// the furthest share they reached until Stop.
-	class ReadWatcher
+	// Lets the test see whether the running load of a scene asset was given up (AssetLoadData::IsCancelled), while it lives:
+	// the scene loader is wrapped, not replaced.
+	class LoadCancelWatch
 	{
 	public:
-		explicit ReadWatcher(AssetHandle scene)
-			: m_Thread([this, scene]()
+		LoadCancelWatch()
+		{
+			const AssetLoadFunction* loader = AssetLoaderRegistry::Find(AssetType::Scene);
+			REQUIRE(loader);
+			m_Loader = *loader;
+			AssetLoaderRegistry::Register(AssetType::Scene, [this](const AssetMetadata& metadata, AssetLoadData& data, std::string* outError) -> Ref<Asset>
 			{
-				while (!m_Stop.load())
 				{
-					if (const std::optional<float> share = SceneReadProgress::Get(scene); share && *share > m_Furthest.load())
-						m_Furthest.store(*share);
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+					std::lock_guard lock(m_Mutex);
+					m_Running = &data;
 				}
-			})
-		{
+				Ref<Asset> asset = m_Loader(metadata, data, outError);
+				std::lock_guard lock(m_Mutex);
+				m_Running = nullptr;
+				return asset;
+			});
 		}
 
-		~ReadWatcher() { Stop(); }
+		~LoadCancelWatch() { AssetLoaderRegistry::Register(AssetType::Scene, m_Loader); }
 
-		ReadWatcher(const ReadWatcher&) = delete;
-		ReadWatcher& operator=(const ReadWatcher&) = delete;
+		LoadCancelWatch(const LoadCancelWatch&) = delete;
+		LoadCancelWatch& operator=(const LoadCancelWatch&) = delete;
 
-		void Stop()
+		bool IsCancelled() const
 		{
-			m_Stop.store(true);
-			if (m_Thread.joinable())
-				m_Thread.join();
+			std::lock_guard lock(m_Mutex);
+			return m_Running && m_Running->IsCancelled();
 		}
-
-		float GetFurthest() const { return m_Furthest.load(); }
 	private:
-		std::atomic<bool> m_Stop { false };
-		std::atomic<float> m_Furthest { 0.0f };
-		std::thread m_Thread;
+		AssetLoadFunction m_Loader;
+		mutable std::mutex m_Mutex;
+		const AssetLoadData* m_Running = nullptr;
 	};
 
-	// Entities of the documents whose reads the cancellation tests stop: their reads take a while in Debug builds, and their
-	// text reports its progress several times (about every megabyte).
+	// Entities of the documents whose reads the cancellation tests stop: their text reports its progress several times
+	// (about every megabyte), so that a read which goes on after its first report shows in a later one.
 	constexpr size_t c_CancelledSceneEntities = 60'000;
 
 }
@@ -361,16 +365,17 @@ TEST_SUITE("Scene.Loader")
 	TEST_CASE("Cancelling a scene load while its document is read ends the read where it is")
 	{
 		SceneLoaderFixture fixture(MakeSceneDocument(c_CancelledSceneEntities));
-		ReadWatcher watcher(fixture.SceneHandle);
+		SceneReadGate gate(fixture.SceneHandle);
 		SceneLoadRequest request = SceneLoader::LoadAsync(fixture.SceneHandle);
 		REQUIRE(request.GetState() == SceneLoadState::LoadingScene);
 		REQUIRE(WaitUntil([&]()
 		{
 			fixture.Manager->Update();
-			return watcher.GetFurthest() > 0.0f;
+			return gate.GetShare() > 0.0f;
 		}, std::chrono::seconds(60)));
 		request.Cancel();
 		CHECK(request.GetState() == SceneLoadState::Cancelled);
+		gate.Open();
 		// The loader asks every few hundred entities whether the load is still wanted: the read ends, before the end of the text
 		// (the entities are linked after it, from a share of 0.8 on).
 		REQUIRE(WaitUntil([&]()
@@ -378,28 +383,34 @@ TEST_SUITE("Scene.Loader")
 			fixture.Manager->Update();
 			return !SceneReadProgress::Get(fixture.SceneHandle).has_value();
 		}, std::chrono::seconds(60)));
-		watcher.Stop();
-		CHECK(watcher.GetFurthest() < 0.79f);
+		CHECK(gate.GetShare() < 0.79f);
 		CHECK(fixture.Manager->GetAssetState(fixture.SceneHandle) != AssetState::Ready);
 	}
 
 	TEST_CASE("A manager that closes while a scene document is read ends the read where it is")
 	{
 		ScopedJobSystem jobs(2, 1);
+		LoadCancelWatch cancelWatch;
 		Ref<FakeAssetManager> manager = CreateRef<FakeAssetManager>();
 		const AssetHandle scene = manager->AddStored(0x100, AssetType::Scene, MakeSceneDocument(c_CancelledSceneEntities));
-		ReadWatcher watcher(scene);
+		SceneReadGate gate(scene);
 		manager->RequestLoad(scene);
 		REQUIRE(WaitUntil([&]()
 		{
 			manager->Update();
-			return watcher.GetFurthest() > 0.0f;
+			return gate.GetShare() > 0.0f;
 		}, std::chrono::seconds(60)));
-		// The manager waits for the loads in flight as it goes: the read gives up instead of finishing.
+		// The manager waits for the loads in flight as it goes: the read gives up instead of finishing. It goes on from the
+		// gate only once the closing manager gave its load up, however long that takes a busy machine.
+		std::thread opener([&]()
+		{
+			WaitUntil([&]() { return cancelWatch.IsCancelled(); }, std::chrono::seconds(60));
+			gate.Open();
+		});
 		manager.reset();
+		opener.join();
 		CHECK_FALSE(SceneReadProgress::Get(scene).has_value());
-		watcher.Stop();
-		CHECK(watcher.GetFurthest() < 0.79f);
+		CHECK(gate.GetShare() < 0.79f);
 	}
 
 	TEST_CASE("The reads of scene documents under way are found by scene asset, the furthest one counting")
@@ -425,6 +436,29 @@ TEST_SUITE("Scene.Loader")
 			CHECK(*SceneReadProgress::Get(scene) == 1.0f);
 		}
 		CHECK_FALSE(SceneReadProgress::Get(scene).has_value());
+	}
+
+	TEST_CASE("The observer of scene reads hears every report that moves a read on, until it is taken away")
+	{
+		const AssetHandle scene(0x5C01);
+		std::vector<float> shares;
+		SceneReadProgress::SetObserver([&](AssetHandle read, float share)
+		{
+			CHECK(read == scene);
+			// It may ask for the progress, which is the reported one already.
+			CHECK(SceneReadProgress::Get(scene) == std::optional<float>(share));
+			shares.push_back(share);
+		});
+		SceneReadProgress::Tracker tracker(scene);
+		tracker.Report(0.25f);
+		tracker.Report(0.25f);
+		tracker.Report(0.1f);
+		tracker.Report(2.0f);
+		CHECK(shares == std::vector<float> { 0.25f, 1.0f });
+		SceneReadProgress::SetObserver(nullptr);
+		SceneReadProgress::Tracker unobserved(scene);
+		unobserved.Report(0.5f);
+		CHECK(shares.size() == 2);
 	}
 
 	TEST_CASE("A scene load's progress counts the read of its document for the document's share of the bytes")

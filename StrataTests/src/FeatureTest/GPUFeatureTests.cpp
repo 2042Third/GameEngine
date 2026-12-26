@@ -2,6 +2,8 @@
 
 #include "FeatureTest/FeatureTestUtils.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/PathTracingTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Strata/Animation/AnimationPreview.h"
 #include "Strata/Core/FrameProfiler.h"
@@ -17,10 +19,14 @@
 	#include "Strata/VFX/ParticleWorld.h"
 #endif
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -71,6 +77,7 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(quality.EnvironmentResolution == 256);
 		CHECK(quality.GlobalIllumination == GlobalIlluminationLevel::Low);
 		CHECK(quality.EffectsDensity == 0.75f);
+		CHECK(quality.PlanarReflections == PlanarReflectionsLevel::TwoFull);
 
 		SceneRenderer renderer;
 		renderer.SetViewportSize(c_Width, c_Height);
@@ -119,8 +126,10 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(stats.LocalShadowSoftMasks >= 1);
 		CHECK(stats.EnvironmentLighting); // The sky light's HDR environment map
 		CHECK(stats.HeightFog);           // The Fog entity's
-		CHECK(stats.ReflectionProbes == 1); // The Probe entity's, its capture converted
+		CHECK(stats.ReflectionProbes == 2); // The Probe entity's and the Room Lit By Place's, converted
 		CHECK(stats.ReflectionProbesPending == 0);
+		CHECK(stats.RoomLights == 1); // The Room Lit By Place's RoomLight
+		CHECK(stats.Rooms == 2); // It and the Room Without Haze, a probe without a capture (so none of the probes above)
 		CHECK(stats.ScreenSpaceReflections); // The TAA Post Process's, traced from the history's second frame on
 		CHECK(stats.SceneColorCopies == 1);  // For the Glass Pane (FeatureGlass.stmat's transmission)
 		CHECK(GetLightCounts(renderer).Lights >= 2); // The sun, plus the point and spot lights in view (the GPU's count on its path)
@@ -230,7 +239,133 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The feature scene shows in the path-traced view, which names what of it is left out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		FeatureProject project;
+		LoadAllAssets(*project.GetAssetManager());
+		const Ref<Scene> scene = project.LoadStartScene();
+		const Entity cameraEntity = scene->GetPrimaryCameraEntity();
+		REQUIRE(cameraEntity.IsValid());
+		const SceneCamera camera = SceneCamera::FromEntity(*scene, cameraEntity, 1.0f);
+		SceneRenderer renderer;
+		renderer.SetViewportSize(c_Height, c_Height);
+		// The frame's light, before the path-traced picture takes the renderer's image.
+		for (uint32_t frame = 0; frame < 16; frame++)
+		{
+			RunEmptyFrame(gpu);
+			project.GetAssetManager()->Update();
+			REQUIRE(renderer.Render(*scene, camera, nullptr, SceneRenderOptions {}));
+		}
+		const std::vector<glm::vec3> drawn = ReadPicture(renderer);
+		const std::vector<glm::vec3> picture = TracePicture(gpu, renderer, *scene, camera, PathOptions(16), [&]() { project.GetAssetManager()->Update(); });
+		// Its sun, its sky and its surfaces: nothing broken, and no black picture.
+		double sum = 0.0;
+		for (const glm::vec3& value : picture)
+		{
+			REQUIRE(std::isfinite(value.r + value.g + value.b));
+			sum += value.g / static_cast<double>(picture.size());
+		}
+		CHECK(sum > 0.0);
+		CHECK(renderer.GetStats().RayScene.MeshesWaiting == 0);
+		CHECK(renderer.GetStats().RayScene.Characters.Characters == 2);
+		// One frame of the anti-aliasing, few samples and what the view leaves out: a coarse bound, which a sun, a sky or lamps gone missing pass.
+		const PictureDistance apart = ComparePictures(drawn, picture, c_Height);
+		MESSAGE("The frame against the path-traced picture: ", apart.Whole * 100.0f, "% apart, a block at most ", apart.Block * 100.0f, "%");
+		CHECK(apart.Whole < 0.5f);
+		// The Feature Decal alone: the Feature Decal Switches, every switch off, lacks nowhere.
+		CHECK(DescribeMissing(renderer) == "refraction in glass, clear coat, occlusion maps (on purpose), 1 decal");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 #if ST_WITH_VFX
+	TEST_CASE("The Feature Mirror shows the feature scene: its meshes, glass, decals, lights, text and sky")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: the device has no clip distances");
+			return;
+		}
+		FeatureProject project;
+		LoadAllAssets(*project.GetAssetManager());
+		const Ref<Scene> scene = project.LoadStartScene();
+		const Entity mirror = scene->FindEntityByName("Feature Mirror");
+		REQUIRE(mirror.IsValid());
+		scene->UpdateWorldTransforms();
+		// From three meters before it, a little aside.
+		const glm::mat4& world = mirror.GetComponent<WorldTransformComponent>().Matrix;
+		const glm::vec3 center(world[3]);
+		const glm::vec3 normal = glm::normalize(glm::cross(glm::vec3(world[2]), glm::vec3(world[0])));
+		const SceneCamera camera = LookAt(center + normal * 3.0f + glm::normalize(glm::vec3(world[0])) * 0.8f, center,
+			static_cast<float>(c_Width) / static_cast<float>(c_Height));
+		SceneRendererSpecification specification;
+		specification.MaxPlanarReflections = SceneRendererSpecification::c_MaxPlanarReflections; // As the programs do
+		specification.SpreadLightingUpdates = false;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Width, c_Height);
+		renderer.SetQuality(RendererQuality::GetProjectQuality());
+		for (uint32_t frame = 0; frame < 4; frame++)
+		{
+			project.GetAssetManager()->Update();
+			REQUIRE(renderer.Render(*scene, camera));
+			REQUIRE(renderer.GetStats().PlanarReflections == 1);
+		}
+		const PlanarReflection& reflection = renderer.GetPlanarReflections().front();
+		CHECK(reflection.Entity == mirror.GetHandle());
+		CHECK(reflection.State == PlanarReflectionOrder::State::Drawn);
+		SceneRenderer* mirrored = renderer.FindPlanarRenderer(mirror.GetHandle());
+		REQUIRE(mirrored);
+		CHECK(mirrored->GetStats().EnvironmentLighting);
+		CHECK(mirrored->GetStats().HeightFog);
+		CHECK(GetDrawnCounts(*mirrored).Instances > 0);
+		// Something other than one color.
+		ReadbackImage picture;
+		REQUIRE(Renderer::ReadTexture(reflection.Color, picture));
+		float darkest = std::numeric_limits<float>::max();
+		float brightest = 0.0f;
+		for (uint32_t y = 0; y < picture.Height; y++)
+		{
+			for (uint32_t x = 0; x < picture.Width; x++)
+			{
+				const float green = ReadHalfTexel(picture, x, y).y;
+				REQUIRE(std::isfinite(green));
+				darkest = std::min(darkest, green);
+				brightest = std::max(brightest, green);
+			}
+		}
+		CHECK(brightest > 1.5f * darkest);
+
+		// And the ground it lies on takes it: with and without the planes the view differs.
+		const auto draw = [&](bool planes)
+		{
+			SceneRenderOptions options;
+			options.PreExposure = 1.0f;
+			options.PlanarReflections = planes;
+			for (uint32_t frame = 0; frame < 4; frame++)
+				REQUIRE(renderer.Render(*scene, camera, nullptr, options));
+			CHECK(renderer.GetStats().PlanarReflections == (planes ? 1u : 0u));
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			return image;
+		};
+		const ReadbackImage with = draw(true);
+		const ReadbackImage without = draw(false);
+		uint32_t changed = 0;
+		for (uint32_t y = 0; y < with.Height; y++)
+		{
+			for (uint32_t x = 0; x < with.Width; x++)
+				changed += std::abs(ReadHalfTexel(with, x, y).y - ReadHalfTexel(without, x, y).y) > 0.02f * ReadHalfTexel(without, x, y).y ? 1u : 0u;
+		}
+		CAPTURE(changed);
+		CHECK(changed > 500);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The running feature scene simulates its effects on the GPU and draws them, its colliders gathered for them, its light lit")
 	{
 		GPUContext gpu;

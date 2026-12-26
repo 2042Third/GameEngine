@@ -289,6 +289,14 @@ TEST_SUITE("Core.FileSystem")
 		CHECK(FileSystem::ReadText(path).value() == "unicode");
 	}
 
+	TEST_CASE("Names Windows keeps for devices are known, with any extension")
+	{
+		for (const char* name : { "CON", "nul", "Aux.txt", "prn.tar.gz", "COM1", "com0.blend", "LPT9.x", "NUL .txt" })
+			CHECK_MESSAGE(FileSystem::IsReservedDeviceName(name), name);
+		for (const char* name : { "", ".", "..", ".nul", "Console", "CON2", "COM", "COM10", "COMA", "LPT", "Null.txt", "a.nul", " NUL" })
+			CHECK_FALSE_MESSAGE(FileSystem::IsReservedDeviceName(name), name);
+	}
+
 	TEST_CASE("Trailing separators are removed, roots are kept")
 	{
 		using std::filesystem::path;

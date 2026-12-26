@@ -55,6 +55,9 @@ float4 TraceReflection(int2 pixel, int2 size)
 	float depth = u_Depth.Load(int3(pixel, 0)).r;
 	if (depth <= 0.0)
 		return float4(0.0);
+	// Where planes claim the pixel and what is around it nothing found here would show. (The frame constants say that there are planes.)
+	if (u_Frame.ReflectionParams.x > 1.0 && IsOwnedByPlane(pixel, size, 3))
+		return float4(0.0);
 	float4 surface = u_Surface.Load(int3(pixel, 0));
 	float roughnessFade = clamp((u_Reflections.MaxRoughness - surface.z) / max(0.25 * u_Reflections.MaxRoughness, 1e-4), 0.0, 1.0);
 	if (roughnessFade <= 0.0 || u_Reflections.Intensity <= 0.0)

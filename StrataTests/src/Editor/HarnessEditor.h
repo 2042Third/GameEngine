@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 namespace Strata::Tests
 {
@@ -176,6 +177,38 @@ namespace Strata::Tests
 			const std::optional<UI::ItemProbe::Item> pill = UI::ItemProbe::Find(probeKey);
 			REQUIRE_MESSAGE(pill.has_value(), "No ", std::string(probeKey), " in the last frame");
 			return pill->Text;
+		}
+
+		// Puts the mouse over the Scene view, whose key hints the status bar then shows.
+		void HoverSceneView()
+		{
+			const std::optional<UI::ItemProbe::Item> image = UI::ItemProbe::Find("Viewport.Image");
+			REQUIRE(image.has_value());
+			Harness.MoveMouse(ImVec2(image->Min.x + (image->Max.x - image->Min.x) * 0.4f, image->Min.y + (image->Max.y - image->Min.y) * 0.6f));
+			Frames(2);
+		}
+
+		// Where the status bar's lasting pills are and, with `hints`, its key hints with the text they show: what comes for a
+		// moment (loading, saving) or changes its text may not move them. One line each, for a readable difference; without a
+		// project some pills are not shown.
+		std::vector<std::string> MeasureStatusPlaces(bool hints = true)
+		{
+			std::vector<std::string> places;
+			for (const char* key : { "Status.PlayState", "Status.Frame", "Status.Assets", "Status.Automation", "Status.Scripts", "Status.KeyHints" })
+			{
+				const bool isHints = std::string_view(key) == "Status.KeyHints";
+				if (isHints && !hints)
+					continue;
+				const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+				if (!item && !isHints && std::string_view(key) != "Status.PlayState")
+				{
+					places.push_back(std::string(key) + " not shown");
+					continue;
+				}
+				REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+				places.push_back(std::string(key) + " from " + std::to_string(item->Min.x) + " to " + std::to_string(item->Max.x) + (isHints ? ": " + item->Text : ""));
+			}
+			return places;
 		}
 	};
 

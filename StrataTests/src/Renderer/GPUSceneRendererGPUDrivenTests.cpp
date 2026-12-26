@@ -102,6 +102,9 @@ namespace
 			specification.Quality.ContactShadows = 12;
 			specification.MaxDrawsPerIndirectCall = maxDrawsPerCall;
 			specification.TextureStreaming = false; // Every level of every texture, on both paths
+			// The cascades' occlusion culling goes on wherever it hides a single triangle: casters of every kind go through its
+			// second phase.
+			specification.ShadowOcclusionTexels = 1u << 24;
 			if (everyLocalShadowView)
 			{
 				specification.SpreadLightingUpdates = false;
@@ -742,6 +745,7 @@ namespace
 		{
 			const std::string name = testScene.Name;
 			CAPTURE(name);
+			gpu.ReleaseFinished(); // The two renderers of the scene before
 			SceneTestAssets assets;
 			for (const AssetHandle mesh : { BuiltinAssets::CubeMesh, BuiltinAssets::SphereMesh, BuiltinAssets::PlaneMesh, BuiltinAssets::QuadMesh,
 				BuiltinAssets::CylinderMesh, BuiltinAssets::ConeMesh, BuiltinAssets::TorusMesh, BuiltinAssets::CapsuleMesh, BuiltinAssets::DefaultMaterial })
@@ -791,6 +795,8 @@ namespace
 			SceneCamera turned = camera;
 			turned.View = glm::rotate(glm::mat4(1.0f), 0.02f, glm::vec3(0.0f, 1.0f, 0.0f)) * camera.View;
 			comparison.Check(scene, turned);
+			// The still frames kept the cascades; this one draws them again, in two phases.
+			CHECK(comparison.GPU.GetStats().ShadowOcclusionCulled == (comparison.GPU.GetStats().CascadeCount > 0));
 			if (scene.GetService<ISkinningPoses>())
 			{
 				if (name == "Posed skinned")
@@ -812,10 +818,57 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 		REQUIRE(gpu.IsValid());
 		if (!DeviceDrawsGPUDriven())
 		{
-			MESSAGE("The device has no drawIndirectFirstInstance: the CPU path draws");
+			MESSAGE("skipped: no drawIndirectFirstInstance, the CPU path draws");
 			return;
 		}
 		CompareScenes(gpu, IndirectDrawMode::Auto);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Casters of every kind hidden from the sun are left out of its cascades, and drawn by their second phase in the frame they show")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!DeviceDrawsGPUDriven())
+			return;
+		SceneTestAssets assets;
+		for (const AssetHandle mesh : { BuiltinAssets::CubeMesh, BuiltinAssets::SphereMesh, BuiltinAssets::PlaneMesh, BuiltinAssets::QuadMesh,
+			BuiltinAssets::ConeMesh, BuiltinAssets::TorusMesh, BuiltinAssets::DefaultMaterial })
+			REQUIRE(assets.Manager->LoadAssetSync(mesh));
+		TestSkinningPoses poses;
+		Scene scene;
+		// Plain, mirrored, alpha-masked and posed casters, all under a slab and a sun almost straight above it.
+		SceneCamera camera = BuildLocalShadowed(scene, assets, poses);
+		AddSun(scene, glm::normalize(glm::vec3(0.1f, -1.0f, 0.05f)), 3.0f);
+		Entity slab = AddMesh(scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f, 9.0f, 0.0f), "Slab");
+		slab.GetComponent<TransformComponent>().Scale = glm::vec3(16.0f, 0.5f, 16.0f);
+		slab.MarkModified<TransformComponent>();
+		Comparison comparison(IndirectDrawMode::Auto);
+		// The camera turns in every frame: every cascade is drawn in each.
+		const auto frame = [&]()
+		{
+			camera.View = glm::rotate(glm::mat4(1.0f), 0.01f, glm::vec3(0.0f, 1.0f, 0.0f)) * camera.View;
+			const PathFrame result = comparison.Check(scene, camera);
+			CHECK(comparison.GPU.GetStats().CachedCascadeMask == 0u);
+			return result;
+		};
+		frame();
+		CHECK_FALSE(comparison.GPU.GetStats().ShadowOcclusionCulled); // No history yet
+		frame();
+		CHECK(comparison.GPU.GetStats().ShadowOcclusionCulled);
+		const PathFrame hidden = frame();
+		CHECK(comparison.GPU.GetStats().ShadowOcclusionCulled);
+		// The twelve shapes, the screen and the arm, each in one cascade or more.
+		CHECK(comparison.GPU.GetGPUStats().OccludedCasters >= 14);
+		CHECK(hidden.Counts.ShadowCasters + 14 <= comparison.LastReference.ShadowCasters);
+
+		slab.SetActive(false);
+		frame();
+		CHECK(comparison.GPU.GetStats().ShadowOcclusionCulled);
+		CHECK(comparison.GPU.GetGPUStats().OccludedCasters == 0);
+		CHECK(comparison.GPU.GetGPUStats().SecondPhaseShadowDraws >= 4); // A draw of each kind at least
+		scene.UnregisterService<ISkinningPoses>(poses);
+		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1162,7 +1215,7 @@ TEST_SUITE("GPU.SceneRenderer.GPUDriven")
 			return;
 		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsWireframe)
 		{
-			MESSAGE("The device has no non-solid fill mode: the wireframe view draws nothing");
+			MESSAGE("skipped: no non-solid fill mode, the wireframe view draws nothing");
 			return;
 		}
 		for (const TestScene& testScene : c_Scenes)

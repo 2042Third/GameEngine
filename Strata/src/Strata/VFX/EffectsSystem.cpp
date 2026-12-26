@@ -244,6 +244,14 @@ namespace Strata
 
 	void EffectsSystem::OnFixedUpdate(float timestep)
 	{
+		// Every step of every playing scene comes here: one without effects leaves before the step sets anything up.
+		if (m_Dying.empty() && m_Changed.empty() && (!m_World || m_World->IsIdle()))
+			return;
+		Step(timestep);
+	}
+
+	void EffectsSystem::Step(float timestep)
+	{
 		ST_PROFILE_FUNCTION();
 		// Entities that survived their announced destruction play again.
 		if (!m_Dying.empty())

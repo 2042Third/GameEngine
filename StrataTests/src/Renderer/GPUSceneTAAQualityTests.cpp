@@ -1272,15 +1272,38 @@ TEST_SUITE("GPU.SceneRenderer.TAA")
 				const glm::vec3 parts = excess / glm::max(spread[pixel], glm::vec3(1e-6f));
 				return std::max({ parts.x, parts.y, parts.z });
 			};
+			// The pixel farthest from its mean, for the failure message: whether a bound is missed by a wrong color or by rounding
+			// at a pixel the jitter hardly changes.
+			struct FarthestPixel
+			{
+				float Offset = 0.0f;
+				size_t Pixel = 0;
+				uint32_t Frame = 0; // From 1
+				glm::vec3 Color = glm::vec3(0.0f);
+			};
+			const auto keepFarthest = [&](FarthestPixel& farthest, const std::vector<glm::vec3>& image, uint32_t frame)
+			{
+				for (size_t pixel = 0; pixel < pixels; pixel++)
+				{
+					const float distance = offset(image, pixel);
+					if (distance > farthest.Offset)
+						farthest = { distance, pixel, frame, image[pixel] };
+				}
+			};
+			const auto describe = [&](const FarthestPixel& farthest)
+			{
+				return fmt::format("{} of its spread at pixel ({}, {}) in frame {}: {} there, {} on average, spread {}", farthest.Offset, farthest.Pixel % c_Size,
+					farthest.Pixel / c_Size, farthest.Frame, farthest.Color, mean[farthest.Pixel], spread[farthest.Pixel]);
+			};
 			if (checkConvergence)
 			{
 				const std::vector<glm::vec3> eighth = ReadHDR(renderer.GetResolvedHDRTexture());
 				double edgeOffset = 0.0;
 				uint32_t edgePixels = 0;
-				float largest = 0.0f;
+				FarthestPixel largest;
+				keepFarthest(largest, eighth, SceneRenderer::c_TemporalJitterPhases);
 				for (size_t pixel = 0; pixel < pixels; pixel++)
 				{
-					largest = std::max(largest, offset(eighth, pixel));
 					if (glm::any(glm::greaterThan(spread[pixel], glm::vec3(0.05f))))
 					{
 						edgeOffset += offset(eighth, pixel);
@@ -1288,22 +1311,19 @@ TEST_SUITE("GPU.SceneRenderer.TAA")
 					}
 				}
 				REQUIRE(edgePixels >= c_Size);
-				INFO("eighth frame: edge pixels " << edgeOffset / edgePixels << " of their spread from the mean on average, at most " << largest);
+				INFO("eighth frame: edge pixels " << edgeOffset / edgePixels << " of their spread from the mean on average, any pixel at most "
+					<< describe(largest));
 				CHECK(edgeOffset / edgePixels <= 0.05);
-				CHECK(largest <= 0.25f);
+				CHECK(largest.Offset <= 0.25f);
 			}
 			std::vector<glm::dvec3> sums(pixels, glm::dvec3(0.0));
 			std::vector<glm::dvec3> squares(pixels, glm::dvec3(0.0));
-			float latest = 0.0f;
+			FarthestPixel latest;
 			for (uint32_t frame = 0; frame < c_LaterFrames; frame++)
 			{
 				const std::vector<glm::vec3> shown = target.RenderColors(renderer, scene.Contents, scene.Camera);
 				if (checkConvergence)
-				{
-					const std::vector<glm::vec3> image = ReadHDR(renderer.GetResolvedHDRTexture());
-					for (size_t pixel = 0; pixel < pixels; pixel++)
-						latest = std::max(latest, offset(image, pixel));
-				}
+					keepFarthest(latest, ReadHDR(renderer.GetResolvedHDRTexture()), SceneRenderer::c_TemporalJitterPhases + 1 + frame);
 				for (size_t pixel = 0; pixel < pixels; pixel++)
 				{
 					sums[pixel] += glm::dvec3(shown[pixel]);
@@ -1312,8 +1332,8 @@ TEST_SUITE("GPU.SceneRenderer.TAA")
 			}
 			if (checkConvergence)
 			{
-				INFO("frames 9-40: at most " << latest << " of a pixel's spread from the mean");
-				CHECK(latest <= 0.30f);
+				INFO("frames 9-40, from the mean: at most " << describe(latest));
+				CHECK(latest.Offset <= 0.30f);
 			}
 			double deviation = 0.0;
 			for (size_t pixel = 0; pixel < pixels; pixel++)

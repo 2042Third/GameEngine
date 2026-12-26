@@ -162,7 +162,8 @@ namespace Strata
 	// The Graph panel's contents: the breadcrumbs from the root graph to where the editor looks (each leads back there, as
 	// Esoterica's navigation bar does) over the flow canvas (AnimationGraphCanvas) or, in a state machine, the state machine
 	// canvas (AnimationStateMachineCanvas). A double-click on a state machine node opens its states, on a state or
-	// transition its graph. The canvases' selections are the state's.
+	// transition its graph; graph.upLevel and graph.enterOrLeave do both with the keyboard. The canvases' selections are the
+	// state's.
 	class AnimationGraphView
 	{
 	public:
@@ -177,12 +178,18 @@ namespace Strata
 		const std::vector<AnimationGraphNavigation::Crumb>& GetBreadcrumbs() const { return m_Crumbs; }
 	private:
 		void DrawBreadcrumbs(AnimationGraphEditorState& state);
+		// Where the person went: its canvas takes the keyboard in the next frame, for their next key.
+		void ShowLevel(AnimationGraphEditorState& state, AnimationGraphNavigation::Location location);
+		// Up to the level of a breadcrumb, with the machine node, state or transition the person came out of selected.
+		void LeadUpTo(AnimationGraphEditorState& state, size_t crumb);
+		void HandleLevelKeys(AnimationGraphEditorState& state, const AnimationGraphData& data);
 	private:
 		AnimationGraphCanvas m_Canvas;
 		AnimationStateMachineCanvas m_Machine;
 		std::vector<AnimationGraphNavigation::Crumb> m_Crumbs;
 		uint64_t m_CrumbsVersion = ~0ull;
 		AnimationGraphNavigation::Location m_CrumbsLocation;
+		bool m_FocusCanvas = false;
 	};
 
 }

@@ -5,6 +5,7 @@
 #include "Editor/PropertyEdit.h"
 #include "Editor/UIRectEdit.h"
 #include "UI/EditorFonts.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
@@ -23,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <variant>
 
 namespace Strata::UI
 {
@@ -37,6 +39,18 @@ namespace Strata::UI
 			bool SnapToAnchors = false;  // A preset moves the rect onto its anchors instead of keeping it in place
 		};
 		AnchorGridOptions s_GridOptions;
+
+		// After a number field drawn with ImGui: whether Undo cancelled its drag this frame and `value` went back to a value other
+		// than `shown`, the one the field was given.
+		bool PutBackCancelledDrag(float shown, float& value)
+		{
+			const std::optional<PropertyValue> start = FieldDrag::TrackLastItem(shown);
+			const float* number = start ? std::get_if<float>(&*start) : nullptr;
+			if (!number)
+				return false;
+			value = *number;
+			return value != shown;
+		}
 
 		void Notice(const char* icon, std::string_view text, const ImVec4& color)
 		{
@@ -236,7 +250,8 @@ namespace Strata::UI
 						float value = margins[side];
 						ImGui::SetNextItemWidth(-FLT_MIN);
 						ImGui::PushID(probe.c_str());
-						const bool changed = ImGui::DragFloat("##Margin", &value, 0.5f, 0.0f, 0.0f, "%.1f");
+						bool changed = ImGui::DragFloat("##Margin", &value, 0.5f, 0.0f, 0.0f, "%.1f");
+						changed = PutBackCancelledDrag(margins[side], value) || changed;
 						ItemProbe::Record(probe);
 						if (changed)
 						{
@@ -264,7 +279,9 @@ namespace Strata::UI
 					glm::vec2 value = position ? rect.Position : rect.Size;
 					ImGui::SetNextItemWidth(-FLT_MIN);
 					ImGui::PushID(probe.c_str());
-					const bool changed = ImGui::DragFloat("##Axis", &value[axis], 0.5f, 0.0f, 0.0f, "%.1f");
+					const float shown = value[axis];
+					bool changed = ImGui::DragFloat("##Axis", &value[axis], 0.5f, 0.0f, 0.0f, "%.1f");
+					changed = PutBackCancelledDrag(shown, value[axis]) || changed;
 					ItemProbe::Record(probe);
 					if (changed)
 					{

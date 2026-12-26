@@ -1,5 +1,6 @@
 #include "Editor/EditorPreferences.h"
 
+#include "Editor/Blender/BlenderProgram.h"
 #include "Editor/EditorFrameRate.h"
 #include "Editor/EditorInterface.h"
 #include "Editor/EditorKeymapSettings.h"
@@ -74,6 +75,7 @@ namespace Strata
 	void EditorPreferences::RegisterSections(SettingsRegistry& registry)
 	{
 		registry.Register(ExternalEditor::MakeSettingsSection());
+		registry.Register(Blender::MakeSettingsSection());
 		registry.Register(EditorInterface::MakeSettingsSection());
 		registry.Register(EditorFrameRate::MakeSettingsSection());
 		registry.Register(EditorNavigation::MakeSettingsSection());

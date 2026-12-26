@@ -413,13 +413,14 @@ namespace Strata
 	void ParticleSystemEditor::Apply(DrawState& state, const std::function<bool(ParticleSystemData&)>& change, std::string_view name, UI::ValueEditResult edit,
 		const EditTarget& target)
 	{
-		if (!edit.Changed && !edit.Finished)
+		const bool dragged = m_Pending && m_Pending->Effect == state.Effect;
+		// A drag that was cancelled before it moved ends without a change: there is nothing to set.
+		if (!edit.Changed && !(edit.Finished && dragged))
 			return;
 		ParticleSystemData data = state.Data;
 		if (!change(data))
 			return;
 		// A finished edit that no drag previewed (a click, a menu choice, a value typed at once) is the command agents run.
-		const bool dragged = m_Pending && m_Pending->Effect == state.Effect;
 		if (edit.Finished && !dragged)
 		{
 			if (std::optional<std::pair<std::string, nlohmann::json>> command = MakeCommand(state, data, target))

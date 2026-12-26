@@ -1612,7 +1612,13 @@ TEST_SUITE("Editor.Commands")
 		CHECK(probe()["values"]["Extents"][1].get<double>() == doctest::Approx(3.0));
 		CHECK(probe()["values"]["Priority"] == 2);
 		CHECK(probe()["values"]["BoxProjection"] == true);
+		// Only its light by place is inactive, until it is a room's.
+		CHECK(probe()["inactive"].size() == 1);
+		CHECK(probe()["inactive"].contains("RoomLight"));
+		harness.Run("component.set", { { "entity", entity }, { "component", "ReflectionProbe" }, { "values", { { "Room", true } } } });
 		CHECK_FALSE(probe().contains("inactive"));
+		harness.Run("edit.undo");
+		CHECK(probe()["inactive"].contains("RoomLight"));
 		harness.Run("component.set", { { "entity", entity }, { "component", "ReflectionProbe" }, { "values", { { "BlendDistance", 0.25 }, { "BoxProjection", false } } } });
 		CHECK(probe()["values"]["BlendDistance"].get<double>() == doctest::Approx(0.25));
 		CHECK(probe()["values"]["BoxProjection"] == false);

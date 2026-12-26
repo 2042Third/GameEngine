@@ -87,6 +87,11 @@
 			"/values/CastShadows": { "equals": true } } },
 	{ "command": "edit.undo" },
 	{ "command": "entity.find", "parameters": { "name": "Feature Light Panel Light" }, "expect": { "/entities": { "equals": [] } } },
+	{ "command": "lighting.keepHazeOut", "parameters": { "entities": [ "F7E000000000008F" ] },
+		"expect": { "/entities": { "equals": [ "F7E000000000008F" ] } } },
+	{ "command": "component.get", "parameters": { "entity": "F7E000000000008F", "component": "ReflectionProbe" },
+		"expect": { "/values/Room": { "equals": true } } },
+	{ "command": "edit.undo" },
 	{ "command": "entity.create", "parameters": { "name": "Feature Shaped Beam", "components": {
 		"Transform": { "Translation": [ 0, 0.5, 30 ], "Scale": [ 2, 1, 1 ] }, "BoxCollider": { "HalfExtents": [ 0.5, 0.5, 0.5 ] } } },
 		"bind": { "beam": "/id" } },

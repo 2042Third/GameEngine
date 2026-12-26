@@ -199,6 +199,7 @@ namespace Strata
 	void RegisterAssetCommands(EditorCommandRegistry& registry);
 	void RegisterProjectSettingsCommands(EditorCommandRegistry& registry); // project.settings, setSettings, save
 	void RegisterPreferencesCommands(EditorCommandRegistry& registry); // preferences.* (EditorPreferencesCommands.cpp)
+	void RegisterBlenderCommands(EditorCommandRegistry& registry); // blender.* (Commands/BlenderCommands.cpp)
 	void RegisterKeymapCommands(EditorCommandRegistry& registry); // editor.shortcuts (EditorKeymapCommands.cpp)
 	void RegisterInputActionsCommands(EditorCommandRegistry& registry); // inputActions.* (EditorInputActionsCommands.cpp)
 	void RegisterGraphicsCommands(EditorCommandRegistry& registry); // graphics.* (EditorGraphicsCommands.cpp)
@@ -222,6 +223,7 @@ namespace Strata
 	void RegisterAnimationDebugCommands(EditorCommandRegistry& registry);
 	void RegisterClipCommands(EditorCommandRegistry& registry); // clip.* (Commands/ClipCommands.cpp)
 	void RegisterAnimationGraphCommands(EditorCommandRegistry& registry); // animgraph.* (EditorAnimationGraphCommands.cpp)
+	void RegisterLocomotionCommands(EditorCommandRegistry& registry); // animgraph.startLocomotion (Commands/LocomotionCommands.cpp)
 	void RegisterWorldCommands(EditorCommandRegistry& registry); // world.cook, world.info, physics.stats, physics.setDetailedStats (EditorWorldCommands.cpp)
 	// physics.connect, physics.jointState, physics.breakJoint and physics.repairJoint (Commands/PhysicsCommands.cpp)
 	void RegisterPhysicsCommands(EditorCommandRegistry& registry);

@@ -83,6 +83,9 @@ namespace Strata
 	{
 		uint32_t Slices = 2;
 		uint32_t StepsPerSide = 6;
+		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): High and Ultra. Low and
+		// Medium keep Strata 0.6.0's reads.
+		bool DepthLevels = false;
 	};
 
 	// How point and spot lights' shadow edges are filtered (RendererQualitySettings::LocalShadowSoftness): Fixed, Strata 0.6.0's
@@ -117,6 +120,17 @@ namespace Strata
 		Low = 1,
 		High = 2,
 		Ultra = 3
+	};
+
+	// What a machine affords of planar reflections (PlanarReflectionComponent; a scene without a plane costs nothing): how many of a
+	// scene's planes a view draws at once and the size of their pictures. One and Two draw them at half the view's size each way,
+	// TwoFull at its whole size. The values never change meaning (the section stores their names).
+	enum class PlanarReflectionsLevel : uint8_t
+	{
+		Off = 0,
+		One = 1,
+		Two = 2,
+		TwoFull = 3
 	};
 
 	// The march of a screen-space reflection ray (Effects/ScreenSpaceReflections.comp, ScreenSpaceReflectionsSpatial.comp):
@@ -185,6 +199,9 @@ namespace Strata
 		// slots and a scratch cube: 17 MiB at 128, 68 MiB at 256, allocated only by renderers that show a probe. Captures are
 		// 1024x512 from 256-texel faces, so 256 needs no new bake.
 		uint32_t ReflectionProbeResolution = 128;
+		// Planar reflections, for scenes with planes: each plane drawn is one more view of the scene (at High at 3840x2160 in the Showcase about
+		// 300 MB and 1 ms for the first and 190 MB and 0.7 ms for the second; DG "Planar reflections").
+		PlanarReflectionsLevel PlanarReflections = PlanarReflectionsLevel::One;
 		// The world-space global illumination's layout for scenes whose Post Process asks for it (experimental; Off at Low and
 		// Medium: none runs). 25 MiB at Low and 156 MiB at High per view that runs it, at any resolution
 		// (GlobalIlluminationLayout::GetMemoryBytes; DG "Global illumination").
@@ -212,7 +229,7 @@ namespace Strata
 	namespace RendererQuality
 	{
 		constexpr std::string_view c_SectionId = "Renderer.Quality";
-		constexpr uint32_t c_SectionVersion = 9; // Each landing of a row adds one (Docs/DeveloperGuide.md, "Quality settings")
+		constexpr uint32_t c_SectionVersion = 10; // One step a release that changes rows (Docs/DeveloperGuide.md, "Quality settings")
 		constexpr uint32_t c_HighResolutionRows = 1440;
 		constexpr uint32_t c_MaxShadowMapSize = 8192; // The most texels each way of a cascade (SceneRenderer applies it)
 
@@ -246,6 +263,10 @@ namespace Strata
 		AmbientOcclusionSamples GetAmbientOcclusionSamples(AmbientOcclusionLevel level);
 		const char* ReflectionsQualityToString(ReflectionsQuality quality); // "Off", "Checkerboard", "Spatial", "SpatialHigh"
 		std::optional<ReflectionsQuality> ReflectionsQualityFromString(std::string_view name);
+		const char* PlanarReflectionsLevelToString(PlanarReflectionsLevel level); // "Off", "One", "Two", "TwoFull"
+		std::optional<PlanarReflectionsLevel> PlanarReflectionsLevelFromString(std::string_view name);
+		uint32_t GetPlanarReflectionCount(PlanarReflectionsLevel level); // Planes drawn at once: 0, 1, 2, 2
+		float GetPlanarReflectionScale(PlanarReflectionsLevel level);    // Their pictures' size, of the view's each way: 0.5, TwoFull 1
 		// The march of a mode: Checkerboard 24 + 6, Spatial 32 + 6, SpatialHigh 48 + 8 (Off: Checkerboard's, unused).
 		ScreenReflectionSteps GetScreenReflectionSteps(ReflectionsQuality quality);
 		// Whether a mode traces every pixel at full resolution with the previous frame's color (Spatial, SpatialHigh).
@@ -264,6 +285,9 @@ namespace Strata
 		// The settings a validated value of the section stands for (null: the section's default, High): a preset's values,
 		// or the fields' with Preset Custom.
 		RendererQualitySettings FromSectionValue(const nlohmann::json* value);
+		// The settings of a value in effect (IGameGraphics::GetEffectiveValue: every row spelled out): every row's own value,
+		// also under a named preset, whose label they keep. A recommended quality may lower a preset's row (RecommendedQuality).
+		RendererQualitySettings FromEffectiveValue(const nlohmann::json& value);
 		// A value of the section for these settings: their Preset and every field (a preset's own fields hold its values).
 		nlohmann::json ToSectionValue(const RendererQualitySettings& settings);
 		// The project's quality: the section read through IProjectSettings, kept until its version changes (a project that

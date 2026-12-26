@@ -31,6 +31,11 @@ namespace Strata
 	// of that and the third), and the duration blends as theirs do. Sources that register no pose stand as the rest pose
 	// (the zero pose in an additive layer), as in Blend1D, so the pose and the events keep the same shares (Esoterica's
 	// gives the other source the whole share of the pose but not of the events).
+	//
+	// With KeepStepPace (Strata's; off in graphs made without it) a source whose sync track has no markers, a character
+	// standing, is left out of the synchronization: it plays at its own speed, and the track and the duration are those of
+	// the others. Synchronized, its whole cycle would be stretched over one of their steps: at two thirds of the walk's speed a robot
+	// that breathes once in three seconds would take ten seconds for a stride, and glide.
 	class Blend2DNode : public PoseNode
 	{
 	public:
@@ -39,6 +44,7 @@ namespace Strata
 		static constexpr uint32_t c_YInput = 1;
 		static constexpr uint32_t c_FirstSourceInput = 2;
 		static constexpr uint32_t c_AllowLoopingProperty = 0;
+		static constexpr uint32_t c_KeepStepPaceProperty = 1;
 		static constexpr uint32_t c_XSourceProperty = 0; // Per Source pin
 		static constexpr uint32_t c_YSourceProperty = 1;
 
@@ -55,6 +61,10 @@ namespace Strata
 	private:
 		void EvaluateBlendSpace(GraphContext& context);
 		PoseNode* GetSource(uint32_t slot) const;
+		// Whether a source moves through the blended track with the others (KeepStepPace).
+		bool IsSynchronized(const PoseNode& source) const;
+		// The track and the duration of the synchronized sources by their shares; false when none is.
+		bool EvaluateStepPace();
 	private:
 		FloatValueNode* m_X = nullptr;
 		FloatValueNode* m_Y = nullptr;
@@ -63,6 +73,7 @@ namespace Strata
 		BlendSpaceWeights m_Weights;
 		SyncTrack m_BlendedSyncTrack;
 		bool m_AllowLooping = true;
+		bool m_KeepStepPace = false;
 		uint32_t m_EvaluatedUpdateID = 0xFFFFFFFFu;
 	};
 

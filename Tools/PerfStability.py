@@ -10,6 +10,7 @@ that can affect performance, on the reference machine (Docs/DeveloperGuide.md, "
     python Tools/PerfStability.py --results a.json b.json     # report on results files kept from earlier runs
     python Tools/PerfStability.py --results run*.json --propose-budgets proposed.json [--rebaseline <metric>=<reason>]
     python Tools/PerfStability.py --results b*.json --baseline a*.json --max-ratio 1.02   # an interleaved A/B
+    python Tools/PerfStability.py --selftest                  # checks the rules of --propose-budgets
 
 Each run executes `ctest --preset <preset> -L perf` from the repository and keeps its log and its results file
 (<build>/PerfResults/<config>.json, which CTest clears at the start of every run) in the output directory. The report:
@@ -46,7 +47,8 @@ over M; Measured keeps four significant digits rounded to nearest, Budget four r
 - over budget (a value over the budget: a failure its confirmed check measured in every attempt): unchanged, unless
   --rebaseline <metric>=<reason> names it after the procedure of the guide showed a machine change, or for a cost the
   owner accepted by name (Measured M, Budget 1.5 M, a target below it kept); a regression is fixed, never budgeted;
-- counts (unit count) whose values are all equal: Measured and Budget that count;
+- counts (unit count) whose values are all equal, within the budget (budgets only go down) or named by --rebaseline:
+  Measured and Budget that count;
 - not recorded (fewer than three values): unchanged.
 
 --baseline <files> (with --results) compares two sets of results files: per metric both have, the median of each and the
@@ -67,6 +69,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 REPOSITORY_DIRECTORY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -351,13 +354,14 @@ def classify(key, entry, values, rebaselines):
     if len(values) < 3:
         return "not recorded", None
     median = statistics.median(values)
+    # A failure confirmed in every attempt is decided by the guide's procedure, however much the metric spreads. Counts
+    # too: runs that agree on one above its budget agree on the regression.
+    if not entry.get("Provisional") and any(value > entry["Budget"] for value in values) and key not in rebaselines:
+        return "over budget", None
     if unit == "count" and len(set(values)) == 1:
         if not entry.get("Provisional") and entry.get("Measured") == values[0] and entry.get("Budget") == values[0]:
             return "same", None
-        return "count", {"Measured": values[0], "Budget": values[0], "Unit": unit}
-    # A failure confirmed in every attempt is decided by the guide's procedure, however much the metric spreads.
-    if not entry.get("Provisional") and any(value > entry["Budget"] for value in values) and key not in rebaselines:
-        return "over budget", None
+        return "over budget, re-baselined" if key in rebaselines else "count", {"Measured": values[0], "Budget": values[0], "Unit": unit}
     spread = (max(values) - min(values)) / median if median > 0 else 0.0
     if unit != "count" and spread > 0.25 and key not in rebaselines:
         return "unstable", None
@@ -390,7 +394,7 @@ def classify(key, entry, values, rebaselines):
     return "cheaper" if median < entry["Measured"] else "dearer within", proposed
 
 
-def propose_budgets(runs, output, rebaseline_arguments):
+def propose_budgets(runs, output, rebaseline_arguments, budget_file=BUDGET_FILE):
     """Writes the proposed Budgets.json; returns whether no metric over its budget was left undecided."""
     rebaselines = {}
     for argument in rebaseline_arguments or []:
@@ -398,9 +402,9 @@ def propose_budgets(runs, output, rebaseline_arguments):
         if not separator or not reason.strip():
             fail(f"--rebaseline needs <metric>=<reason>, got '{argument}'")
         rebaselines[metric] = reason.strip()
-    with open(BUDGET_FILE, "r", encoding="utf-8") as file:
+    with open(budget_file, "r", encoding="utf-8") as file:
         lines = file.read().split("\n")
-    budgets = load_json(BUDGET_FILE)
+    budgets = load_json(budget_file)
     for metric in rebaselines:
         if metric not in budgets:
             fail(f"--rebaseline names {metric}, which Budgets.json has not")
@@ -474,6 +478,56 @@ def compare_baseline(runs, baseline_runs, max_ratio, slack, slack_below):
     return not flagged
 
 
+def selftest():
+    """Runs --propose-budgets on made-up results and compares every entry with what the guide's rules make of it."""
+    # Per case: the entry, the values of the runs, the class, and the entry proposed (None: left alone).
+    cases = {
+        # PerfGPU.Streaming.FramesToSettle at the 0.10.0 release: runs that agree on 8 are no reason to raise a budget of 6.
+        "Count.OverBudget": ({"Measured": 4, "Budget": 6, "Unit": "count"}, [8, 8, 8], "over budget", None),
+        "Count.OverZero": ({"Measured": 0, "Budget": 0, "Unit": "count"}, [1, 1, 1], "over budget", None),
+        "Count.SomeOver": ({"Measured": 4, "Budget": 6, "Unit": "count"}, [6, 7, 6], "over budget", None),
+        "Count.Lower": ({"Measured": 8, "Budget": 8, "Unit": "count"}, [5, 5, 5], "count", {"Measured": 5, "Budget": 5, "Unit": "count"}),
+        "Count.Within": ({"Measured": 4, "Budget": 6, "Unit": "count"}, [5, 5, 5], "count", {"Measured": 5, "Budget": 5, "Unit": "count"}),
+        "Count.Same": ({"Measured": 1, "Budget": 1, "Unit": "count"}, [1, 1, 1], "same", None),
+        "Count.Provisional": ({"Unit": "count", "Provisional": True}, [3, 3, 3], "count", {"Measured": 3, "Budget": 3, "Unit": "count"}),
+        "Count.Rebaselined": ({"Measured": 4, "Budget": 6, "Unit": "count"}, [8, 8, 8], "over budget, re-baselined",
+                              {"Measured": 8, "Budget": 8, "Unit": "count"}),
+        "Time.OverBudget": ({"Measured": 1.0, "Budget": 1.5, "Unit": "ms"}, [1.6, 1.6, 1.6], "over budget", None),
+        "Time.Cheaper": ({"Measured": 1.0, "Budget": 1.5, "Unit": "ms"}, [0.5, 0.5, 0.5], "cheaper", {"Measured": 0.5, "Budget": 0.75, "Unit": "ms"}),
+        "Time.DearerWithin": ({"Measured": 1.0, "Budget": 1.5, "Unit": "ms"}, [1.2, 1.2, 1.2], "dearer within",
+                              {"Measured": 1.2, "Budget": 1.5, "Unit": "ms"}),
+        "Time.Same": ({"Measured": 1.0, "Budget": 1.5, "Unit": "ms"}, [1.05, 1.0, 0.95], "same", None),
+        "Time.Unstable": ({"Measured": 1.0, "Budget": 1.5, "Unit": "ms"}, [0.5, 1.0, 1.4], "unstable", None),
+        "Time.TooFew": ({"Measured": 1.0, "Budget": 1.5, "Unit": "ms"}, [0.5, 0.5], "not recorded", None),
+    }
+    rebaselines = ["Count.Rebaselined=the machine changed"]
+    failures = []
+    for key, (entry, values, expected_kind, expected_entry) in cases.items():
+        kind, proposed = classify(key, entry, values, {"Count.Rebaselined": "the machine changed"})
+        if kind != expected_kind or proposed != expected_entry:
+            failures.append(f"{key}: classified as {kind} with {proposed}, expected {expected_kind} with {expected_entry}")
+
+    with tempfile.TemporaryDirectory(prefix="PerfStabilitySelftest") as work:
+        budget_file = os.path.join(work, "Budgets.json")
+        with open(budget_file, "w", encoding="utf-8", newline="\n") as file:
+            lines = [f'\t"{key}": {json.dumps(entry)}' for key, (entry, _, _, _) in cases.items()]
+            file.write("{\n" + ",\n".join(lines) + "\n}\n")
+        runs = [{"results": {key: {"Value": values[run]} for key, (_, values, _, _) in cases.items() if run < len(values)}} for run in range(3)]
+        output = os.path.join(work, "Proposed.json")
+        if propose_budgets(runs, output, rebaselines, budget_file):
+            failures.append("metrics over budget were left, but --propose-budgets reported none")
+        written = load_json(output)
+        for key, (entry, _, _, expected_entry) in cases.items():
+            if written.get(key) != (expected_entry or entry):
+                failures.append(f"{key}: wrote {written.get(key)}, expected {expected_entry or entry}")
+            if not entry.get("Provisional") and key != "Count.Rebaselined" and written.get(key, {}).get("Budget", 0) > entry["Budget"]:
+                failures.append(f"{key}: the budget went up from {entry['Budget']} to {written[key]['Budget']}")
+    for failure in failures:
+        print(f"selftest: {failure}", file=sys.stderr)
+    print(f"selftest: {'failed' if failures else f'passed ({len(cases)} cases)'}")
+    return 1 if failures else 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Runs the perf tests several times and reports the spread and pass rate of every metric.")
     parser.add_argument("--preset", default="windows-release", help="CTest test preset (default: windows-release)")
@@ -495,7 +549,10 @@ def main():
     parser.add_argument("--max-ratio", type=float, help="with --baseline: flag metrics whose median rose by more than this ratio")
     parser.add_argument("--slack", type=float, default=0.01, help="with --baseline: ms within which medians below --slack-below are equal")
     parser.add_argument("--slack-below", type=float, default=0.5, help="with --baseline: medians (ms) below which --slack applies")
+    parser.add_argument("--selftest", action="store_true", help="check the rules of --propose-budgets and exit")
     arguments = parser.parse_args()
+    if arguments.selftest:
+        sys.exit(selftest())
 
     budgets = load_json(BUDGET_FILE)
     if (arguments.propose_budgets or arguments.baseline) and not arguments.results:

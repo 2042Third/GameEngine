@@ -33,7 +33,8 @@ StrataCLI launch --headless --project <dir>   # existing project; no window, but
   `notifications/progress` when the call has a `progressToken`.
 
 - `--no-gpu`: no graphics device at all (any machine, CI). `--headless`: no window but rendering works.
-  `StrataEditor --no-ray-tracing` (started by hand) draws as on a graphics card without ray tracing.
+  `StrataEditor --no-ray-tracing` (started by hand) draws as on a graphics card without ray tracing, `--no-clip-distances`
+  as on one without clip distances (no planar reflections).
   Without either, the editor opens its window (a human can watch).
 - Started by hand: `StrataEditor --no-gpu [--project <dir>]` (keep it running in the background). It serves
   automation by default; `--automation-port <n>` fixes the port (default: a free one), `--no-automation`
@@ -113,14 +114,14 @@ Register the server with your MCP client, e.g. `{"command": "<bin>/StrataCLI", "
 | Are there unsaved changes a crashed (or discarding) editor left? | `scene.recoveryStatus` (entries with `id`, `sceneName`, `applicable`; the edited scene's `journal`), then `scene.recover {scene: <id or scene>, action: "apply" \| "discard"}` |
 | Which projects did the user (or an agent) open lately? | `editor.recentProjects` (name, project file path for `project.open`, `lastOpened`; editors run with `--commands` or `--frames` list what they opened without saving it); `editor.removeRecentProject {path}` takes one off |
 | What can a new project or scene start from? | `project.templates` (`empty`, `basic3d`) |
-| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory}` opens a copy in a new directory (the sample stays as shipped; `play.start` builds its scripts first) |
+| Is there a finished game to learn from? | `project.samples` (e.g. `Tetris`, each with its `picture`: a PNG path, or null); `project.openSample {sample, directory, name?}` opens a copy in a new directory, called `name` (default: the directory's name; the sample stays as shipped; `play.start` builds its scripts first) |
 | Did something fail that I have not seen? | `editor.status` `errors`: `unread` (errors logged since your last `log.read`), `scriptBuild {failed, errors}`, `scriptFault`, `importFailures`; then `log.read`, `script.status` or `asset.info` |
 | Does the person at the editor see the launcher or the editor? | `editor.status` (`editor.launcher`; `{"sections": ["editor"]}` adds `gpu` and `startupSeconds`) |
 | Did the game ask for fullscreen or a resolution, lock the cursor, where do its saves go? | `editor.status {"sections": ["game"]}` (`windowRequests`, recorded but not applied in play mode; `cursor`; `saveDirectory`, the project's `.strata/Saves`) |
 | Which commands and parameters exist? | `editor.commands` (or `list --json`): each with `kind`, `mayDefer` (answers frames later; `editor.batch` refuses it), `waitsForAssets` (waits for the asset scan) and `results` (`"content"` or `"session"`) |
 | Which files can be imported, by which importer? | `asset.types`: each asset type with `nativeExtension` (the engine's own documents) and `importers: [{name, version, extensions}]` |
 | Which components and properties (types, ranges, enum values)? | `component.list` |
-| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed) |
+| Which assets exist? | `asset.list` (`type`, `path` filters), `asset.info` (meshes, models, prefabs: `bounds`, their size as placed; a file of clips alone answers `animationsOnly`, their number, and cannot be placed) |
 | What uses an asset (before deleting it)? | `asset.findReferences` (`asset.delete` refuses while anything does) |
 | What does a material hold, which properties exist? | `material.get` (values, and each property's type, range, options) |
 | What state do the scripts hold (a score, a timer)? | `script.get` (live field values while playing) |
@@ -159,7 +160,7 @@ editor started with `--no-gpu` (use `--headless`):
   pointers of the fields that say what it lacks (`"/pendingAssets"`, `"/preExposureSettled"`, `"/temporalFrames"`,
   `"/previewLighting"`, `"/notice"`, ...). `renderer: {...}` switches techniques for that one picture to show what they
   do (`SpecularAntiAliasing`, `SpecularEnergyCompensation`, `DitherOutput`, `HorizonFade`, `SpatialReflectionResolve`,
-  `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
+  `AmbientOcclusionDepthLevels`, `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
   booleans; `GlobalIlluminationBounceGain` 0 for one bounce; `FXAASubpixel` 0.25 or 0.75); the editor's views and the game
   never draw with them, and the result's `renderer` echoes them. Automatic exposure meters each capture alone, so a switch
   that changes how much light there is re-exposes the whole picture: take such off/on pairs with the Post Process's
@@ -235,6 +236,22 @@ editor started with `--no-gpu` (use `--headless`):
   measures nothing):
   check `sunToSkyRatio` (lux from the sun over lux from the sky on flat ground: a clear day 6 to 10, hazy 3 to 5, overcast
   under 0.3) and `aboveRangeShare` (albedos too bright) instead of reading colors.
+- **The path-traced reference** (`viewport.capture {"debugView": "pathTraced", "samples": 1024}`): the scene as a path tracer
+  lights it, to judge the normal picture by. Take both with the same camera and size and compare them. 256 samples (the
+  default) leave some grain, 4096 are usually clean (a room lit by small glowing surfaces needs more); the answer waits for
+  them, a second or a few on a fast GPU, and is the same picture every time. Large pictures with many samples outlast the
+  client's 30 seconds: raise `--timeout`; after 60 seconds of samples it returns what it has, `complete` false.
+  `debugView.pathTracing` says `{samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, notShown}`:
+  `notShown` names what this scene has that it leaves out ("clear coat, 4 decals"), so compare only what it does not
+  name. Pause a running game first (every change starts it again). It fails on GPUs without ray tracing, and says why.
+- **How far the normal picture lies from it** (`viewport.comparePathTraced {"samples": 1024}`, with the capture's `camera`,
+  `position`, `target`, `fov`, `width`, `quality` and `path`): both pictures of one view compared in nits. `bias` (0.1: the
+  picture is 10% too bright as a whole), `error.areas` (0.05 is close, above 0.3 light is plainly missing or too much),
+  `stops` {median, p95, beyondRange: the share of areas off by more than the image can show}, `furthest` (the worst area's
+  place and luminances) and the difference as an image, red too bright, blue too dark. Lights in view, such as the sun's
+  disk, count with at most `bright.limitNits`. It takes both pictures again when the scene changes in between. Measure
+  before and after a change of the lighting instead of judging by eye; `pathTraced.notShown` and `incomplete` say what not
+  to hold against it.
 - **Global illumination's views:** `"voxels"` shows the scene as the GI sees it (each surface the light its voxels hold,
   dark ones their albedo dimmed; two-sided voxels in the error color: walls thinner than two voxels, which get no bounce),
   `"gi"` the bounce light on white surfaces, `"open"` the share of the sky each surface sees (0 sealed, 1 open ground) and
@@ -313,6 +330,9 @@ editor started with `--no-gpu` (use `--headless`):
   work with `--no-gpu`. `script.open {"file", "line"}` shows a source line to the
   person in their code editor (`script.setExternalEditor` sets which: its program must be a path or a name in PATH, and
   the answer's `program` says which file it starts).
+- The person's Blender (toolset `animation`): `blender.status` tells which one Strata uses, its version and the others on the
+  machine (`problem` says why one cannot be used; the first call looks for them), and `blender.setProgram {"program"}`
+  chooses one (`""`: the newest found). It is their preference: set it only when asked.
 
 ## 4. Conventions
 
@@ -362,7 +382,7 @@ editor started with `--no-gpu` (use `--headless`):
   `scene.open` first; `{"paused": true}` starts it paused before its first fixed step, for `play.step`, `input.sequence`
   and live captures from step 0). Changes made while playing apply to that copy, carry a
   `warning` in the result, and are discarded by `play.stop`; commands made for the running game (`scene.loadAdditive`,
-  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers and clip setups (the game shows them at once); other steps wait for `play.stop`;
+  `scene.unloadAdditive`, `script.add`/`remove`/`setField` on live scripts) are discarded too, without the warning. While playing, undo and redo apply only edits of materials, effects, animation controllers, clip setups, models' clips and import settings (the game shows them at once); other steps wait for `play.stop`;
   `scene.save` saves the edited scene, never the running copy.
 - **Errors** (JSON-RPC codes): `-32602` invalid parameters (the error's `data.parameters` is the command's schema:
   fix the request and retry), `-32005` the request was valid but cannot be done now (message says why, e.g.
@@ -394,12 +414,17 @@ sun with `component.set` (find their IDs with `entity.find {"name": "Main Camera
 keeps its own sun: `lighting.extractSun {"sky"?, "light"?}` (it reads the map in the background, a few frames; one undo
 step) turns the scene's directional light toward it, with its color and illuminance, and
 `asset.setImportSettings {"settings": {"RemoveSun": true}}` on the map paints it out of the sky (the Inspector's Sky
-section has Extract Sun for both). `lighting.bakeProbes` bakes reflection probes from the scene as it is
-(`{"untilSettled": true}`: again until the pictures settle, at most 8 bakes, only the last written; a `warning` in the
-result means eight bakes did not settle them). Every room needs a reflection probe, else
+section has Extract Sun for both, as one undo step). `lighting.bakeProbes` bakes reflection probes from the scene as it is
+(`{"untilSettled": true}`: again until the pictures settle, at most 12 bakes, only the last written; a `warning` in the
+result means twelve bakes did not settle them). For a probe with `Room` and `BoxProjection` on it also writes `RoomLight`
+(which part of the room gets how much light); a room with a `Capture` and no `RoomLight` was baked before 0.11: set its
+`Room` (0.10 left it off) and bake it again. Every room needs a reflection probe, else
 the sky lights it as though it stood outdoors: `lighting.addRoomProbe {"position": [x, y, z]}` (a point in the room)
 makes one fitted to the room's walls, floor and ceiling and bakes it until settled; `lighting.fitProbe {"entity"}`
-fits an existing one. An emissive
+fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
+so set it too on a probe of a closed room you sized by hand. Rooms of older scenes that look foggy have it off:
+`lighting.keepHazeOut` turns it on for every closed room (or `{"entities": [...]}`; one undo step), then bake them again.
+An emissive
 panel (a box or plane with an emissive material) lights the room only through GI until it is made a light:
 `lighting.makeAreaLight {"entity": <id>, "side"?: "auto" | "+X" | ... | "-Z", "twoSided"?, "castShadows"?, "offset"?}`
 adds a child Rect Light on its face with its luminance and size and tags the panel `LightSurface` (one undo step;
@@ -419,13 +444,17 @@ settings and what each accepts (`importSettingsProperties`: textures `Usage`, `C
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
 `FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
-`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `IncludeNodes` and `ExcludeNodes` (node names
+`TextureCompression`, `TextureQuality`, `OptimizeMeshes`, `Import*`, `KeepPartNumbers`, `IncludeNodes` and `ExcludeNodes` (node names
 separated by commas, `*` and `?` as wildcards: the parts imported or left out, with what is under them; `asset.modelNodes`
 lists a model's nodes and previews lists); audio `LoadMode`; fonts and the engine's own files have none). `asset.setImportSettings {"asset", "settings":
 {"MaxSize": 1024}}` changes them and `asset.reimport` imports again; both import in the background (the editor keeps
 running, the asset keeps its previous version until the new one is loaded) and answer when the import is done, failing
-when it failed (`"wait": false` answers at once; `asset.info` says `importing`). Unknown settings, invalid values and
-numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
+when it failed (`"wait": false` answers at once; `asset.info` says `importing`). A change of settings is one undo step, also
+when its import fails; `edit.undo` puts them back and imports in the background, and refuses when the settings were changed
+since without a step of this history: that step then leaves the history, and `edit.undo` again takes back the one before.
+When a model's import warns that the rest pose of its bones moved, `asset.reimport` of the unchanged file accepts that pose
+and the warning goes: only do it when the bones were moved on purpose, else put the original file back. Unknown settings,
+invalid values and numbers outside a setting's range (e.g. `MaxSize` above 16384) are rejected with what is accepted, never clamped.
 Textures are block-compressed by default (`"Compression": "Auto"`; the format follows `"Usage"`: `Color`, `NormalMap`,
 `Data` or `HDR`; color and multi-channel data are BC7); `"Quality": "Fast"` imports large color textures several times
 faster (opaque color as BC1, half the bytes, a little less exact; normal maps and data are stored the same at either
@@ -571,9 +600,32 @@ wait for the textures they name to load (to know which are grayscale), so `edito
 its root entity is the animator (`Animator` component: `Skeleton`, `Controller`, `Clip`, `Speed`, `Loop`, `PlayOnStart`,
 `ApplyRootMotion`, `CullingMode`), its skinned meshes follow it (`Skin`), and joints that carry rigid parts follow their
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
-clips (handles, names, durations); `{"asset": <skeleton|clip|controller>}` describes one; `{"entity": "<id>"}` an
-animator, and while playing its current state, normalized time, blending and parameter values. A controller is made
-and changed without writing JSON files:
+clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
+takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
+means that file made the clip, which plays instead of the model's own; `clip.mirror {clip, name}` adds one with left and
+right swapped, `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}`
+describes one; `{"entity": "<id>"}` an animator, and while playing its current state, normalized time, blending and
+parameter values. The person poses clips in their own Blender: `blender.newClip {asset, name, use, from, mirror}` and
+`blender.edit {asset, clip, frame}` open it (only when they are at the screen), and each save there reaches the project.
+`blender.status {asset}` lists what waits for a word in `model.notes`, with the commands that settle it (`blender.sync`
+with `clips` to take or `leave` to keep things as they are, `blender.restore`); `blender.link` names a `.blend` of theirs,
+which stays where it is when the model moves. `clip.play {clip, show: true}` lets the person see a clip on the character.
+`clip.analyze {clip}` tells when a clip's feet land, which way it steps and the ground it covers. **A character that came
+with clips to stand and walk needs one command**: `animgraph.startLocomotion {"model": "Models/Hero.glb"}` makes its graph
+(idle, walk, run and steps by direction and speed, guessed from the names or given as `"walk": "Walking_A"`; `"others":
+["Wave"]` adds one-shot states with triggers) and gives it to the character in the scene that has none (`entity` names
+another; scale the character first, the speeds are for its size). Give it the speeds the game moves the character at,
+`"speeds": {"walk": 1.7, "run": 5}`: by themselves the clips fit the paces their feet cover, which are often much slower
+(`forward` and `side` in the answer), and at another speed the feet slide or the run shows. Its parameters fill themselves: a
+script only moves the character. Read `notes`, and show it walking with
+`animation.preview {entity, live: true, parameters: {"Forward": 1.4}}`. To let a character
+strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
+"Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
+answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there
+(`beside: true` keeps both). A strafe also needs a script that moves the character without turning it: `script.strafe
+{controller?}` tells whether its script does and gives the lines to paste (they read the input action `Gameplay/Aim`), and
+`script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is
+made and changed without writing JSON files:
 
 ```text
 animation.createController {"path": "Animations/Hero.stanimator",
@@ -744,7 +796,8 @@ time: presenting, and the wait for the display's image at the back buffer's firs
 structures a frame builds), `GPU.Setup`, `GPU.RayScene` (the scene as rays meet it, in frames that trace rays), `GPU.RayQueries` (rays traced for tests), `GPU.Aerial` (the atmosphere's aerial
 perspective), `GPU.Cull`, `GPU.Shadows`, `GPU.Prepass`, `GPU.ScreenShadows` (the sun's shadow mask, its blur, contact
 shadows when a Custom quality draws them), `GPU.AO`, `GPU.RadianceCascades` (global illumination's voxels), `GPU.Reflections` (reflection probes' conversions, screen-space
-reflections), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
+reflections), `GPU.PlanarReflections` (planar reflections: the scene drawn again for each mirror in view, and the
+surfaces that show it), `GPU.Opaque` (with the sky), `GPU.Transparent`, `GPU.EffectsSimulate` (the particles'
 simulation), `GPU.Effects` (particles: sorting, lighting), `GPU.EffectsDraw` (the particles' draw), `GPU.TAA` (motion vectors' history, temporal
 anti-aliasing), `GPU.MotionBlur`, `GPU.DepthOfField`, `GPU.Post`, `GPU.Overlays`, `GPU.UI` (the game UI), `GPU.ImGui`)
 and `boundBy`: `"gpu"`
@@ -776,11 +829,11 @@ whose level of detail is cross-fading is drawn twice for 16 frames, at both leve
 `shadowCasters`, `triangles`, `visibleProxies`, `culledProxies`, `sizeCulledProxies` (in view but below half a pixel),
 `occludedProxies` (in the frustum but hidden behind what the view draws: the GPU-driven path leaves them out),
 `occludedCasters` (shadow casters hidden from the light behind other casters, counted per cascade: left out of those cascades
-alike), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
+alike), `occludedCasterTriangles` (theirs in the cascades drawn: they decide whether that culling goes on), `cachedCascades` (shadow cascades kept from the previous frame because nothing reaching them changed: a still view
 draws no shadows), `instancesPerLod`, `lights` (the GPU-driven path counts every point and spot light in view), `droppedLights` (the CPU path's lights beyond its 4,096), `materials`, `pendingAssets`, `extractMs`, `sortMs`,
 `proxyUpdates`, `instanceBytesUploaded`, `deferredInstanceBytes` (new mesh renderers still waiting for their upload to
 the GPU: drawn in a frame or two), `rayTracing` (`available`, else `unavailable` says why the graphics card cannot trace rays;
-`inUse`; the meshes' `structures`, how many are `compacted`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
+`inUse`; the meshes' `structures`, how many are `compacted`, of `characters`, `waiting` or `failed`, their `triangles`, `memoryMB`, `heldMB` and `scratchMB`, and the latest frame's `builds`), `sceneMirrorMB` (GPU memory of the scenes' GPU copies: playing doubles the scene's) and `gpuMs` (the GPU's ms per stage of frame `gpuStatsFrame`). Gate it like the stages: `{"expect": {"/gpu/stages/GPU.Shadows/p50Ms": {"max": 2}}}`. On macOS a
 stage that begins inside a render pass shows its time in the stage before it (`GPU.Transparent` in `GPU.Opaque`). The
 person at the editor sees the same in the Performance panel (click the frame pill) and the streaming numbers of
 `asset.stats` in the Streaming panel (click the assets pill); `editor.showPanel {"panel": "Streaming"}` (or
@@ -788,7 +841,7 @@ person at the editor sees the same in the Performance panel (click the frame pil
 (it fails while no project is open: the editor then shows its launcher instead of panels); `{"panel": "ContentBrowser",
 "scripts": true}` shows the browser's Scripts root, the script files you wrote with their classes; `{"panel":
 "ProjectSettings"}` the project's settings, page by page. `editor.showDialog {"dialog": "export" | "newProject" |
-"openSample" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
+"openSample" | "renameProject" | "recovery" | "newScript" | "preferences" | "externalEditor" | "shortcuts" | "about"}` opens a dialog of the window the same
 way ("recovery" lets the person choose what to recover or discard, instead of you choosing for them; "newScript" and
 "externalEditor" let them name a script class or pick the program that opens scripts; "preferences" takes a `section`).
 `editor.screenshot {path?, overwrite?, panel?}` takes a picture of the whole editor window as the person sees it (UI,
@@ -937,8 +990,10 @@ the engine's modules and the game register, with each section's `schema`, the `v
 `project.setSettings {"section": "<Module>.<Name>", "value": {...}}` (or `"reset": true`) replaces one section's value,
 which the section checks first (a bad field changes nothing and is named). `project.setGameInfo {"title", "version",
 "company", "copyright", "icon"}` sets what exported games show of themselves (fields left out stay; `icon`: a texture of
-the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model; the
-project's name keeps naming the save folder). These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
+the project made from a PNG, JPEG, TGA or BMP file of at least 256 x 256 pixels, not a texture inside a model).
+`project.rename {"name"}` renames the project: its file, the exported executable and the folder players' saves go into,
+which keep their old names otherwise; the script module keeps its name, and `saves` in the answer names a folder of
+saves under the old name on this computer, which the renamed game no longer reads. These changes, like the start scene and the export settings, are undo steps that leave the scene saved, work while playing (they stay after `play.stop`), go into
 exported games, and keep the assets they name from being deleted. The project file is written in the background:
 `project.save` answers once it is written. When a write fails, `editor.status`' `project.fileState` is `"unwritten"`
 (`project.info`'s `fileError` says why): fix the cause and run `project.save`, because closing or switching the project
@@ -955,7 +1010,8 @@ Bindings a game's rebinding menu saved while playing (`Input::SaveBindings`, int
 replace the project's at every play start, so `setAction`'s bindings do not reach play for those actions:
 `inputActions.resetPlayerBindings {}` deletes that file (and, while playing, gives the game the project's bindings back).
 **Graphics quality** (toolset `settings`) is the project's section `Renderer.Quality` (`project.setSettings`, above:
-`{"Preset": "Low" | "Medium" | "High" | "Ultra"}`, or `"Custom"` with its fields). Graphics options a game's options menu
+`{"Preset": "Low" | "Medium" | "High" | "Ultra"}`, or `"Custom"` with its fields). At "High", the default, an exported game
+starts each player with what suits their graphics card (Low, Medium or High; global illumination only from 15 GiB of graphics memory); every other value is what all players start with. Graphics options a game's options menu
 saved while playing (`Graphics::Save`, into `.strata/Saves/GraphicsOptions.json`) replace the project's at every play
 start: `editor.status {"sections": ["game"]}` reports them as `game.graphics` (`effective` values, `sources` per field:
 "project", "player" or "commandLine", `playerOptions`, `playerFile`, `playerFileProblem`), and

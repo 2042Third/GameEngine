@@ -2,6 +2,7 @@
 #include "Strata/Renderer/SceneRenderer.h"
 
 #include "Strata/Core/Assert.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 
 #include <glm/glm.hpp>
@@ -112,7 +113,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::LightingViewParameters))
 			};
-			m_LightingStatsLayout = m_Device->createBindingLayout(statsLayout);
+			m_LightingStatsLayout = Renderer::GetPipelines().GetBindingLayout(statsLayout);
 			ST_CORE_VERIFY(m_LightingStatsLayout, "SceneRenderer: failed to create the lighting view's statistics layout");
 			m_LightingStatsPipeline = CreateComputePipeline("Effects/LightingViewStats.comp", m_LightingStatsLayout);
 			ST_CORE_VERIFY(m_LightingStatsPipeline, "SceneRenderer: failed to create the lighting view's statistics pipeline");
@@ -125,7 +126,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(1),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::LightingViewParameters))
 			};
-			m_LightingOverlayLayout = m_Device->createBindingLayout(overlayLayout);
+			m_LightingOverlayLayout = Renderer::GetPipelines().GetBindingLayout(overlayLayout);
 			nvrhi::IShader* pixelShader = Renderer::GetShaderLibrary().Get("Overlay/LightingView.frag");
 			ST_CORE_VERIFY(pixelShader && m_LightingOverlayLayout, "SceneRenderer: the lighting view shader is missing");
 			// Replaces the image without blending; it reads the depth itself, so no depth attachment is tested.
@@ -136,7 +137,7 @@ namespace Strata
 			desc.bindingLayouts = { m_LightingOverlayLayout };
 			desc.renderState.rasterState.setCullNone();
 			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-			m_LightingOverlayPipeline = m_Device->createGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
+			m_LightingOverlayPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_OutputFramebuffer->getFramebufferInfo());
 			ST_CORE_VERIFY(m_LightingOverlayPipeline, "SceneRenderer: failed to create the lighting view pipeline");
 		}
 

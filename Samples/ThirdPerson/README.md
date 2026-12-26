@@ -12,10 +12,11 @@ itself when nobody touches the menu. An AI agent made it through the editor alon
 
 | Engine feature | Where |
 | --- | --- |
-| An animation graph made through the editor's commands: idle, walk and run in one Blend1D over Speed, kept in step by the Foot events of their clip setups; jumps standing and running, the running one landing on the foot it comes down on (a synchronized transition); waves and thumbs up on the arm that makes them (a layer masked per gesture; a second press restarts one) while the legs walk or run; and foot IK that keeps the feet on the slope and the step (the robot's feet are IK controls: FootIK's knees name its legs); Footstep events at the foot contacts ([Animation](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#animation)) | `Animations/Robot.stanimator`, `Animations/Robot.*.stclip`, `Scripts/Footsteps.cpp`, `Scenes/Course.stscene` (`Step`) |
-| A character controller: camera-relative movement, running, jumps with coyote time, pushing a dynamic crate, checkpoints and falling off the islands | `Scripts/ThirdPersonPlayer.cpp`, `Scripts/Pushable.cpp` |
-| Input actions: the project's Gameplay map (Move, Look, Jump, Run, Wave, Dance, ThumbsUp, Respawn, Pause), which the scripts read instead of keys, so the controls change in the project's settings, not in code ([Input actions](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#input-actions-and-rebinding)) | `ThirdPerson.stproj`, `Scripts/ThirdPersonPlayer.cpp`, `Scripts/FollowCamera.cpp`, `Scripts/PauseMenu.cpp` |
+| An animation graph made through the editor's commands: idle, walk, run and steps to both sides and back in one Blend2D by the direction the robot moves in, which its parameters Side and Forward read off its motion by themselves, kept in step by the Foot events of their clips and as fast as the ground under them (Match Ground Speed); jumps standing and running, the running one landing on the foot it comes down on (a synchronized transition); waves and thumbs up on the arm that makes them (a layer masked per gesture; a second press restarts one) while the legs walk or run; and foot IK that keeps the feet on the slope and the step (the robot's feet are IK controls: FootIK's knees name its legs); Footstep events at the foot contacts ([Animation](https://github.com/2042Third/GameEngine/blob/main/Docs/DeveloperGuide.md#animation)) | `Animations/Robot.stanimator`, `Animations/Robot.*.stclip`, `Scripts/Footsteps.cpp`, `Scenes/Course.stscene` (`Step`) |
+| A character controller: camera-relative movement, running, facing where the camera looks while Aim is held (strafing), jumps with coyote time, pushing a dynamic crate, checkpoints and falling off the islands | `Scripts/ThirdPersonPlayer.cpp`, `Scripts/Pushable.cpp` |
+| Input actions: the project's Gameplay map (Move, Look, Aim, Jump, Run, Wave, Dance, ThumbsUp, Respawn, Pause), which the scripts read instead of keys, so the controls change in the project's settings, not in code ([Input actions](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md#input-actions-and-rebinding)) | `ThirdPerson.stproj`, `Scripts/ThirdPersonPlayer.cpp`, `Scripts/FollowCamera.cpp`, `Scripts/PauseMenu.cpp` |
 | A third-person camera that orbits with the mouse or the right stick, zooms, shortens its arm with a raycast so that walls never hide the player, and lets it out smoothly; it follows the robot as drawn between physics steps (`GetDrawnPosition`) | `Scripts/FollowCamera.cpp` |
+| Clips made for a model outside its own file: the steps to the left and back, and the right one, which is the left one mirrored ([Animate in Blender](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/AnimateInBlender.md)) | `Models/Robot/RobotExpressive.glb.stkeys` |
 | Triggers: spinning coins (sphere triggers), jump pads and the goal (box triggers), each a prefab ([Prefabs](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Prefabs.md)) | `Prefabs/Coin.stprefab`, `Prefabs/JumpPad.stprefab`, `Scripts/Coin.cpp`, `Scripts/JumpPad.cpp`, `Scripts/Goal.cpp` |
 | Static mesh colliders: the course is 35 Platformer Kit blocks with non-convex mesh colliders | `Prefabs/Course/` |
 | Several scenes: a main menu, the course and the export's loading scene, switched with `Game::LoadScene` and `Game::ReloadScene`; state the script module keeps across scene loads (the attract mode) ([Scripting](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/Scripting.md)) | `Scripts/MainMenu.cpp`, `Scripts/ThirdPerson.cpp`, `Scenes/` |
@@ -41,6 +42,7 @@ wheel are read directly.
 | --- | --- | --- |
 | W A S D or the arrow keys | Left stick | Walk where the camera looks |
 | Shift | Right bumper | Run |
+| Right mouse button (hold) | Left trigger (hold) | Aim: face where the camera looks and step to the side and back |
 | Space | A | Jump |
 | Mouse | Right stick | Look around (the cursor is locked while you play) |
 | Scroll wheel | | Zoom |
@@ -60,6 +62,11 @@ In the launcher, Open Sample > Third-Person Adventure makes a copy of it in a fo
 `project.openSample {"sample": "ThirdPerson"}`); press Play, which builds the scripts first. The game starts in the main
 menu; after ten seconds without input it plays its demo (set `AttractDelaySeconds` on the menu's Game entity to 0 to turn
 that off). To start in the course, open `Scenes/Course.stscene` and press Play.
+
+To give the robot an animation of your own, right-click it in the Hierarchy and choose Animation > New Animation...: it opens
+in your Blender, and every Ctrl+S there brings the clip here. Your own steps to the side take the place of the sample's
+([the whole way](https://github.com/2042Third/GameEngine/blob/main/Docs/Manual/AnimateInBlender.md)). Never export from Blender
+over `RobotExpressive.glb`, which Blender did not make.
 
 ## How it was made
 

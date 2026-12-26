@@ -174,4 +174,76 @@ TEST_SUITE("Perf.Navigation")
 			return longest;
 		});
 	}
+
+	TEST_CASE("A door that shuts or opens among 256 walking agents costs a step within budget")
+	{
+		// The crossing again, over a floor a wall divides, with eight doorways 2 m wide and a door in each. While the agents walk one
+		// door after another shuts or opens, a step in ten (a level full of doors, enemies all over it), then all are shut and
+		// opened together: of the steps a door changed in and those after, which plan what is left, the 95th percentile (a longest one
+		// is as often the machine's as the crowd's), against Perf.Navigation.Crowd256Doors.
+		constexpr int c_Doors = 8;
+		std::vector<StaticGeometryShape> shapes = { MakeNavFloor({ 0.0f, 0.0f }, { c_Floor, c_Floor }) };
+		std::vector<NavDoorShape> doors;
+		const auto doorAt = [](int door) { return glm::vec3(4.0f + 8.0f * static_cast<float>(door), 1.05f, c_Center.z); };
+		for (int door = 0; door < c_Doors; door++)
+		{
+			doors.push_back(MakeNavDoor(UUID(0xD0100 + static_cast<uint64_t>(door)), doorAt(door), { 1.0f, 1.05f, 0.05f }));
+			// The wall from this doorway to the next.
+			shapes.push_back(MakeNavBox(doorAt(door) + glm::vec3(4.0f, 0.45f, 0.0f), { 3.0f, 1.5f, 0.1f }));
+		}
+		shapes.push_back(MakeNavBox({ 1.5f, 1.5f, c_Center.z }, { 1.5f, 1.5f, 0.1f }));
+		Perf::ScopedApplicationJobSystem jobs;
+		const NavMeshBakeResult baked = BakeNavMeshNow(std::move(shapes), {}, AABB(), {}, std::move(doors));
+		REQUIRE(baked.NavMesh);
+		ScopedNavMeshPack assets(*baked.NavMesh);
+		REQUIRE(assets.Manager->LoadAssetSync(c_TestNavMeshHandle));
+		Perf::CheckBudgetConfirmed("Perf.Navigation.Crowd256Doors", [&]
+		{
+			Crowd crowd;
+			std::vector<Entity> entities;
+			for (int door = 0; door < c_Doors; door++)
+			{
+				Entity entity = crowd.Level.CreateEntityWithUUID(UUID(0xD0100 + static_cast<uint64_t>(door)), "Door");
+				entity.GetTransform().Translation = doorAt(door);
+				entity.MarkModified<TransformComponent>();
+				entity.AddComponent<NavDoorComponent>().Open = true;
+				entities.push_back(entity);
+			}
+			const auto toggle = [&entities](int door)
+			{
+				NavDoorComponent& component = entities[static_cast<size_t>(door)].GetComponent<NavDoorComponent>();
+				component.Open = !component.Open;
+				entities[static_cast<size_t>(door)].MarkModified<NavDoorComponent>();
+			};
+			crowd.SendAcross();
+			for (uint32_t step = 0; step < 30; step++)
+				crowd.Step();
+			std::vector<double> changed; // Steps a door changed in and the five after, which plan what is left
+			std::vector<double> calm;
+			for (uint32_t step = 0; step < 320; step++)
+			{
+				const uint32_t since = step % 10;
+				if (since == 0)
+					toggle(static_cast<int>(step / 10) % c_Doors);
+				const double elapsed = crowd.Step();
+				(since < 6 ? changed : calm).push_back(elapsed);
+			}
+			for (int round = 0; round < 2; round++)
+			{
+				for (int door = 0; door < c_Doors; door++)
+				{
+					if (entities[static_cast<size_t>(door)].GetComponent<NavDoorComponent>().Open == (round == 0))
+						toggle(door);
+				}
+				for (uint32_t step = 0; step < 60; step++)
+					changed.push_back(crowd.Step());
+			}
+			CHECK(crowd.Navigation->GetCrowd().GetAgentCount() == 256);
+			const Perf::Measurement change = Perf::Summarize(changed);
+			const Perf::Measurement rest = Perf::Summarize(calm);
+			MESSAGE("256 agents among 8 doors: steps after a door changed at most ", change.MaxMs, " ms (median ", change.MedianMs, " ms, p95 ", change.P95Ms,
+				" ms); other steps median ", rest.MedianMs, " ms, at most ", rest.MaxMs, " ms");
+			return change.P95Ms;
+		});
+	}
 }

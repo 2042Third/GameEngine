@@ -9,6 +9,7 @@
 #include "Strata/Project/GameManifest.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Runtime/FramePerfLog.h"
+#include "Strata/Runtime/RecommendedQuality.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneLoader.h"
 #include "Strata/Scripting/ScriptEngine.h"
@@ -57,6 +58,9 @@ namespace Strata
 		const SettingsRegistry* Settings = nullptr;
 		// StrataRuntime --quality: the session's Graphics Quality preset over the project's and the player's (never saved).
 		std::optional<RendererQualityPreset> Quality;
+		// The player's machine, for the quality recommended to those who chose none (GameGraphicsService::SetPlayerHardware):
+		// StrataRuntime with a window. None by default, so that tools and tests draw the project's quality on every machine.
+		std::optional<PlayerHardware> Hardware;
 	};
 
 	// Runs an exported game: opens its asset pack (the active asset manager while the runtime lives), loads its script
@@ -198,6 +202,9 @@ namespace Strata
 		std::optional<ScriptFault> m_ScriptFault;
 		Scope<SaveDirectory> m_Saves;
 		Scope<EngineServices::ScopedProvider<IGameSaves>> m_SavesProvider; // After m_Saves: ends first
+		// The game's title, IGameTitle: the manifest's.
+		Scope<IGameTitle> m_Title;
+		Scope<EngineServices::ScopedProvider<IGameTitle>> m_TitleProvider; // After m_Title: ends first
 		// After m_Manifest and m_Saves, whose settings and directory it reads; the provider after it, so it ends first.
 		Scope<GameGraphicsService> m_Graphics;
 		Scope<EngineServices::ScopedProvider<IGameGraphics>> m_GraphicsProvider;

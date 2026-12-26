@@ -50,6 +50,22 @@ namespace Strata::KeymapInput
 	// The action triggered for this frame that no reader took yet; empty when there is none.
 	std::string_view GetTriggered();
 
+	// For a reader that takes keys ImGui's keyboard navigation uses too (Tab, the arrows): while it is asked every frame, the
+	// navigation leaves the action's keys alone when the modifiers held are the chord's. IsPressed reads them as ever.
+	void ClaimKeys(std::string_view action);
+
+	// What a person types this frame at a list that filters itself without a text field (UI/MenuFilter): the keys ImGui's text
+	// fields give a person, which are no actions of the keymap. The caller checks that the list has the keyboard.
+	struct ListTyping
+	{
+		std::string Text; // The characters typed, as UTF-8; none while Ctrl or Cmd is held (AltGr, Ctrl with Alt, types)
+		bool Erase = false;
+		bool Up = false;
+		bool Down = false;
+		bool Choose = false; // Either Enter
+	};
+	ListTyping ReadListTyping();
+
 	// While one lives, a chord of a numpad digit also takes the top row's digit (Blender's Emulate Numpad): the Scene view
 	// reads its view keys inside one when the person's Editor.Navigation preference asks for it. Scopes nest.
 	class EmulateNumpadScope

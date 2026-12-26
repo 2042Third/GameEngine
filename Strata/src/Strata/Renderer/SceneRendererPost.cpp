@@ -4,6 +4,7 @@
 #include "Strata/Core/Assert.h"
 #include "Strata/Renderer/ColorLookup.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/PostProcessMath.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
@@ -98,7 +99,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(2),
 			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0)
 		};
-		m_TonemapBindingLayout = m_Device->createBindingLayout(tonemapLayout);
+		m_TonemapBindingLayout = Renderer::GetPipelines().GetBindingLayout(tonemapLayout);
 		// Its second set: the color lookup (a 3D texture) and the lens flare, or dummies without them, with the linear clamping
 		// sampler, so the sets of every post source stay as they are when the scene's lookup changes or loads. NVRHI wants the
 		// layouts of a pipeline to use different slots: t3, t4 and s2, after the first set's.
@@ -106,7 +107,7 @@ namespace Strata
 		tonemapInputLayout.visibility = nvrhi::ShaderType::Pixel;
 		tonemapInputLayout.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(3), nvrhi::BindingLayoutItem::Texture_SRV(4),
 			nvrhi::BindingLayoutItem::Sampler(2) };
-		m_TonemapInputLayout = m_Device->createBindingLayout(tonemapInputLayout);
+		m_TonemapInputLayout = Renderer::GetPipelines().GetBindingLayout(tonemapInputLayout);
 		// The tone mapping's parameters outgrew the 128 bytes of push constants NVRHI allows: a volatile constant buffer, written
 		// once by every frame that tone-maps. Its versions need no reservation of their own: each such frame writes FrameConstants
 		// first, and ReserveFrameConstantVersions starts a frame only while the frames in flight leave room for
@@ -128,7 +129,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(1),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ExposureParameters))
 		};
-		m_ExposureBindingLayout = m_Device->createBindingLayout(exposureLayout);
+		m_ExposureBindingLayout = Renderer::GetPipelines().GetBindingLayout(exposureLayout);
 		m_HistogramPipeline = CreateComputePipeline("PostProcess/Histogram.comp", m_ExposureBindingLayout);
 		m_ExposurePipeline = CreateComputePipeline("PostProcess/Exposure.comp", m_ExposureBindingLayout);
 		m_HistogramBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
@@ -161,7 +162,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::BloomParameters))
 		};
-		m_BloomBindingLayout = m_Device->createBindingLayout(bloomLayout);
+		m_BloomBindingLayout = Renderer::GetPipelines().GetBindingLayout(bloomLayout);
 		m_BloomPipeline = CreateComputePipeline("PostProcess/Bloom.comp", m_BloomBindingLayout);
 		// The lens flare reads the bloom chain's level 1, the depth (the starburst's taps, point fetches) and the exposure.
 		nvrhi::BindingLayoutDesc lensFlareLayout;
@@ -174,7 +175,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::LensFlareParameters))
 		};
-		m_LensFlareLayout = m_Device->createBindingLayout(lensFlareLayout);
+		m_LensFlareLayout = Renderer::GetPipelines().GetBindingLayout(lensFlareLayout);
 		ST_CORE_VERIFY(m_LensFlareLayout, "SceneRenderer: failed to create the lens flare's layout");
 		m_LensFlarePipeline = CreateComputePipeline("PostProcess/LensFlare.comp", m_LensFlareLayout);
 
@@ -185,23 +186,23 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Sampler(0),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::FXAAParameters))
 		};
-		m_FXAABindingLayout = m_Device->createBindingLayout(fxaaLayout);
+		m_FXAABindingLayout = Renderer::GetPipelines().GetBindingLayout(fxaaLayout);
 		// The overlays' copy of the output texture into a target (PostProcess/Copy.frag).
 		nvrhi::BindingLayoutDesc copyLayout;
 		copyLayout.visibility = nvrhi::ShaderType::Pixel;
 		copyLayout.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(0), nvrhi::BindingLayoutItem::Sampler(0) };
-		m_CopyBindingLayout = m_Device->createBindingLayout(copyLayout);
+		m_CopyBindingLayout = Renderer::GetPipelines().GetBindingLayout(copyLayout);
 		// Morphological anti-aliasing's passes: every read is a point fetch (Load), so they declare no sampler.
 		nvrhi::BindingLayoutDesc morphologicalEdgesLayout;
 		morphologicalEdgesLayout.visibility = nvrhi::ShaderType::Pixel;
 		morphologicalEdgesLayout.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(0), nvrhi::BindingLayoutItem::Texture_SRV(1),
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::MorphologicalParameters)) };
-		m_MorphologicalEdgesLayout = m_Device->createBindingLayout(morphologicalEdgesLayout);
+		m_MorphologicalEdgesLayout = Renderer::GetPipelines().GetBindingLayout(morphologicalEdgesLayout);
 		nvrhi::BindingLayoutDesc morphologicalWeightsLayout;
 		morphologicalWeightsLayout.visibility = nvrhi::ShaderType::Pixel;
 		morphologicalWeightsLayout.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(0), nvrhi::BindingLayoutItem::Texture_SRV(1) };
-		m_MorphologicalWeightsLayout = m_Device->createBindingLayout(morphologicalWeightsLayout);
-		m_MorphologicalBlendLayout = m_Device->createBindingLayout(morphologicalEdgesLayout);
+		m_MorphologicalWeightsLayout = Renderer::GetPipelines().GetBindingLayout(morphologicalWeightsLayout);
+		m_MorphologicalBlendLayout = Renderer::GetPipelines().GetBindingLayout(morphologicalEdgesLayout);
 		ST_CORE_VERIFY(m_MorphologicalEdgesLayout && m_MorphologicalWeightsLayout && m_MorphologicalBlendLayout,
 			"SceneRenderer: failed to create the morphological anti-aliasing's layouts");
 		// Motion blur: one layout for its three passes (every set fills every slot). b0 is the frame's constants (the
@@ -219,7 +220,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(1),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::MotionBlurParameters))
 		};
-		m_MotionBlurLayout = m_Device->createBindingLayout(motionBlurLayout);
+		m_MotionBlurLayout = Renderer::GetPipelines().GetBindingLayout(motionBlurLayout);
 		ST_CORE_VERIFY(m_MotionBlurLayout, "SceneRenderer: failed to create the motion blur's layout");
 		m_MotionBlurTilesPipeline = CreateComputePipeline("PostProcess/MotionBlurTiles.comp", m_MotionBlurLayout);
 		m_MotionBlurNeighborsPipeline = CreateComputePipeline("PostProcess/MotionBlurNeighbors.comp", m_MotionBlurLayout);
@@ -239,7 +240,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::DepthOfFieldParameters))
 		};
-		m_DepthOfFieldLayout = m_Device->createBindingLayout(depthOfFieldLayout);
+		m_DepthOfFieldLayout = Renderer::GetPipelines().GetBindingLayout(depthOfFieldLayout);
 		ST_CORE_VERIFY(m_DepthOfFieldLayout, "SceneRenderer: failed to create the depth of field's layout");
 		m_DepthOfFieldPreparePipeline = CreateComputePipeline("PostProcess/DepthOfFieldPrepare.comp", m_DepthOfFieldLayout);
 		m_DepthOfFieldTilesPipeline = CreateComputePipeline("PostProcess/DepthOfFieldTiles.comp", m_DepthOfFieldLayout);
@@ -948,6 +949,7 @@ namespace Strata
 			commandList->writeBuffer(m_ExposureBuffer, values, sizeof(values));
 			m_ExposureWritten = true;
 			m_ResetExposure = true; // Automatic exposure starts from the scene's brightness when turned on
+			m_ExposureResetWait = 0.0f;
 			return;
 		}
 
@@ -974,7 +976,15 @@ namespace Strata
 		parameters.KeyMaxStops = RenderData::c_ExposureKeyMaxStops;
 		parameters.MeteringAspect = static_cast<float>(m_ViewportSize.x) / static_cast<float>(std::max(m_ViewportSize.y, 1u));
 		parameters.Metering = static_cast<uint32_t>(settings.AutoExposureMetering);
-		m_ResetExposure = false;
+		// A frame whose rooms still wait for their probes' captures is lit by the open sky there: an exposure that settled on it
+		// would leave the finished room dark for the seconds the eye adapts. So the jump lasts until the first frame without a
+		// pending probe, for at most c_MaxExposureResetWait (a capture that never loads must not hold the adaptation).
+		if (m_ResetExposure)
+		{
+			m_ExposureResetWait += deltaTime;
+			if (m_Stats.ReflectionProbesPending == 0 || m_ExposureResetWait >= c_MaxExposureResetWait)
+				m_ResetExposure = false;
+		}
 
 		if (!m_HistogramRecorded)
 			RecordExposureHistogram(commandList, settings, bindingSet);

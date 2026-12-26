@@ -58,6 +58,40 @@ namespace Strata
 		return std::nullopt;
 	}
 
+	const char* GraphParameterFillToString(GraphParameterFill fill)
+	{
+		switch (fill)
+		{
+			case GraphParameterFill::None:          return "None";
+			case GraphParameterFill::ForwardSpeed:  return "ForwardSpeed";
+			case GraphParameterFill::SidewaysSpeed: return "SidewaysSpeed";
+			case GraphParameterFill::Speed:         return "Speed";
+		}
+		return "None";
+	}
+
+	std::optional<GraphParameterFill> GraphParameterFillFromString(std::string_view text)
+	{
+		for (GraphParameterFill fill : { GraphParameterFill::None, GraphParameterFill::ForwardSpeed, GraphParameterFill::SidewaysSpeed, GraphParameterFill::Speed })
+		{
+			if (text == GraphParameterFillToString(fill))
+				return fill;
+		}
+		return std::nullopt;
+	}
+
+	float ComputeGraphParameterFill(GraphParameterFill fill, const glm::vec3& velocity)
+	{
+		switch (fill)
+		{
+			case GraphParameterFill::None:          return 0.0f;
+			case GraphParameterFill::ForwardSpeed:  return velocity.z;
+			case GraphParameterFill::SidewaysSpeed: return 0.0f - velocity.x; // Never -0
+			case GraphParameterFill::Speed:         return glm::length(glm::vec2(velocity.x, velocity.z));
+		}
+		return 0.0f;
+	}
+
 	GraphValueType GetGraphParameterValueType(GraphParameterType type)
 	{
 		switch (type)

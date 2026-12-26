@@ -166,9 +166,13 @@ TEST_SUITE("Animation.Assets")
 		channels.push_back(Tests::MakeChannel("Shoulder", AnimationPath::Translation, AnimationInterpolation::Linear, { 0.0f, 0.25f, 1.0f }, { 0, 0, 0, 1, 0, 0, 2, 0, 0 }));
 		Ref<AnimationClip> clip = AnimationClip::Create("Corrupt", channels);
 		REQUIRE(clip);
-		const std::vector<uint8_t> cooked = clip->Serialize();
 		Ref<Skeleton> skeleton = Tests::CreateArmSkeleton();
-		CheckCorruptionRejected(cooked, [&](std::span<const uint8_t> data)
+		// Without facts (version 1), then with them (version 2).
+		std::vector<std::vector<uint8_t>> stored = { clip->Serialize() };
+		REQUIRE(clip->SetFacts({ { { 0.1f, FootPhase::LeftFootDown }, { 0.5f, FootPhase::RightFootDown } }, glm::vec2(0.0f, 1.0f) }));
+		stored.push_back(clip->Serialize());
+		REQUIRE(stored[1].size() > stored[0].size());
+		const auto load = [&](std::span<const uint8_t> data)
 		{
 			Ref<AnimationClip> loaded = AnimationClip::Deserialize(data);
 			if (loaded)
@@ -182,7 +186,9 @@ TEST_SUITE("Animation.Assets")
 					CHECK(QuatLength(joint.Rotation) == doctest::Approx(1.0f).epsilon(1e-5));
 			}
 			return loaded != nullptr;
-		});
+		};
+		for (const std::vector<uint8_t>& cooked : stored)
+			CheckCorruptionRejected(cooked, load);
 	}
 
 	TEST_CASE("Controllers validate, round trip as documents and list their clips")
@@ -429,6 +435,42 @@ TEST_SUITE("Animation.Sampling")
 			{ 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2 });
 		AnimationClip::ReduceKeys(steps);
 		CHECK(steps.Times == std::vector<float> { 0.0f, 2.0f, 3.0f });
+	}
+
+	TEST_CASE("A cubic spline's rotation keys that an exporter negated play like the others")
+	{
+		const auto make = [](const Tests::CubicTurn& turn)
+		{
+			return Tests::MakeChannel("Elbow", AnimationPath::Rotation, AnimationInterpolation::CubicSpline, turn.Times, turn.Values);
+		};
+		const AnimationChannelData authored = make(Tests::CubicTurn(false));
+		AnimationChannelData unchanged = authored;
+		AnimationClip::AlignRotationKeys(unchanged);
+		CHECK(unchanged.Values == authored.Values);
+
+		const AnimationChannelData broken = make(Tests::CubicTurn(true));
+		AnimationChannelData aligned = broken;
+		AnimationClip::AlignRotationKeys(aligned);
+
+		const Ref<Skeleton> skeleton = Tests::CreateArmSkeleton();
+		auto maxError = [&](const AnimationChannelData& channel)
+		{
+			const Ref<AnimationClip> clip = AnimationClip::Create("Turn", { channel });
+			REQUIRE(clip);
+			return Tests::CubicTurn::MeasureError(*clip, *skeleton, skeleton->FindJoint("Elbow"));
+		};
+		CHECK(maxError(authored) < 1e-5f);
+		CHECK(maxError(broken) > 0.01f);
+		CHECK(maxError(aligned) < 1e-5f);
+
+		// Zero rotations and tangents, and other channels, stay as they are.
+		AnimationChannelData zero = Tests::MakeChannel("Elbow", AnimationPath::Rotation, AnimationInterpolation::CubicSpline, { 0.0f, 1.0f }, std::vector<float>(24, 0.0f));
+		AnimationClip::AlignRotationKeys(zero);
+		CHECK(zero.Values == std::vector<float>(24, 0.0f));
+		AnimationChannelData linear = Tests::MakeChannel("Elbow", AnimationPath::Rotation, AnimationInterpolation::Linear, { 0.0f, 1.0f }, { 0, 0, 0, 1, 0, 0, 0, -1 });
+		const std::vector<float> linearValues = linear.Values;
+		AnimationClip::AlignRotationKeys(linear);
+		CHECK(linear.Values == linearValues);
 	}
 
 	TEST_CASE("Keyframe reduction of a long channel stops when it is cancelled, leaving the channel as it was")

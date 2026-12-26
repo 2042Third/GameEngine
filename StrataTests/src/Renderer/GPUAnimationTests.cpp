@@ -26,29 +26,6 @@ namespace
 		return glm::translate(glm::mat4(1.0f), offset);
 	}
 
-	// The tube skinned on the CPU: every vertex blended by its influences' palette entries, normals and tangents with
-	// them. Rendered unskinned, it is the reference the GPU's skinning must match.
-	Ref<Mesh> SkinOnCPU(const std::vector<glm::vec3>& positions, const std::vector<MeshVertexAttributes>& attributes, const std::vector<MeshSkinVertex>& skin,
-		const Mesh& mesh, const std::vector<glm::mat4>& palette)
-	{
-		std::vector<glm::vec3> skinnedPositions(positions.size());
-		std::vector<MeshVertexAttributes> skinnedAttributes = attributes;
-		for (size_t vertex = 0; vertex < positions.size(); vertex++)
-		{
-			skinnedPositions[vertex] = SkinPosition(positions[vertex], skin[vertex], palette);
-			glm::mat4 blended(0.0f);
-			for (int influence = 0; influence < 4; influence++)
-				blended += palette[skin[vertex].Joints[influence]] * (static_cast<float>(skin[vertex].Weights[influence]) / 65535.0f);
-			const glm::mat3 rotation(blended);
-			skinnedAttributes[vertex].Normal = glm::transpose(glm::inverse(rotation)) * attributes[vertex].Normal;
-			skinnedAttributes[vertex].Tangent = glm::vec4(rotation * glm::vec3(attributes[vertex].Tangent), attributes[vertex].Tangent.w);
-		}
-		std::string error;
-		Ref<Mesh> reference = Mesh::Create(std::move(skinnedPositions), std::move(skinnedAttributes), mesh.GetIndices(), mesh.GetSubmeshes(), &error);
-		REQUIRE_MESSAGE(reference, error);
-		return reference;
-	}
-
 	uint32_t ReadEntityID(const ReadbackImage& image, uint32_t x, uint32_t y)
 	{
 		uint32_t id = 0;

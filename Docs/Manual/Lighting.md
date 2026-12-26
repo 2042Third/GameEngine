@@ -128,8 +128,10 @@ linearly transformed cosines), the same in every frame.
   reflections show the light's own highlight instead of the panel's image a second time, reflection probes capture it dark
   (the light lights what they hold), and the light's own shadows leave it out (the light sits on or in it). The mesh still
   draws, is picked and casts the sun's and other lights' shadows. Put it only on meshes a light stands for: on any other
-  emissive mesh it only takes that mesh's glow out of reflections and probes. With global illumination on, the panel's glow
-  still reaches the GI as well as the light's (counted twice: a known issue until area lights reach the GI).
+  emissive mesh it only takes that mesh's glow out of reflections and probes. A glowing bulb with a point or spot light in it
+  takes it too, for [the path-traced view](#the-path-traced-view): see "A lamp in a glowing bulb" there. With global
+  illumination on, the panel's glow still reaches the GI as well as the light's (counted twice: a known issue until area
+  lights reach the GI).
 - **What it costs**: each rect light costs every pixel it reaches a few hundred arithmetic operations and twelve table
   reads (an integral over its face for the diffuse light, another for the highlight), and a clear-coated surface a third
   integral and eight reads more; lights that reach few pixels cost little. Besides, a scene that has a rect light, lit or
@@ -164,7 +166,7 @@ scene, or offers **Add Procedural Sky** when there is none (the scene is then li
   light that sun (it comes from where the sky shows it, in its color, as bright as the map's disk times the sky's
   **Intensity**, or a new "Sun" when the scene has no directional light), and the map's **Remove Sun** import setting is
   turned on, which paints the sun's disk out of the sky with the sky around it so that it does not light the scene a
-  second time. A map whose sun is clipped (all its brightest pixels alike) gives a light that is at least that bright,
+  second time. One undo takes both back. A map whose sun is clipped (all its brightest pixels alike) gives a light that is at least that bright,
   and the editor says so. Bake the reflection probes again afterwards.
 - **Atmosphere**: Earth's sky, computed from the directional light the way air and haze scatter sunlight: deep blue
   overhead and paler toward the horizon at noon, orange and red around a low sun, dark once it has set. The light's
@@ -180,6 +182,7 @@ scene, or offers **Add Procedural Sky** when there is none (the scene is then li
     **Aerial Perspective Scale** multiplies the distances the air is measured over: 1 is Earth's air, in which a few
     hundred meters barely haze; worlds smaller than real ones show the depth of larger ones with a higher scale (4 makes a
     1 km view look like 4 km; the Open World sample uses 6). Turn it off to keep the look of scenes made before 0.7.0.
+    Closed rooms stay clear with a [Room Probe](#interiors).
 
 **Show Background** draws the sky behind the scene (otherwise the background is the clear color) and **Background
 Blur** softens it (the atmosphere's background is always sharp).
@@ -191,7 +194,7 @@ Blur** softens it (the atmosphere's background is always sharp).
 keeps it away from the camera and **Max Opacity** caps it, so the sky at the horizon shows through. With **Color From
 Sky** the fog takes the sky's light, so it meets the horizon without a seam; **Sun Scattering** makes it glow toward the
 sun (with the atmosphere, fog takes the sky's color at the horizon in each direction, brighter toward the sun). The first
-active height fog in a scene applies.
+active height fog in a scene applies. Closed rooms stay clear with a [Room Probe](#interiors).
 
 ## Shadows
 
@@ -329,7 +332,7 @@ reflection probe fitted to the room gives it the light that really reaches it, t
 
 **One Room Probe per room, then Bake until settled.** In the Scene view, point the mouse at the room's floor and choose
 **Shift+A > Room Probe**: the editor places a reflection probe a meter off the surface under the mouse, fits its box to
-the room, selects it and bakes it until its light settles (the probe's Inspector section shows "Baking 2 of up to 8..."
+the room, selects it and bakes it until its light settles (the probe's Inspector section shows "Baking 2 of up to 12..."
 meanwhile). From the Hierarchy's Create menu the probe goes a meter above the 3D cursor (Shift+right-click on the floor
 puts it there), or without a 3D cursor a meter off the surface the view looks at. Agents use `lighting.addRoomProbe`.
 For a probe you already have, its section of the Inspector has **Fit to Room** (which fits and then bakes until
@@ -340,17 +343,46 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
 - **Fit to Room** sends rays from the probe toward its box's six faces and puts each face just short of the far side of
   the wall it meets (the bottom face at the floor slab's underside, the top face at the ceiling's top), so a door set in
   the wall's thickness, and a doorway's sides, take the room's light. It then sets a blend distance small enough that
-  the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection. It finds the walls
+  the probe lights the walls', floor's and ceiling's surfaces fully, and turns on Box Projection and **Room**. It finds the walls
   past windows, doorways and furniture in the way. A wall made of a plane (no far side) gets the face just beyond it.
+  Where the outside of a closed door looks black from the yard, move the box's face there to the middle of the door
+  (Extents and Translation) and bake again: the door's outside then takes the light of the yard. The light then changes there
+  on the doorway's sides too, in a line you can see while the door stands open, and through a gap around the closed door the
+  yard's light shows as a bright outline. A door that fills its opening, or a frame or door stop over the gap, hides both.
   It refuses where a direction meets nothing within 50 m ("Not a closed room": for a yard or a hall without a roof, add
   an Empty, give it a Reflection Probe with Add Component and size its box yourself), where it meets only steep slopes
   (a pitched roof: size the box yourself, or turn the probe to face them) and where the probe stands inside a wall or
   against a surface. The box follows the probe's rotation: turn the probe with the room first. Fit and Room Probe are
   one step you can undo; the bake is another.
+- **Room keeps the weather outside.** The haze of the sky's **Aerial Perspective** and the **Height Fog** fill the air
+  between the camera and whatever it sees, walls or not: without Room, a dark crypt under a hazy sky looks as though it
+  were full of fog. A probe with Room on is a room with its own, clear air: haze and fog count only along the part of the
+  view outside the box, so the room shows its own light, the landscape through its window stays hazy, and nothing
+  jumps as you walk through the door. It works from the moment you turn it on, also before the probe is baked. At most 32
+  rooms are kept clear at a time, the nearest to the camera; farther ones show the haze again. Rooms that touch or overlap
+  count as one space.
+  - The box must reach into the walls, the floor and the ceiling: a strip of the room outside it, along the ceiling for
+    instance, stays hazy. Fit to Room makes it so.
+  - Room Probe and Fit to Room turn it on. Turn it on yourself for a closed room whose box you sized by hand, and leave
+    it off for a probe outdoors, in a yard or on a porch, or in a room you want full of fog.
+  - Rooms made before 0.11.0 have it off, so your scene keeps its look until you decide. When haze or fog fills such a
+    room, the **Problems** panel says so ("Outdoor haze still fills Room Probe") with a button, **Keep It Out**, that
+    turns Room on for all of them in one step you can undo; a toast points there when you open such a scene, and the
+    probe's Inspector section shows the same line. If the fog in there is what you want, leave the line be: nothing else
+    asks. Agents use `lighting.keepHazeOut`.
+  - The probe's picture was taken with the haze in it, so bake the room again afterwards (**Bake**, also on the toast that
+    follows Keep It Out).
+- **Bake rooms made before 0.11.0 again.** Until 0.11.0 every wall of a room took the light of its middle, so the wall
+  across from a window was up to three times too bright and the ceiling too dark. A bake now also works out how much light
+  each place of the room gets, and keeps it in the probe's **Room Light** (a small texture beside the picture, `<probe>
+  light.hdr`). A room baked earlier looks as it did until then. Room Light needs **Room**, which rooms from 0.10.0 have
+  off, and **Box Projection** on: **Fit to Room** turns both on and bakes. The Inspector section of such a room says
+  "Baked before 0.11: turn on Room and bake again", or only "bake again" once Room is on; where haze or fog fills the room,
+  Keep It Out turns Room on first. Bake again, too, when you move or resize the box.
 - **Bake until settled** starts the probe's picture from black and bakes again, each bake adding the light that bounces
-  once more around the room, until no part of the picture changes by 1% or more, at most eight times; pale rooms take
+  once more around the room, until no part of the picture changes by 1% or more, at most twelve times; pale rooms take
   the most. The bakes in between stay in memory: the view keeps the probe's earlier light until the last bake is done,
-  only the last is written into the project, and undo takes the whole bake back. When eight bakes still change the
+  only the last is written into the project, and undo takes the whole bake back. When twelve bakes still change the
   picture, the editor says so in a warning: the room's surfaces reflect almost all the light (the default material is
   pure white), so give them real materials and bake again. A single bake of a new probe would show the room lit by the
   sky, as though outdoors.
@@ -359,9 +391,10 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
   room with a large opening is brighter than a closed one, as it is in life.
 - **Two rooms through a doorway**: each Room Probe's box reaches to the far side of the wall between them, so the boxes
   overlap across the wall's thickness and the doorway changes from one room's light to the other's within it.
-- **One probe lights a room as it is seen from the room's middle**: from everywhere in the room, the light comes from the
-  picture the probe took there. In a long room or an L-shaped one, or a room whose one end is lit by a window and the
-  other not, Fit to Room fits each probe to the whole room (the walls most of its rays meet), so give each part its own
+- **One probe suits a room you can see all of from its middle.** Each place of the box gets its own light, but only from
+  what the probe sees from where it stands: an alcove behind a corner, the far leg of an L-shaped room or the room behind a
+  thick pillar gets light as if the corner were not there, and reflections show the picture from the middle everywhere. For
+  such rooms, and very long ones, give each part its own
   probe and size the boxes by hand: each box covers its part and reaches about a meter into the next, with a Blend
   Distance of about half a meter, so the light changes over that meter where they overlap (the smaller box wins there).
 - **Lamps show a pool of light** where their light outshines the room's light from the probe: a lamp's light falls off
@@ -403,6 +436,24 @@ and need TAA to smooth them; at **Low** there are none.
   view at 3840x2160 (about 60 MB at 1920x1080).
 - The first frame of a view has nothing to reflect from yet: reflections appear from the second frame on (captures wait
   for it).
+
+## Planar reflections
+
+A **Planar Reflection** makes a flat surface show its whole reflection, also of what is behind the camera or beside the view: a wall mirror, a
+polished or wet floor, still water with an opaque material. Create an empty entity, add the component (typing "mirror" into **Add Component**
+finds it) and put it on the surface's face, its green axis pointing out of the mirror. **Size** is the rectangle's, times the entity's
+scale. Every surface that lies in the rectangle takes the reflection, blurred by its own roughness and bent by its normal map; nothing on
+the material changes.
+
+- **Nothing shows?** The rectangle has to lie on the surface's face, within its **Thickness** (0.05 m), not in the middle of the floor's block;
+  the material has to be opaque and smoother than **Max Roughness** (0.5; the reflection fades out over the last 30% below it).
+- **Cover the whole floor**, or let the rectangle end at a wall or where the material changes: beyond it the floor takes its light from the
+  probes, the sky or screen-space reflections, whose color and sharpness differ. **Blend Distance** softens the edge; set it to 0 for a mirror
+  with a frame.
+- **At most two show at once** in a view (one at Low and Medium), the highest **Priority** first: [Graphics.md](Graphics.md) says what they cost.
+- **A mirror you stand in front of looks soft** below the Ultra preset, which draws it at half the view's size: set **Resolution** to 2 for that
+  one. Rough floors do not need it.
+- A lamp shows as its bulb in a mirror. A light without any bulb or fixture shows nothing there, as it does when you look at it.
 
 ## Materials that keep their energy
 
@@ -481,6 +532,9 @@ averaged again from there; a sun that keeps moving trails a little behind.
 - **Global Illumination Intensity** (1): how much of the traced light shades surfaces; 1 as traced.
 - It runs at the **Graphics Quality**'s Global illumination level: High at High and Ultra, none at Low and Medium (see
   Graphics). Without it, the image is exactly what it was before.
+- **Most players of an exported game start without it**: while the project's preset is High, the default, only graphics cards
+  with 15 GiB or more get it ([What a player starts with](Graphics.md#what-a-player-starts-with)). Give every closed room a
+  baked Room Probe as well, and look at your scene without it before you give the game away.
 - **Walls:** the voxels are 10 cm at High and 20 cm at Low. A wall thinner than two of them, 20 cm at High and 40 cm at
   Low, is lit from both sides at once: give rooms walls at least that thick, so that they stay lit from inside only.
 - **The first frames after a cut:** when the camera jumps (a cut, a teleport, a scene just opened), the voxels around the
@@ -526,6 +580,56 @@ averaged again from there; a sun that keeps moving trails a little behind.
   - It costs about 5.2-5.3 ms of GPU time at 3840 x 2160 at High.
 
   Use it for interiors and look at them with the **GI** debug view.
+
+## The path-traced view
+
+**Path Traced**, in the list the viewport's **debug view** chip opens, shows the scene lit by light paths followed from
+the camera through the world, bounce after bounce (up to 32). It is a reference to judge the normal picture by, not a way
+to play a game, and games never contain it.
+
+- The picture is grainy at once and clears while nothing moves: one sample of every pixel a frame while you work, as many
+  as fit into 25 milliseconds a frame half a second after you stop. Outdoors and by lamps that is seconds; a room lit by small
+  glowing surfaces alone takes minutes. The note in the view's corner counts them ("Path traced: 469 of 16,384 samples"); at
+  16,384 the picture is finished and costs nothing more.
+- It starts again when the camera or anything in the scene moves or changes, and when a texture arrives sharper. The
+  note says what it still waits for ("Waiting for 3 textures").
+- **F9** opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
+  list). The samples are kept meanwhile, so flip back and forth and look at what changes. The exposure is the normal
+  picture's in both. Choose **Lit** in the chip's list to close the view.
+- It needs a graphics card with ray tracing; without one the entry is gray and its tooltip says why.
+- It holds 16 bytes of graphics memory for every pixel (127 MiB at 4K), besides what rays need of the scene, and lets go
+  of all of it when you choose another view.
+
+It shows the sun and its disk, the sky, point, spot and rect lights with the shadows their size casts, glowing surfaces, haze
+and height fog (not inside a room whose probe has [**Room**](#interiors) on), and every bounce between them. Like the normal
+picture it lets a lamp shine through walls while its **Cast Shadows** is off.
+
+**A lamp in a glowing bulb.** Give the bulb's mesh the **Light Surface** tag (**Add Component > Lighting**). The bulb then looks as
+bright as its material says and the light in it lights the room, once. Without the tag the bulb's glow lights the room as well as
+the lamp does, and leaves bright dots that take many samples to clear. The bulb's material must be single-sided, as it is
+unless you turn **Double Sided** on: a double-sided shell keeps the lamp's light in, here and in the normal picture's shadows.
+
+**A room may look too bright in it.** Both pictures have the exposure the normal picture calls for. By lamp light the normal picture
+lacks most of the light that walls and ceilings send on, so it opens the exposure further than the traced picture needs. Compare
+where the light goes, not whether white burns out, or set the exposure by hand (Post Process, **Auto Exposure** off).
+
+**Some things it leaves out**, and the note names those your scene has: "Not shown: clear coat, 4 decals". More samples do
+not bring these:
+
+- characters beyond the nearest 64 (one made of several meshes counts as many);
+- refraction in glass: glass reflects and tints, and lets you see straight through it;
+- other see-through surfaces, clear coat, decals, and particles with the light of their effects;
+- occlusion maps, on purpose: they darken corners by hand, which the paths do by themselves.
+
+Compare only what the note does not name. Two more differences are the normal picture's own approximations at work: a bumpy
+surface that faces away from the sun shows no highlight in the traced picture, and what you hide for editing leaves the
+view but keeps lighting and shadowing the rest.
+
+**As a number.** Agents and scripts ask `viewport.comparePathTraced` how far the normal picture lies from this one: the whole
+picture's light over the reference's (`bias`, 0.1 is 10% too bright), the error over small areas and in stops, the place that is
+furthest off, and a picture of the difference, red where the normal picture is too bright and blue where it is too dark. A light
+source in view, such as the sun's disk, is thousands of times brighter than everything it lights: it counts with a limited
+brightness, so that the numbers speak of the rest.
 
 ## Debug views
 

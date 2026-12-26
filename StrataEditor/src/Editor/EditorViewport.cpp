@@ -95,7 +95,8 @@ namespace Strata
 			const std::optional<ViewportDebugView> view = it->is_string() ? ViewportDebugViewFromString(it->get<std::string>()) : std::nullopt;
 			if (!view)
 				return fail("'DebugView' must be \"none\", \"streaming\", \"lod\", \"mip\", \"motion\", \"shadows\", \"lighting\", \"ao\", \"indirect\", "
-					"\"luminance\" or \"albedo\"");
+					"\"luminance\", \"albedo\", \"voxels\", \"gi\", \"open\", \"probes\", \"specular\", \"diffuse\", \"clusters\", \"culled\", "
+					"\"wireframe\" or \"pathTraced\"");
 			result.DebugView = *view;
 		}
 		if (const auto it = json.find("Quality"); it != json.end())
@@ -434,6 +435,19 @@ namespace Strata
 			m_CaptureSwitches = switches;
 		}
 		return m_SwitchedCaptureRenderer;
+	}
+
+	Ref<ViewportRenderer> EditorViewport::GetPathTracedCaptureRenderer(const CaptureRendererSwitches& switches)
+	{
+		if (!Renderer::IsInitialized())
+			return nullptr;
+		// One that a capture still holds stays that capture's.
+		if (!m_PathTracedCaptureRenderer || m_PathTracedCaptureRenderer.use_count() > 1 || m_PathTracedCaptureSwitches != switches)
+		{
+			m_PathTracedCaptureRenderer = CreateRef<ViewportRenderer>("ViewportCapturePathTraced", false, switches);
+			m_PathTracedCaptureSwitches = switches;
+		}
+		return m_PathTracedCaptureRenderer;
 	}
 
 	void EditorViewport::ApplyPick(EditorContext& context, Entity entity, ViewportPickMode mode)

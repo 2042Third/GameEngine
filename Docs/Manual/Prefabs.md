@@ -110,8 +110,8 @@ reimport, or make a prefab of an instance).
 ## Revert and unpack
 
 **Revert All** gives the instance its prefab's values again: entities keep their IDs, entities the prefab lacks go and
-entities the instance lacks come back; the root keeps its place and name. **Unpack Prefab** (the Hierarchy's context
-menu) ends the link: the entities stay, as ordinary entities.
+entities the instance lacks come back, each below the parent it has in the prefab; the root keeps its place and name.
+**Unpack Prefab** (the Hierarchy's context menu) ends the link: the entities stay, as ordinary entities.
 
 ## For agents
 

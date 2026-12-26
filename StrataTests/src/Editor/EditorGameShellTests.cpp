@@ -354,6 +354,52 @@ TEST_SUITE("Scripting.Game")
 		harness.Run("play.stop");
 	}
 
+	TEST_CASE("Scripts read the game's title and scene alike in the editor and in the exported game")
+	{
+		ShellHarness harness("Ember Test Game");
+		harness.AddScript("Probe", "GameProbe");
+		// The title and the scene the script read in two frames of play.
+		const auto play = [&harness]() -> std::pair<std::string, UUID>
+		{
+			harness.Run("play.start");
+			harness.Frame();
+			harness.Frame();
+			ScriptSystem& system = GetScriptSystem(*harness.Context.GetActiveScene());
+			const Entity entity = harness.Context.GetActiveScene()->FindEntityByName("Probe");
+			CHECK(GetField<std::string>(system, entity, "GameProbe", "Failure").empty());
+			std::pair<std::string, UUID> read(GetField<std::string>(system, entity, "GameProbe", "Title"), GetField<UUID>(system, entity, "GameProbe", "RunningScene"));
+			harness.Run("play.stop");
+			return read;
+		};
+		// Never saved: a scene that is no asset. Without a title the game shows its name.
+		CHECK(play() == std::pair<std::string, UUID>("Ember Test Game", UUID::Null()));
+		harness.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		harness.Run("project.setStartScene", { { "scene", "Scenes/Main.stscene" } });
+		const AssetHandle main = harness.Context.GetSceneHandle();
+		REQUIRE(main.IsValid());
+		harness.Run("project.setGameInfo", { { "title", "Emberkeep" } });
+		CHECK(play() == std::pair<std::string, UUID>("Emberkeep", main));
+
+		const std::filesystem::path build = harness.Directory.parent_path() / "Build";
+		const nlohmann::json exported = RunCommandToCompletion(harness.Context, harness.Commands, "project.export", { { "directory", FileSystem::ToUTF8(build) }, { "includeRuntime", false } });
+		GameRuntimeOptions options;
+		options.SaveFilesDirectory = harness.Directory.parent_path() / "PlayerSaves";
+		{
+			std::string error;
+			Scope<GameRuntime> game = GameRuntime::Create(FileSystem::FromUTF8(exported["manifest"].get<std::string>()), &error, options);
+			REQUIRE_MESSAGE(game, error);
+			game->Update(Timestep(1.0f / 60.0f));
+			REQUIRE(game->GetScene());
+			ScriptSystem& system = GetScriptSystem(*game->GetScene());
+			const Entity entity = game->GetScene()->FindEntityByName("Probe");
+			CHECK(GetField<std::string>(system, entity, "GameProbe", "Title") == "Emberkeep");
+			CHECK(GetField<UUID>(system, entity, "GameProbe", "RunningScene") == main);
+		}
+		// The game over, the editor names its project's again.
+		REQUIRE(EngineServices::Get<IGameTitle>());
+		CHECK(EngineServices::Get<IGameTitle>()->GetTitle() == "Emberkeep");
+	}
+
 	TEST_CASE("An exported game saves in the player's data directory, or where the program running it says")
 	{
 		ShellHarness harness("Strata Save Test Game");

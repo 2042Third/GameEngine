@@ -78,8 +78,16 @@ namespace Strata
 		}
 	}
 
-	void EditorNotifications::Expire(std::chrono::steady_clock::time_point now)
+	void EditorNotifications::Expire(std::chrono::steady_clock::time_point now, bool focused)
 	{
+		if (!focused)
+		{
+			for (EditorNotification& notification : m_Active)
+			{
+				if (notification.WaitsForPerson)
+					notification.Expires = std::max(notification.Expires, now + GetLifetime(notification.Level));
+			}
+		}
 		const size_t before = m_Active.size();
 		std::erase_if(m_Active, [now](const EditorNotification& notification) { return notification.Expires <= now; });
 		if (m_Active.size() != before)

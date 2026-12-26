@@ -95,6 +95,8 @@ namespace Strata
 		void SyncComponents();
 		void Track(entt::entity entity);
 		void Untrack(entt::entity entity);
+		// The step of a scene that has effects, or changes of them to take in.
+		void Step(float timestep);
 		// Poses of moved entities (decomposed only when their world matrix changed) and holds of inactive ones.
 		void UpdateInstances(float timestep);
 		void ApplyStopActions();

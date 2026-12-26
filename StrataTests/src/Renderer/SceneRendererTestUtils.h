@@ -596,4 +596,36 @@ namespace Strata::Tests
 		return texture;
 	}
 
+	// A room's baked light by place (ReflectionProbeComponent::RoomLight; its layout: IBL/RoomLight.comp.slang) of light(place, axis),
+	// the irradiance over pi at a place of the box (-1 to 1 along each axis) facing the way `axis` counts (+X, -X, +Y, -Y, +Z, -Z).
+	template<typename TLight>
+	Ref<Texture> CreateRoomLight(const TLight& light)
+	{
+		const glm::uvec3 grid = RenderData::c_RoomLightGrid;
+		TextureMip level;
+		level.Width = RenderData::c_RoomLightWidth;
+		level.Height = RenderData::c_RoomLightHeight;
+		level.Data.resize(static_cast<size_t>(level.Width) * level.Height * 8);
+		for (uint32_t row = 0; row < level.Height; row++)
+		{
+			for (uint32_t column = 0; column < level.Width; column++)
+			{
+				const glm::uvec3 cell(column % grid.x, row % grid.y, row / grid.y);
+				const glm::vec3 place = cell.z == grid.z ? glm::vec3(0.0f) : (glm::vec3(cell) + 0.5f) / glm::vec3(grid) * 2.0f - 1.0f;
+				const glm::vec3 value = light(place, column / grid.x);
+				const uint16_t half[4] = { glm::packHalf1x16(value.r), glm::packHalf1x16(value.g), glm::packHalf1x16(value.b), glm::packHalf1x16(1.0f) };
+				std::memcpy(level.Data.data() + (static_cast<size_t>(row) * level.Width + column) * sizeof(half), half, sizeof(half));
+			}
+		}
+		TextureSpecification specification;
+		specification.Format = TextureFormat::RGBA16F;
+		specification.Wrap = TextureWrap::Clamp;
+		specification.DebugName = "RoomLight";
+		std::vector<TextureMip> levels;
+		levels.push_back(std::move(level));
+		Ref<Texture> texture = Texture::Create(specification, std::move(levels));
+		REQUIRE(texture);
+		return texture;
+	}
+
 }

@@ -160,6 +160,7 @@ namespace Strata
 		std::optional<bool> SpecularEnergyCompensation;
 		std::optional<bool> HorizonFade;
 		std::optional<bool> SpatialReflectionResolve;
+		std::optional<bool> AmbientOcclusionDepthLevels;
 		std::optional<float> GlobalIlluminationBounceGain; // GlobalIlluminationSettings::BounceGain: 0 is one bounce
 		std::optional<float> FXAASubpixel;                 // 0.25 or 0.75
 
@@ -211,6 +212,14 @@ namespace Strata
 		bool Render(EditorContext& context, const glm::uvec2& size, const ViewportView& view, const ViewportSettings& settings, bool overlays,
 			const RendererQualitySettings& quality, const PlacementPreview* placement = nullptr);
 
+		// Whether the next Renders draw the scene's planar reflections (on by default). Each takes one more view of the scene and its
+		// memory, so of the Scene view's views only the active one draws them.
+		void SetPlanarReflections(bool drawn) { m_PlanarReflections = drawn; }
+
+		// How the next Renders draw the path-traced view (ViewportDebugView::PathTraced; its Enabled is the view's own). A view of the
+		// viewport takes its samples' time from EditorViewport::GetPathTracingMilliseconds, a capture from here.
+		void SetPathTracing(const PathTracingOptions& options) { m_PathTracing = options; }
+
 		// Display-ready RGBA8 image of the last Render (null before the first one or after a failed resize).
 		nvrhi::ITexture* GetOutputTexture() const { return m_Renderer->GetOutputTexture(); }
 		glm::uvec2 GetSize() const { return m_Renderer->GetViewportSize(); }
@@ -251,6 +260,7 @@ namespace Strata
 		void OnRendered(EditorContext& context, const ViewportView& view);
 	private:
 		Scope<SceneRenderer> m_Renderer;
+		bool m_PlanarReflections = true;
 		DebugDraw m_DebugDraw;
 		StreamingView m_StreamingView;
 		CellBoundsOverlay m_CellBounds;
@@ -263,6 +273,7 @@ namespace Strata
 		std::weak_ptr<Scene> m_OutlinedScene;
 		uint64_t m_OutlinedHierarchyVersion = 0;
 		bool m_OutlinedValid = false;
+		PathTracingOptions m_PathTracing;
 		bool m_SingleImages = false; // The capture renderer (made without fades): its pictures never blur
 		std::weak_ptr<Scene> m_RenderedScene;
 		ViewportRenderStamp m_RenderStamp;

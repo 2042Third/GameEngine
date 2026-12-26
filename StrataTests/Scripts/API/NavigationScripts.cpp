@@ -248,6 +248,110 @@ ST_SCRIPT_CLASS(NavigationAgentDriver)
 	ST_SCRIPT_FIELD(Done);
 }
 
+// On "Walker", a Transform NavAgent at (14, 0, 13) on the walled level with "Door", a shut NavDoor in its doorway: paths name
+// the door, the agent waits at it, and walks on once the script opens it.
+class NavigationDoorDriver : public CheckingScript
+{
+public:
+	static constexpr int32_t c_MaxSteps = 1200;
+
+	int32_t Stage = 0;
+	int32_t Steps = 0;
+	int32_t StepsToMove = 0; // From opening the door to the agent on its way
+	bool Done = false;
+
+	void OnFixedUpdate(float) override
+	{
+		if (Done)
+			return;
+		const NavAgent agent = GetEntity().GetNavAgent();
+		const glm::vec3 goal(8.0f, 0.0f, 24.0f);
+		Entity door = Scene::FindEntityByName("Door");
+		Steps++;
+		if (Stage == 0)
+		{
+			CheckPaths(door, goal);
+			Expect(!agent.GetDoor() && agent.SetDestination(goal), "no door before there is a way");
+			Advance();
+		}
+		else if (Stage == 1 && Waited(agent.GetStatus() == NavAgentStatus::Waiting, "it waits at the door"))
+		{
+			Expect(agent.GetDoor() == door && agent.HasDestination() && agent.GetRemainingDistance() == 0.0f, "GetDoor");
+			Expect(GetTransform().GetWorldPosition().z < 16.0f, "on its side");
+			Expect(door.SetProperty("NavDoor", "Open", true), "the door opens");
+			Expect(Navigation::FindPath(GetTransform().GetWorldPosition(), goal).Status == NavPathStatus::Complete, "for paths at once");
+			Advance();
+		}
+		else if (Stage == 2 && Waited(agent.GetStatus() == NavAgentStatus::Moving, "it walks on"))
+		{
+			StepsToMove = Steps;
+			Expect(!agent.GetDoor(), "with no door in its way");
+			Advance();
+		}
+		else if (Stage == 3 && Waited(agent.HasArrived(), "it arrives behind the door"))
+			Done = true;
+	}
+private:
+	void CheckPaths(Entity door, const glm::vec3& goal)
+	{
+		const glm::vec3 start(8.0f, 0.0f, 8.0f);
+		const NavPath path = Navigation::FindPath(start, goal);
+		Expect(path.Status == NavPathStatus::Partial && path.IsUsable() && path.Door == door, "a path to the shut door");
+		Expect(!path.Points.empty() && Near(path.Points.back().x, 16.0f, 0.2f) && path.Points.back().z < 16.0f, "ends in front of it");
+		Expect(!Navigation::FindPath(start, glm::vec3(12.0f, 0.0f, 9.0f)).Door, "a path that needs no door");
+
+		const StrataScriptHostAPI* host = Detail::GetHost();
+		StrataScriptContext* context = Detail::GetContext();
+		const float from[3] = { start.x, start.y, start.z };
+		const float to[3] = { goal.x, goal.y, goal.z };
+		StrataScriptEntityID id = 7;
+		Expect(host->NavFindPathAndDoor(context, from, to, ~0u, nullptr, 0, nullptr, nullptr) == StrataScriptNavPathStatus_Partial, "no door asked");
+		Expect(host->NavFindPathAndDoor(context, from, nullptr, ~0u, nullptr, 0, nullptr, &id) == StrataScriptNavPathStatus_Invalid && id == 0, "a null goal");
+		Expect(host->NavAgentGetDoor(context, door.GetID()) == 0, "a door is no agent");
+
+		// An engine that predates doors: the path, without a door.
+		StrataScriptHostAPI older = *host;
+		older.StructSize = static_cast<uint32_t>(offsetof(StrataScriptHostAPI, NavFindPathAndDoor));
+		NavPath old;
+		bool named = false;
+		{
+			ScopedHost scoped(&older);
+			old = Navigation::FindPath(start, goal);
+			named = GetEntity().GetNavAgent().GetDoor().GetID() != 0;
+		}
+		Expect(old.Status == NavPathStatus::Partial && old.Points.size() == path.Points.size() && old.Door.GetID() == 0 && !named, "an older engine names no door");
+	}
+
+	void Advance()
+	{
+		Stage++;
+		Steps = 0;
+	}
+
+	// As NavigationAgentDriver's.
+	bool Waited(bool condition, const char* description)
+	{
+		if (condition)
+			return true;
+		if (Steps >= c_MaxSteps)
+		{
+			Expect(false, description);
+			Done = true;
+		}
+		return false;
+	}
+};
+
+ST_SCRIPT_CLASS(NavigationDoorDriver)
+{
+	ST_SCRIPT_FIELD(Checks);
+	ST_SCRIPT_FIELD(Failure);
+	ST_SCRIPT_FIELD(Stage);
+	ST_SCRIPT_FIELD(Steps);
+	ST_SCRIPT_FIELD(StepsToMove);
+	ST_SCRIPT_FIELD(Done);
+}
+
 // On "Tester", which is no agent, beside "Walker": misuse of the agent functions, and an engine that predates them.
 class NavigationAgentMisuse : public CheckingScript
 {

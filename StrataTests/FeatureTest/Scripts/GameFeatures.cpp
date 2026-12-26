@@ -105,6 +105,7 @@ private:
 		m_SubScene = Scene::LoadAdditive("Scenes/FeatureSub.stscene");
 		Expect(m_SubScene.IsValid() && m_SubScene.GetID() != 0, "Scene::LoadAdditive");
 		Expect(Game::GetSceneLoadProgress() < 0.0f, "Game::GetSceneLoadProgress without a scene switch");
+		Expect(Game::GetScene() == Assets::Find("Scenes/Feature.stscene"), "Game::GetScene is the running scene's asset");
 		Journal(*this, "GameFeatures", "LoadAdditive");
 	}
 
@@ -145,6 +146,7 @@ private:
 
 	void CheckWindow()
 	{
+		Expect(Game::GetTitle() == "Strata Feature Test", "Game::GetTitle is the project's title");
 		Expect(Game::SetWindowMode(WindowMode::Windowed), "Game::SetWindowMode");
 		Expect(Game::SetResolution(1280, 720), "Game::SetResolution");
 		Expect(Game::SetVSync(true), "Game::SetVSync");

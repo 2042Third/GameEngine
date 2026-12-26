@@ -721,6 +721,63 @@ TEST_SUITE("Animation.Graph.Blend2D")
 		CHECK(harness.GetInstance().GetTaskList().GetCount() == 1);
 	}
 
+	TEST_CASE("A Blend2D that keeps the pace of the steps lets a source without sync markers play at its own speed")
+	{
+		// Standing (no markers, 3 s) at the origin, two walks of 1 and 2 s with 4 markers at (1, 0) and (0, 1).
+		const Json sources = JsonArray({ { { "X", 0.0 }, { "Y", 0.0 } }, { { "X", 1.0 }, { "Y", 0.0 } }, { { "X", 0.0 }, { "Y", 1.0 } } });
+		const auto makeContent = [&](bool keepsPace)
+		{
+			return GraphContentJson(
+				JsonArray({ PoseJson("Stand", 0, 3.0f, 0, "Stand"), PoseJson("Walk", 1, 1.0f, 4, "Walk"), PoseJson("Slow", 0, 2.0f, 4, "Slow"),
+					NodeJson("X", "FloatParameter", { { "Parameter", "X" } }), NodeJson("Y", "FloatParameter", { { "Parameter", "Y" } }),
+					{ { "Id", "Blend" }, { "Type", "Blend2D" }, { "Properties", { { "KeepStepPace", keepsPace } } }, { "DynamicInputs", sources } } }),
+				JsonArray({ LinkJson("X", "Blend", "X"), LinkJson("Y", "Blend", "Y"), LinkJson("Stand", "Blend", "Source0"), LinkJson("Walk", "Blend", "Source1"),
+					LinkJson("Slow", "Blend", "Source2"), LinkJson("Blend", "$Result", "Pose") }),
+				JsonArray({ FloatParameterJson("X", 0.25f), FloatParameterJson("Y", 0.0f) }));
+		};
+		constexpr float c_Step = 0.1f;
+		GraphTestHarness slowed(makeContent(false), CreateArmSkeleton(), GetBlendTestNodeRegistry());
+		slowed.Update(c_Step);
+		// Three quarters of the standing one's whole cycle for each step of four: 3 s * 4 * 0.75 + 1 s * 0.25.
+		CHECK(FindGraphNode<Blend2DNode>(slowed, "Blend").GetDuration() == doctest::Approx(9.25f));
+
+		GraphTestHarness harness(makeContent(true), CreateArmSkeleton(), GetBlendTestNodeRegistry());
+		const Blend2DNode& blend = FindGraphNode<Blend2DNode>(harness, "Blend");
+		const PoseNode& stand = FindGraphNode<PoseNode>(harness, "Stand");
+		const PoseNode& walk = FindGraphNode<PoseNode>(harness, "Walk");
+		const PoseNode& slow = FindGraphNode<PoseNode>(harness, "Slow");
+		const auto advance = [&](const PoseNode& source)
+		{
+			const float before = source.GetCurrentTime();
+			harness.Update(c_Step);
+			const float moved = source.GetCurrentTime() - before;
+			return moved < 0.0f ? moved + 1.0f : moved;
+		};
+		harness.Update(c_Step);
+		// The walk at its own pace, whatever its share, and standing at its own; the pose is blended as ever.
+		for (const float share : { 0.25f, 0.6f, 0.05f })
+		{
+			CAPTURE(share);
+			harness.SetFloat("X", share);
+			CHECK(advance(walk) == doctest::Approx(c_Step));
+			CHECK(blend.GetDuration() == doctest::Approx(1.0f));
+			CHECK(harness.GetPose()[0].Translation.x == doctest::Approx(2.0f * share));
+			CHECK(advance(stand) == doctest::Approx(c_Step / 3.0f));
+		}
+		// Two walks blend their durations by their shares alone, and stay in step.
+		harness.SetFloat("X", 0.3f);
+		harness.SetFloat("Y", 0.1f);
+		CHECK(advance(walk) == doctest::Approx(c_Step / 1.25f));
+		CHECK(blend.GetDuration() == doctest::Approx(1.25f));
+		CHECK(slow.GetCurrentTime() == doctest::Approx(walk.GetCurrentTime()));
+		CHECK(advance(stand) == doctest::Approx(c_Step / 3.0f));
+		// Standing alone goes on from where it is, and a source without markers beside it needs no steps.
+		harness.SetFloat("X", 0.0f);
+		harness.SetFloat("Y", 0.0f);
+		CHECK(advance(stand) == doctest::Approx(c_Step / 3.0f));
+		CHECK(blend.GetDuration() == doctest::Approx(3.0f));
+	}
+
 	TEST_CASE("A Blend2D source without a pose stands as the rest pose, with the same share as its events")
 	{
 		// A and C pose variant 1 (shoulder at 2), B registers no pose: the rest pose (shoulder at 0) takes its share.

@@ -55,6 +55,8 @@ namespace Strata
 		const std::vector<std::string>& GetSelection() const { return m_Selection; }
 		void SetSelection(std::vector<std::string> ids) { m_Selection = std::move(ids); }
 		bool IsInteracting() const { return m_Drag != DragMode::None; }
+		// Whether the canvas has the keyboard and nothing is dragged in it: it reads its keys.
+		bool TakesKeys() const { return m_Focused && m_Drag == DragMode::None; }
 		float GetZoom() const;
 		glm::vec2 GetViewOffset() const;
 		// The state or transition whose graph a double-click (or the menu's Open) asked to show since the last call ("" for

@@ -70,6 +70,36 @@ TEST_SUITE("Navigation.Overlay")
 		CHECK(geometry.Bounds.IsValid());
 	}
 
+	TEST_CASE("The ground of a door is apart from the rest of the fill, which it completes")
+	{
+		const auto areaOf = [](const std::vector<glm::vec3>& triangles)
+		{
+			float area = 0.0f;
+			for (size_t corner = 0; corner + 2 < triangles.size(); corner += 3)
+				area += TriangleArea(triangles[corner], triangles[corner + 1], triangles[corner + 2]);
+			return area;
+		};
+		const Ref<NavMeshAsset> navMesh = BakeNavDoorLevel();
+		const Ref<NavMeshAsset> plain = BakeNavWalledLevel();
+		size_t doors = 0;
+		for (size_t index = 0; index < navMesh->Tiles.size(); index++)
+		{
+			const NavTileDebugGeometry geometry = BuildNavTileDebugGeometry(*navMesh->Tiles[index], navMesh->Settings);
+			float door = 0.0f;
+			for (const NavTileDebugGeometry::Door& entry : geometry.Doors)
+			{
+				CHECK(entry.ID == c_TestNavDoor);
+				door += areaOf(entry.Triangles);
+				doors++;
+			}
+			// The doorway's 1.2 m less two agent radii, through a door as thick as its box and two radii.
+			if (!geometry.Doors.empty())
+				CHECK(door == doctest::Approx(0.6f * 0.7f).epsilon(0.5));
+			CHECK(areaOf(geometry.Triangles) + door == doctest::Approx(areaOf(BuildNavTileDebugGeometry(*plain->Tiles[index], plain->Settings).Triangles)).epsilon(0.02));
+		}
+		CHECK(doors == 1);
+	}
+
 	TEST_CASE("Inner edges are drawn once, and a tile's border toward the next tile is an edge, not a border")
 	{
 		NavMeshBuildSettings settings;

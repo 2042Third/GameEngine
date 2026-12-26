@@ -18,6 +18,13 @@ agent runs it, or you through StrataCLI). Nodes are named below by their type, a
 1. **Import the character** (a skinned `.glb` or `.gltf`). It brings a skeleton and its animations as clips, which the
    model's Asset tab lists. Drag the model into the scene: its root entity carries the Animator, and its meshes follow
    it.
+   To change an animation or add one of your own, also to a character you did not make (the sample's robot, a downloaded
+   one), use **Edit in Blender** and **New Animation...** ([AnimateInBlender.md](AnimateInBlender.md)).
+   Never export from Blender over the character's own file: that breaks the clips it has.
+
+**A character that came with clips to stand and walk needs no more than the next section.** To build its graph by hand
+instead:
+
 2. **Set up the clips that need events or a phase.** Locomotion clips (walk, run, strafes) need their feet marked, so
    that blends keep them in step; clips that play sounds need their moments marked. See [Clips and their
    events](#clips-and-their-events).
@@ -29,6 +36,50 @@ While you edit, characters stand at the first frame of what they play on start. 
 Inspector can stand them in their skeleton's rest pose instead: it is an editor setting for every character in the
 scene, not a property of this one (the Scene view's **Camera** chip offers the same choice).
 
+## Make a character walk
+
+A character downloaded, or exported from Blender, with clips to stand and walk walks after one form:
+
+1. Give the model its size first: the speeds below are for the size it has now, which the form tells ("4.6 m tall"). **Scale**
+   in its import settings changes it for good; or scale the character in the scene.
+2. Click the model in the Content Browser and press **Make It Walk...** in its Asset tab (under **Clips**). The same button is
+   under the **Animator** of a character that has no graph yet, in the model's right-click menu and in what **Use for
+   Movement** says when no character has a graph. With an empty graph open, **Start from the model's clips** over its canvas
+   opens the same form, and fills that graph.
+3. The form has already guessed from the names which clip is **Idle**, **Walk** and **Run**, and the steps **left**,
+   **right** and **back** (only a walk or a run is needed). Choose another clip where the guess is wrong: type a part of its name
+   and press Enter. A yellow row steps another way than its name says.
+4. Beside each clip is **how fast the character goes** with it. It starts at what the feet cover by themselves. If your game
+   moves the character faster or slower, set the game's speed there: the clip then plays as much faster ("1.6x its pace"), so
+   that the feet keep up with the ground. Up to about twice the clip's own pace looks natural.
+5. Press **Create**.
+
+The model is added to the scene, unless a character of it stands there already, and the Scene view shows it walking. Drag **Forward** and **Side** in
+**Graph Parameters**: it steps the way it goes, and faster the faster it goes. One Undo takes everything back.
+
+In the game nothing sets these two: they follow the character's own motion. So **in Play it stands until something moves it**, a
+script with a [Character Controller](Physics.md) for example, as the player of the Third-Person sample
+(`Scripts/ThirdPersonPlayer`). **Move it at the speeds of the form** (the notification repeats them). A walk made for 0.5 m/s in a
+character that walks at 1.7 shows half a run, and above the run's speed the feet slide. To change a speed later, change it in two places
+to the same number: **Match Ground Speed** of the clip's node, and the clip's place in the **Blend 2D** (its `Y` ahead, its `X` to the
+side). The steps to the side and back show only when the character moves without turning: [Letting a character
+strafe](#letting-a-character-strafe).
+
+What it makes: a graph beside the model, with Idle in the middle of a blend by direction and speed, every other clip in
+its direction at the speed its feet cover, and a clip setup per clip that marks its steps, so that the feet stay in step and
+each raises a `Footstep` event ([Clips and their events](#clips-and-their-events)). It is an ordinary graph: open it and go on from there.
+
+- **Other clips** lists the rest, which is left out. Tick one (a wave, a hit) and it plays once, over the whole body, when
+  your script sets the trigger of its name (`animator.SetTrigger("Wave")`); then the character walks on. For a gesture while it
+  walks, see [Layers and masks](#layers-and-masks).
+- **"The feet step back, not forward"**: choose another clip. When every clip of the model steps that way, the model faces the wrong
+  way: in Blender its front must face -Y (what Numpad 1 looks at).
+- **"Steps not found"**: the clip does not step, or its feet have names Strata does not know. It still plays, as it was
+  made, so its feet may slide.
+- **"Carries the character along by itself"**: the clip moves the root bone. Turn on **Apply Root Motion** on the Animator, or
+  export the clip on the spot (Mixamo's **In Place**).
+- A character that already plays another graph keeps it unless you tick its line in the form.
+
 ## The Animation Graph panel
 
 The panel shows one graph at a time; the breadcrumbs above it lead back from a state or transition to the graph that
@@ -38,11 +89,14 @@ or transition), **Validation**, **Bone masks** and **Debugger** (see [Checking i
 banner says why the graph does not compile while it does not; the character then plays its Animator's clip instead.
 
 - **Starting a graph:** a new graph has only its result; the banner says "Connect a pose to Result". Select a
-  character (an entity with an Animator) and press **Start from the model's clips**: it adds a state machine with a
-  state playing each of the character's model's clips (the first one is the state it starts in), linked to the result,
-  in one undo step. Add transitions between the states to switch them.
+  character (an entity with an Animator) and press **Start from the model's clips** ([Make a character
+  walk](#make-a-character-walk)). For what does not walk (a door, a lift), **Make a state per clip instead** in that form
+  adds a state machine with a state playing each of the model's clips (the first one is the state it starts in), linked to the
+  result, in one undo step. Add transitions between the states to switch them.
 - **Moving around:** drag with the right or middle mouse button to pan; the wheel zooms around the pointer. A graph
   opens fitted into the panel; **F** (or the frame button at the right end of the breadcrumbs) fits it again.
+- **Between levels:** a double-click goes into a state machine, state or transition; **Alt+Up** goes up again, as the
+  breadcrumbs do. With the Blender preset **Tab** does both, as for a node group: into what is selected, else up.
 - **Adding nodes:** right-click empty canvas for the node types by category, with a search field at the top. **Add
   comment** draws a box (around the selection, when there is one) that moves the nodes inside it when you drag its
   title. Or drag a link from a pin and let go on empty canvas: the menu lists only the node types that can take it, and
@@ -82,6 +136,12 @@ A **trigger** stays set until the transition that tests it fires (or a clip it r
 happens, and the graph uses it once. Link parameter nodes (category Parameters: `FloatParameter` and so on) wherever their
 value is needed.
 
+**Parameters that follow the character.** A Float can take its value from how the character moves: in the column
+**Follows** choose **Forward Speed**, **Side Speed** (to the right; negative to the left) or **Speed Any Way**, in metres
+per second. No
+script is needed, and turning, slopes and moving platforms are taken into account. As soon as a script sets such a
+parameter, the script's value counts. In the preview the character stands, so drag the value yourself.
+
 The robot's parameters are `Speed` (Float), `Grounded` (Bool), `Jump`, `Wave` and `ThumbsUp` (Triggers) and `Dance`
 (Bool).
 
@@ -117,6 +177,14 @@ it swings forward past the other. Only the order and names must match between cl
 A clip setup also says whether graphs may loop the clip and use its root motion (the **Loop** and **Root Motion** chips
 on the Clip Timeline's toolbar). In the graph, a `Clip` node plays either a clip or a clip setup; pick the setup to get
 its events.
+
+**Clips from Blender bring their steps along.** When a walk, run or strafe that repeats is kept beside its model, Strata measures
+when its feet land and how much ground they cover. Such a clip keeps in step with the others and raises a `Footstep`
+event at each landing without a setup, and so does its mirror image. The clip's Asset tab says what was found, for
+example "Steps left, covering 0.96 m a second at the size of 'Robot'", or why a clip has no steps (it does not repeat,
+covers no ground, or never lifts a foot). A setup you make for it wins. The clips a model file itself brings, and those of
+a file that holds only animations, move a character just as well but bring no events: use **Set Up Events** and mark where
+the feet land.
 
 The robot's walk and run each have a `Feet` sync track and a `Footsteps` track of `Footstep` moments, and its running
 jump a `Feet` track whose `LeftFootDown` is the landing.
@@ -166,6 +234,35 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 - `FloatEase` smooths a number before a blend reads it (the robot eases `Speed` over a quarter second), `SpeedScale`
   and `DurationScale` change how fast their input plays, and the selector nodes (`Selector`, `ParameterizedSelector`,
   `ClipSelector`) pick one of several inputs when they start (an idle variant chosen by a parameter).
+
+### Letting a character strafe
+
+Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, or choose
+it in the clip's menu, with the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
+direction from then on, with Idle in the middle, walk and run ahead and the new clip on its side. Two parameters, `Side`
+and `Forward`, follow the character by themselves. It is one step to undo. Walking ahead looks as before, its pace now
+matched to the ground. Do the same with the clip for the other side and with a walk back: until then the character glides
+where a direction has no clip, and the answer says which. The mirror image of the clip goes along by itself while nothing steps to
+the other side; where another clip does, the answer offers it. A clip that goes the same way at about the same pace as one already
+there takes its place; one with another pace, a jog between walk and run, joins them. To the side and back a new clip takes the
+place of the one there whatever its pace. Clips from a file of their own work too when they move the character's joints.
+The whole way from a new clip in Blender to a robot that strafes is in [AnimateInBlender.md](AnimateInBlender.md).
+
+To look at it, select the character, open **Parameters** (its **Preview** is on), bring the **Scene** tab to the front and
+drag `Side` in the Preview column to -2 for a step to the left. With two keys the character goes between two clips; for
+steps that fit exactly, add clips that go diagonally in the same way.
+
+A graph built in another way is not changed: the clips get a state of their own, **Moving**, which the next clips join, and
+you add the transitions to it.
+
+If the character's script always turns it to where it walks, it never moves to the side, and the strafe can never show.
+After a few seconds of play a notification says so, and its **Show the Graph** leads there. The script has to move the character without turning it, for
+example while the player aims: **Update the Player Script** and **Show Me the Lines** are there, and in what **Use for Movement**
+says ([When the player's script never lets it strafe](AnimateInBlender.md#when-the-players-script-never-lets-it-strafe)).
+
+**Match Ground Speed** (on a `Clip` node, in metres per second; 0 is off) plays the clip as fast as its own stride needs to
+cover that ground at the character's size, and the Properties panel says how fast that is. When you make the stride longer
+in Blender, the clip plays slower by itself and the feet still do not slide. Use for Movement sets it.
 
 A `Clip` node's **Speed** plays its clip faster or slower; the robot's walk and run play at 2 and 2.4 so that their feet
 roughly match the ground the controller covers. **Start Sync Event Offset** starts a clip at a later event of its sync
@@ -290,7 +387,8 @@ newest recorded one, also after play), `animation.record` (start and stop a reco
 
 ## Building graphs through commands
 
-Everything above is a command an agent (or a script of commands) can run: `animgraph.create`, `animgraph.addNode`,
+Everything above is a command an agent (or a script of commands) can run: `animgraph.startLocomotion` for the form that
+makes a character walk, `animgraph.create`, `animgraph.addNode`,
 `animgraph.connect`, `animgraph.addState`, `animgraph.addTransition` and the other `animgraph.*` commands for the graph,
 `clip.create` and the other `clip.*` commands for clip setups. The robot was built that way; the Developer Guide's [A
 character's graph: the Third-Person robot](../DeveloperGuide.md#a-characters-graph-the-third-person-robot) lists the
@@ -303,5 +401,6 @@ project's arm).
 - Not yet: ragdolls, aim and orientation warps, graphs that reference other graphs, float curves in clips, and
   retargeting clips between skeletons.
 - Foot sliding is matched by measurement, not removed: the ground speed a clip shows is its planted foot's speed in the
-  clip times the model's scale and the Clip node's **Speed**; set **Speed** so that it meets the character's. Clips whose
+  clip times the model's scale and the Clip node's **Speed**; **Match Ground Speed** sets the speed that meets it. Far from
+  a natural pace a clip looks hurried or slow: a strafe with a short stride suits slow aiming, not a run. Clips whose
   left and right steps differ still slide a little on one foot. Lock Feet removes sliding but needs root motion.

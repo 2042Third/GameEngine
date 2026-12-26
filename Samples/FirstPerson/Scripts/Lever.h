@@ -29,6 +29,8 @@ public:
 	// What Interact would do, for the player's prompt.
 	std::string GetPrompt() const;
 	void Use();
+	// How it stood when the game was saved (SaveGame puts its handle back itself).
+	void Restore(bool on);
 private:
 	void FindHinge();
 	// Locks or unlocks the door; announce logs the change (not the starting state).

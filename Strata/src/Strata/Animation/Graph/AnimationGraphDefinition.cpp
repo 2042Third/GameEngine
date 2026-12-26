@@ -61,6 +61,8 @@ namespace Strata
 				compiled.Default.Bool = parameter.Type == GraphParameterType::Bool && parameter.DefaultBool;
 				compiled.Default.ID = MakeAnimationID(parameter.DefaultID);
 				compiled.Default.Vector = parameter.DefaultVector;
+				compiled.Fill = parameter.Fill;
+				m_Definition.m_FillsParameters = m_Definition.m_FillsParameters || parameter.Fill != GraphParameterFill::None;
 				m_Definition.m_Parameters.push_back(std::move(compiled));
 			}
 

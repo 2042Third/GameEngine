@@ -3,6 +3,7 @@
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
+#include "UI/FieldDrag.h"
 #include "UI/ItemProbe.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
@@ -182,7 +183,10 @@ namespace Strata
 			{
 				row("Gap (m)", c_GapTooltip);
 				ImGui::SetNextItemWidth(-FLT_MIN);
+				const float shown = m_Fields.Gap;
 				ImGui::DragFloat("##Gap", &m_Fields.Gap, 0.01f, -1000.0f, 1000.0f, "%.3f");
+				if (const std::optional<PropertyValue> start = UI::FieldDrag::TrackLastItem(shown))
+					m_Fields.Gap = std::get<float>(*start); // The drag was cancelled
 				UI::ItemProbe::Record("Array.Gap", true, 0, fmt::format("{:g}", m_Fields.Gap));
 				tooltip(c_GapTooltip);
 				// Strata's axes, with the vertical named: a Blender user's Z is Strata's Y.

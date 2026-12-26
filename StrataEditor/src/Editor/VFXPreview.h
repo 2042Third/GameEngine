@@ -124,9 +124,10 @@ namespace Strata
 		// The preview's steps so far (its own count: the edited scene's fixed step count does not run while it is edited).
 		uint64_t GetStepCount() const { return m_StepCount; }
 
-		// Adds the emitter shapes (and with `bounds` the bounds) of the ParticleSystem components of `entities` to a debug
-		// draw list, for effects whose asset is loaded (gizmos never request assets). Reads the scene's cached world
-		// transforms. Works on any scene (the running copy's too).
+		// Adds the emitter shapes (and with `bounds` the bounds) of the ParticleSystem components of `entities` (sorted by
+		// entity handle: the selection's subtrees, which a scene's few effects are searched in) to a debug draw list, for
+		// effects whose asset is loaded (gizmos never request assets). Reads the scene's cached world transforms. Works on
+		// any scene (the running copy's too).
 		static void DrawGizmos(DebugDraw& debugDraw, const Scene& scene, std::span<const Entity> entities, bool bounds);
 		// Adds the bounds of the effects of `entities` (the previewed ones: GetPreviewedEntities) whose asset is loaded.
 		static void DrawBounds(DebugDraw& debugDraw, const Scene& scene, std::span<const UUID> entities);

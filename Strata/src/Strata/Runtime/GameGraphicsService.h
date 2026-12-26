@@ -3,6 +3,7 @@
 #include "Strata/Core/Base.h"
 #include "Strata/Core/EngineServices.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Runtime/RecommendedQuality.h"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -40,6 +41,9 @@ namespace Strata
 		std::string Write(const nlohmann::json& options, const SettingsSection& section);
 	}
 
+	// Whose choice a source is, in words that follow a value: "High, the player's".
+	const char* DescribeGraphicsSource(GameGraphicsSource source);
+
 	// IGameGraphics for a program that runs a game: GameRuntime and EditorContext own one. `project` is the program's
 	// project settings (null: none, the section's default applies) and `saves` where its game keeps save files (null:
 	// nowhere, SaveOptions fails); both must outlive the service. The value in effect is pulled from them when asked (an
@@ -62,8 +66,13 @@ namespace Strata
 		// counts as none). Never saved.
 		void SetCommandLinePreset(std::optional<RendererQualityPreset> preset);
 		std::optional<RendererQualityPreset> GetCommandLinePreset() const;
+		// The machine the game plays on (nullopt, the default: not considered). While the project leaves the preset at its
+		// default and the player chose none, the quality recommended for it applies (RecommendedQuality, the source
+		// Recommended). It is chosen again at every start, never saved: a player's choice stays theirs, and another graphics
+		// card gets its own. Exported games set it; the editor, a run with --quality and runs that end by themselves do not.
+		void SetPlayerHardware(const std::optional<PlayerHardware>& hardware);
 		// Replaces the player's choices with those of GraphicsOptions.json in the save directory: a file that is no options
-		// file is ignored with one warning (the project's quality applies), members it can no longer use are dropped with one
+		// file is ignored with one warning (the game's own quality applies), members it can no longer use are dropped with one
 		// warning. Without a save directory or a file the player has no choices.
 		void LoadPlayerOptions();
 		// The session ends (play stops in the editor): the player's choices are forgotten; the file stays.
@@ -76,7 +85,7 @@ namespace Strata
 		// The save directory's options file (nullopt without a save directory), whether it exists or not.
 		std::optional<std::filesystem::path> GetOptionsFile() const;
 
-		// What renderers draw with now: RendererQuality::FromSectionValue(&GetEffectiveValue()), made again only when the
+		// What renderers draw with now: RendererQuality::FromEffectiveValue(GetEffectiveValue()), made again only when the
 		// version changed (Auto and AutoFine stay unresolved: each SceneRenderer resolves them by its own rows). The engine's
 		// model only: a test model's service returns High's preset.
 		const RendererQualitySettings& GetQuality();

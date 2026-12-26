@@ -4,6 +4,7 @@
 #include "Strata/Core/Assert.h"
 #include "Strata/Core/Log.h"
 #include "Strata/Renderer/Atmosphere.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneRenderData.h"
@@ -62,7 +63,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AtmospherePassParameters))
 		};
-		atmosphere->Layout = m_Device->createBindingLayout(layoutDesc);
+		atmosphere->Layout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
 
 		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 		const auto createPipeline = [&](const char* name)
@@ -73,7 +74,7 @@ namespace Strata
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = shader;
 			desc.bindingLayouts = { atmosphere->Layout };
-			return m_Device->createComputePipeline(desc);
+			return Renderer::GetPipelines().GetComputePipeline(desc);
 		};
 		atmosphere->TransmittancePipeline = createPipeline("IBL/AtmosphereTransmittance.comp");
 		atmosphere->MultipleScatteringPipeline = createPipeline("IBL/AtmosphereMultipleScattering.comp");
@@ -278,7 +279,13 @@ namespace Strata
 		// environment is, instead of over a refresh's frames lit by the environment of the sun that was (or of none).
 		const bool sunChanged = atmosphere.HadSun && *atmosphere.HadSun != hasSun;
 		atmosphere.HadSun = hasSun;
-		if (!m_Environment || !m_Environment->Atmosphere || sunChanged)
+		if (BorrowEnvironment(true))
+		{
+			// The view this mirrored one belongs to computes and refreshes it
+			atmosphere.Refresh.reset();
+			atmosphere.Spare.reset();
+		}
+		else if (!m_Environment || !m_Environment->Atmosphere || sunChanged)
 		{
 			// The maps in hand are kept, never dropped: a refresh under way gives its maps to the spare, and otherwise the
 			// current atmosphere maps become the spare (commands that still read them were recorded earlier on this queue), so
@@ -399,14 +406,14 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AerialPerspectiveParameters))
 		};
-		atmosphere.AerialLayout = m_Device->createBindingLayout(layoutDesc);
+		atmosphere.AerialLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
 		nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get("IBL/AtmosphereAerial.comp");
 		if (!atmosphere.AerialLayout || !shader)
 			return false;
 		nvrhi::ComputePipelineDesc pipelineDesc;
 		pipelineDesc.CS = shader;
 		pipelineDesc.bindingLayouts = { atmosphere.AerialLayout };
-		atmosphere.AerialPipeline = m_Device->createComputePipeline(pipelineDesc);
+		atmosphere.AerialPipeline = Renderer::GetPipelines().GetComputePipeline(pipelineDesc);
 
 		// Two slabs of slices: the in-scattered light, then the transmittance (512 KiB).
 		nvrhi::TextureDesc desc;

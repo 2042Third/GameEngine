@@ -15,7 +15,8 @@ namespace Strata
 	class EditorContext;
 
 	// Undo steps of operations on the project's files (asset.delete, asset.move, asset.createFolder, asset.moveFolder,
-	// asset.deleteFolder). They share the history with scene edits but never change the scene, so they never mark it unsaved.
+	// asset.deleteFolder, asset.setImportSettings). They share the history with scene edits but never change the scene, so
+	// they never mark it unsaved.
 	// They refer to the project's asset manager weakly: once the project is closed (which clears the history) they do nothing.
 	// Files can change outside the history (an asset created at a deleted one's path, a scene saved into a restored folder):
 	// a step then fails rather than act on files that are no longer the ones it recorded.
@@ -54,6 +55,27 @@ namespace Strata
 		TrashedAssets m_Trashed;
 		bool m_Force;
 		bool m_OpenSceneFromMemory;
+	};
+
+	// An asset's import settings changed (asset.setImportSettings): undo and redo write its .meta again and import it in the
+	// background. Either fails, saying what differs, when the settings were changed since without a step of this history (another
+	// program, or the editor while a prefab was edited alone); an undo then leaves the history, so that the steps before it can
+	// be undone. A running game takes the asset as it takes any changed one.
+	class ImportSettingsAction final : public AssetFileAction
+	{
+	public:
+		ImportSettingsAction(EditorAssetManager& assets, std::string name, AssetHandle asset, ImportSettingsChange change);
+
+		bool Execute(std::string* outError) override { return Apply(false, outError); }
+		bool Undo(std::string* outError) override { return Apply(true, outError); }
+		bool AppliesWhilePlaying() const override { return true; }
+		OutdatedParts DropOutdated() override { return m_Outdated ? OutdatedParts::All : OutdatedParts::None; }
+	private:
+		bool Apply(bool undo, std::string* outError);
+	private:
+		AssetHandle m_Asset;
+		ImportSettingsChange m_Change;
+		bool m_Outdated = false; // The latest undo or redo found the settings changed since
 	};
 
 	// An asset moved or renamed (with a handle), or a folder moved (without one): undo moves it back.

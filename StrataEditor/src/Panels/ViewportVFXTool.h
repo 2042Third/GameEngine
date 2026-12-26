@@ -20,6 +20,7 @@ namespace Strata
 	public:
 		ViewportToolInput HandleInput(const ViewportToolContext& context) override;
 		bool Draw(const ViewportToolContext& context) override;
+		std::optional<float> GetCornerBarTop() const override { return m_Shown ? std::optional<float>(m_Min.y) : std::nullopt; }
 		bool IsActive() const override { return false; }
 		void Reset(EditorContext& context) override;
 

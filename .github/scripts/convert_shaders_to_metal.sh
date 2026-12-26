@@ -30,9 +30,11 @@ c_KnownFailures=(
 	Scene/DepthPrepassNoEntityIDs.frag
 	Scene/DepthPrepassNoEntityIDsSurface.frag
 	Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag
+	Scene/DepthPrepassNoEntityIDsSurfaceStill.frag
 	Scene/DepthPrepassNoEntityIDsVelocity.frag
 	Scene/DepthPrepassSurface.frag
 	Scene/DepthPrepassSurfaceLightSurfaces.frag
+	Scene/DepthPrepassSurfaceStill.frag
 	Scene/DepthPrepassVelocity.frag
 	Scene/Forward.frag
 	Scene/ForwardAreaLights.frag
@@ -90,6 +92,7 @@ c_RayQueryEntries=(
 	Debug/ShadeRays.comp
 	Debug/ShadeRaysField.comp
 	Debug/ShadeRaysFieldNear.comp
+	RayTracing/PathTrace.comp
 )
 
 IsRayQueryEntry()

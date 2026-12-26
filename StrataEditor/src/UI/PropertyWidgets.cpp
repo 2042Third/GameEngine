@@ -2,6 +2,7 @@
 
 #include "Editor/NumericExpression.h"
 #include "UI/EditorFonts.h"
+#include "UI/FieldDrag.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
@@ -48,6 +49,7 @@ namespace Strata
 		constexpr const char* c_MixedText = "--";
 		constexpr const char* c_Ellipsis = "\xE2\x80\xA6";
 		constexpr const char* c_AxisNames[] = { "X", "Y", "Z", "W" };
+		constexpr const char* c_HorizontalAxisNames[] = { "X", "Z" }; // PropertyFlags::HorizontalAxes
 		// What a number field must show side by side with the others of its row (DrawAxisFields), else the row stacks.
 		constexpr const char* c_FiveDigits = "00000";
 		constexpr const char* c_ChannelNames[] = { "R", "G", "B", "A" };
@@ -610,9 +612,9 @@ namespace Strata
 			return std::round(ImGui::GetFontSize() * c_AxisLabelWidthInFontSizes);
 		}
 
-		// An axis label: a tab in the axis's color (GetAxisColor of its index) before its field, holding its name. Returns
+		// An axis label: a tab in the color of the axis it names (GetAxisColor) before its field, holding its name. Returns
 		// true when clicked (resets the component when there is a default to reset to).
-		bool AxisLabel(int axis, const char* name, float width, bool resettable, std::string_view probeKey)
+		bool AxisLabel(int axis, int colorAxis, const char* name, float width, bool resettable, std::string_view probeKey)
 		{
 			const UI::ThemeColors& colors = UI::GetThemeColors();
 			const float height = ImGui::GetFrameHeight();
@@ -623,7 +625,7 @@ namespace Strata
 			const ImVec2 min = ImGui::GetItemRectMin();
 			const ImVec2 max = ImGui::GetItemRectMax();
 			ImDrawList* drawList = ImGui::GetWindowDrawList();
-			const ImVec4 color = GetAxisColor(axis);
+			const ImVec4 color = GetAxisColor(colorAxis);
 			drawList->AddRectFilled(min, max, ImGui::GetColorU32(UI::WithAlpha(color, hovered ? 1.0f : 0.82f)), ImGui::GetStyle().FrameRounding,
 				ImDrawFlags_RoundCornersLeft);
 			UI::PushFont(UI::EditorFont::SemiBold, UI::TextSize::Caption);
@@ -670,8 +672,9 @@ namespace Strata
 				if (axis > 0 && !stacked)
 					ImGui::SameLine(0.0f, gap);
 				const bool mixed = options.MixedComponents[static_cast<size_t>(axis)];
+				const int colorAxis = names == c_HorizontalAxisNames && axis == 1 ? 2 : axis;
 				// Reset: also when the value shown is the default already but other entities' values differ.
-				if (AxisLabel(axis, names[axis], labelWidth, defaults != nullptr, options.ProbeKey) && (values[axis] != defaults[axis] || mixed))
+				if (AxisLabel(axis, colorAxis, names[axis], labelWidth, defaults != nullptr, options.ProbeKey) && (values[axis] != defaults[axis] || mixed))
 				{
 					values[axis] = defaults[axis];
 					result.Changed = true;
@@ -1274,10 +1277,49 @@ namespace Strata
 
 	}
 
+	namespace
+	{
+
+		// The Euler angles the rotation field that is dragged showed when its drag began (FieldDrag keeps the rotation alone).
+		glm::vec3 s_DragStartAngles = glm::vec3(0.0f);
+
+		// The edit that puts the value from before a cancelled drag back: `before` is the value the widget was given this frame.
+		PropertyEditResult MakeCancelledEdit(const PropertyValue& before, const PropertyValue& start)
+		{
+			PropertyEditResult result;
+			result.Finished = true;
+			result.Cancelled = true;
+			result.Changed = before != start;
+			// Several entities keep their other components.
+			const auto compare = [&result](const auto& from, const auto& to)
+			{
+				for (int component = 0; component < from.length(); component++)
+					result.ChangedComponents[static_cast<size_t>(component)] = from[component] != to[component];
+			};
+			if (const glm::vec2* vec2 = std::get_if<glm::vec2>(&start))
+				compare(std::get<glm::vec2>(before), *vec2);
+			else if (const glm::vec3* vec3 = std::get_if<glm::vec3>(&start))
+				compare(std::get<glm::vec3>(before), *vec3);
+			else if (const glm::vec4* vec4 = std::get_if<glm::vec4>(&start))
+				compare(std::get<glm::vec4>(before), *vec4);
+			else if (std::holds_alternative<glm::quat>(start))
+			{
+				result.EulerAnglesBefore = Math::QuatToEulerDegrees(std::get<glm::quat>(before));
+				result.EulerAngles = s_DragStartAngles;
+			}
+			return result;
+		}
+
+	}
+
 	PropertyEditResult DrawPropertyWidget(const PropertyInfo& property, PropertyValue& value, Scene& scene, const PropertyWidgetOptions& options)
 	{
 		PropertyEditResult result;
+		// Texts are not dragged (and not copied every frame).
+		const PropertyValue before = std::holds_alternative<std::string>(value) ? PropertyValue() : value;
+		const ImGuiID activeBefore = UI::FieldDrag::GetDrawnActiveItem();
 		ImGui::PushID(property.Name.c_str());
+		const ImGuiID owner = ImGui::GetID("");
 		bool continuous = false;
 		switch (property.Type)
 		{
@@ -1358,7 +1400,9 @@ namespace Strata
 				}
 				const float min = property.HasRange() ? property.Min : -FLT_MAX;
 				const float max = property.HasRange() ? property.Max : FLT_MAX;
-				result = DrawAxisFields(components, count, c_AxisNames, ImGui::GetContentRegionAvail().x, GetSpeed(property, 0.05f), min, max, options, defaults);
+				const bool horizontal = count == 2 && HasFlag(property.Flags, PropertyFlags::HorizontalAxes);
+				result = DrawAxisFields(components, count, horizontal ? c_HorizontalAxisNames : c_AxisNames, ImGui::GetContentRegionAvail().x,
+					GetSpeed(property, 0.05f), min, max, options, defaults);
 				continuous = true;
 				break;
 			}
@@ -1391,7 +1435,7 @@ namespace Strata
 				if (multiLine)
 					result.Changed = ImGui::InputTextMultiline("##Value", &shown, ImVec2(-FLT_MIN, ImGui::GetTextLineHeight() * 4.0f));
 				else
-					result.Changed = ImGui::InputTextWithHint("##Value", options.Mixed ? c_MixedText : "", &shown);
+					result.Changed = ImGui::InputTextWithHint("##Value", options.Mixed ? c_MixedText : std::string(options.TextHint).c_str(), &shown);
 				if (result.Changed)
 					text = shown;
 				result.Finished = ImGui::IsItemDeactivatedAfterEdit();
@@ -1406,6 +1450,8 @@ namespace Strata
 				}
 				if (!options.ProbeKey.empty())
 					UI::ItemProbe::Record(options.ProbeKey, true, 0, mixedHint ? std::string_view(c_MixedText) : std::string_view(shown));
+				if (!options.ProbeKey.empty() && !multiLine && !options.Mixed && shown.empty() && !options.TextHint.empty())
+					UI::ItemProbe::Record(std::string(options.ProbeKey) + ".Hint", true, 0, options.TextHint);
 				continuous = true;
 				break;
 			}
@@ -1440,6 +1486,16 @@ namespace Strata
 		if (result.Changed && !continuous)
 			result.Finished = true;
 		ImGui::PopID();
+		if (property.Type == PropertyType::String)
+			return result;
+		const bool wasDragged = UI::FieldDrag::IsHeldBy(owner);
+		if (const std::optional<PropertyValue> start = UI::FieldDrag::Track(owner, before, activeBefore); start && start->index() == before.index())
+		{
+			value = *start;
+			return MakeCancelledEdit(before, *start);
+		}
+		if (!wasDragged && UI::FieldDrag::IsHeldBy(owner))
+			s_DragStartAngles = result.EulerAnglesBefore;
 		return result;
 	}
 

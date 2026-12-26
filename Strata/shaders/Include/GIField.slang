@@ -17,7 +17,7 @@ struct GIFieldConstants
 {
 	float4 FieldOrigin;          // xyz: the field's minimum corner, camera-relative (cascade 0's probe i at + (i + 0.5) spacings); w: s0
 	float4 FieldSize;            // xyz: cascade 0's probes per axis; w: 1 when the field is used this frame (ran, not pending)
-	float4 FieldFade;            // xyz: the half extents around the camera where the field's weight reaches 0 (m); w: the fade (m)
+	float4 FieldFade;            // xyz: the half extents around FieldCenter where the field's weight reaches 0 (m); w: the fade (m)
 	float4 VoxelOrigin[3];       // Levels 0-2: xyz the window's minimum corner, camera-relative (m); w the voxel size, 0 when not valid
 	int4 VoxelTexel[3];          // xyz: the minimum corner's texel
 	int4 VoxelValidMinimum[3];   // xyz: the valid box's first voxel, relative to the window's minimum corner
@@ -25,13 +25,14 @@ struct GIFieldConstants
 	float4 VoxelDimensions;      // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light
 	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when
 	                             // drawn points take the never-black floor (ApplyNeverBlack)
+	float4 FieldCenter;          // xyz: the camera the field follows, camera-relative (0, but in a mirrored view)
 #ifdef ST_GI_FIELD_NEAR_PROBES
 	float4 NearOrigin;           // The near probes: xyz their grid's minimum corner, camera-relative; w their spacing
 	float4 NearSize;             // xyz: the near probes per axis; w: 1 when they are used this frame
-	float4 NearFade;             // xyz: the half extents of the box around NearBias.z where their weight reaches 0 (m); w: the fade (m)
+	float4 NearFade;             // xyz: the half extents of the box NearBias.z above FieldCenter where their weight reaches 0 (m); w: the fade (m)
 	int4 NearTexel;              // xyz: their textures hold near probe i at texel (i + NearTexel) mod the grid (toroidal)
 	float4 NearBias;             // x: the lookup point's move along the normal, y: the visibility point's toward the viewer (m); z:
-	                             // the height of their reach's center above the camera (level 0's window's, below it)
+	                             // the height of their reach's center above FieldCenter (level 0's window's, below it)
 #endif
 };
 ConstantBuffer<GIFieldConstants> u_GIField : register(b3);
@@ -57,11 +58,11 @@ Texture3D<float4> u_GINearValidity : register(t63);
 Texture3D<uint> u_GINearDepth : register(t64); // As SRV 54
 #endif
 
-// The field's weight at a camera-relative point: 1 within its full extent around the camera, falling to 0 over the fade (by the
-// distance from the camera, not from the snapped field, so it moves continuously), times FieldSize.w (0 while pending).
+// The field's weight at a camera-relative point: 1 within its full extent around its camera, falling to 0 over the fade (by the
+// distance from that camera, not from the snapped field, so it moves continuously), times FieldSize.w (0 while pending).
 float GetFieldWeight(float3 position)
 {
-	float3 margin = u_GIField.FieldFade.xyz - abs(position);
+	float3 margin = u_GIField.FieldFade.xyz - abs(position - u_GIField.FieldCenter.xyz);
 	return u_GIField.FieldSize.w * saturate(min(margin.x, min(margin.y, margin.z)) / max(u_GIField.FieldFade.w, 1e-4));
 }
 
@@ -303,7 +304,7 @@ float3 ApplyNeverBlack(SamplerState repeat, float3 position, float3 geometricNor
 // GetFieldWeight), 0 where they are not used this frame.
 float GetNearWeight(float3 position)
 {
-	float3 margin = u_GIField.NearFade.xyz - abs(position - float3(0.0, u_GIField.NearBias.z, 0.0));
+	float3 margin = u_GIField.NearFade.xyz - abs(position - u_GIField.FieldCenter.xyz - float3(0.0, u_GIField.NearBias.z, 0.0));
 	return u_GIField.NearSize.w * saturate(min(margin.x, min(margin.y, margin.z)) / max(u_GIField.NearFade.w, 1e-4));
 }
 

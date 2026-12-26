@@ -18,6 +18,7 @@ namespace Strata::Tests
 			Scope<GraphicsDevice> Device;
 			bool Initialized = false;
 			bool RayTracing = true;
+			bool ClipDistances = true;
 		};
 
 		SharedGPU& GetSharedGPU()
@@ -38,6 +39,16 @@ namespace Strata::Tests
 		return GetSharedGPU().RayTracing;
 	}
 
+	void GPUContext::SetClipDistances(bool enabled)
+	{
+		GetSharedGPU().ClipDistances = enabled;
+	}
+
+	bool GPUContext::AreClipDistancesWanted()
+	{
+		return GetSharedGPU().ClipDistances;
+	}
+
 	GPUContext::GPUContext()
 	{
 		SharedGPU& shared = GetSharedGPU();
@@ -52,6 +63,7 @@ namespace Strata::Tests
 			const std::optional<std::string> validation = Platform::GetEnvVar("STRATA_TEST_GPU_VALIDATION");
 			specification.EnableValidation = !validation || *validation != "0";
 			specification.RayTracing = shared.RayTracing;
+			specification.ClipDistances = shared.ClipDistances;
 			shared.Device = GraphicsDevice::Create(specification);
 			if (shared.Device && !Renderer::Init(*shared.Device))
 				shared.Device.reset();
@@ -64,8 +76,12 @@ namespace Strata::Tests
 
 	GPUContext::~GPUContext()
 	{
-		if (!m_Device)
-			return;
+		if (m_Device)
+			ReleaseFinished();
+	}
+
+	void GPUContext::ReleaseFinished()
+	{
 		m_Device->WaitForIdle();
 		m_Device->GetDevice()->runGarbageCollection();
 		Renderer::GetDeferredReleases().Collect();

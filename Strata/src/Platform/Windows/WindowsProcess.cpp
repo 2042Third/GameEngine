@@ -7,6 +7,11 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cwchar>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -50,6 +55,63 @@ namespace Strata
 			}
 			result.push_back(L'"');
 			return result;
+		}
+
+		bool IsSameVariable(std::wstring_view a, std::wstring_view b)
+		{
+			return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+		}
+
+		// This process's environment with the variables set in it, as CreateProcessW takes it: "NAME=value" strings, each ended by
+		// a null character, and one more at the end. Nothing (with the reason) for names no variable can have.
+		std::optional<std::wstring> MakeEnvironmentBlock(const std::vector<std::pair<std::string, std::string>>& variables, std::string& error)
+		{
+			std::vector<std::pair<std::wstring, std::wstring>> added; // Name, "NAME=value"
+			for (const auto& [name, value] : variables)
+			{
+				if (name.empty() || name.find_first_of(std::string_view("=\0", 2)) != std::string::npos || value.find('\0') != std::string::npos)
+				{
+					error = fmt::format("'{}' cannot be the name of an environment variable, or its value holds a null character", name);
+					return std::nullopt;
+				}
+				std::wstring wideName = WindowsUtils::Utf8ToWide(name);
+				std::erase_if(added, [&wideName](const auto& entry) { return IsSameVariable(entry.first, wideName); });
+				std::wstring entry = wideName + L'=' + WindowsUtils::Utf8ToWide(value);
+				added.emplace_back(std::move(wideName), std::move(entry));
+			}
+			std::vector<std::wstring> entries;
+			wchar_t* const inherited = GetEnvironmentStringsW();
+			if (!inherited)
+			{
+				error = "Reading the environment failed: " + WindowsUtils::GetErrorMessage(::GetLastError());
+				return std::nullopt;
+			}
+			for (const wchar_t* entry = inherited; *entry != L'\0'; entry += std::wcslen(entry) + 1)
+			{
+				// Names begin with '=' where cmd.exe keeps a drive's current directory ("=C:=C:\...").
+				const std::wstring_view text(entry);
+				const std::wstring_view name = text.substr(0, text.find(L'=', 1));
+				if (std::none_of(added.begin(), added.end(), [name](const auto& variable) { return IsSameVariable(variable.first, name); }))
+					entries.emplace_back(text);
+			}
+			FreeEnvironmentStringsW(inherited);
+			for (auto& [name, entry] : added)
+				entries.push_back(std::move(entry));
+			// The system expects the block sorted by name, without case.
+			std::stable_sort(entries.begin(), entries.end(), [](const std::wstring& a, const std::wstring& b)
+			{
+				const std::wstring_view first = std::wstring_view(a).substr(0, a.find(L'=', 1));
+				const std::wstring_view second = std::wstring_view(b).substr(0, b.find(L'=', 1));
+				return CompareStringOrdinal(first.data(), static_cast<int>(first.size()), second.data(), static_cast<int>(second.size()), TRUE) == CSTR_LESS_THAN;
+			});
+			std::wstring block;
+			for (const std::wstring& entry : entries)
+			{
+				block += entry;
+				block += L'\0';
+			}
+			block += L'\0';
+			return block;
 		}
 
 		// Start owns the pipe ends it creates through scoped handles, so every early return closes them.
@@ -217,6 +279,15 @@ namespace Strata
 			commandLine += QuoteArgument(WindowsUtils::Utf8ToWide(argument));
 		}
 
+		std::wstring environment; // Empty: the child inherits this process's
+		if (!specification.Environment.empty())
+		{
+			std::optional<std::wstring> block = MakeEnvironmentBlock(specification.Environment, m_LastError);
+			if (!block)
+				return false;
+			environment = std::move(*block);
+		}
+
 		SECURITY_ATTRIBUTES security = {};
 		security.nLength = sizeof(security);
 		security.bInheritHandle = TRUE;
@@ -309,7 +380,7 @@ namespace Strata
 		const std::wstring workingDirectory = specification.WorkingDirectory.wstring();
 		PROCESS_INFORMATION processInfo = {};
 		const BOOL created = CreateProcessW(nullptr, commandLine.data(), nullptr, nullptr, redirectHandles || passStandardHandles ? TRUE : FALSE,
-			creationFlags, nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startupInfo.StartupInfo, &processInfo);
+			creationFlags, environment.empty() ? nullptr : environment.data(), workingDirectory.empty() ? nullptr : workingDirectory.c_str(), &startupInfo.StartupInfo, &processInfo);
 		const DWORD createError = ::GetLastError();
 
 		if (startupInfo.lpAttributeList)

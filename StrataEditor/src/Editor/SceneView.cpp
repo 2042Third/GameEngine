@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace Strata
@@ -35,6 +36,10 @@ namespace Strata
 			const char* Id;
 			const char* Name;
 		};
+
+		// How far the first look at a place (content that is wider and deeper than it is tall, or that stands in surroundings)
+		// looks down at least, in degrees.
+		constexpr float c_FirstLookDown = 25.0f;
 
 		constexpr std::array<LayoutInfo, 4> c_Layouts = { {
 			{ SceneLayout::Single, "single", "Single" },
@@ -108,6 +113,20 @@ namespace Strata
 		return static_cast<float>(m_Size.x) / static_cast<float>(m_Size.y);
 	}
 
+	void SceneView::FlipPathTraced()
+	{
+		if (m_Settings.DebugView == ViewportDebugView::PathTraced)
+			m_ShowNormalPicture = !m_ShowNormalPicture;
+		else
+			SetDebugView(ViewportDebugView::PathTraced);
+	}
+
+	void SceneView::SetDebugView(ViewportDebugView view)
+	{
+		m_Settings.DebugView = view;
+		m_ShowNormalPicture = false;
+	}
+
 	ViewportRenderer* SceneView::GetRenderer()
 	{
 		if (!m_Renderer && Renderer::IsInitialized())
@@ -134,14 +153,41 @@ namespace Strata
 		return m_Camera.Focus(bounds, GetAspectRatio());
 	}
 
+	void SceneView::Reveal(EditorContext& context, Entity entity)
+	{
+		constexpr float c_SmallestShown = 0.15f; // Of the view, along its larger side there
+		const AABB bounds = SceneBounds::GetEntitiesBounds(*context.GetActiveScene(), std::span<const Entity>(&entity, 1));
+		if (!bounds.IsValid())
+			return;
+		const glm::mat4 viewProjection = m_Camera.GetProjectionMatrix(GetAspectRatio()) * m_Camera.GetViewMatrix();
+		const glm::vec4 middle = viewProjection * glm::vec4((bounds.Min + bounds.Max) * 0.5f, 1.0f);
+		bool shown = middle.w > 0.0f && std::abs(middle.x) <= middle.w && std::abs(middle.y) <= middle.w;
+		glm::vec2 low(std::numeric_limits<float>::max());
+		glm::vec2 high(std::numeric_limits<float>::lowest());
+		for (int corner = 0; corner < 8 && shown; corner++)
+		{
+			const glm::vec4 point = viewProjection * glm::vec4((corner & 1) ? bounds.Max.x : bounds.Min.x, (corner & 2) ? bounds.Max.y : bounds.Min.y,
+				(corner & 4) ? bounds.Max.z : bounds.Min.z, 1.0f);
+			if (point.w <= 0.0f)
+				return; // The camera stands beside it: near enough
+			low = glm::min(low, glm::vec2(point) / point.w);
+			high = glm::max(high, glm::vec2(point) / point.w);
+		}
+		// The view is two wide and two high there.
+		if (!shown || std::max(high.x - low.x, high.y - low.y) < c_SmallestShown * 2.0f)
+			Focus(context, std::span<const Entity>(&entity, 1));
+	}
+
 	bool SceneView::FrameScene(EditorContext& context, std::vector<AssetHandle>* outPendingMeshes)
 	{
 		Scene& scene = *context.GetActiveScene();
-		const AABB bounds = SceneBounds::GetSceneBounds(scene, outPendingMeshes);
+		bool hasSurroundings = false;
+		const AABB bounds = SceneBounds::GetContentBounds(scene, outPendingMeshes, &hasSurroundings);
 		if (!bounds.IsValid())
 			return false;
 		EditorCamera camera = m_Camera;
-		// The direction the game looks at the scene from is the one its author chose to show it; an axis view keeps its axis.
+		// The direction the game looks at the scene from is the one its author chose to show it, but never up from below, and a
+		// place from above: a player's level eye would look at the wall around it. An axis view keeps its axis.
 		if (camera.GetAxis() == SceneViewAxis::Free)
 		{
 			if (Entity primary = scene.GetPrimaryCameraEntity())
@@ -151,7 +197,11 @@ namespace Strata
 				if (length > 1e-6f && std::isfinite(length))
 				{
 					const glm::vec3 direction = forward / length;
-					camera.SetOrientation(glm::degrees(std::atan2(-direction.x, -direction.z)), glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f))));
+					const glm::vec3 size = bounds.GetSize();
+					const bool isPlace = hasSurroundings || std::min(size.x, size.z) > size.y;
+					const float highest = isPlace ? -c_FirstLookDown : 0.0f;
+					const float pitch = std::min(glm::degrees(std::asin(std::clamp(direction.y, -1.0f, 1.0f))), highest);
+					camera.SetOrientation(glm::degrees(std::atan2(-direction.x, -direction.z)), pitch);
 				}
 			}
 		}
@@ -359,6 +409,7 @@ namespace Strata
 		}
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ShowNormalPicture = false;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera.reset();
 		m_PreparedLayout = prepared;
@@ -370,6 +421,7 @@ namespace Strata
 	{
 		m_Camera = camera;
 		m_Settings = settings;
+		m_ShowNormalPicture = false;
 		m_SceneCameras = std::move(sceneCameras);
 		m_UnassignedCamera = std::move(unassignedCamera);
 	}
@@ -380,6 +432,7 @@ namespace Strata
 		m_SceneCameras.clear();
 		m_UnassignedCamera.reset();
 		m_Settings = ViewportSettings();
+		m_ShowNormalPicture = false;
 		// The extra views cost what Medium costs unless the person raises them (their cascades, probes and no GI).
 		if (m_Slot != 1)
 			m_Settings.Quality = ViewportQuality::Medium;

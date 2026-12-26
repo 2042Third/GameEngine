@@ -65,6 +65,7 @@ namespace Strata
 			// Blender's F3 menu search in both presets; Strata's shows Ctrl+Shift+P first, as code editors' command palettes have it.
 			Add(keymap, c_SearchActions, "Search Actions", KeymapScope::Global, { KeyChord::FromKey(Key::F3) });
 			BindPreset(keymap, c_SearchActions, EditorKeymap::c_StrataPreset, { KeyChord::FromKey(Key::P, c_CtrlShift), KeyChord::FromKey(Key::F3) });
+			Add(keymap, c_OpenManual, "Open the Manual", KeymapScope::Global, { KeyChord::FromKey(Key::F1) });
 		}
 
 		void RegisterSelectionActions(EditorKeymap& keymap)
@@ -117,6 +118,8 @@ namespace Strata
 			Add(keymap, c_FrameSelection, "Frame Selection", KeymapScope::Viewport, { KeyChord::FromKey(Key::F) });
 			Add(keymap, c_FrameAll, "Frame All", KeymapScope::Viewport, { KeyChord::FromKey(Key::Home) });
 			Add(keymap, c_GameCamera, "Game Camera", KeymapScope::Viewport, { KeyChord::FromKey(Key::F8) });
+			// Opens the path-traced view, then flips between it and the normal picture (SceneView::FlipPathTraced).
+			Add(keymap, c_FlipPathTraced, "Path Traced / Normal Picture", KeymapScope::Viewport, { KeyChord::FromKey(Key::F9) });
 			// The camera's drags start whatever else is held (Shift then flies faster from the start), unless a chord with more
 			// modifiers takes the press: Alt+right drag zooms, as in Unity, whose navigation Strata's is.
 			Add(keymap, c_Orbit, "Orbit", KeymapScope::Viewport, { KeyChord::FromMouseDrag(Mouse::ButtonLeft, c_Alt).WithAnyModifiers() });
@@ -264,6 +267,10 @@ namespace Strata
 			Add(keymap, c_GraphPaste, "Paste", KeymapScope::Graph, { KeyChord::FromKey(Key::V, c_Ctrl) });
 			Add(keymap, c_GraphFrameAll, "Frame All", KeymapScope::Graph, { KeyChord::FromKey(Key::F) });
 			Add(keymap, c_GraphAddNode, "Add Node", KeymapScope::Graph, { KeyChord::FromKey(Key::A, c_Shift) });
+			// Blender's Tab enters and leaves a node group; Strata's preset enters with a double click.
+			Add(keymap, c_GraphUpLevel, "Up a Level", KeymapScope::Graph, { KeyChord::FromKey(Key::Up, c_Alt) });
+			Add(keymap, c_GraphEnterOrLeave, "Enter or Leave", KeymapScope::Graph, {});
+			BindPreset(keymap, c_GraphEnterOrLeave, EditorKeymap::c_BlenderPreset, { KeyChord::FromKey(Key::Tab) });
 		}
 
 		void RegisterCurveActions(EditorKeymap& keymap)

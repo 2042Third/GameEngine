@@ -14,6 +14,7 @@ namespace
 	constexpr int32_t c_MaxMarkers = 64;
 	constexpr float c_CheckpointRadius = 3.0f;  // Meters on the ground plane
 	constexpr float c_AttractPointRadius = 0.6f;
+	constexpr float c_StandingTurnDegrees = 60.0f;
 	const glm::vec3 c_Up(0.0f, 1.0f, 0.0f);
 
 	std::vector<glm::vec3> FindNumberedMarkers(const std::string& prefix)
@@ -89,13 +90,24 @@ void ThirdPersonPlayer::OnUpdate(float deltaTime)
 
 	bool running = false;
 	const glm::vec3 move = Attract ? GetAttractMove(position) : GetMoveInput(running);
-	const float speed = Attract ? AttractSpeed : (running ? RunSpeed : WalkSpeed);
+	const bool aiming = FaceCameraWhileAiming && !Attract && Input::IsActionDown("Gameplay/Aim");
+	const float speed = Attract ? AttractSpeed : (aiming ? StrafeSpeed : (running ? RunSpeed : WalkSpeed));
 	controller.Move(move * speed);
-	if (glm::length(move) > 0.05f)
+	const glm::vec3 facing = aiming ? viewForward : move;
+	if (glm::length(facing) > 0.05f)
 	{
-		// Turn toward where it walks (the controller moves the position, the script turns the body).
-		const float target = glm::degrees(std::atan2(-move.x, -move.z));
-		const float difference = std::remainder(target - m_Yaw, 360.0f);
+		// Turn toward where it walks, or toward where the camera looks while it aims: then it steps to the side and back (the
+		// controller moves the position, the script turns the body).
+		const float target = glm::degrees(std::atan2(-facing.x, -facing.z));
+		float difference = std::remainder(target - m_Yaw, 360.0f);
+		// Standing, it lets the player look around and turns once, when the view is far to its side: following every look it would
+		// swivel on its feet.
+		if (std::abs(difference) > c_StandingTurnDegrees || glm::length(move) > 0.05f)
+			m_TurnsToView = true;
+		else if (std::abs(difference) < 1.0f)
+			m_TurnsToView = false;
+		if (!m_TurnsToView)
+			difference = 0.0f;
 		const float maxTurn = TurnSpeed * deltaTime;
 		m_Yaw += std::clamp(difference, -maxTurn, maxTurn);
 		transform.SetWorldRotation(glm::angleAxis(glm::radians(m_Yaw), c_Up));
@@ -262,6 +274,8 @@ ST_SCRIPT_CLASS(ThirdPersonPlayer)
 	ST_SCRIPT_FIELD(JumpSpeed);
 	ST_SCRIPT_FIELD(CoyoteSeconds);
 	ST_SCRIPT_FIELD(TurnSpeed);
+	ST_SCRIPT_FIELD(FaceCameraWhileAiming);
+	ST_SCRIPT_FIELD(StrafeSpeed);
 	ST_SCRIPT_FIELD(FallHeight);
 	ST_SCRIPT_FIELD(AttractSpeed);
 	ST_SCRIPT_FIELD(Robot);

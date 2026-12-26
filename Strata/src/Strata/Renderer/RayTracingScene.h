@@ -6,7 +6,9 @@
 #include "Strata/Renderer/AccelerationStructures.h"
 #include "Strata/Renderer/GeometryPool.h"
 #include "Strata/Renderer/RaySceneUsage.h"
+#include "Strata/Renderer/RayTracingCharacters.h"
 #include "Strata/Renderer/RayTracingData.h"
+#include "Strata/Renderer/VertexSkinning.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -14,6 +16,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -22,6 +25,7 @@ namespace Strata
 
 	class AssetManagerBase;
 	class AssetResolveCache;
+	class GPUPassTimer;
 	class MeshAccelerationStructures;
 	class RenderSceneGPU;
 	struct ProxyVisibilityFilter;
@@ -35,6 +39,9 @@ namespace Strata
 		float MinAngle = 0.0035f;  // Proxies whose bounding sphere is seen under a smaller radius (radians) are left out (0: none are)
 		float LevelError = 0.01f;  // How far the level of detail rays meet may lie off a surface's full detail (meters)
 		float TextureDetail = 0.5f; // The textures' levels hits need, as a share of what the view needs at the same distance
+
+		// What serves two that trace the same frame: the farther, finer and sharper of each.
+		static RaySceneSettings Merge(const RaySceneSettings& first, const RaySceneSettings& second);
 	};
 
 	struct RaySceneStats
@@ -47,7 +54,15 @@ namespace Strata
 		uint32_t MeshesChecked = 0; // Meshes the frame looked up, and materials (with their textures)
 		uint32_t MaterialsChecked = 0;
 		uint32_t MaterialsWaiting = 0; // Materials in reach still to be looked at, or still loading, themselves or a texture
+		uint32_t TexturesWaiting = 0;  // The textures of materials looked up that are still loading, each once
+		// Materials in reach by what rays do not follow yet: glass (transmissive and not all metal), alpha-blended ones, those with a
+		// clear coat, those with an occlusion map.
+		uint32_t GlassMaterials = 0;
+		uint32_t BlendedMaterials = 0;
+		uint32_t CoatedMaterials = 0;
+		uint32_t OccludedMaterials = 0;
 		uint32_t ProxiesRead = 0;   // Proxies the main thread read (RaySceneUsage)
+		RayCharacterStats Characters; // The skinned meshes (RayTracingCharacters), not among Meshes
 		// GPU memory of the top level, its instances, the records and the light grid. Not the memory the top level is built in, which
 		// NVRHI keeps with the renderer's command list.
 		uint64_t Bytes = 0;
@@ -63,6 +78,7 @@ namespace Strata
 		nvrhi::ComputePipelineHandle InstancePipeline;
 		nvrhi::BindingLayoutHandle LightGridLayout;
 		nvrhi::ComputePipelineHandle LightGridPipeline;
+		Ref<const VertexSkinning> Skinning;
 
 		// Null when the device makes one of them not.
 		static Ref<const RayTracingPrograms> Create(nvrhi::IDevice* device);
@@ -77,9 +93,10 @@ namespace Strata
 	// are kept loaded, and the textures asked for at the detail hits need, every frame, ranked behind everything the view draws. The
 	// lights are listed per cell of a grid around the camera, those behind it too.
 	//
+	// Skinned meshes are met as the frame poses them, the nearest RayTracingCharacters::c_MaxCharacters of them.
+	//
 	// Shaders read it through Include/RayTracing.slang, whose set 2 RayTracingPrograms::Layout and GetBindingSet are, and
-	// Include/RayHit.slang.
-	// Skinned meshes are not in it yet. Main thread only, on devices with ray queries.
+	// Include/RayHit.slang. Main thread only, on devices with ray queries.
 	class RayTracingScene
 	{
 	public:
@@ -93,6 +110,7 @@ namespace Strata
 			float ViewportHeight = 0.0f;
 			const ProxyVisibilityFilter* Filter = nullptr;
 			std::vector<VisibleTextureUse>* Textures = nullptr; // What the frame reports to the texture streamer: hits' textures are added
+			GPUPassTimer* Timer = nullptr; // In the scene's own stage; the characters' work is timed as another (null: not timed)
 		};
 
 		// The most slots a frame looks up, of those that changed or wait for an asset or a structure: a level or a texture that comes a
@@ -111,9 +129,16 @@ namespace Strata
 		bool Update(nvrhi::ICommandList* commandList, const Frame& frame, const RaySceneSettings& settings, std::string& outError);
 
 		// Whether every mesh in reach was met once since this scene came: until then rays pass through what is still on its way, and
-		// what traces keeps its way without rays. Meshes that come later do not take it back; those that cannot be traced (failed,
-		// skinned, without triangles) do not hold it up.
+		// what traces keeps its way without rays. Meshes and characters that come later do not take it back; those that cannot
+		// be traced (failed, without triangles, characters beyond the nearest) do not hold it up.
 		bool IsReady() const { return m_Ready; }
+		// Changes with every change of the triangles rays meet of any mesh (another level of detail, one that arrived or went)
+		// or character (another pose too).
+		uint64_t GetGeometryVersion() const { return m_GeometryVersion; }
+		// Changes when a texture of what rays meet is read at another level than before: one that came or was replaced, that got finer
+		// levels the settings ask for (each step of their fade too) or lost levels they ask for. Other textures, and levels finer than
+		// asked for, change nothing. Works them out when the texture table changed: after Update, in frames that need to know.
+		uint64_t FollowTextureLevels(AssetResolveCache& assets);
 		// Set 2 of a pipeline made with RayTracingPrograms::Layout: the latest Update's, to be read every frame.
 		nvrhi::IBindingSet* GetBindingSet() const { return m_BindingSet; }
 		nvrhi::rt::IAccelStruct* GetTopLevel() const { return m_TopLevel; }
@@ -121,6 +146,8 @@ namespace Strata
 		nvrhi::IBuffer* GetInstanceBuffer() const { return m_Instances; } // nvrhi::rt::InstanceDesc per proxy
 		nvrhi::IBuffer* GetRecordBuffer() const { return m_Records; }     // RenderData::RayRecord per instance of the scene
 		nvrhi::IBuffer* GetLightGridBuffer() const { return m_LightGrid; }
+		// The animators of the skinned meshes rays meet, each once: for whoever poses only what is seen (ISkinningPoses::ReportVisible).
+		std::span<const entt::entity> GetAnimators() const { return m_Characters.GetAnimators(); }
 		// The level of detail rays meet of a mesh slot, or -1 when they meet nothing of it.
 		int32_t GetMeshLevel(uint32_t slot) const;
 		const RaySceneStats& GetStats() const { return m_Stats; }
@@ -145,6 +172,8 @@ namespace Strata
 			bool Waiting = false;            // For its asset or its structure
 			bool Queued = false;             // In m_MeshQueue
 			bool Listed = false;             // In m_WaitingMeshes
+			bool Skinned = false;            // Loaded, and met as characters (m_Characters)
+			bool SkinnedListed = false;      // In m_SkinnedMeshes
 		};
 		// A texture of a material, as the streamer is told of it (VisibleTextureUse).
 		struct MaterialTexture
@@ -160,8 +189,13 @@ namespace Strata
 			AssetHandle Material = UUID::Null(); // Null: nothing in reach shows the slot's material
 			uint64_t Version = 0;                // RenderSceneGPU::GetMaterialSlotVersion of the latest look-up
 			std::vector<MaterialTexture> Textures; // Those loaded
+			std::vector<AssetHandle> WaitingTextures;
 			float UVScale = 1.0f;
 			bool BoxProjected = false;
+			bool Glass = false;
+			bool Blended = false;
+			bool Coated = false;
+			bool Occluded = false;               // By an occlusion map
 			bool Waiting = false;                // For the material or one of its textures
 			bool Queued = false;                 // In m_MaterialQueue
 			bool Listed = false;                 // In m_WaitingMaterials
@@ -185,10 +219,14 @@ namespace Strata
 		void FindChangedMaterials(const Frame& frame);
 		void LookUpMaterial(const Frame& frame, uint32_t slot);
 		void ForgetMaterial(uint32_t slot);
+		// Takes a slot's kinds into the counts of RaySceneStats (`sign` 1) or out of them (-1).
+		void CountMaterialKinds(const MaterialState& state, int32_t sign);
+		void CountWaitingTextures();
 		// The textures' use of the frame, from what is known of the materials.
 		void BuildTextureUses(const RaySceneSettings& settings, float viewportHeight);
 		// Keeps what the look-ups found loaded.
 		void KeepAssets(const Frame& frame);
+		bool UpdateCharacters(nvrhi::ICommandList* commandList, const Frame& frame, const RaySceneSettings& settings);
 		bool UpdateLights(nvrhi::ICommandList* commandList, const Frame& frame);
 		bool EnsureBuffers(const Frame& frame, std::string& outError);
 		bool EnsureBuffer(nvrhi::BufferHandle& buffer, uint64_t elements, uint32_t stride, const char* name, bool buildInput, std::string& outError);
@@ -214,10 +252,14 @@ namespace Strata
 		std::vector<uint32_t> m_WaitingMaterials;
 		size_t m_NextWaitingMesh = 0;
 		size_t m_NextWaitingMaterial = 0;
+		std::vector<uint32_t> m_SkinnedMeshes; // Slots
 		uint32_t m_NextMesh = 0;     // Whose structures are asked for again next
 		uint32_t m_LevelsMet = 0;    // Mesh slots met at a level above the full one
 		uint32_t m_MeshesWaiting = 0;
 		uint32_t m_MaterialsWaiting = 0;
+		bool m_WaitingTexturesChanged = false;
+		std::vector<AssetHandle> m_WaitingTextures; // Scratch of CountWaitingTextures
+		uint64_t m_GeometryVersion = 0;
 		uint32_t m_DirtyMeshFirst = 0; // Slots of m_RayMeshes the buffer does not hold yet: [first, end)
 		uint32_t m_DirtyMeshEnd = 0;
 		// What the slots were last compared with.
@@ -239,6 +281,25 @@ namespace Strata
 		bool m_TextureUsesChanged = false;
 		float m_TextureUsesDetail = 0.0f;
 		float m_TextureUsesHeight = 0.0f;
+		// The textures of m_TextureUses, each once with the finest level it is asked for at, and what the GPU read of them when
+		// FollowTextureLevels last looked.
+		struct TextureLevel
+		{
+			AssetHandle Texture = UUID::Null();
+			uint32_t Wanted = 0;
+			uint32_t TableIndex = 0;
+			float Level = -1.0f; // The finest level read, fades included; below 0 while it is not loaded
+
+			bool IsReadAlike(const TextureLevel& other) const { return Texture == other.Texture && TableIndex == other.TableIndex && Level == other.Level; }
+		};
+		std::vector<TextureLevel> m_WantedLevels;
+		std::vector<TextureLevel> m_ReadLevels;
+		bool m_WantedLevelsChanged = false;
+		uint64_t m_TextureTableVersion = 0;
+		uint64_t m_TextureLevelsVersion = 0;
+
+		RayTracingCharacters m_Characters;
+		std::vector<RenderData::RayCharacter> m_RayCharacters; // As m_RayCharacterBuffer holds them
 
 		RenderData::RayLightGridParameters m_LightGridPlace;
 		uint64_t m_LightGridVersion = 0; // RenderLights::GetVersion of the grid's lights
@@ -250,6 +311,7 @@ namespace Strata
 		nvrhi::BindingSetHandle m_InstanceSet;
 		nvrhi::BindingSetHandle m_LightGridSet;
 		nvrhi::BufferHandle m_RayMeshBuffer;
+		nvrhi::BufferHandle m_RayCharacterBuffer;
 		nvrhi::BufferHandle m_Instances;
 		nvrhi::BufferHandle m_Records;
 		nvrhi::BufferHandle m_LightGrid;

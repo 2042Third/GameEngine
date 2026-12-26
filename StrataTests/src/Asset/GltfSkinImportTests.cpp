@@ -354,6 +354,48 @@ TEST_SUITE("Asset.Gltf")
 		CHECK(DeriveSubAssetHandle(first.Handle, "Animation/Wave") != DeriveSubAssetHandle(first.Handle, "Animation/Reach"));
 	}
 
+	// The Manual's way to add clips to a character another program made (Importing.md): the armature alone, exported to a file
+	// of its own, whose clips name the joints of the character's skeleton.
+	TEST_CASE("A file with an armature and no meshes imports the same clips as the model it belongs to")
+	{
+		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfSkinClips");
+		const nlohmann::json modelDocument = Tests::CreateSkinnedArmDocument();
+		nlohmann::json clipsDocument = modelDocument;
+		clipsDocument.erase("meshes");
+		clipsDocument.erase("materials");
+		for (nlohmann::json& node : clipsDocument["nodes"])
+		{
+			node.erase("mesh");
+			node.erase("skin");
+		}
+		const std::string clipsText = JsonUtils::Dump(clipsDocument);
+		const SkinImport model = ImportModel(assets, "Arm.gltf", Tests::CreateSkinnedArmGltf());
+		const SkinImport clips = ImportModel(assets, "ArmClips.gltf", std::vector<uint8_t>(clipsText.begin(), clipsText.end()));
+		REQUIRE_MESSAGE(model.Success, model.Error);
+		REQUIRE_MESSAGE(clips.Success, clips.Error);
+		CAPTURE(clips.Result.Warnings);
+		CHECK(clips.Result.Warnings.empty());
+
+		for (const ImportedSubAsset& subAsset : clips.Result.SubAssets)
+		{
+			CAPTURE(subAsset.Key);
+			CHECK((subAsset.Type == AssetType::Skeleton || subAsset.Type == AssetType::AnimationClip));
+		}
+		for (const std::string key : { "Animation/Wave", "Animation/Reach" })
+		{
+			CAPTURE(key);
+			REQUIRE(model.Find(key));
+			REQUIRE(clips.Find(key));
+			CHECK(clips.Find(key)->Data == model.Find(key)->Data);
+		}
+		// Every channel finds its joint, by name, in the model's own skeleton.
+		const Ref<Skeleton> skeleton = ReadSubAsset<Skeleton>(model, "Skeleton");
+		const Ref<AnimationClip> wave = ReadSubAsset<AnimationClip>(clips, "Animation/Wave");
+		REQUIRE_FALSE(wave->GetChannels().empty());
+		for (const AnimationChannel& channel : wave->GetChannels())
+			CHECK(skeleton->FindJoint(wave->GetTargetNames()[channel.Target]) != c_NoJoint);
+	}
+
 	TEST_CASE("Skins without inverse bind matrices, unnamed animations and meshes drawn with and without a skin import")
 	{
 		const std::filesystem::path assets = Tests::CreateTemporaryDirectory("GltfSkinVariants");

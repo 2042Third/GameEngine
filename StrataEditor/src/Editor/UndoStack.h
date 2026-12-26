@@ -24,6 +24,14 @@ namespace Strata
 		Other     // Something else in the scene, which only a full snapshot of it captures
 	};
 
+	// How much of an action whose undo failed is outdated and was dropped (EditorAction::DropOutdated).
+	enum class OutdatedParts : uint8_t
+	{
+		None = 0,
+		Some, // A group lost members; what is left can still be undone
+		All   // Nothing is left: the step goes
+	};
+
 	// An undoable edit. Execute applies it (the first time and on redo), Undo reverts it. Actions own all state
 	// they need: they must work after any number of other actions were undone and redone around them. Either fails,
 	// changing nothing and saying why in outError, when the world changed in a way the action cannot be applied or reverted
@@ -50,6 +58,11 @@ namespace Strata
 		// edited scene, so steps that change the edited scene wait until play stops; a step that only replaces an asset
 		// document (a material's values) changes what the running game shows at once and is the person's to take back there.
 		virtual bool AppliesWhilePlaying() const { return false; }
+		// Asked after an undo that failed: drops the parts that can never be undone any more, because what they changed was
+		// changed again outside the history, and says how much that was. The stack goes on without them, so that one step that
+		// no longer fits does not keep every step before it out of reach. Only for parts that change no scene data
+		// (ChangesScene false): the steps before never build on those. A step that is only blocked for now keeps everything.
+		virtual OutdatedParts DropOutdated() { return OutdatedParts::None; }
 		// What the action's effect on the scene consists of. Actions that change the scene describe it as entity states
 		// where they can (GetEntityStates): an action of kind Other makes the recovery journal snapshot the whole scene.
 		virtual SceneChangeKind GetSceneChange() const { return ChangesScene() ? SceneChangeKind::Other : SceneChangeKind::None; }
@@ -88,6 +101,8 @@ namespace Strata
 		bool ChangesScene() const override;
 		// When every member does (and it has members).
 		bool AppliesWhilePlaying() const override;
+		// Drops the members that are outdated and change no scene data (Extract Sun's change of the map); the rest stays one step.
+		OutdatedParts DropOutdated() override;
 		// The scene change of its one member that changes the scene (the others edit files: prefab.apply's prefab, the asset
 		// prefab.create writes), whose entity states are the group's. Several such members that all describe their change as
 		// entity states (Shift+D's duplicate and move, UndoStack::CombineLatest) are Entities too: per entity, the state before
@@ -124,8 +139,15 @@ namespace Strata
 		void Record(Scope<EditorAction> action);
 
 		// Reverts the latest applied action. When it cannot be reverted, it stays applied (the history keeps its position, so
-		// the step can be tried again once what blocks it is gone) and the reason goes to outError and the log.
+		// the step can be tried again once what blocks it is gone) and the reason goes to outError and the log. A step that can
+		// never be reverted any more (EditorAction::DropOutdated) leaves the history alone, without the steps after it: the next
+		// undo reverts the one before it, and the scene stays as saved or unsaved as it was. Only a save still being written that
+		// ends at such a step (SavePoint) marks nothing then: the scene stays modified until the next save.
 		bool Undo(std::string* outError = nullptr);
+		// Undo that forgets the step (and whatever was undone after it), so that Redo cannot bring it back: a drag that was
+		// cancelled. What could be redone before the step was recorded can be redone again, while the step may still merge
+		// (until BreakMerge). As Undo when it cannot be reverted.
+		bool DropLatest(std::string* outError = nullptr);
 		// Applies the next undone action again. When it cannot be applied, it and the actions after it are dropped (the world
 		// they were recorded in is gone) and the reason goes to outError and the log.
 		bool Redo(std::string* outError = nullptr);
@@ -167,7 +189,11 @@ namespace Strata
 		bool GoTo(size_t position);
 
 		// The next recorded action starts a new undo step even if it could merge (e.g. the mouse was released).
-		void BreakMerge() { m_MergeBroken = true; }
+		void BreakMerge()
+		{
+			m_MergeBroken = true;
+			m_CutRedo.reset();
+		}
 		// Makes the steps from the one with `firstSerial` to the latest one step, an EditorActionGroup named `name` with the
 		// latest step's serial (Shift+D: the duplicate and the move after it, as Blender's history has them). Nothing is applied
 		// or undone and observers hear nothing: the scene is as the steps left it. The states after the steps before the latest
@@ -249,10 +275,22 @@ namespace Strata
 			uint64_t Serial = 0;
 		};
 
+		// What the latest step cut off when it was recorded, the actions undone before it: they come back when the step turns out
+		// to change nothing or is dropped.
+		struct CutRedo
+		{
+			std::deque<Entry> Entries;
+			uint64_t Step = 0;                 // The serial of the step that cut them off
+			std::optional<size_t> SavedOffset; // Where the save point stood among them, from the position they start at
+		};
+
 		void Push(Scope<EditorAction> action);
+		// Appends the actions `cut` holds to the history, whose end is the state they start from.
+		void RestoreRedo(std::optional<CutRedo> cut);
 		void NotifyApplied(const EditorAction& action, bool undone, bool merged = false);
 	private:
 		std::deque<Entry> m_Entries;
+		std::optional<CutRedo> m_CutRedo;
 		size_t m_Position = 0;   // Number of applied actions (index of the next redo)
 		size_t m_Capacity;
 		bool m_MergeBroken = true;

@@ -3,6 +3,7 @@
 #include "Animation/AnimationTestUtils.h"
 #include "Animation/CoreGraphTestNodes.h"
 #include "Animation/GraphTestHarness.h"
+#include "Animation/WalkerTestUtils.h"
 #include "Strata/Animation/AnimationClipSource.h"
 #include "Strata/Animation/AnimatorInstance.h"
 #include "Strata/Animation/Graph/ClipNode.h"
@@ -213,6 +214,41 @@ TEST_SUITE("Animation.Graph.Clip")
 				}
 			}
 		}
+	}
+
+	TEST_CASE("Match Ground Speed plays a clip as fast as its stride takes for a character of its size")
+	{
+		const Ref<Skeleton> skeleton = CreateWalkerSkeleton();
+		const Ref<AnimationClip> clip = CreateGaitClip({ .Velocity = glm::vec2(0.0f, 1.0f) });
+		const std::vector<Ref<Asset>> resources { clip };
+		// Speed counts for nothing, not even its direction.
+		GraphTestHarness harness(CompileClipGraph(ClipNodeJson(-3.0f, true, { { "MatchGroundSpeed", 2.0 } })), skeleton, resources);
+		harness.Update(0.0f);
+		CHECK(GetClipNode(harness).GetPlaybackSpeed() == doctest::Approx(2.0f).epsilon(0.01));
+		CHECK(GetClipNode(harness).GetDuration() == doctest::Approx(0.5f).epsilon(0.01));
+		harness.Update(0.1f);
+		CHECK(GetClipNode(harness).GetClipTime() == doctest::Approx(0.2f).epsilon(0.01));
+		// Half as tall, it takes twice the steps; the clip goes on from where it is.
+		harness.SetWorldTransform(AnimationTransform { .Scale = 0.5f });
+		harness.Update(0.1f);
+		CHECK(GetClipNode(harness).GetPlaybackSpeed() == doctest::Approx(4.0f).epsilon(0.01));
+		CHECK(GetClipNode(harness).GetDuration() == doctest::Approx(0.25f).epsilon(0.01));
+		CHECK(GetClipNode(harness).GetClipTime() == doctest::Approx(0.6f).epsilon(0.01));
+
+		// The same node with a longer stride slows down by itself.
+		const std::vector<Ref<Asset>> longer { CreateGaitClip({ .Velocity = glm::vec2(1.6f, 0.0f) }) };
+		GraphTestHarness replaced(CompileClipGraph(ClipNodeJson(1.0f, true, { { "MatchGroundSpeed", 2.0 } })), skeleton, longer);
+		replaced.Update(0.0f);
+		CHECK(GetClipNode(replaced).GetPlaybackSpeed() == doctest::Approx(1.25f).epsilon(0.01));
+
+		// A clip without steps plays at Speed.
+		const std::vector<Ref<Asset>> standing { CreateGaitClip({ .Velocity = glm::vec2(0.0f) }) };
+		GraphTestHarness still(CompileClipGraph(ClipNodeJson(0.75f, true, { { "MatchGroundSpeed", 2.0 } })), skeleton, standing);
+		still.Update(0.0f);
+		CHECK(GetClipNode(still).GetPlaybackSpeed() == 0.75f);
+
+		CHECK(ClipNode::ComputeMatchedSpeed(3.0f, 0.0f, 1.0f) == 1.0f);
+		CHECK(ClipNode::ComputeMatchedSpeed(100.0f, 0.001f, 1.0f) == 100.0f);
 	}
 
 	TEST_CASE("With root motion the Clip node reports the root's travel a version 1 state reports, and holds the root")

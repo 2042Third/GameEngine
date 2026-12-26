@@ -717,6 +717,11 @@ namespace Strata
 			entry.Dirty = true;
 			entry.Restart = true;
 		}
+		if (const float scale = AnimationMath::GetUniformScale(m_Scene.GetWorldTransform(entity)); std::abs(scale - entry.Scale) > 1.0e-4f * entry.Scale)
+		{
+			entry.Scale = scale;
+			entry.Dirty = true;
+		}
 		if (entry.State == Status::Failed && !entry.Dirty)
 			return;
 
@@ -939,7 +944,7 @@ namespace Strata
 					entry.Dirty = false;
 					return;
 				}
-				StepGraph(*live->Instance, deltaTime, live->Local);
+				StepGraph(*live->Instance, deltaTime, entry.Scale, live->Local);
 			}
 			KeepConsumedTriggers(*entry.Live->Instance, entry.Live->Applied);
 			local = &entry.Live->Local;
@@ -985,14 +990,15 @@ namespace Strata
 			? std::clamp(static_cast<uint32_t>(std::ceil(entry.Asked.Time / c_GraphStep)), 1u, c_MaxGraphSteps) : 0u;
 		const float step = steps > 0 ? entry.Asked.Time / static_cast<float>(steps) : 0.0f;
 		for (uint32_t update = 0; update < std::max(steps, 1u); update++)
-			StepGraph(instance, step, local);
+			StepGraph(instance, step, entry.Scale, local);
 	}
 
-	void AnimationPreview::StepGraph(AnimationGraphInstance& instance, float deltaTime, std::vector<JointPose>& local)
+	void AnimationPreview::StepGraph(AnimationGraphInstance& instance, float deltaTime, float scale, std::vector<JointPose>& local)
 	{
-		instance.Update(deltaTime);
+		const AnimationTransform world { .Scale = scale };
+		instance.Update(deltaTime, world);
 		if (instance.ExecutePrePhysicsTasks(m_GraphPool, local) == PoseTaskStatus::PostPhysicsPending)
-			instance.ExecutePostPhysicsTasks(AnimationTransform(), local);
+			instance.ExecutePostPhysicsTasks(world, local);
 		m_Stats.GraphUpdates++;
 	}
 

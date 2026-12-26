@@ -198,6 +198,48 @@ TEST_SUITE("Core.RangeAllocator")
 		}
 	}
 
+	TEST_CASE("Allocating from an offset takes the next range that fits and comes back to the lowest after the last")
+	{
+		RangeAllocator allocator(100);
+		for (uint32_t index = 0; index < 10; index++)
+			REQUIRE(allocator.Allocate(10) == index * 10);
+		// Free: [10, 20), [30, 50), [70, 75) and [90, 100).
+		CHECK(allocator.Free(10));
+		CHECK(allocator.Free(30));
+		CHECK(allocator.Free(40));
+		CHECK(allocator.Free(70));
+		CHECK(allocator.AllocateFrom(5, 75) == 75);
+		CHECK(allocator.Free(90));
+
+		// One allocation moved on like GeometryPool::MoveVertices moves a mesh: the new place is taken before the old is freed.
+		uint32_t place = allocator.AllocateFrom(10, 0);
+		CHECK(place == 10);
+		for (const uint32_t expected : { 30u, 40u, 90u, 10u, 30u })
+		{
+			const uint32_t next = allocator.AllocateFrom(10, place);
+			CHECK(next == expected);
+			CHECK(allocator.GetSize(next) == 10);
+			CHECK(allocator.Free(place));
+			CHECK(allocator.Validate());
+			place = next;
+		}
+		// Within a range that starts below the offset, past every range and past the capacity.
+		CHECK(allocator.Free(place));
+		CHECK(allocator.AllocateFrom(10, 35) == 35);
+		CHECK(allocator.Free(35));
+		CHECK(allocator.AllocateFrom(20, 31) == 30);
+		CHECK(allocator.Free(30));
+		CHECK(allocator.AllocateFrom(10, 95) == 10);
+		CHECK(allocator.Free(10));
+		CHECK(allocator.AllocateFrom(10, 5000) == 10);
+		CHECK(allocator.Free(10));
+
+		CHECK(allocator.AllocateFrom(0, 0) == RangeAllocator::c_InvalidOffset);
+		CHECK(allocator.AllocateFrom(21, 0) == RangeAllocator::c_InvalidOffset);
+		CHECK(RangeAllocator().AllocateFrom(1, 0) == RangeAllocator::c_InvalidOffset);
+		CHECK(allocator.Validate());
+	}
+
 	TEST_CASE("Compaction keeps alignments: only gaps smaller than the alignment above them remain")
 	{
 		RangeAllocator allocator(64);

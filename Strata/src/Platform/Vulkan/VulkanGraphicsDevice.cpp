@@ -5,6 +5,7 @@
 #include "Platform/Vulkan/VulkanBindlessSupport.h"
 #include "Platform/Vulkan/VulkanDebugMessages.h"
 #include "Platform/Vulkan/VulkanDeviceFault.h"
+#include "Platform/Vulkan/VulkanDeviceKind.h"
 #include "Platform/Vulkan/VulkanLoader.h"
 #include "Platform/Vulkan/VulkanPresentation.h"
 #include "Platform/Vulkan/VulkanRayTracingSupport.h"
@@ -373,6 +374,7 @@ namespace Strata
 
 		void WaitForIdle() override
 		{
+			m_IdleWaits++;
 			if (m_NvrhiDevice)
 				m_NvrhiDevice->waitForIdle();
 		}
@@ -401,6 +403,7 @@ namespace Strata
 				}
 			}
 			counters.SwapchainCreations = m_SwapchainCreations;
+			counters.IdleWaits = m_IdleWaits;
 			counters.FramesInFlight = static_cast<uint32_t>(m_FramesInFlight.size());
 			counters.PooledFrameQueries = static_cast<uint32_t>(m_EventQueryPool.size());
 			return counters;
@@ -495,6 +498,7 @@ namespace Strata
 		std::vector<nvrhi::EventQueryHandle> m_EventQueryPool;
 		uint64_t m_FrameIndex = 0;
 		uint64_t m_SwapchainCreations = 0;
+		uint64_t m_IdleWaits = 0;
 		bool m_DeviceLost = false;
 	};
 
@@ -776,14 +780,9 @@ namespace Strata
 
 			VkPhysicalDeviceMemoryProperties memoryProperties;
 			dispatch.vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memoryProperties);
-			uint64_t dedicatedMemory = 0;
-			for (uint32_t heap = 0; heap < memoryProperties.memoryHeapCount; heap++)
-			{
-				if (memoryProperties.memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-					dedicatedMemory += memoryProperties.memoryHeaps[heap].size;
-			}
+			const DeviceLocalMemory memory = GetDeviceLocalMemory(memoryProperties);
 
-			int64_t score = static_cast<int64_t>(dedicatedMemory >> 20);
+			int64_t score = static_cast<int64_t>(memory.Total >> 20);
 			if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
 				score += 1'000'000;
 			else if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU)
@@ -797,8 +796,9 @@ namespace Strata
 			m_GraphicsFamily = graphicsFamily;
 			m_Info.AdapterName = properties.deviceName;
 			m_Info.DriverVersion = FormatDriverVersion(properties.vendorID, properties.driverVersion);
-			m_Info.DedicatedVideoMemory = dedicatedMemory;
-			m_Info.IsDiscreteGPU = properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+			m_Info.Type = GetGraphicsDeviceType(properties.deviceType);
+			m_Info.DedicatedVideoMemory = memory.Total;
+			m_Info.LargestVideoMemoryHeap = memory.LargestHeap;
 			m_Info.SupportsBCCompression = features.features.textureCompressionBC == VK_TRUE;
 			m_Info.SupportsWireframe = features.features.fillModeNonSolid == VK_TRUE;
 			m_Info.SupportsExtendedStorageFormats = features.features.shaderStorageImageExtendedFormats == VK_TRUE;
@@ -918,8 +918,10 @@ namespace Strata
 		enabled.features.shaderStorageImageWriteWithoutFormat = core.shaderStorageImageWriteWithoutFormat;
 		enabled.features.shaderStorageImageExtendedFormats = core.shaderStorageImageExtendedFormats;
 		enabled.features.shaderInt16 = core.shaderInt16;
-		enabled.features.shaderClipDistance = core.shaderClipDistance;
+		enabled.features.shaderClipDistance = m_Specification.ClipDistances ? core.shaderClipDistance : VK_FALSE;
 		m_Info.SupportsClipDistance = enabled.features.shaderClipDistance == VK_TRUE;
+		if (!m_Specification.ClipDistances)
+			ST_CORE_INFO("Clip distances are switched off (--no-clip-distances)");
 
 		VkPhysicalDeviceVulkan12Features enabled12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 		enabled12.timelineSemaphore = VK_TRUE;
@@ -950,7 +952,10 @@ namespace Strata
 		if (!m_Info.SupportsMultiDrawIndirect)
 			m_Info.MaxDrawIndirectCount = 1; // What the limit means without the feature, whatever the device reports
 		m_Info.SupportsDrawIndirectFirstInstance = enabled.features.drawIndirectFirstInstance == VK_TRUE;
-		m_Info.SupportsDrawIndirectCount = enabled12.drawIndirectCount == VK_TRUE;
+		// Mesa's software driver keeps the count buffer of the last vkCmdDrawIndexedIndirectCount for the plain indirect draws
+		// after it (lvp_execute.c: handle_draw_indirect never clears indirect_draw_count; Mesa 25.2.8, and its main branch in
+		// December 2026): blended surfaces and particles, drawn after the culled buckets, vanish. It draws without counts.
+		m_Info.SupportsDrawIndirectCount = enabled12.drawIndirectCount == VK_TRUE && m_DriverID != VK_DRIVER_ID_MESA_LLVMPIPE;
 		m_Info.SupportsSamplerMinMax = enabled12.samplerFilterMinmax == VK_TRUE;
 
 		VkPhysicalDeviceVulkan13Features enabled13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
@@ -1005,6 +1010,10 @@ namespace Strata
 			enabledRayPipeline.pNext = &enabledRayQuery;
 			enabled.pNext = &enabledRayPipeline;
 			enabled12.bufferDeviceAddress = VK_TRUE;
+			// Mesa's software driver before 26.3.2 writes only as many of a top level's instances as are active, counted from the first
+			// (lvp_acceleration_structure.c: lvp_encode_as; https://gitlab.freedesktop.org/mesa/mesa/-/issues/16833). With inactive ones
+			// among them the last stay what the memory held: rays miss them, or follow an address that is none.
+			m_Info.SupportsInactiveInstances = m_DriverID != VK_DRIVER_ID_MESA_LLVMPIPE;
 		}
 
 		const float queuePriority = 1.0f;

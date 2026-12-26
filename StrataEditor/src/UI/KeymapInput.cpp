@@ -178,6 +178,40 @@ namespace Strata::KeymapInput
 		return s_Triggered;
 	}
 
+	void ClaimKeys(std::string_view action)
+	{
+		const KeyModifier held = GetHeldModifiers();
+		for (const KeyChord& chord : GetKeymap().GetChords(action))
+		{
+			if (chord.Kind != KeyChordKind::Key || !chord.Accepts(held))
+				continue;
+			if (const ImGuiKey key = ImGuiPlatform::ToImGuiKey(chord.Key); key != ImGuiKey_None)
+				ImGui::SetKeyOwner(key, ImGui::GetID("KeymapInput.ClaimKeys"));
+		}
+	}
+
+	ListTyping ReadListTyping()
+	{
+		const ImGuiIO& io = ImGui::GetIO();
+		ListTyping typing;
+		if (!(io.KeyCtrl && !io.KeyAlt) && !io.KeySuper)
+		{
+			for (const ImWchar character : io.InputQueueCharacters)
+			{
+				if (character < 32 || character == 127)
+					continue;
+				char utf8[5] = {};
+				ImTextCharToUtf8(utf8, character);
+				typing.Text += utf8;
+			}
+		}
+		typing.Erase = ImGui::IsKeyPressed(ImGuiKey_Backspace);
+		typing.Up = ImGui::IsKeyPressed(ImGuiKey_UpArrow);
+		typing.Down = ImGui::IsKeyPressed(ImGuiKey_DownArrow);
+		typing.Choose = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+		return typing;
+	}
+
 	EmulateNumpadScope::EmulateNumpadScope(bool emulate)
 		: m_Previous(s_EmulateNumpad)
 	{

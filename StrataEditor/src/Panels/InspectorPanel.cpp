@@ -4,11 +4,15 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorKeymapActions.h"
+#include "Editor/EditorNavDoors.h"
 #include "Editor/EditorNavMesh.h"
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/LocomotionStart.h"
+#include "Editor/PrefabSync.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
+#include "Editor/RoomHaze.h"
 #include "Editor/SceneEdit.h"
 #include "Editor/ViewportRenderer.h"
 #include "Editor/ScriptEdit.h"
@@ -728,9 +732,12 @@ namespace Strata
 			if (!view.Model && ImGui::MenuItem("Apply All to Prefab", nullptr, false, count > 0))
 				SchedulePrefabCommand("prefab.apply", { { "entity", root }, { "force", true } });
 			UI::ItemProbe::Record("Inspector.Prefab.ApplyAll", count > 0);
-			if (ImGui::MenuItem("Revert All", nullptr, false, count > 0))
+			// Also without an override: an entity that hangs below another part is none, and only this puts it back.
+			const bool differs = count > 0 || (!context.IsPlaying() && context.GetActiveScene()
+				&& context.GetPrefabSync().IsModified(context, context.GetActiveScene()->GetEntityByUUID(view.Root)));
+			if (ImGui::MenuItem("Revert All", nullptr, false, differs))
 				SchedulePrefabCommand("prefab.revert", { { "entity", root } });
-			UI::ItemProbe::Record("Inspector.Prefab.RevertAll", count > 0);
+			UI::ItemProbe::Record("Inspector.Prefab.RevertAll", differs);
 			if (count > 0)
 				ImGui::Separator();
 			// Each override, under its entity and component: Apply and Revert (an entity the instance removed: Revert All).
@@ -848,6 +855,8 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
+				DrawAnimatorStart(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
 				DrawAnimatorEditPose(context, commands);
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
@@ -858,6 +867,8 @@ namespace Strata
 				DrawNavMeshSurfaceBake(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<NavAgentComponent>().hash() && entities.size() == 1)
 				DrawNavAgentStatus(entities.front());
+			if (info.TypeId == entt::type_id<NavDoorComponent>().hash() && entities.size() == 1)
+				DrawNavDoorStatus(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<DirectionalLightComponent>().hash())
 				DrawSunShadowQuality(panelContext, entities);
 			if (info.TypeId == entt::type_id<PostProcessComponent>().hash())
@@ -1194,6 +1205,9 @@ namespace Strata
 			if (!set)
 				ST_WARN("{}.{}: {}", info.Name, property.Name, error);
 		}
+		// A cancelled drag's rotation shows the angles it showed before: the drag kept its own for the entity meanwhile.
+		if (result.Cancelled && property.Type == PropertyType::Quat && entities.size() == 1)
+			context.GetRotationHints().Record(entities.front().GetUUID(), info.Name, property.Name, result.EulerAngles);
 		if (result.Finished)
 		{
 			context.GetUndoStack().BreakMerge();
@@ -1282,6 +1296,26 @@ namespace Strata
 			}
 		}
 		ImGui::Unindent(ImGui::GetStyle().IndentSpacing * 0.5f);
+	}
+
+	void InspectorPanel::DrawAnimatorStart(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		const EditorAssetManager* assets = context.GetAssetManager();
+		const AnimatorComponent& animator = entity.GetComponent<AnimatorComponent>();
+		if (!assets || !panelContext.Shell || context.IsPlaying() || animator.Controller.IsValid() || !animator.Skeleton.IsValid())
+			return;
+		// Looked up again when the skeleton or the project's assets change.
+		if (m_AnimatorStart.Skeleton != animator.Skeleton || m_AnimatorStart.ChangeVersion != assets->GetChangeVersion())
+			m_AnimatorStart = { animator.Skeleton, assets->GetChangeVersion(), LocomotionStart::FindModelWithClips(*assets, animator.Skeleton) };
+		if (!m_AnimatorStart.Model.IsValid())
+			return;
+		ImGui::Spacing();
+		if (UI::ToolbarButton("Inspector.Animator.MakeItWalk", Icons::Footprints, "Make It Walk...",
+			"It plays one clip now. This makes an animation graph from its model's clips: it stands, walks and runs as it moves (animgraph.startLocomotion)"))
+		{
+			panelContext.Shell->ShowStartLocomotion(m_AnimatorStart.Model, UUID::Null());
+		}
 	}
 
 	void InspectorPanel::DrawAnimatorEditPose(EditorContext& context, const EditorCommandRegistry& commands)
@@ -1391,16 +1425,22 @@ namespace Strata
 		UI::SearchField("Inspector.AddComponent.Search", m_ComponentFilter);
 		const std::string filter = StringUtils::ToLower(m_ComponentFilter);
 
-		// Grouped by category, in registration order within each: those that some selected entity lacks.
+		// Grouped by category, in registration order within each: those that some selected entity lacks. A word that is in no name finds
+		// what a description says ("mirror").
 		std::map<std::string, std::vector<const ComponentInfo*>> categories;
+		std::map<std::string, std::vector<const ComponentInfo*>> described;
 		for (const ComponentInfo* info : ComponentRegistry::GetAll())
 		{
 			if (!info->IsAddable() || HasComponentOnAll(entities, *info))
 				continue;
-			if (!filter.empty() && StringUtils::ToLower(info->DisplayName).find(filter) == std::string::npos)
-				continue;
-			categories[info->Category.empty() ? "General" : info->Category].push_back(info);
+			const std::string category = info->Category.empty() ? "General" : info->Category;
+			if (filter.empty() || StringUtils::ToLower(info->DisplayName).find(filter) != std::string::npos)
+				categories[category].push_back(info);
+			else if (StringUtils::ToLower(info->Description).find(filter) != std::string::npos)
+				described[category].push_back(info);
 		}
+		if (categories.empty())
+			categories = std::move(described);
 
 		for (const auto& [category, infos] : categories)
 		{
@@ -1408,7 +1448,9 @@ namespace Strata
 			for (const ComponentInfo* info : infos)
 			{
 				const std::string label = fmt::format("{}  {}", UI::GetComponentIcon(*info), info->DisplayName);
-				if (ImGui::Selectable(label.c_str()))
+				const bool chosen = ImGui::Selectable(label.c_str());
+				UI::ItemProbe::Record("Inspector.AddComponent." + info->Name);
+				if (chosen)
 				{
 					RunEditorCommand(context, commands, "component.add", { { "entities", ToJson(entities) }, { "component", info->Name } });
 					ImGui::CloseCurrentPopup();
@@ -1558,6 +1600,7 @@ namespace Strata
 		const SceneSettings defaults;
 		bool changed = false;
 		bool finished = false;
+		bool cancelled = false;
 		// A row with an inactive reason shows its value disabled, as component properties with one do: changing it would change
 		// nothing now (its label says why).
 		auto draw = [&](const SceneSettingRow& row, PropertyValue value, const PropertyValue& fallback, std::string_view zeroLabel, std::string_view inactiveReason,
@@ -1577,6 +1620,7 @@ namespace Strata
 				apply(value);
 			changed |= result.Changed;
 			finished |= result.Finished;
+			cancelled |= result.Cancelled;
 		};
 		if (UI::SectionHeader("Inspector.Physics", GetPhysicsHeader(), ImGuiTreeNodeFlags_None, m_PhysicsSummary->Text))
 		{
@@ -1624,6 +1668,8 @@ namespace Strata
 		// A drag shows its value here and applies it once, when it ends: one scene.setSettings, one undo step.
 		if (changed)
 			m_SettingsDraft = shown;
+		if (cancelled)
+			m_SettingsDraft.reset();
 		if (finished && m_SettingsDraft)
 		{
 			const SceneSettings settings = *m_SettingsDraft;
@@ -1731,7 +1777,7 @@ namespace Strata
 					break;
 				case SunShadowLine::Kind::Game:
 					line.Text = fmt::format("Shadow maps: {} x {} through the scene's camera ({}, {}; the project: {})", line.Cascades, line.Size, drawnName,
-						line.GameSource == static_cast<int32_t>(GameGraphicsSource::Player) ? "the player's" : "the command line's", projectName);
+						DescribeGraphicsSource(static_cast<GameGraphicsSource>(line.GameSource)), projectName);
 					break;
 			}
 			m_SunShadowLine = std::move(line);
@@ -1819,8 +1865,36 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::DrawRoomHaze(EditorPanelContext& panelContext, std::span<const Entity> entities)
+	{
+		const RoomHazeWatch& haze = panelContext.Context.GetRoomHaze();
+		std::vector<std::string> names;
+		std::vector<UUID> rooms;
+		for (const Entity entity : entities)
+		{
+			if (!haze.Contains(entity.GetUUID()))
+				continue;
+			names.push_back(entity.GetName());
+			rooms.push_back(entity.GetUUID());
+		}
+		if (rooms.empty())
+			return;
+		const std::string text = RoomHaze::Describe(haze.GetAir(), names);
+		ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Haze);
+		ImGui::SameLine();
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.ReflectionProbe.Haze", true, 0, text);
+		const bool playing = panelContext.Context.IsPlaying();
+		if (UI::ToolbarButton("Inspector.ReflectionProbe.KeepHazeOut", Icons::Haze, "Keep It Out", playing ? "Stop playing to change the edited scene"
+			: "Turn on Room: the haze and fog outside stop at the box's faces (one undo step). Bake afterwards", UI::ButtonStyle { .Enabled = !playing, .Primary = true }))
+			EditorActions::KeepHazeOut(panelContext.Context, panelContext.Commands, rooms);
+	}
+
 	void InspectorPanel::DrawReflectionProbeBake(EditorPanelContext& panelContext, std::span<const Entity> entities)
 	{
+		DrawRoomHaze(panelContext, entities);
 		// Baking renders and writes from the edited scene: not while playing (lighting.bakeProbes refuses it too), nor while a bake
 		// of these probes runs (it refuses that too: its result would be overwritten). The running bake shows its progress.
 		const bool playing = panelContext.Context.IsPlaying();
@@ -1829,6 +1903,32 @@ namespace Strata
 		{
 			if (!running)
 				running = ProbeBake::FindRunningBake(entity.GetUUID());
+		}
+		// A room 0.10 fitted and baked has Room off, and a bake gives no light by place without it: the line names Room then.
+		// Where the haze still fills it, the hint above turns Room on first.
+		const RoomHazeWatch& rooms = panelContext.Context.GetRoomHaze();
+		bool stale = false;
+		bool needsRoom = false;
+		for (const Entity entity : entities)
+		{
+			const ReflectionProbeComponent& probe = entity.GetComponent<ReflectionProbeComponent>();
+			const UUID id = entity.GetUUID();
+			stale = stale || ProbeBake::LacksRoomLight(probe);
+			needsRoom = needsRoom || (!probe.Room && ProbeBake::IsLitByMiddle(probe) && rooms.IsClosedRoom(id) && !rooms.Contains(id));
+		}
+		if ((stale || needsRoom) && !running)
+		{
+			const char* text = needsRoom ? "Baked before 0.11: turn on Room and bake again" : "Baked before 0.11: bake again";
+			ImGui::TextColored(UI::GetThemeColors().Info, "%s", Icons::Aperture);
+			ImGui::SameLine();
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextUnformatted(text);
+			ImGui::PopTextWrapPos();
+			UI::ItemTooltip(needsRoom ? "This closed room has no Room Light, so every wall is lit like the room's middle. With Room on, Bake "
+				"gives each wall the light of where it stands. Fit to Room does both"
+				: "This bake has no Room Light (it was made before 0.11, or before Room and Box Projection were on), so every wall is "
+				"lit like the room's middle. Bake gives each wall the light of where it stands");
+			UI::ItemProbe::Record("Inspector.ReflectionProbe.Stale", true, 0, text);
 		}
 		const char* busy = playing ? "Stop playing to bake: the bake renders the edited scene" : "Baking: wait until the bake finishes";
 		ImGui::BeginDisabled(playing || running.has_value());
@@ -1839,7 +1939,7 @@ namespace Strata
 			const char* fitTooltip = playing || running ? busy
 				: "Fit the box to the closed room the probe stands in (its faces at the far sides of the walls, the floor slab and the "
 				  "ceiling, the probe at the box's center, a blend within the walls; one undo step), then bake it until its light settles "
-				  "(one more)";
+				  "(one more). Turns on Room: outdoor haze and fog stay outside";
 			if (UI::ToolbarButton("Inspector.ReflectionProbe.Fit", Icons::ScanBox, "Fit to Room", fitTooltip)
 				&& !RunEditorCommand(panelContext.Context, panelContext.Commands, "lighting.fitProbe", { { "entity", probes.front() } }).is_null())
 			{
@@ -1850,8 +1950,8 @@ namespace Strata
 		}
 		// Bake: until the light settles, what a room needs; Bake once: a single bake, which adds one bounce.
 		const char* settleTooltip = playing || running ? busy
-			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to seven bakes for a "
-			  "fitted room, at most eight): the light of the room settles. Only the last bake is written; one undo step";
+			: "Bake again and again, each bake lighting the next, until the capture changes by less than 1% (three to eight bakes for a "
+			  "fitted room, twelve at most): the light of the room settles. Only the last bake is written; one undo step";
 		if (UI::ToolbarButton("Inspector.ReflectionProbe.Bake", Icons::Aperture, "Bake", settleTooltip))
 		{
 			RunEditorCommandDeferred(panelContext.Runner, panelContext.Context, panelContext.Commands, "lighting.bakeProbes",
@@ -1894,6 +1994,7 @@ namespace Strata
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		std::string status;
 		bool stale = false;
+		uint32_t changedDoors = 0;
 		if (navMesh.GetBakingSurface() == entity.GetUUID())
 			status = "Baking...";
 		else if (!surface.NavMesh.IsValid())
@@ -1914,6 +2015,13 @@ namespace Strata
 					status += seconds < 60 ? fmt::format(", baked {} s ago", seconds) : fmt::format(", baked {} min ago", seconds / 60);
 				}
 				stale = !(asset->Settings == surface.GetBuildSettings());
+				// Not while playing, when doors swing. Looked at a few times a second, since it goes over the scene's doors.
+				const auto now = std::chrono::steady_clock::now();
+				if (playing)
+					m_ChangedDoors = {};
+				else if (asset != m_ChangedDoors.NavMesh.lock() || entity.GetUUID() != m_ChangedDoors.Surface || now >= m_ChangedDoors.Next)
+					m_ChangedDoors = { asset, entity.GetUUID(), CountChangedNavDoors(*entity.GetScene(), entity, *asset), now + std::chrono::milliseconds(250) };
+				changedDoors = m_ChangedDoors.Count;
 			}
 		}
 		ImGui::SameLine();
@@ -1926,6 +2034,14 @@ namespace Strata
 			ImGui::TextColored(colors.Warning, "The settings changed since the bake: bake again");
 			ImGui::PopTextWrapPos();
 			UI::ItemProbe::Record("Inspector.NavMeshSurface.Stale");
+		}
+		if (changedDoors > 0)
+		{
+			const std::string changed = fmt::format("{} {} changed since the bake: bake again", changedDoors, changedDoors == 1 ? "door" : "doors");
+			ImGui::PushTextWrapPos(0.0f);
+			ImGui::TextColored(colors.Warning, "%s", changed.c_str());
+			ImGui::PopTextWrapPos();
+			UI::ItemProbe::Record("Inspector.NavMeshSurface.ChangedDoors", true, 0, changed);
 		}
 		// A scene has one surface: another one's bake is not what agents walk on.
 		const Entity used = FindNavMeshSurface(*entity.GetScene());
@@ -1946,6 +2062,34 @@ namespace Strata
 		}
 	}
 
+	void InspectorPanel::DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		const NavDoorReport report = DescribeNavDoor(context, *entity.GetScene(), entity);
+		if (UI::ToolbarButton("Inspector.NavDoor.Fit", Icons::ScanBox, "Fit", "Fit the box to the door: to its mesh, else its colliders, or those of the entities below it. "
+			"Where the door is narrower than its doorway, widen Size. Bake again after it"))
+			RunEditorCommand(context, panelContext.Commands, "navigation.fitDoor", { { "entity", UUIDToJson(entity.GetUUID()) } });
+		if (report.NeedsBake)
+		{
+			// The surface's Bake, here where the need for it shows.
+			const bool playing = context.IsPlaying();
+			const bool baking = context.GetNavMesh().IsBaking();
+			ImGui::SameLine();
+			ImGui::BeginDisabled(playing || baking);
+			if (UI::ToolbarButton("Inspector.NavDoor.Bake", Icons::Footprints, "Bake", playing ? "Stop playing to bake: the bake reads the edited scene"
+				: baking ? "Baking: wait until the bake finishes" : "Bake the scene's navigation mesh again (its NavMesh Surface's Bake), in the background"))
+				RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "navigation.bake", { { "scope", "stale" } });
+			ImGui::EndDisabled();
+		}
+		ImGui::PushTextWrapPos(0.0f);
+		if (report.Problem)
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", report.Text.c_str());
+		else
+			ImGui::TextDisabled("%s", report.Text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.NavDoor.Status", true, 0, report.Text);
+	}
+
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)
 	{
 		// Agents walk only while the game plays (the Navigation system's service is there then).
@@ -1954,6 +2098,11 @@ namespace Strata
 		if (!agents)
 			return;
 		const std::optional<NavAgentState> state = agents->GetState(entity);
+		const auto nameOf = [&scene](UUID id)
+		{
+			const Entity door = scene.GetEntityByUUID(id);
+			return door ? door.GetName() : id.ToString();
+		};
 		std::string status;
 		// A problem says what to do about it.
 		bool problem = false;
@@ -1988,7 +2137,12 @@ namespace Strata
 					break;
 				}
 				case NavAgentStatus::Moving:
-					status = fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					status = state->Door.IsValid() ? fmt::format("Moving: {:.1f} m to go to the shut door '{}'", state->RemainingDistance, nameOf(state->Door))
+						: fmt::format("Moving: {:.1f} m to go", state->RemainingDistance);
+					break;
+				case NavAgentStatus::Waiting:
+					problem = true;
+					status = fmt::format("Waiting at the shut door '{}': there is no other way. It walks on when the door's Nav Door is Open", nameOf(state->Door));
 					break;
 				case NavAgentStatus::Arrived:
 					status = "Arrived";
@@ -2057,7 +2211,8 @@ namespace Strata
 				ImGui::PopID();
 			}
 			// A map's sun becomes the scene's directional light, then leaves the map so that it does not light the scene twice: two
-			// steps with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in).
+			// commands with their own meanings (lighting.extractSun, then asset.setImportSettings with RemoveSun once the light is in),
+			// and one undo step, as the button is one.
 			const SkyLightComponent& skyLight = sky.GetComponent<SkyLightComponent>();
 			if (skyLight.Source == SkyLightSource::EnvironmentMap && skyLight.EnvironmentMap.IsValid())
 			{
@@ -2074,8 +2229,14 @@ namespace Strata
 						{
 							if (result.Success)
 							{
+								// The light's step, when there was something to change: the latest one, recorded right before this is told.
+								UndoStack& history = context.GetUndoStack();
+								const uint64_t light = result.Value.value("changed", false) ? history.GetLatestSerial() : 0;
 								RunEditorCommandDeferred(runner, context, commands, "asset.setImportSettings",
 									{ { "asset", UUIDToJson(map) }, { "settings", { { "RemoveSun", true } } } });
+								// The map's step is recorded by now (its import goes on), unless its sun was gone already.
+								if (light != 0 && history.GetLatestSerial() != light)
+									history.CombineLatest(light, "Extract Sun");
 							}
 							else if (result.ErrorKind != EditorCommandError::Cancelled)
 							{

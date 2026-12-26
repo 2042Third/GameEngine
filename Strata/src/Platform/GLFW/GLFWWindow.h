@@ -8,6 +8,7 @@
 #include <vector>
 
 struct GLFWcursor;
+struct GLFWmonitor;
 struct GLFWwindow;
 
 namespace Strata
@@ -30,6 +31,7 @@ namespace Strata
 		uint32_t GetHeight() const override { return m_Data.Height; }
 		glm::uvec2 GetFramebufferSize() const override;
 		float GetContentScale() const override;
+		glm::uvec2 GetDisplayResolution() const override;
 
 		void SetEventCallback(const EventCallbackFn& callback) override { m_Data.EventCallback = callback; }
 		void SetVSync(bool enabled) override { m_Data.VSync = enabled; }
@@ -60,6 +62,8 @@ namespace Strata
 		VkResult CreateSurface(VkInstance instance, VkSurfaceKHR& outSurface) const override;
 
 
+		// The display the window covers, or would cover: a windowed window's is the primary one (null without a display).
+		GLFWmonitor* GetDisplay() const;
 		// Decodes a PNG file (WindowSpecification::IconPath) into the icon.
 		void SetIconFromFile(const std::filesystem::path& iconPath);
 		void PollGamepads();

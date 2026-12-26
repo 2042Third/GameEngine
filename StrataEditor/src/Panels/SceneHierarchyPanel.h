@@ -3,6 +3,7 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/HierarchyView.h"
 #include "UI/EditorPanelRegistry.h"
+#include "UI/MenuFilter.h"
 
 #include <Strata/Core/UUID.h>
 
@@ -58,8 +59,9 @@ namespace Strata
 		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the 3D cursor while it shows,
 		// else on the surface under the view's pivot. At the top level, Room Probe (after the lights) adds a reflection probe a
 		// meter off that surface, fitted to the room and baked until settled (lighting.addRoomProbe, through `runner`).
+		// With a `filter` that has a text, only the items it matches, in one list without submenus.
 		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
-			const MenuSchedule& schedule = {}, const std::optional<EditorPlacement::Surface>& at = std::nullopt);
+			const MenuSchedule& schedule = {}, const std::optional<EditorPlacement::Surface>& at = std::nullopt, UI::MenuFilter* filter = nullptr);
 
 		// What only the Hierarchy offers in the entity menu: renaming in place and expanding a row's subtree (empty: the
 		// items are left out).
@@ -116,6 +118,9 @@ namespace Strata
 		// Gives the view the world's cells for its "l:" and "cell:" terms, and has it look again when the world changes.
 		void UpdateCellResolver(EditorContext& context);
 		void DrawHeader(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
+		// The contents of the panel's Create popups (the + and a right click below the rows), which filter as one types:
+		// recorded as "HierarchyCreateMenu.Filter".
+		void DrawCreatePopup(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
 		void DrawEmptyScene(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner);
 		void DrawRows(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene);
 		void DrawRow(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, Scene& scene, size_t row);
@@ -143,6 +148,7 @@ namespace Strata
 		std::function<void()> m_ShowCellMap;
 		// Actions chosen while the rows are drawn run after them, so the scene never changes while they are drawn.
 		std::vector<std::function<void()>> m_Deferred;
+		UI::MenuFilter m_CreateFilter; // Of the Create popup that is open
 		EditorShell* m_Shell = nullptr; // The window around the panel this frame (EditorPanelContext::Shell)
 
 		// The primary selection when the panel last looked: another one (picked in the viewport, chosen by a tool) is revealed.

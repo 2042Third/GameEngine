@@ -18,7 +18,8 @@ project's releases page: https://github.com/2042Third/GameEngine/releases
 | `Samples/` | Finished games to learn from, made by an AI agent through the editor: High Desert Outpost, Third-Person Adventure, Open World, Physics Playground, Tetris and the First Person Kit (a start for first-person games), each with a `README.md` of what it shows and a `CREDITS.md` of its assets. The editor opens copies of them (Open Sample). |
 | `Presets/` | The effect presets (fire, smoke, sparks, dust) and their flipbook textures, which the editor copies into your project when you place one (Shift+A > Effects). |
 | `StrataScriptCore/` | The script SDK: the headers your scripts include and the CMake package their build uses. |
-| `Docs/Manual/` | Guides for making games: `Scripting.md`, `Animation.md`, `Worlds.md`, `Navigation.md`, `Materials.md`, `Shaping.md`, `Physics.md`, `Audio.md`, `Importing.md`, `Prefabs.md`, `GameView.md`, `SceneView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md`, `Effects.md`, `Settings.md`, `Saving.md`, `Exporting.md` and `Keymap.md`. |
+| `Manual/` | The Manual: open `index.html`, or **Help > Manual** (F1) in the editor. It begins with your first hour and has a search. |
+| `Docs/Manual/` | The same guides as text files: `Scripting.md`, `Animation.md`, `Worlds.md`, `Navigation.md`, `Materials.md`, `Shaping.md`, `Physics.md`, `Audio.md`, `Importing.md`, `Prefabs.md`, `GameView.md`, `SceneView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md`, `Effects.md`, `Settings.md`, `Saving.md`, `Exporting.md` and `Keymap.md`. |
 | `Skills/` | Guides for AI agents that make games with the editor (see "Connect an AI agent"). |
 | `StrataInstall.json` | Marks this folder as a Strata installation. Keep it next to the executables. |
 | `ThirdPartyNotices.md` | The third-party components Strata contains (box3d for physics, among others) and their licenses, and the samples' asset packs with the attributions games made from them must show. |
@@ -82,6 +83,8 @@ run at a Graphics Quality preset without saving anything. PowerShell does not wa
 and get its exit code, pipe its output, e.g. `.\StrataEditor --version | Write-Output`.
 
 ## Make a game
+
+**Help > Manual** (F1) opens the Manual in your browser; its first page is a tour of your first hour. In short:
 
 1. Start `StrataEditor`. The first time, the launcher asks which keys your hands know: Blender's, or Unity's and
    Godot's (Strata's); `Docs/Manual/Keymap.md` lists both. In the launcher choose **New Project**, pick the **Basic 3D**

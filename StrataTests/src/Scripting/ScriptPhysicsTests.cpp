@@ -161,12 +161,14 @@ TEST_SUITE("Scripting.Physics")
 		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
 		Scene scene;
 		const Entity tester = CreatePhysicsScene(scene, "PhysicsMisuse");
+		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
 		scene.OnRuntimeStart();
 		RunFrames(scene, 1);
 
 		const ScriptSystem& system = GetScriptSystem(scene);
 		CHECK(GetField<bool>(system, tester, "PhysicsMisuse", "Done"));
 		CheckScriptChecks(system, tester, "PhysicsMisuse", 50);
+		CHECK(CountLogMessages(logStart, "'Plain' has no body in the physics simulation") > 0);
 		CHECK_FALSE(engine->IsFaulted());
 		CHECK(Near(glm::vec3(scene.GetWorldTransform(scene.FindEntityByName("Crate"))[3]), glm::vec3(0.0f, 5.0f, 0.0f)));
 		scene.OnRuntimeStop();
@@ -227,6 +229,50 @@ TEST_SUITE("Scripting.Physics")
 		REQUIRE(physics != nullptr);
 		CHECK(Near(physics->GetLinearVelocity(scene.FindEntityByName("Crate")), glm::vec3(1.0f, 0.0f, 0.0f)));
 		CHECK(Near(physics->GetLinearVelocity(spawned), glm::vec3(0.0f, 0.0f, 2.0f)));
+		CHECK_FALSE(engine->IsFaulted());
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("Scripts of a body or character being destroyed find none in the frame's later fixed steps, which is no misuse")
+	{
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		scene.SetTimeDilation(false); // All the frame's steps run, however slow the machine
+		CreateLogEntity(scene);
+		const auto addLeaving = [&scene](const char* name, float x, Entity parent = {})
+		{
+			Entity entity = scene.CreateChildEntity(parent, name);
+			entity.GetComponent<TransformComponent>().Translation = { x, 5.0f, 0.0f };
+			AddScriptEntry(entity, "LeavingBody");
+			return entity;
+		};
+		Entity crate = addLeaving("Crate", 0.0f);
+		crate.AddComponent<RigidBodyComponent>();
+		crate.AddComponent<BoxColliderComponent>();
+		addLeaving("Walker", -5.0f).AddComponent<CharacterControllerComponent>();
+		// These go with the entity above them.
+		Entity cart = scene.CreateEntity("Cart");
+		Entity load = addLeaving("Load", 5.0f, cart);
+		load.AddComponent<RigidBodyComponent>();
+		load.AddComponent<BoxColliderComponent>();
+		addLeaving("Rider", 10.0f, cart).AddComponent<CharacterControllerComponent>();
+
+		scene.OnRuntimeStart();
+		const uint64_t logStart = Log::GetBuffer().GetLatestSequence();
+		RunFrames(scene, 1, 3.5f * scene.GetFixedTimestep());
+		const std::string log = GetLog(scene);
+		for (const char* name : { "Crate", "Walker", "Load", "Rider" })
+		{
+			CAPTURE(name);
+			const std::string step = std::string(name) + ".LeavingBody.step;";
+			size_t steps = 0;
+			for (size_t at = log.find(step); at != std::string::npos; at = log.find(step, at + 1))
+				steps++;
+			CHECK(steps == 3);
+			CHECK_FALSE(scene.FindEntityByName(name).IsValid());
+		}
+		CHECK(CountLogMessages(logStart, "has no body in the physics simulation") == 0);
+		CHECK(CountLogMessages(logStart, "is no character controller") == 0);
 		CHECK_FALSE(engine->IsFaulted());
 		scene.OnRuntimeStop();
 	}

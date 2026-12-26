@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -942,7 +943,7 @@ namespace Strata::UI
 		ImGui::SetNextItemWidth(width < 0.0f ? -FLT_MIN : width);
 		const bool changed = ImGui::InputTextWithHint("##Field", hint ? hint : "", &value);
 		ImGui::PopID();
-		ItemProbe::Record(id);
+		ItemProbe::Record(id, true, 0, value);
 		return changed;
 	}
 
@@ -1006,7 +1007,7 @@ namespace Strata::UI
 	}
 
 	bool NameCombo(const char* id, std::string_view value, std::span<const std::string> names, std::string& outName, bool allowNone,
-		const char* missingTooltip)
+		const char* missingTooltip, bool onlyNames)
 	{
 		// One combo is open at a time: its search text, and the names that match it (kept while the text and the names stay:
 		// the names are compared by their contents, since a list rebuilt at the same address, a skeleton reimported, may hold
@@ -1076,17 +1077,20 @@ namespace Strata::UI
 						s_Matches.push_back(static_cast<uint32_t>(index));
 				}
 			}
-			if (enter && !s_Filter.empty())
+			// What Enter takes: the name typed exactly (case ignored), else the only match (or the first), else the text as typed.
+			std::optional<uint32_t> taken;
+			if (!s_Filter.empty() && (enter || onlyNames))
 			{
-				// The name typed exactly (case ignored), else the only match, else the text as typed.
 				const std::string filter = lower(s_Filter);
 				const auto exact = std::find_if(s_Matches.begin(), s_Matches.end(), [&](uint32_t index) { return lower(names[index]) == filter; });
 				if (exact != s_Matches.end())
-					outName = names[*exact];
-				else if (s_Matches.size() == 1)
-					outName = names[s_Matches[0]];
-				else
-					outName = s_Filter;
+					taken = *exact;
+				else if (s_Matches.size() == 1 || (onlyNames && !s_Matches.empty()))
+					taken = s_Matches[0];
+			}
+			if (enter && !s_Filter.empty() && (taken || !onlyNames))
+			{
+				outName = taken ? names[*taken] : s_Filter;
 				picked = true;
 			}
 			if (allowNone && s_Filter.empty())
@@ -1098,7 +1102,7 @@ namespace Strata::UI
 				}
 				ItemProbe::Record(fmt::format("{}.None", id));
 			}
-			if (!s_Filter.empty() && std::find(names.begin(), names.end(), s_Filter) == names.end())
+			if (!onlyNames && !s_Filter.empty() && std::find(names.begin(), names.end(), s_Filter) == names.end())
 			{
 				const std::string use = fmt::format("Use '{}'", s_Filter);
 				if (ImGui::Selectable(use.c_str()))
@@ -1120,9 +1124,12 @@ namespace Strata::UI
 				{
 					for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; row++)
 					{
-						const std::string& name = names[s_Matches[static_cast<size_t>(row)]];
+						const uint32_t index = s_Matches[static_cast<size_t>(row)];
+						const std::string& name = names[index];
 						ImGui::PushID(row);
-						if (ImGui::Selectable(name.c_str(), name == value))
+						// While something is typed, what Enter takes is marked instead of the value.
+						const bool marked = onlyNames && !s_Filter.empty() ? taken == index : name == value;
+						if (ImGui::Selectable(name.c_str(), marked))
 						{
 							outName = name;
 							picked = true;
@@ -1368,6 +1375,74 @@ namespace Strata::UI
 		return std::string(text.substr(0, low)) + std::string(ellipsis);
 	}
 
+	std::string ElideMiddle(std::string_view text, float maxWidth)
+	{
+		if (ImGui::CalcTextSize(text.data(), text.data() + text.size()).x <= maxWidth)
+			return std::string(text);
+		constexpr std::string_view ellipsis = "\xE2\x80\xA6";
+		std::vector<size_t> starts; // Of the characters, and the end
+		for (size_t position = 0; position < text.size(); position++)
+		{
+			if ((static_cast<unsigned char>(text[position]) & 0xC0) != 0x80)
+				starts.push_back(position);
+		}
+		const size_t count = starts.size();
+		starts.push_back(text.size());
+		// `kept` characters: the first half of them (one more when odd) and the last. The width only grows with their number.
+		auto shorten = [&](size_t kept)
+		{
+			const size_t head = kept - kept / 2;
+			const size_t tail = kept / 2;
+			return std::string(text.substr(0, starts[head])) + std::string(ellipsis) + std::string(text.substr(starts[count - tail]));
+		};
+		size_t low = 0;      // Fits (the ellipsis alone)
+		size_t high = count; // Does not fit
+		while (high - low > 1)
+		{
+			const size_t middle = low + (high - low) / 2;
+			if (ImGui::CalcTextSize(shorten(middle).c_str()).x <= maxWidth)
+				low = middle;
+			else
+				high = middle;
+		}
+		return shorten(low);
+	}
+
+	std::string WrapName(std::string_view text, float maxWidth)
+	{
+		auto fits = [maxWidth](std::string_view part) { return ImGui::CalcTextSize(part.data(), part.data() + part.size()).x <= maxWidth; };
+		if (fits(text))
+			return std::string(text);
+		// The end of the longest first line, never inside a character.
+		auto nextCharacter = [text](size_t position)
+		{
+			position++;
+			while (position < text.size() && (static_cast<unsigned char>(text[position]) & 0xC0) == 0x80)
+				position++;
+			return position;
+		};
+		size_t full = nextCharacter(0);
+		while (full < text.size() && fits(text.substr(0, nextCharacter(full))))
+			full = nextCharacter(full);
+		// The last break in the line's second half (earlier, the line would look empty) that leaves a rest that fits.
+		auto findBreak = [&](auto&& isBreak) -> size_t
+		{
+			for (size_t split = full; split > full / 2 && split > 0 && split < text.size(); split--)
+			{
+				if (isBreak(text[split - 1], text[split]))
+					return fits(text.substr(split)) ? split : 0;
+			}
+			return 0;
+		};
+		// After a separator, else before a capital that starts a word.
+		size_t split = findBreak([](char before, char) { return before == '_' || before == '-' || before == '.' || before == ' '; });
+		if (split == 0)
+			split = findBreak([](char before, char after) { return after >= 'A' && after <= 'Z' && ((before >= 'a' && before <= 'z') || (before >= '0' && before <= '9')); });
+		if (split == 0)
+			split = full;
+		return std::string(text.substr(0, split)) + "\n" + ElideStart(text.substr(split), maxWidth);
+	}
+
 	float DialogButtonWidth(const char* label)
 	{
 		return std::max(ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f, ImGui::GetFontSize() * c_DialogButtonWidthInFontSizes);
@@ -1441,7 +1516,7 @@ namespace Strata::UI
 		return pressed;
 	}
 
-	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note)
+	void Legend(const char* id, const ImVec2& bottomLeft, std::span<const LegendLine> lines, std::string_view note, float wrapWidth)
 	{
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ThemeColors& colors = GetThemeColors();
@@ -1456,10 +1531,12 @@ namespace Strata::UI
 		}
 		// Two spaces between the widest label and the widest count.
 		const float columnGap = ImGui::CalcTextSize("  ").x;
-		const float noteWidth = ImGui::CalcTextSize(note.data(), note.data() + note.size()).x;
-		const float width = std::max(swatch + style.ItemInnerSpacing.x + labelWidth + columnGap + countWidth, noteWidth);
-		const float lineCount = static_cast<float>(lines.size()) + (note.empty() ? 0.0f : 1.0f);
-		const ImVec2 size(width + style.FramePadding.x * 2.0f, lineHeight * lineCount + style.FramePadding.y * 2.0f);
+		const ImVec2 noteSize = ImGui::CalcTextSize(note.data(), note.data() + note.size(), false, wrapWidth > 0.0f ? wrapWidth : -1.0f);
+		// A legend of a note alone has no columns.
+		const float linesWidth = lines.empty() ? 0.0f : swatch + style.ItemInnerSpacing.x + labelWidth + columnGap + countWidth;
+		const float width = std::max(linesWidth, noteSize.x);
+		const float noteHeight = note.empty() ? 0.0f : noteSize.y + style.ItemSpacing.y;
+		const ImVec2 size(width + style.FramePadding.x * 2.0f, lineHeight * static_cast<float>(lines.size()) + noteHeight + style.FramePadding.y * 2.0f);
 		const ImVec2 min(bottomLeft.x, bottomLeft.y - size.y);
 
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
@@ -1483,7 +1560,11 @@ namespace Strata::UI
 			y += lineHeight;
 		}
 		if (!note.empty())
-			AddText(drawList, ImVec2(swatchX, y), colors.TextSecondary, note);
+		{
+			const ImVec2 noteMin(swatchX, y);
+			drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), noteMin, ToDrawColor(colors.TextSecondary), note.data(), note.data() + note.size(), wrapWidth);
+			ItemProbe::RecordRect(std::string(id) + ".Note", noteMin, ImVec2(noteMin.x + noteSize.x, noteMin.y + noteSize.y), true, 0, std::string(note));
+		}
 	}
 
 	void TextureImage(ImDrawList* drawList, ImTextureID texture, const TextureSpecification& specification, const ImVec2& min, const ImVec2& max)

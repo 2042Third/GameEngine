@@ -125,6 +125,7 @@ namespace Strata
 		AnimationID ID = c_NoAnimationID;
 		GraphParameterType Type = GraphParameterType::Float;
 		GraphParameterValue Default;
+		GraphParameterFill Fill = GraphParameterFill::None;
 	};
 
 	// A graph as it runs, compiled from its document: the nodes the root reaches in dependency order with the layout of an
@@ -151,6 +152,8 @@ namespace Strata
 		std::span<const GraphNodeIndex> GetPersistentNodes() const { return m_PersistentNodes; }
 
 		std::span<const AnimationParameterDefinition> GetParameters() const { return m_Parameters; }
+		// Whether a parameter fills itself with the character's motion (AnimationParameterDefinition::Fill).
+		bool FillsParameters() const { return m_FillsParameters; }
 		int32_t FindParameter(std::string_view name) const;
 		std::span<const AnimationGraphBoneMask> GetBoneMasks() const { return m_Data->BoneMasks; }
 		std::span<const AnimationStateMachineDefinition> GetStateMachines() const { return m_StateMachines; }
@@ -177,6 +180,7 @@ namespace Strata
 		GraphNodeIndex m_RootNode = c_NoGraphNode;
 		std::vector<GraphNodeIndex> m_PersistentNodes;
 		std::vector<AnimationParameterDefinition> m_Parameters;
+		bool m_FillsParameters = false;
 		std::vector<AnimationStateMachineDefinition> m_StateMachines;
 		std::vector<AnimationGraphResource> m_Resources;
 		uint32_t m_InstanceSize = 0;

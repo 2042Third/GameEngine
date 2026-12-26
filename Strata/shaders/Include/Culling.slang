@@ -75,6 +75,8 @@
 #define ST_COUNTER_SECOND_PHASE_SHADOW_DRAWS 24
 #define ST_COUNTER_LOCAL_SHADOW_INSTANCES 25
 #define ST_COUNTER_LOCAL_SHADOW_DRAWS 26
+#define ST_COUNTER_OCCLUDED_TRIANGLES_LOW  28
+#define ST_COUNTER_OCCLUDED_TRIANGLES_HIGH 29
 
 struct GPUProxy
 {
@@ -133,7 +135,9 @@ struct CullConstants
 	uint CulledView;         // 1: the view's counting passes record the proxies they leave out (u_CulledViewList)
 	uint ExcludeProxyBits;   // Proxies whose u_ProxyVisibility meets these are left out (SceneRenderOptions::ExcludeProxyBits)
 	uint RequireProxyBits;   // And those whose u_ProxyVisibility lacks one of these (SceneRenderOptions::RequireProxyBits)
-	uint3 Reserved;
+	uint Reserved0; // Not a uint3, which would start at the next 16 bytes, past the end of the engine's buffer
+	uint Reserved1;
+	uint Reserved2;
 };
 
 // A point or spot light's shadow view (RenderData::CullLocalShadowView).

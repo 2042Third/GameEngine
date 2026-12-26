@@ -421,6 +421,7 @@ TEST_SUITE("GPU.SceneRenderer.ContactShadows")
 		// can differ with nothing in the scene changed.
 		const auto render = [&](const RendererQualitySettings& quality, float length)
 		{
+			gpu.ReleaseFinished(); // The renderer before: Ultra's shadow maps take 1.25 GiB
 			SceneRendererSpecification specification;
 			specification.Quality = quality;
 			specification.TextureStreaming = false;

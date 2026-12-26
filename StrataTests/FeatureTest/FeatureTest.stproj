@@ -166,6 +166,7 @@
 				"MinProjectedPixels": 0.75,
 				"MotionBlur": "Scene",
 				"MotionBlurQuality": "Samples16",
+				"PlanarReflections": "TwoFull",
 				"Preset": "Custom",
 				"ContactShadows": 16,
 				"ReflectionProbeResolution": "256",
@@ -174,7 +175,7 @@
 				"ShadowFilterQuality": "32",
 				"ShadowResolution": "1024"
 			},
-			"Version": 9
+			"Version": 10
 		},
 		"Scene.CollisionLayers": {
 			"Value": {

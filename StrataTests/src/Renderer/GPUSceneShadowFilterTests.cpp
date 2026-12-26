@@ -281,7 +281,7 @@ TEST_SUITE("GPU.SceneRenderer.ShadowFilter")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("The cascades' depth ranges hold every texel's depth")
+	TEST_CASE("The cascades' depth ranges hold every texel's depth, and no more than their cells'")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -297,39 +297,59 @@ TEST_SUITE("GPU.SceneRenderer.ShadowFilter")
 			Entity caster = AddMesh(scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(place(random), height(random), place(random) - 20.0f), "Caster");
 			caster.GetComponent<TransformComponent>().Scale = glm::vec3(0.5f + 0.1f * static_cast<float>(index % 7));
 		}
+		// In the last cascade's box alone.
+		Entity mover = AddMesh(scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f, 2.0f, -66.0f), "Mover");
+		mover.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f);
 		AddSun(scene, SunDirection(50.0f, 30.0f), 3.0f);
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 4.0f, 6.0f), glm::vec3(0.0f, 0.0f, -10.0f));
 
-		// The ranges of a layer against its shadow map: each level's cell (of 4 << level texels) holds every texel's depth.
-		const auto checkRanges = [](SceneRenderer& renderer, uint32_t layer)
+		// The ranges of a layer against its shadow map: each level's cell (of 4 << level texels) holds the nearest and the
+		// farthest of its texels' depths, rounded outward by less than a step (two, where a product rounded across one).
+		const auto checkRanges = [](SceneRenderer& renderer, uint32_t layer, uint32_t levels = RenderData::c_ShadowRangeLevels)
 		{
 			CAPTURE(layer);
 			ReadbackImage depth;
-			REQUIRE(Renderer::ReadTexture(renderer.GetShadowMap(), depth, 0, layer));
+			const SceneRenderer::ShadowMapLayer map = renderer.GetShadowMapLayer(layer);
+			REQUIRE(map.Texture);
+			REQUIRE(Renderer::ReadTexture(map.Texture, depth, 0, map.Layer));
 			REQUIRE(depth.BytesPerPixel == 4);
 			const uint32_t size = depth.Width;
-			for (uint32_t level = 0; level < RenderData::c_ShadowRangeLevels; level++)
+			std::vector<float> depths(static_cast<size_t>(size) * size);
+			REQUIRE(depth.Pixels.size() == depths.size() * sizeof(float));
+			std::memcpy(depths.data(), depth.Pixels.data(), depth.Pixels.size());
+			for (uint32_t level = 0; level < levels; level++)
 			{
 				CAPTURE(level);
 				ReadbackImage ranges;
 				REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, level, layer));
 				const uint32_t cell = RenderData::c_ShadowRangeCellTexels << level;
 				REQUIRE(ranges.Width == size / cell);
-				uint32_t outside = 0;
+				std::vector<float> nearestDepths(static_cast<size_t>(ranges.Width) * ranges.Width, 0.0f);
+				std::vector<float> farthestDepths(nearestDepths.size(), 1.0f);
 				for (uint32_t y = 0; y < size; y++)
 				{
+					const float* row = depths.data() + static_cast<size_t>(y) * size;
+					float* nearestRow = nearestDepths.data() + static_cast<size_t>(y / cell) * ranges.Width;
+					float* farthestRow = farthestDepths.data() + static_cast<size_t>(y / cell) * ranges.Width;
 					for (uint32_t x = 0; x < size; x++)
 					{
-						float value = 0.0f;
-						std::memcpy(&value, depth.Pixels.data() + (static_cast<size_t>(y) * size + x) * 4, sizeof(value));
-						uint32_t packed = 0;
-						std::memcpy(&packed, ranges.Pixels.data() + (static_cast<size_t>(y / cell) * ranges.Width + x / cell) * 4, sizeof(packed));
-						const float nearest = static_cast<float>(packed >> 16) / 65535.0f;
-						const float farthest = static_cast<float>(packed & 0xFFFFu) / 65535.0f;
-						outside += value > nearest + 1e-7f || value < farthest - 1e-7f ? 1u : 0u;
+						nearestRow[x / cell] = std::max(nearestRow[x / cell], row[x]);
+						farthestRow[x / cell] = std::min(farthestRow[x / cell], row[x]);
 					}
 				}
+				uint32_t outside = 0;
+				uint32_t tooWide = 0;
+				for (size_t index = 0; index < nearestDepths.size(); index++)
+				{
+					uint32_t packed = 0;
+					std::memcpy(&packed, ranges.Pixels.data() + index * 4, sizeof(packed));
+					const float nearest = static_cast<float>(packed >> 16) / 65535.0f;
+					const float farthest = static_cast<float>(packed & 0xFFFFu) / 65535.0f;
+					outside += nearestDepths[index] > nearest + 1e-7f || farthestDepths[index] < farthest - 1e-7f ? 1u : 0u;
+					tooWide += nearest > nearestDepths[index] + 2.0f / 65535.0f || farthest < farthestDepths[index] - 2.0f / 65535.0f ? 1u : 0u;
+				}
 				CHECK(outside == 0);
+				CHECK(tooWide == 0);
 			}
 		};
 
@@ -337,32 +357,65 @@ TEST_SUITE("GPU.SceneRenderer.ShadowFilter")
 		{
 			if (mode == GPUDrivenMode::Auto && !DeviceDrawsGPUDriven())
 				continue;
-			CAPTURE(static_cast<int>(mode));
-			SceneRenderer renderer(OneCascade(4, ShadowMapResolution::Size1024, mode));
-			renderer.SetViewportSize(128, 128);
-			RenderToImage(renderer, scene, camera);
-			REQUIRE(renderer.GetShadowRanges());
-			for (uint32_t layer = 0; layer < 4; layer++)
-				checkRanges(renderer, layer);
-			if (mode == GPUDrivenMode::Auto)
+			// In one depth texture, and in two of two layers.
+			for (const uint64_t byteLimit : { ShadowCascades::c_MapTextureByteLimit, uint64_t(1) })
 			{
-				// A still frame keeps every layer, with its ranges as they were.
-				std::array<std::vector<uint8_t>, 4> before;
-				for (uint32_t layer = 0; layer < 4; layer++)
-				{
-					ReadbackImage ranges;
-					REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
-					before[layer] = ranges.Pixels;
-				}
+				CAPTURE(static_cast<int>(mode));
+				CAPTURE(byteLimit);
+				SceneRendererSpecification specification = OneCascade(4, ShadowMapResolution::Size1024, mode);
+				specification.ShadowMapByteLimit = byteLimit;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(128, 128);
 				RenderToImage(renderer, scene, camera);
-				CHECK(renderer.GetStats().CachedCascadeMask == 0xFu);
+				REQUIRE(renderer.GetShadowRanges());
 				for (uint32_t layer = 0; layer < 4; layer++)
+					checkRanges(renderer, layer);
+				if (mode == GPUDrivenMode::Auto)
 				{
-					ReadbackImage ranges;
-					REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
-					CHECK(ranges.Pixels == before[layer]);
+					// A still frame keeps every layer, with its ranges as they were.
+					std::array<std::vector<uint8_t>, 4> before;
+					for (uint32_t layer = 0; layer < 4; layer++)
+					{
+						ReadbackImage ranges;
+						REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
+						before[layer] = ranges.Pixels;
+					}
+					RenderToImage(renderer, scene, camera);
+					CHECK(renderer.GetStats().CachedCascadeMask == 0xFu);
+					for (uint32_t layer = 0; layer < 4; layer++)
+					{
+						ReadbackImage ranges;
+						REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), ranges, 0, layer));
+						CHECK(ranges.Pixels == before[layer]);
+					}
+					// The mover's second step draws the last cascade alone (its first draws all: its old bounds were not followed
+					// before): one layer of the second texture is drawn, the others are kept, and each layer's ranges are its map's.
+					for (int step = 0; step < 2; step++)
+					{
+						mover.GetComponent<TransformComponent>().Translation.x += 3.0f;
+						mover.MarkModified<TransformComponent>();
+						RenderToImage(renderer, scene, camera);
+						CHECK(renderer.GetStats().CachedCascadeMask == (step == 0 ? 0u : 0x7u));
+						for (uint32_t layer = 0; layer < 4; layer++)
+							checkRanges(renderer, layer);
+					}
+					ReadbackImage lastRanges;
+					REQUIRE(Renderer::ReadTexture(renderer.GetShadowRanges(), lastRanges, 0, 3));
+					CHECK(lastRanges.Pixels != before[3]); // The mover moved in it
 				}
 			}
+		}
+		// Ultra's size, where a gather's coordinates have the fewest bits to spare: the last cascade, whose square is the largest.
+		if (Renderer::GetGraphicsDevice().GetInfo().MaxTextureDimension2D >= 8192)
+		{
+			SceneRenderer renderer(OneCascade(1, ShadowMapResolution::Size8192));
+			renderer.SetViewportSize(128, 128);
+			RenderToImage(renderer, scene, camera);
+			REQUIRE(renderer.GetShadowMapLayer(0).Texture);
+			if (renderer.GetShadowMapSize() == 8192)
+				checkRanges(renderer, 0, 1);
+			else
+				MESSAGE("skipped: the device refuses a map of 8192 texels");
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

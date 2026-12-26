@@ -21,6 +21,7 @@ namespace Strata
 
 	class RenderScene;
 	class Scene;
+	struct GraphicsDeviceInfo;
 
 	// What the viewport shows: the scene as rendered, colored by what the streaming pillars do to it, its motion, its sun's
 	// shadow cascades, or a lighting view (SceneRenderOptions::LightingView, in SceneLightingView's order).
@@ -52,14 +53,17 @@ namespace Strata
 		// What the frame's culling left out, as boxes (SceneRenderOptions::ShowCulled), and the edges of the triangles it drew
 		// (SceneRenderOptions::ShowWireframe).
 		Culled,
-		Wireframe
+		Wireframe,
+		// The light a path tracer finds in the scene, grainy at first and clean while nothing moves
+		// (SceneRenderOptions::PathTracing): on GPUs with ray tracing, the normal picture elsewhere.
+		PathTraced
 	};
 
 	// The lighting view a debug view shows (SceneLightingView::None for the others).
 	SceneLightingView GetLightingView(ViewportDebugView view);
 
 	// "none", "streaming", "lod", "mip", "motion", "shadows", "lighting", "ao", "indirect", "luminance", "albedo", "voxels", "gi",
-	// "open", "probes", "specular", "diffuse", "clusters", "culled", "wireframe" (the names commands and the saved viewport state use).
+	// "open", "probes", "specular", "diffuse", "clusters", "culled", "wireframe", "pathTraced" (the names commands and the saved viewport state use).
 	const char* ViewportDebugViewToString(ViewportDebugView view);
 	std::optional<ViewportDebugView> ViewportDebugViewFromString(std::string_view name);
 
@@ -90,6 +94,9 @@ namespace Strata
 		glm::vec4 NavMeshFill = { 0.30f, 0.56f, 0.88f, 0.5f };
 		glm::vec4 NavMeshEdge = { 0.30f, 0.56f, 0.88f, 0.25f };
 		glm::vec4 NavMeshBorder = { 0.30f, 0.56f, 0.88f, 1.0f };
+		// The ground of its doors: shut (Cinnabar: no agent passes) and open (Malachite).
+		glm::vec4 NavDoorShut = { 0.90f, 0.33f, 0.29f, 0.6f };
+		glm::vec4 NavDoorOpen = { 0.24f, 0.75f, 0.55f, 0.6f };
 		// While the game plays: the way each NavAgent still has to go (its path's corners).
 		glm::vec4 NavAgentPath = { 0.93f, 0.76f, 0.25f, 1.0f };
 		// The shadows view's ramp (SceneRenderOptions::ShadowViewColors): at most one screen pixel per shadow texel, two, and four
@@ -150,6 +157,19 @@ namespace Strata
 	// The note under the probes view: cascade 0's live and dead probes (dead ones, inside solids, are drawn dark red) and the
 	// field's size, as "probes 92160, dead 4210 (red); field 24 x 20 x 24 m"; "No GI" without a layout.
 	std::string GetProbeLegendNote(const SceneRendererGPUStats& stats, const GlobalIlluminationLayout* layout);
+
+	// The note over the path-traced view, a line each: how far its picture is, what it waits for, what this scene has that it leaves
+	// out (PathTracing::DescribeMissing) and that waiting does not bring it. `coarseTextures`: ViewportRenderer::CountTexturesBelowWanted.
+	// `showNormal`: the view is flipped to the normal picture, which `flipKey` (null without one) flips to and back. `unavailable`:
+	// GetPathTracedViewUnavailable, which is then all the note says, as is a picture that could not be made.
+	std::string GetPathTracedLegendNote(const SceneRendererStats& stats, uint32_t coarseTextures, bool showNormal, const char* flipKey,
+		std::string_view unavailable);
+	// The textures the path-traced view still waits for: those of materials rays can meet that are loading, and `coarseTextures`.
+	uint32_t CountPathTracedWaitingTextures(const SceneRendererStats& stats, uint32_t coarseTextures);
+	// Why a device draws no path-traced view, a sentence for people; empty when it does.
+	std::string GetPathTracedViewUnavailable(const GraphicsDeviceInfo& device);
+	// The same of the editor's device; empty without one, which draws no view at all.
+	std::string GetPathTracedViewUnavailable();
 
 	// Builds what a debug view draws over the viewport image for one frame: SceneRenderOptions::EntityTints (the drawn
 	// entities' colors) and, in the streaming view, placeholder boxes for entities whose mesh is not there to draw. Works on

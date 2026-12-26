@@ -7,17 +7,22 @@ Strata keeps two kinds of settings apart:
 - **Preferences** belong to you. They hold for every project you open on this computer and never reach a game: the code
   editor that opens your scripts, for example.
 
-This guide is for people working in the editor; how the engine keeps them is in the engine's source, in
-`Docs/DeveloperGuide.md` ("Project settings", "Preferences").
+This guide is for people working in the editor; [DeveloperGuide.md](../DeveloperGuide.md#project-settings) ("Project
+settings", "Preferences") says how the engine keeps them.
 
 ## Project Settings
 
 **File > Project Settings...** opens a panel beside the Scene view. A list of pages on the left (type in its search field
 to find a page or a field), the selected page on the right:
 
-- **Game**: the scene the game starts with, and the scene it plays while that one loads in the exported game (a loading
-  screen). Pick each from the project's scenes. Below them, who the game is: its **Title** (shown in the exported game's
-  window bar and in its messages; empty uses the project's name), its **Version** (such as `1.0.0`: up to four numbers
+- **Game**, first its **Project Name**, with **Rename...**: the name is the project file's, the exported game's and the
+  one of the folder its players' saves, options and controls go into. When this computer has saves of the exported game
+  under the old name, the dialog says where they are: the renamed game starts without them, unless you rename that folder
+  too.
+- **Game**, below the name: the scene the game starts with, and the scene it plays while that one loads in the exported
+  game (a loading screen). Pick each from the project's scenes. Then who the game is: its **Title** (shown in the exported
+  game's window bar and in its messages; while it is empty the field shows the project's name in grey, which the game
+  uses), its **Version** (such as `1.0.0`: up to four numbers
   separated by dots), the **Company** that makes it and a **Copyright** line, and its **Icon**: a texture of the project
   made from a PNG, JPEG, TGA or BMP image, at least 256 x 256 pixels and square (a narrower image is centered on
   transparent pixels). A texture inside a model cannot be the icon: import its image as a texture of its own. The
@@ -83,26 +88,29 @@ to find a page or a field), the selected page on the right:
   in memory at 1920 x 1080 and 3840 x 2160 and the time its part of the frame takes now in the Scene view; the chosen
   column is highlighted. Pick a **Preset** with the chips above it: **Low** (smaller shadow maps, three sun shadow
   cascades, four point and spot lights with shadows, coarser levels of detail, lighter ambient occlusion, no
-  screen-space reflections and no motion blur: for older or integrated GPUs), **Medium** (Strata 0.6.0's shadow map
+  screen-space reflections, one planar reflection at half size and no motion blur: for older or integrated GPUs), **Medium** (Strata 0.6.0's shadow map
   sizes and sample counts, screen-space reflections at half resolution, only with TAA), **High**
   (the default: smoother wide sun penumbrae at every size, sharper sun shadows with a fifth cascade near the camera,
   320 MiB of shadow maps per view instead of 64 below 1440 rows and 1.25 GiB from them, denser ambient occlusion,
   sharper reflections of the sky, 512 texels per face instead of 256, and screen-space reflections traced on every
   pixel with any anti-aliasing,
-  about 232 MiB of video memory per view at 3840 x 2160 instead of 79) or **Ultra** (sharper shadows everywhere, larger
-  point and spot light shadows, finer levels of detail, the densest ambient occlusion and longer screen-space reflection
-  rays: for large GPUs), or **Custom** to set each value yourself in the table's Custom column (the shadow resolution,
+  about 232 MiB of video memory per view at 3840 x 2160 instead of 79, and two planar reflections at once) or **Ultra** (sharper shadows everywhere, larger
+  point and spot light shadows, finer levels of detail, the densest ambient occlusion, longer screen-space reflection
+  rays and planar reflections at full size: for large GPUs), or **Custom** to set each value yourself in the table's Custom column (the shadow resolution,
   the number of cascades, the point and spot lights' shadow atlas and largest tile, how many of those lights cast
   shadows, the level-of-detail error, the smallest size drawn, the shadow filter quality: taps of the sun's wide
   penumbrae (rect lights take twice as many), the point and spot shadows' softness, the contact shadows' steps, the
   ambient occlusion's quality, the sky reflections' resolution, the
-  screen-space reflections, and the motion blur's samples: Low has none, Medium 8, High 12, Ultra 16, for scenes whose
+  screen-space reflections, how many planar reflections show at once and at what size (one or two at half size, two at
+  full size, or none), and the motion blur's samples: Low has none, Medium 8, High 12, Ultra 16, for scenes whose
   Post Process turns motion blur on): choosing a preset keeps your Custom values for when you come back, and editing
   the column under a preset switches to Custom from the values it shows (your earlier Custom values, or that preset's
   when you have none). Five rows are the same under every preset, for players' comfort and preference, listed under
   **Players' choices**: **Anti-aliasing** (Scene: the Post Process's method; or Off, FXAA, TAA, Morphological),
   **Motion blur** (Scene: as the Post Process says; Off: never), **Depth of field** (Scene: as the camera's lens says;
   Off: everything in focus), **Film grain** and **Chromatic aberration** (Scene: as the Post Process says; Off: never).
+  While the preset is High, an exported game starts each player with what suits their graphics card
+  ([What a player starts with](Graphics.md#what-a-player-starts-with)); every other choice is what all players start with.
   No setting draws below the screen's resolution, and a scene's own settings (its lights, Post Process and sky) are never
   changed: a preset only decides how finely they are drawn, and what costs too much at Low (screen-space reflections,
   motion blur) is left out.
@@ -139,6 +147,14 @@ them back on the same page. **Close** or Escape closes the window.
 
 - **External Editor** (also **Scripts > External Editor...**): the program that opens your script files, from the
   Problems panel, crash reports and New Script. See [Your code editor](Scripting.md#your-code-editor).
+- **Blender**: the Blender that Strata opens your characters in to change their animations. Strata looks for one when you
+  open the page and uses the newest it finds, which needs to be 4.5 or newer; click another in the list to use that one.
+  If yours is somewhere else, name it under **Another Blender** (the program, Blender.app or the folder it is in; a path copied
+  from the file manager works with its quotes) or pick it with **Browse...**. **Search Again** looks for one you installed
+  meanwhile. On Linux, prefer the download from
+  [blender.org](https://www.blender.org/download/) to the Flatpak or Snap, which may not be allowed to read your project. The
+  environment variable `STRATA_BLENDER` wins over this setting: while it is set, the page shows the program it names, and you
+  choose here again once you removed it and restarted Strata.
 - **Interface**: the size of the editor's interface, as a percentage of the size Strata picks for your display
   (**Automatic**). It changes at once and holds when you move the window to another display. Starting the editor with
   `--ui-scale` overrides it for that session. It sizes the editor only, not the game you play in it.

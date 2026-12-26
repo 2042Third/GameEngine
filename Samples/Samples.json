@@ -38,7 +38,7 @@
 		{
 			"Directory": "FirstPerson",
 			"Name": "First Person Kit",
-			"Description": "A start for first-person games: walk, run, jump, look, pick up and throw crates, a lever that unlocks a hinged door, a room lit by a Room Probe, and main, pause and settings menus as prefabs, with rebinding.",
+			"Description": "A start for first-person games: walk, run, jump, look, pick up and throw crates, a lever that unlocks a hinged door, a room lit by a Room Probe, a HUD, saving with Continue, and main, pause and settings menus as prefabs, with rebinding.",
 			"Picture": "Picture.png"
 		}
 	]

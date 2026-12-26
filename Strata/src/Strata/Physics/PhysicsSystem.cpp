@@ -169,6 +169,8 @@ namespace Strata
 	void PhysicsSystem::OnUpdate(Timestep)
 	{
 		ApplyPendingChanges();
+		if (!m_World)
+			return;
 		DispatchCollisionEvents();
 		DispatchJointBreakEvents();
 	}
@@ -800,6 +802,12 @@ namespace Strata
 	{
 		ApplyPendingChanges();
 		return m_World ? m_World->GetJointState(joint) : std::nullopt;
+	}
+
+	PhysicsJointDrive PhysicsSystem::GetJointDrive(Entity joint)
+	{
+		ApplyPendingChanges();
+		return m_World ? m_World->GetJointDrive(joint) : PhysicsJointDrive();
 	}
 
 	std::optional<PhysicsJointFrames> PhysicsSystem::GetJointFrames(Entity joint)

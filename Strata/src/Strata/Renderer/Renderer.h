@@ -20,6 +20,7 @@ namespace Strata
 
 	class AccelerationStructures;
 	class MeshAccelerationStructures;
+	class PipelineCache;
 	class RenderSceneGPUCache;
 	class TextureTable;
 
@@ -54,6 +55,8 @@ namespace Strata
 		static GraphicsDevice& GetGraphicsDevice();
 		static nvrhi::IDevice* GetDevice();
 		static ShaderLibrary& GetShaderLibrary();
+		// The pipelines, binding layouts and specialized shaders every renderer shares.
+		static PipelineCache& GetPipelines();
 		static BindlessTextureTable& GetBindlessTextures();
 		// Stable indices of textures for material data, following their bindless slots (TextureTable).
 		static TextureTable& GetTextureTable();

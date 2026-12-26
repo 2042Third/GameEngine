@@ -212,6 +212,41 @@ TEST_SUITE("Editor.UI.VFX")
 		CHECK(std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min == doctest::Approx(before));
 	}
 
+	TEST_CASE("Ctrl+Z during the drag of an effect's number puts it back: no step, no command, the file unchanged")
+	{
+		VFXEditor rig("UIVFXDragCancel", c_Large);
+		HarnessEditor& editor = rig.Editor;
+		const AssetHandle effect = rig.InspectEffect("Empty");
+		REQUIRE(editor.Click("AssetInspector.Effect.Emitter0.Spawn"));
+		const float before = std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min;
+		const size_t steps = rig.UndoCount();
+		const std::filesystem::path file = editor.Context().GetAssetManager()->GetAbsolutePath(effect);
+		const std::optional<std::string> saved = FileSystem::ReadText(file);
+		REQUIRE(saved.has_value());
+		// Held without having moved, then moved.
+		for (const float distance : { 0.0f, 200.0f })
+		{
+			CAPTURE(distance);
+			const uint64_t latest = editor.Context().GetJournal().GetLatestId();
+			const ImVec2 field = rig.Center("AssetInspector.Effect.Emitter0.Spawn.Rate");
+			rig.Drag(field, ImVec2(field.x + distance, field.y), false);
+			editor.Harness.SetKey(ImGuiMod_Ctrl, true);
+			editor.Harness.SetKey(ImGuiKey_Z, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Z, false);
+			editor.Harness.SetKey(ImGuiMod_Ctrl, false);
+			editor.Frames(1);
+			CHECK(std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min == before);
+			editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+			editor.Frames(2);
+			CHECK(std::get<ParticleValue>(rig.Field(effect, "Spawn", "Rate")).Min == before);
+			CHECK(rig.UndoCount() == steps);
+			CHECK(editor.Context().GetJournal().GetLatestId() == latest);
+			REQUIRE(editor.FramesUntil([&]() { return !editor.Context().HasSavesInFlight(); }));
+			CHECK(FileSystem::ReadText(file) == saved);
+		}
+	}
+
 	TEST_CASE("While the game plays, a dragged and a typed number of the effect editor are one step each, which Ctrl+Z takes back and Ctrl+Y redoes")
 	{
 		VFXEditor rig("UIVFXPlayUndo", c_Large);

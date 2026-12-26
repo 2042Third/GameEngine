@@ -61,15 +61,19 @@ namespace
 	{
 		const char* GPUMedian;
 		const char* GPUP95;
+		const char* AOMedian; // GPU.AO, which the frame's whole time is too coarse to guard
 		const char* WorkMedian;
 	};
 	constexpr FirstPersonMetrics c_FirstPersonHighGI4K = { "PerfGPU.Samples.FirstPersonHighGI4K.GPUBusyMedianMs",
-		"PerfGPU.Samples.FirstPersonHighGI4K.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHighGI4K.FrameWorkMedianMs" };
+		"PerfGPU.Samples.FirstPersonHighGI4K.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHighGI4K.AOMedianMs",
+		"PerfGPU.Samples.FirstPersonHighGI4K.FrameWorkMedianMs" };
 	constexpr FirstPersonMetrics c_FirstPersonHigh1440 = { "PerfGPU.Samples.FirstPersonHigh1440.GPUBusyMedianMs",
-		"PerfGPU.Samples.FirstPersonHigh1440.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHigh1440.FrameWorkMedianMs" };
+		"PerfGPU.Samples.FirstPersonHigh1440.GPUBusyP95Ms", "PerfGPU.Samples.FirstPersonHigh1440.AOMedianMs",
+		"PerfGPU.Samples.FirstPersonHigh1440.FrameWorkMedianMs" };
 
-	// GPU.Shadows of a frame that draws the sun's cascades is about 4 ms, of one that keeps them 0 to 0.3 ms.
-	constexpr double c_KeptShadowsMs = 0.5;
+	// GPU.Shadows of a frame that draws the sun's cascades is 0.4 to 0.9 ms (their depth in two textures below 1 GiB), of one
+	// that keeps them 0 to 0.3 ms.
+	constexpr double c_KeptShadowsMs = 0.35;
 
 	// Starts of the game per attempt at most: a person's hand on the mouse ends the demo, and the run is started again.
 	constexpr uint32_t c_FirstPersonStarts = 3;
@@ -171,7 +175,7 @@ namespace
 		const FirstPersonMetrics& metrics)
 	{
 		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("PerfFirstPerson");
-		Tests::Perf::CheckBudgetsConfirmed({ metrics.GPUMedian, metrics.GPUP95, metrics.WorkMedian }, [&]
+		Tests::Perf::CheckBudgetsConfirmed({ metrics.GPUMedian, metrics.GPUP95, metrics.AOMedian, metrics.WorkMedian }, [&]
 		{
 			const std::filesystem::path perfLog = directory / "Demo.csv";
 			ProcessSpecification process;
@@ -210,6 +214,7 @@ namespace
 			const size_t gpuColumn = RequireColumn(*table, "GPUBusyMs");
 			const size_t fieldColumn = RequireColumn(*table, "GPU.RadianceCascades");
 			const size_t shadowsColumn = RequireColumn(*table, "GPU.Shadows");
+			const size_t occlusionColumn = RequireColumn(*table, "GPU.AO");
 			const size_t loadingColumn = RequireColumn(*table, "LoadingAssets");
 			std::vector<double> work;
 			std::vector<double> intervals;
@@ -217,6 +222,7 @@ namespace
 			std::vector<double> gpuIntervals;
 			std::vector<double> field;
 			std::vector<double> shadows;
+			std::vector<double> occlusion;
 			double elapsedMs = 0.0;
 			double keptShadowsMs = 0.0;
 			size_t loadingFrames = 0;
@@ -231,6 +237,7 @@ namespace
 					gpuIntervals.push_back(interval);
 					field.push_back((*row)[fieldColumn]);
 					shadows.push_back((*row)[shadowsColumn]);
+					occlusion.push_back((*row)[occlusionColumn]);
 					if (shadows.back() < c_KeptShadowsMs)
 						keptShadowsMs += interval;
 				}
@@ -251,11 +258,15 @@ namespace
 				"the sun's shadows were kept for most of the walk: does the game interpolate between fixed steps?");
 			const double gpuMedian = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.5);
 			const double gpuP95 = Tests::Perf::TimeWeightedPercentile(gpu, gpuIntervals, 0.95);
+			const double occlusionMedian = Tests::Perf::TimeWeightedPercentile(occlusion, gpuIntervals, 0.5);
+			REQUIRE(occlusionMedian > 0.0);
 			const double workMedian = Tests::Perf::TimeWeightedPercentile(work, intervals, 0.5);
 			MESSAGE("First Person Kit's demo at High, ", width, " x ", height, ", ", work.size(), " frames in ", elapsedMs / 1000.0, " s: GPU busy median ",
-				gpuMedian, " ms, 95th percentile ", gpuP95, " ms; work median ", workMedian, " ms; the sun's shadows kept for ",
+				gpuMedian, " ms, 95th percentile ", gpuP95, " ms; ambient occlusion median ", occlusionMedian, " ms; work median ",
+				workMedian, " ms; the sun's shadows kept for ",
 				100.0 * keptShadowsMs / elapsedMs, "% of the time");
-			return Tests::Perf::MetricValues { { metrics.GPUMedian, gpuMedian }, { metrics.GPUP95, gpuP95 }, { metrics.WorkMedian, workMedian } };
+			return Tests::Perf::MetricValues { { metrics.GPUMedian, gpuMedian }, { metrics.GPUP95, gpuP95 }, { metrics.AOMedian, occlusionMedian },
+				{ metrics.WorkMedian, workMedian } };
 		});
 	}
 
@@ -339,19 +350,23 @@ TEST_SUITE("PerfGPU.Samples")
 	{
 		// The dearest frame of a game played with the default preset: most of it is the global illumination's field, the sun's
 		// shadows, the ambient occlusion and the opaque pass with the field's gather. Fullscreen: a window of 3840 x 2160
-		// does not fit a display of that size. Measured on the reference machine while nothing else ran, 2026-12-22, the
-		// medians of eight runs: 14.30 ms (13.32 to 14.62), the 95th percentile 16.19 ms (14.62 to 16.72), the main thread's
-		// work 1.07 ms. The runs differ because the field settles at one of two speeds in each process, 5.2 or 6.4 ms (the
-		// driver's choice, it seems): judge a change by several runs of both builds, interleaved. The budgets of the GPU's times
-		// lie 10% above the measurement instead of the usual half: that shows a rise of about 1.4 ms, the ambient occlusion's
-		// whole cost, where half as much again would hide the sun's shadows drawn twice.
+		// does not fit a display of that size. Measured on the reference machine, 2026-12-24, when the ambient occlusion got its
+		// depth levels, the medians of six runs: 10.99 ms (10.23 to 11.26; before them 11.16, 10.73 to 11.47), the 95th
+		// percentile 12.58 ms (10.99 to 13.04), the ambient occlusion 0.93 ms (0.83 to 0.94 in the last three; 1.23 to 1.32 with
+		// the full depth), the main thread's work 1.08 to 1.18 ms (its budget is of 1.07 ms, measured before). The runs differ
+		// because the field settles at one of two speeds in each process, 5.2 or 6.4 ms (the driver's choice, it seems): judge a
+		// change by several runs of both builds, interleaved. The budgets of the GPU's times lie 10% above the measurement
+		// instead of the usual half, which shows a rise of about 1.1 ms; half as much again would hide the ambient occlusion's
+		// whole cost, or the sun's shadows drawn several times. The ambient occlusion's own entry fails when its levels are lost.
 		MeasureFirstPersonDemo(RequireFirstPersonDemo().GameGlobalIllumination, true, 3840, 2160, false, c_FirstPersonHighGI4K);
 	}
 
 	TEST_CASE("The First Person Kit's demo at High at 2560x1440: the GPU's time and the frames' work")
 	{
 		// The kit as it ships, at the first height whose sun shadows are 8192 texels wide at High. Measured like the case
-		// above: 5.48 ms (5.45 to 5.56), the 95th percentile 6.06 ms (6.02 to 6.09), the main thread's work 0.72 ms.
+		// above: 2.11 ms (2.09 to 2.12; before the ambient occlusion's depth levels 2.25), the ambient occlusion 0.53 ms (0.70
+		// with the full depth), the 95th percentile 2.55 ms (2.50 to 2.58) and the main thread's work 0.43 to 0.59 ms (their
+		// budgets are of 2.50 and 0.43 ms, measured before).
 		MeasureFirstPersonDemo(RequireFirstPersonDemo().Game, false, 2560, 1440, true, c_FirstPersonHigh1440);
 	}
 }
