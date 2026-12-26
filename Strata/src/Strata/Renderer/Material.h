@@ -95,6 +95,14 @@ namespace Strata
 		float Thickness = 0.0f;                     // Of the volume behind the surface, in the mesh's units along its normal (0: a thin wall)
 		glm::vec3 AttenuationColor = { 1.0f, 1.0f, 1.0f }; // Linear color white light has after AttenuationDistance in the volume
 		float AttenuationDistance = 0.0f;           // World units; 0: the volume absorbs nothing
+
+		// Water: waves that run over the surface as the scene's time does and tilt the normal it is shaded with, on top of the normal
+		// map (MaterialRipples). They lie on the world's level plane, so they pass over neighboring surfaces without a seam, and fade
+		// on steep ones.
+		float Ripples = 0.0f;         // How steep, 0 to 1
+		float RippleSize = 1.5f;      // Meters: the longest wave; the others go down to a sixteenth of it
+		float RippleSpeed = 1.0f;     // Times the speed real waves of their length have
+		float RippleDirection = 0.0f; // Degrees about the up axis: 0 runs toward +X, 90 toward -Z
 	};
 
 	// Material asset. Stored as JSON (".stmat"):

@@ -87,8 +87,10 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	// `temporal`: its frames have motion vectors, for which the passes have forms of their own.
-	void CheckPreparation(GPUContext& gpu, bool temporal)
+	// `temporal`: its frames have motion vectors, for which the passes have forms of their own. `rippling`: water and box-projected blocks,
+	// with screen-space reflections for `reflections` (whose surface target is there before the mirror shows). The cache is every test's, so
+	// both draw them in a state of their own: double-sided, or mirrored.
+	void CheckPreparation(GPUContext& gpu, bool temporal, bool rippling = false, bool reflections = false)
 	{
 		ScopedJobSystem jobs(2, 1); // The pipelines compile beside the frames, as in a program
 		SceneTestAssets assets;
@@ -97,6 +99,19 @@ namespace
 		FillMirrorScene(assets, scene, poses, glm::vec3(0.0f), c_Flat, false);
 		GetPostProcess(scene).AntiAliasing = temporal;
 		GetPostProcess(scene).AntiAliasingMethod = AntiAliasingMode::TAA;
+		if (rippling)
+		{
+			GetPostProcess(scene).ScreenSpaceReflections = reflections;
+			MaterialProperties water = PerfectMirror();
+			water.Ripples = 0.2f;
+			water.DoubleSided = !reflections;
+			const float side = reflections ? -1.0f : 1.0f;
+			AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(water), glm::vec3(0.0f, -0.02f, 0.0f), "Water").GetComponent<TransformComponent>().Scale = glm::vec3(7.0f * side, 1.0f, 7.0f);
+			MaterialProperties block;
+			block.UVProjection = MaterialUVProjection::BoxObject;
+			block.DoubleSided = !reflections;
+			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(block), glm::vec3(-1.5f, 1.0f, -1.5f), "Block").GetComponent<TransformComponent>().Scale = glm::vec3(side, 1.0f, 1.0f);
+		}
 		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
 		// Decals far below: the scene has some, and neither view does.
 		Entity decal = scene.CreateEntity("Decal");
@@ -109,6 +124,8 @@ namespace
 		SceneRendererSpecification specification = MirrorSpecification();
 		specification.SpreadLightingUpdates = true;
 		specification.TemporalAntiAliasing = temporal;
+		if (reflections)
+			specification.Quality.Reflections = ReflectionsQuality::SpatialHigh;
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Size, c_Size);
 
@@ -472,6 +489,23 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections")
 		if (SkipWithoutClipDistances(gpu))
 			return;
 		CheckPreparation(gpu, true);
+	}
+
+	TEST_CASE("Water's mirror and the box-projected blocks in it are prepared as well, with screen-space reflections and without")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		for (const bool temporal : { false, true })
+		{
+			for (const bool reflections : { false, true })
+			{
+				CAPTURE(temporal);
+				CAPTURE(reflections);
+				CheckPreparation(gpu, temporal, true, reflections);
+			}
+		}
 	}
 
 	TEST_CASE("A mirror that comes once anti-aliasing has changed is drawn all the same")

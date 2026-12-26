@@ -74,6 +74,23 @@ namespace Strata
 			return (bounds.Min[axis] + bounds.Max[axis]) * 0.5f;
 		}
 
+		// Whether a child is the mirror of its parent's surface: a planar reflection that draws nothing itself, laid along the axes of a
+		// parent that draws a mesh (turned freely it would shear). It is as large as that surface, so it goes with it, whatever the other
+		// children do.
+		bool IsMirrorOfParent(Entity parent, Entity child)
+		{
+			if (!parent.HasComponent<MeshRendererComponent>() || !child.HasComponent<PlanarReflectionComponent>() || child.HasComponent<MeshRendererComponent>())
+				return false;
+			const glm::mat3 axes = glm::mat3_cast(child.GetComponent<TransformComponent>().Rotation);
+			for (int column = 0; column < 3; column++)
+			{
+				const glm::vec3 along = glm::abs(axes[column]);
+				if (std::max({ along.x, along.y, along.z }) < BoxResize::c_AlignedCosine)
+					return false;
+			}
+			return true;
+		}
+
 		// The local transform whose matrix is `local` (under its parent), keeping the start rotation exactly when the matrix
 		// only scales along the start's axes (a child kept in place under a parent resized along one of the child's axes, or
 		// turned about it); otherwise the nearest translation, rotation and scale (the translation stays exact).
@@ -364,7 +381,8 @@ namespace Strata
 				layout.m_Boxes.push_back(std::move(box));
 			}
 
-			// Children of resized entities that are not resized themselves keep their place (Children::Keep).
+			// Children of resized entities that are not resized themselves keep their place (Children::Keep), but for the mirrors of their
+			// surfaces: those keep their local transforms, and so stretch with them.
 			if (options.ChildrenMode == Children::Keep)
 			{
 				std::unordered_set<UUID> members;
@@ -372,9 +390,10 @@ namespace Strata
 					members.insert(member.ID);
 				for (const Member& member : layout.m_Members)
 				{
-					for (Entity child : scene.GetEntityByUUID(member.ID).GetChildren())
+					const Entity entity = scene.GetEntityByUUID(member.ID);
+					for (Entity child : entity.GetChildren())
 					{
-						if (members.contains(child.GetUUID()))
+						if (members.contains(child.GetUUID()) || IsMirrorOfParent(entity, child))
 							continue;
 						layout.m_KeptChildren.push_back({ child.GetUUID(), member.ID, child.GetComponent<TransformComponent>(), scene.GetWorldTransform(child) });
 					}

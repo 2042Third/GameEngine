@@ -62,12 +62,6 @@ namespace
 		return properties;
 	}
 
-	void SetMaterial(Entity entity, AssetHandle material)
-	{
-		entity.GetComponent<MeshRendererComponent>().Material = material;
-		entity.MarkModified<MeshRendererComponent>();
-	}
-
 }
 
 TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Blur")

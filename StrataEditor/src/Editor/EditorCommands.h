@@ -231,6 +231,7 @@ namespace Strata
 	void RegisterLightingCommands(EditorCommandRegistry& registry); // lighting.* (EditorLightingCommands.cpp)
 	// lighting.addPlanarReflection and lighting.fitPlanarReflection (Commands/PlanarReflectionCommands.cpp)
 	void RegisterPlanarReflectionCommands(EditorCommandRegistry& registry);
+	void RegisterWaterCommands(EditorCommandRegistry& registry); // lighting.addWater (Commands/WaterCommands.cpp)
 	void RegisterAudioCommands(EditorCommandRegistry& registry); // audio.* (Commands/AudioCommands.cpp)
 	void RegisterVFXCommands(EditorCommandRegistry& registry); // vfx.* (EditorVFXCommands.cpp)
 	void RegisterUICommands(EditorCommandRegistry& registry);      // ui.create, ui.layout, ui.hitTest (EditorUICommands.cpp)

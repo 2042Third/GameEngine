@@ -69,7 +69,7 @@ namespace Strata
 			"when they are all turned alike, else along the world's (the result's space says which): those whose own axis lies along the "
 			"box's stretch, the others only move, so nothing shears; with individually each gets a box of its own and the size. "
 			"Children keep their place in the world (children: keep, the default; their rotation is kept exactly where their axes allow) "
-			"or stretch with their parent (follow). Give the new size or the change of size (delta, negative shrinks); no size goes "
+			"or stretch with their parent (follow); a Planar Reflection laid on its parent always stretches with it. Give the new size or the change of size (delta, negative shrinks); no size goes "
 			"below 1 mm or above 1000 km. Fails without changing anything when an entity has nothing to measure (no mesh or collider, a mesh still "
 			"loading). One undo step (while playing it changes the running copy only). Returns {space, boxes: [{entities, before, after}], "
 			"resized, moved, keptChildren}.",

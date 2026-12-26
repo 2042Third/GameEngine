@@ -62,11 +62,13 @@ namespace Strata
 		constexpr uint32_t c_MaterialTransmissive = 1u << 5;
 		// A box projection: its texture coordinates are meters (but on skinned meshes, which keep theirs).
 		constexpr uint32_t c_MaterialBoxProjected = 1u << 6;
+		// Its draws in the view take the pixel shaders' specialization: box-projected or rippling.
+		constexpr uint32_t c_MaterialViewSpecialized = c_MaterialBoxProjected | (1u << 7);
 		// The GPU's culling reads these flags from the material table (Include/Culling.slang).
 		static_assert(c_MaterialAvailable == RenderData::c_CullMaterialAvailable && c_MaterialDoubleSided == RenderData::c_CullMaterialDoubleSided
 			&& c_MaterialAlphaMask == RenderData::c_CullMaterialAlphaMask && c_MaterialTransparent == RenderData::c_CullMaterialTransparent
 			&& c_MaterialTextured == RenderData::c_CullMaterialTextured && c_MaterialTransmissive == RenderData::c_CullMaterialTransmissive
-			&& c_MaterialBoxProjected == RenderData::c_CullMaterialBoxProjected);
+			&& c_MaterialBoxProjected == RenderData::c_CullMaterialBoxProjected && c_MaterialViewSpecialized == RenderData::c_CullMaterialViewSpecialized);
 
 		// Shadow casters further than this toward the light than a cascade's bounding sphere are flattened onto the cascade's
 		// near plane (ShadowMesh.vert) instead of extending its depth range.
@@ -1061,7 +1063,7 @@ namespace Strata
 					}
 					AppendScreenUse(output.MaterialScreenUses, materialSlot, fraction * viewportHeight, uvPixels);
 					const bool doubleSided = (materialFlags & c_MaterialDoubleSided) != 0;
-					const bool boxProjected = (materialFlags & c_MaterialBoxProjected) != 0;
+					const bool boxProjected = (materialFlags & c_MaterialViewSpecialized) != 0;
 					if (opaqueDraws || transparent)
 						skinnedInstances += skinned ? 1u : 0u;
 					if (transparent)

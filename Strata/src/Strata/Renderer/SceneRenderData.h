@@ -27,6 +27,7 @@ namespace Strata
 		// The box projections (MaterialUVProjection; Include/MaterialTextures.slang's GetMaterialUV): at most one of the two.
 		constexpr uint32_t c_MaterialBoxObject = 64u;
 		constexpr uint32_t c_MaterialBoxWorld = 128u;
+		constexpr uint32_t c_MaterialRipples = 256u; // Moving ripples on its normal (MaterialRipples)
 		// Where MaterialData::MapChannels holds each map's channel (two bits each).
 		constexpr uint32_t c_MaterialRoughnessChannelShift = 0u;
 		constexpr uint32_t c_MaterialMetallicChannelShift = 2u;
@@ -78,7 +79,8 @@ namespace Strata
 			glm::uvec4 LightCounts;              // x: punctual lights in the light buffer, z: decals in the decal buffer (DecalData)
 			glm::uvec4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 			glm::vec4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
-			glm::vec4 TimeParams;                // x: scene time in seconds
+			// x: scene time in seconds, y: the row of SRV 66 the rippling materials' waves begin at (RippleWave)
+			glm::vec4 TimeParams;
 			// x: background mip (blur), y: 1 when the environment is the background; the scene's rooms (RoomList), in frames with haze
 			// or fog: z: 1 when the scene has any, w: how near the camera (meters) no ray from it enters one in view
 			glm::vec4 SkyParams;
@@ -276,10 +278,12 @@ namespace Strata
 			// The channel each map reads (MaterialChannel: 0 R, 1 G, 2 B, 3 A): roughness in bits 0-1, metallic in bits 2-3, occlusion
 			// in bits 4-5 (c_MaterialChannel*Shift).
 			uint32_t MapChannels;
-			// c_MaterialBoxWorld: the material's entry in the renderer's camera offsets (SceneRenderer's box-world table, SRV 66,
-			// RenderSceneGPU::GetBoxWorldSlots); 0 otherwise.
+			// c_MaterialBoxWorld: the material's entry in the renderer's camera offsets (the first rows of SceneRenderer's table of what
+			// materials need per view, SRV 66; RenderSceneGPU::GetBoxWorldSlots); 0 otherwise.
 			uint32_t ProjectionIndex;
-			uint32_t Padding0;
+			// c_MaterialRipples: the material's entry in the waves, c_RowCount rows each, behind those offsets
+			// (FrameConstants::TimeParams.y, RenderSceneGPU::GetRipples); 0 otherwise.
+			uint32_t RippleIndex;
 		};
 		static_assert(sizeof(MaterialData) == 160);
 
@@ -287,6 +291,10 @@ namespace Strata
 		// lies at along each axis, at the material's tiling (MaterialGPU::GetBoxWorldOffset), worked out in double on the CPU so the
 		// projection keeps its precision far from the origin: x of X at the tiling's u, y of Y at its v, z and w of Z at its u and v.
 		using BoxWorldOffset = glm::vec4;
+
+		// A wave of a rippling material (MaterialRipples::Build; behind the box-world offsets in SRV 66): x, y its wave vector along the
+		// world's X and Z (radians per meter), z its height (meters), w its phase at the camera's place at the frame's time.
+		using RippleWave = glm::vec4;
 
 		// A light of the frame's light buffer (scene set SRV 2), u_LightShapes (SRV 57, LightShape) beside it by index. A rect
 		// light's position is its face's center, its range is measured from the face, its color is its luminance (nits) times

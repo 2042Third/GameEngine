@@ -42,7 +42,7 @@ bool SendsRay(int2 pixel, out float depth, out float4 surface)
 	if (reflects && u_Frame.ReflectionParams.x > 1.0)
 	{
 		float3 geometricNormal = normalize(mul((float3x3)(u_Frame.InverseView), OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg)));
-		reflects = GetPlanesLeave(u_PlanarSurfaces[0], GetRelativePosition(pixel, depth), geometricNormal, surface.z) > 0.0;
+		reflects = GetPlanesLeave(u_PlanarSurfaces[0], GetRelativePosition(pixel, depth), geometricNormal, GetMaterialRoughness(surface)) > 0.0;
 	}
 	bool sends = reflects && (SendsLobeRay(pixel) || !HasLobeRays(surface.z));
 	if (!sends)

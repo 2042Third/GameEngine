@@ -9,6 +9,9 @@
 // ST_RAY_HIT_FIELD (defined before the include) compiles the gather of global illumination's field in, for frames that join it;
 // ST_GI_FIELD_NEAR_PROBES with it the near probes'. Without it hits take the reflection probes' and the sky's diffuse light.
 //
+// ST_RAY_HIT_RIPPLES compiles the materials' moving ripples in (AddRipples): the path tracer's, whose picture of water is judged
+// beside the normal view's. Global illumination's rays light water as if it were flat, which their diffuse light does not show.
+//
 // What a hit does not have: ambient occlusion of the screen, decals, and fog, which lies along the ray and is its caller's. Nor does
 // it know a reflection probe's capture, in which the forward pass draws no light surfaces' emission and no highlights
 // (Scene/Forward.frag.slang's CaptureSwitches): nothing that traces runs in one.
@@ -40,7 +43,8 @@ struct HitSurface
 	float3 Albedo;
 	float3 Emission;        // Nits
 	float Metallic;
-	float Roughness;        // Perceptual, as the material says
+	float Roughness;        // Perceptual, as the material says and with HiddenSlopes
+	float HiddenSlopes;     // SurfaceData's: of ripples too short for the ray's footprint
 	float Occlusion;
 	float F0;               // The dielectric's reflectance at normal incidence
 	float Transmission;     // 0 when not transmissive
@@ -106,6 +110,7 @@ HitSurface GetHitSurface(RayHit hit, float3 direction, RayCone cone)
 	surface.Normal = surface.VertexNormal;
 	surface.Metallic = 0.0;
 	surface.Roughness = 1.0;
+	surface.HiddenSlopes = 0.0;
 	surface.Occlusion = 1.0;
 	surface.F0 = material.Absorption.w;
 	surface.Transmission = 0.0;
@@ -138,6 +143,17 @@ HitSurface GetHitSurface(RayHit hit, float3 direction, RayCone cone)
 	TangentFrame frame = GetTangentFrame(uv, vertexNormal, float4(TransformDirection(instance, vertexTangent.xyz), handedness));
 	if (frame.Valid)
 		surface.Normal = ApplyNormalSample(frame, SampleMaterialTextureGrad(material.NormalMap, uv.UV, uv.Dx, uv.Dy).xy, material.NormalScale) * side;
+#ifdef ST_RAY_HIT_RIPPLES
+	if ((material.Flags & ST_MATERIAL_RIPPLES) != 0u)
+	{
+		// Many rays through a pixel average the waves they meet themselves: only what is far smaller than it is taken out.
+		static const float c_RippleFootprint = 0.25;
+		float hiddenSlopes;
+		surface.Normal = AddRipples(material, surface.Normal, surface.Position, footprintX * c_RippleFootprint, footprintY * c_RippleFootprint, hiddenSlopes);
+		surface.Roughness = AddHiddenSlopes(surface.Roughness, hiddenSlopes);
+		surface.HiddenSlopes = hiddenSlopes;
+	}
+#endif
 	surface.Coat.Normal = surface.Normal;
 	if ((material.Flags & ST_MATERIAL_CLEARCOAT) != 0u)
 	{
@@ -292,6 +308,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	surface.Alpha = 1.0;
 	surface.Metallic = hit.Metallic;
 	surface.Roughness = hit.Roughness;
+	surface.HiddenSlopes = hit.HiddenSlopes;
 	surface.Occlusion = hit.Occlusion;
 	surface.Emissive = hit.Emission;
 	surface.F0 = lerp(float3(hit.F0), hit.Albedo, hit.Metallic);

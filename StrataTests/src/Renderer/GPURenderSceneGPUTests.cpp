@@ -2,6 +2,7 @@
 
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "Strata/Renderer/MaterialData.h"
+#include "Strata/Renderer/MaterialRipples.h"
 #include "Strata/Renderer/Mesh.h"
 #include "Strata/Renderer/MeshFactory.h"
 #include "Strata/Renderer/RenderScene.h"
@@ -801,6 +802,70 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		CHECK(mirror.GetBoxWorldSlots().size() == 2);
 		CheckTables(gpu, mirror);
 
+		AssetManager::SetActive(nullptr);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Rippling materials hold entries of the GPU copy's list of ripples, given back when they come to rest")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr AssetHandle c_Lake(0xE121);
+		constexpr AssetHandle c_Pond(0xE122);
+		MaterialProperties lake;
+		lake.Ripples = 0.5f;
+		lake.RippleSize = 2.0f;
+		MaterialProperties pond;
+		pond.Ripples = 0.25f;
+		MaterialProperties still;
+		const std::filesystem::path pack = WriteStreamingPack({
+			StreamingPackAsset { c_Lake, AssetType::Material, "Materials/Lake.stmat", SerializeMaterial(lake) },
+			StreamingPackAsset { c_Pond, AssetType::Material, "Materials/Pond.stmat", SerializeMaterial(still) } });
+		std::string error;
+		const Ref<RuntimeAssetManager> manager = RuntimeAssetManager::Create(pack, &error);
+		REQUIRE_MESSAGE(manager, error);
+		AssetManager::SetActive(manager);
+		REQUIRE(manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(manager->LoadAssetSync(c_Lake));
+		REQUIRE(manager->LoadAssetSync(c_Pond));
+		Scene scene;
+		AddMesh(scene, BuiltinAssets::CubeMesh, c_Lake, glm::vec3(-2.0f, 0.0f, 0.0f), "Lake");
+		Entity pondEntity = AddMesh(scene, BuiltinAssets::CubeMesh, c_Pond, glm::vec3(2.0f, 0.0f, 0.0f), "Pond");
+		const Ref<AssetManagerBase> assets = manager;
+		UpdateMirror(gpu, scene, assets);
+		RenderScene& renderScene = RenderScene::Get(scene);
+		const RenderSceneGPU& mirror = Renderer::GetRenderSceneGPUs().Get(renderScene);
+		const uint32_t lakeSlot = renderScene.FindMaterialSlot(c_Lake);
+		const uint32_t pondSlot = renderScene.FindMaterialSlot(c_Pond);
+		CHECK(mirror.HasRipplingMaterials());
+		REQUIRE(mirror.GetRipples().size() == 1);
+		CHECK(mirror.GetRipples()[mirror.GetMaterialData(lakeSlot)->RippleIndex] == MaterialRipples::GetSettings(lake));
+		CheckTables(gpu, mirror);
+
+		// The lake comes to rest: its entry waits empty, and the pond takes it.
+		REQUIRE(manager->ReplaceLoadedAsset(c_Lake, Material::Create(still)));
+		UpdateMirror(gpu, scene, assets);
+		CHECK_FALSE(mirror.HasRipplingMaterials());
+		REQUIRE(manager->ReplaceLoadedAsset(c_Pond, Material::Create(pond)));
+		UpdateMirror(gpu, scene, assets);
+		REQUIRE(mirror.GetRipples().size() == 1);
+		CHECK(mirror.GetRipples()[mirror.GetMaterialData(pondSlot)->RippleIndex] == MaterialRipples::GetSettings(pond));
+		// Both again; a new strength keeps the entry.
+		REQUIRE(manager->ReplaceLoadedAsset(c_Lake, Material::Create(lake)));
+		pond.Ripples = 0.75f;
+		REQUIRE(manager->ReplaceLoadedAsset(c_Pond, Material::Create(pond)));
+		UpdateMirror(gpu, scene, assets);
+		REQUIRE(mirror.GetRipples().size() == 2);
+		CHECK(mirror.GetMaterialData(pondSlot)->RippleIndex == 0);
+		CHECK(mirror.GetRipples()[0] == MaterialRipples::GetSettings(pond));
+		CHECK(mirror.GetRipples()[mirror.GetMaterialData(lakeSlot)->RippleIndex] == MaterialRipples::GetSettings(lake));
+		CheckTables(gpu, mirror);
+
+		// The pond is let go with its entity: its waves are flat until another material takes the entry.
+		scene.DestroyEntity(pondEntity);
+		UpdateMirror(gpu, scene, assets);
+		CHECK(mirror.GetRipples()[0].Strength == 0.0f);
+		CHECK(mirror.HasRipplingMaterials());
 		AssetManager::SetActive(nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

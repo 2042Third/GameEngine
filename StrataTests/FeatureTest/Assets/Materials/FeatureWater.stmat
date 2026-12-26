@@ -1,0 +1,66 @@
+{
+	"Material": {
+		"AlphaCutoff": 0.5,
+		"AlphaMode": "Opaque",
+		"AttenuationColor": [
+			1.0,
+			1.0,
+			1.0
+		],
+		"AttenuationDistance": 0.0,
+		"BaseColor": [
+			0.02,
+			0.05,
+			0.06,
+			1.0
+		],
+		"BaseColorMap": "0000000000000000",
+		"Clearcoat": 0.0,
+		"ClearcoatMap": "0000000000000000",
+		"ClearcoatNormalMap": "0000000000000000",
+		"ClearcoatRoughness": 0.0,
+		"ClearcoatRoughnessMap": "0000000000000000",
+		"DoubleSided": false,
+		"EmissiveColor": [
+			0.0,
+			0.0,
+			0.0
+		],
+		"EmissiveIntensity": 1.0,
+		"EmissiveMap": "0000000000000000",
+		"IOR": 1.33,
+		"Metallic": 0.0,
+		"MetallicChannel": "R",
+		"MetallicMap": "0000000000000000",
+		"NormalMap": "0000000000000000",
+		"NormalScale": 1.0,
+		"OcclusionChannel": "G",
+		"OcclusionMap": "0000000000000000",
+		"OcclusionStrength": 1.0,
+		"RippleDirection": 30.0,
+		"RippleSize": 0.5,
+		"RippleSpeed": 1.5,
+		"Ripples": 0.3,
+		"Roughness": 0.05,
+		"RoughnessChannel": "R",
+		"RoughnessMap": "0000000000000000",
+		"Specular": 1.0,
+		"Thickness": 0.0,
+		"Transmission": 0.0,
+		"TransmissionMap": "0000000000000000",
+		"UVOffset": [
+			0.0,
+			0.0
+		],
+		"UVProjection": "Mesh",
+		"UVTiling": [
+			1.0,
+			1.0
+		],
+		"Unlit": false
+	},
+	"Strata": {
+		"Format": "Material",
+		"Version": 3
+	}
+}

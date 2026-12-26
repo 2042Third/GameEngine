@@ -307,10 +307,11 @@ float3 ShadeGlobalIlluminationView(uint lightingView, SurfaceData surface, float
 // through their views, Include/LocalShadows.slang) and its rect lights (Include/AreaLights.slang, unshadowed), the reflection
 // probes' and the sky's image-based light (or the constant ambient)
 // and the emission, under the clear coat where the material has one. `metallic` is the material's metalness times its map's,
-// `roughness` the perceptual roughness widened by specular anti-aliasing (main); `diffuseWeight` is the share of the diffuse light the surface scatters (1 - its transmission
-// in the glass variant; 1 elsewhere). The lighting debug views Indirect and AmbientOcclusion return only the indirect light and
+// `roughness` the perceptual roughness widened by specular anti-aliasing (main), `hiddenSlopes` what of it the ripples' waves too small for
+// the pixel make; `diffuseWeight` is the share of the diffuse light the surface scatters (1 - its transmission in the glass variant; 1
+// elsewhere). The lighting debug views Indirect and AmbientOcclusion return only the indirect light and
 // the occlusion that darkens it.
-float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float metallic, float roughness, float3 shadingNormal, float occlusion,
+float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float metallic, float roughness, float hiddenSlopes, float3 shadingNormal, float occlusion,
 	MaterialData material, ClearcoatData coat, float diffuseWeight)
 {
 	SurfaceData surface;
@@ -321,6 +322,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	surface.Alpha = baseAlpha;
 	surface.Metallic = metallic;
 	surface.Roughness = roughness;
+	surface.HiddenSlopes = hiddenSlopes;
 	surface.Occlusion = occlusion;
 	surface.Emissive = emissive;
 	// The split sum's BRDF table at the surface: its specular reflectance of image light and the compensation of its lobe for
@@ -615,21 +617,23 @@ void st_Main()
 	{
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, true);
 		float metallic = clamp(material.Metallic * maps.Metallic, 0.0, 1.0);
-		float3 shadingNormal = GetShadingNormal(material, uv, v_Normal, v_Tangent, st_FrontFacing);
+		ShadingNormal shading = GetShadingNormal(material, uv, v_RelativePosition, v_Normal, v_Tangent, st_FrontFacing);
+		float materialRoughness = clamp(material.Roughness * maps.Roughness, 0.0, 1.0);
 #ifdef ST_DECALS
 		metallic = ApplyDecalValue(metallic, decals.Surface.y, decals.Surface.w);
-		shadingNormal = ApplyDecalNormal(shadingNormal, decals.Normal);
+		float3 shadingNormal = ApplyDecalNormal(shading.Normal, decals.Normal);
+		float3 stillNormal = IsRippling(material) ? ApplyDecalNormal(shading.Still, decals.Normal) : shadingNormal;
 		// The decals' roughness before the widening, which then follows their normals too.
-		float roughness = WidenRoughness(ApplyDecalValue(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), decals.Surface.x, decals.Surface.w),
-			ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z);
+		materialRoughness = ApplyDecalValue(materialRoughness, decals.Surface.x, decals.Surface.w);
+		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(stillNormal), ddy(stillNormal), u_Frame.MaterialParams.z), shading.HiddenSlopes);
 		// The surface's occlusion stays (the cracks under paint are still there), darkened by the decals' own.
 		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength) * decals.Surface.z;
 #else
+		float3 shadingNormal = shading.Normal;
 		// Specular anti-aliasing (MaterialParams.z): the lobe widened by the shading normal's change across the pixel. Derivatives
 		// only of the primitive's interpolants and textures, in a branch on its material (the same for a whole quad), before any
 		// discard: both draw paths shade alike.
-		float roughness = WidenRoughness(clamp(material.Roughness * maps.Roughness, 0.0, 1.0), ddx(shadingNormal), ddy(shadingNormal),
-			u_Frame.MaterialParams.z);
+		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(shading.Still), ddy(shading.Still), u_Frame.MaterialParams.z), shading.HiddenSlopes);
 		float occlusion = lerp(1.0, maps.Occlusion, material.OcclusionStrength);
 #endif
 		ClearcoatData coat;
@@ -652,7 +656,7 @@ void st_Main()
 		if (coat.Strength > 0.0)
 			transmitted *= 1.0 - ClearcoatFresnel(coat, dot(coat.Normal, GetViewVector(v_RelativePosition)));
 #endif
-		color = ShadeLitSurface(albedo, baseColor.a, surfaceEmissive, metallic, roughness, shadingNormal, occlusion, material, coat,
+		color = ShadeLitSurface(albedo, baseColor.a, surfaceEmissive, metallic, roughness, shading.HiddenSlopes, shadingNormal, occlusion, material, coat,
 			diffuseWeight);
 	}
 	else if (lightingView == ST_LIGHTING_VIEW_AMBIENT_OCCLUSION || lightingView == ST_LIGHTING_VIEW_OPEN_SHARE)

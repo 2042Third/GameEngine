@@ -39,6 +39,12 @@ namespace Strata::Tests
 		return mirror;
 	}
 
+	inline void SetMaterial(Entity entity, AssetHandle material)
+	{
+		entity.GetComponent<MeshRendererComponent>().Material = material;
+		entity.MarkModified<MeshRendererComponent>();
+	}
+
 	inline const PlanarReflection& FindReflection(const SceneRenderer& renderer, Entity mirror)
 	{
 		for (const PlanarReflection& reflection : renderer.GetPlanarReflections())

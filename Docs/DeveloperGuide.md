@@ -5704,7 +5704,7 @@ editor, previewed in the Scene view while the scene is edited.
   `lighting.bakeProbes` through the runner; the Sky section's Bake Reflection Probes bakes until settled) with nothing
   selected, in sections that start
   closed with a summary on their headers (`UI::SectionHeader`'s summary: live widgets cost frame time while they are
-  drawn); the Asset tab edits materials (`UI/MaterialEditor`: a drag previews, its release is one undo step) and import
+  drawn); the Asset tab edits materials (`UI/MaterialEditor`: `Material::GetPropertyInfos` with their Section headings, probes `<key>.Section.<Section>`; a drag previews, its release is one undo step) and import
   settings (Apply runs `asset.setImportSettings` through the runner; a draft keeps its edits when the settings change under it,
   by an undo for instance, and follows them in the others; why the last import failed, and its warnings, show
   above them) and previews textures as their content looks, with the stored format and GPU size: draw textures in UI
@@ -6041,6 +6041,10 @@ editor, previewed in the Scene view while the scene is edited.
 - **`lighting.addPlanarReflection`** and **`lighting.fitPlanarReflection`** (`Commands/PlanarReflectionCommands.cpp`, `MayDefer`:
   they wait while the surface's mesh loads) lay a Planar Reflection on a flat face (["Planar reflections in the
   editor"](#planar-reflections-in-the-editor)), one undo step each, refused while playing.
+- **`lighting.addWater`** (`Commands/WaterCommands.cpp`, `MayDefer`: it waits for the built-in plane) makes a lake: a plane of `size` meters
+  (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
+  and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
+  surface under the mouse, so that uneven ground does not show through; under a parent with a mesh it lies as far above that one's top.
 - **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
   probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
   loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
@@ -6296,7 +6300,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   own box that is closed form on the local transform (only the axis's scale and the translation change, exact under any
   parents); in a group box members whose own axis lies along the box's (`IsAligned`: orthogonal columns, one within
   `c_AlignedCosine`) scale along it and the others only move (their center stretched), so nothing shears. Children kept in
-  place (`Children::Keep`, the default) get `inverse(newParentWorld) * oldWorld` fitted to a transform without shear
+  place (`Children::Keep`, the default; not the mirrors of a surface: a Planar Reflection without a mesh, laid along the axes of a parent that has one, stretches
+  with it) get `inverse(newParentWorld) * oldWorld` fitted to a transform without shear
   (`Fit`: the rotation kept exactly when the result has no off-diagonal part, which holds for children aligned with or
   turned about the resized axis; else the nearest TRS, the position exact); `Follow` leaves their local transforms (and
   drops listed entities below another listed one). Sizes stay from `c_MinSize` (1 mm) to `c_MaxSize` (1000 km); a size
@@ -11745,7 +11750,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   `SceneDrawBatch::BoxProjected`, the CPU's sort key bit `SceneDrawKey::c_BoxProjectedShift`, or the GPU-driven buckets' box
   bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`, which double the
   bucket slots, `c_CullBuckets` 1472) takes the pixel shader's
-  specialization (`SceneRenderer::GetBoxSpecialization`), which sets the specialization constant `c_BoxProjectedDraws`.
+  specialization (`SceneRenderer::GetMaterialSpecialization`), which sets the specialization constant `c_MaterialForms`
+  (its bit `ST_MATERIAL_FORM_BOX`; rippling materials share these pipelines: [Ripples](#ripples)).
   Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
   code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
   others run no pixel shader), and scenes without box-projected materials make no box buckets
@@ -11786,8 +11792,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   case checks the float sum against double; the same sum with the camera's tiles in float misses by texels). The offsets
   are per renderer, since renderers of other cameras share the render scene's GPU copy: `RenderSceneGPU` lists the
   box-world material slots (`GetBoxWorldSlots`; `MaterialData::ProjectionIndex` is a material's entry, entries are reused),
-  and `SceneRenderer::UploadBoxWorldOffsets` writes a `float4` per entry (`u_BoxWorldOffsets`, scene layout `t66`) after
-  the frame constants, only when one changed.
+  and `SceneRenderer::UploadMaterialViews` writes a `float4` per entry (the first rows of `u_MaterialViews`, scene layout
+  `t66`; the ripples' waves follow them) after the frame constants, only when one changed.
 - **Streaming and the other consumers.** Box coordinates are in meters, so the texture streamer measures box-projected,
   non-skinned users by their world pixels (`UVPixels = worldPixels`, the tiling applied as with Mesh), on the CPU
   (`SceneRendererExtraction`) and in `Cull.comp` alike. The GI voxels read the CPU's means of a material's maps (Global
@@ -11819,6 +11825,47 @@ samples}` and `viewport.comparePathTraced` are its only users.
   `GPU.RenderSceneGPU`'s box-world entries (taken, given back, reused), `Renderer.Material` (the document, the flags,
   the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
   material, and the feature project's Box object wall and Box world steps.
+
+### Ripples
+
+- `Ripples` (0 to 1, how steep), `RippleSize` (meters, the longest wave), `RippleSpeed` (times real water's) and
+  `RippleDirection` (degrees about up from +X) make a lit material's surface shade as water in a breeze
+  (`Renderer/MaterialRipples`). The mesh stays flat: only the normal tilts. The new keys kept the material's version, since an older
+  reader that ignores them draws the same surface at rest.
+- **The waves** are sums of 16 cosines over the world's XZ plane: lengths from `RippleSize` down to a sixteenth, ways up to 80 degrees
+  to either side of the direction, all equally steep, each at the speed deep water gives its length (gravity and surface tension).
+  `Ripples` 1 is a root mean square slope of 0.3 (`c_SteepestSlope`). Three gusts, slow cosines 8 to 26 times as long that drift at the longest waves' group
+  speed (`BuildGusts`), make them all steeper here and flatter there: 16 even waves read as brickwork from above. Golden-ratio fractions choose them, so no two line up and no tile
+  repeats, which two scrolling normal maps would. `MaterialRipples::Build` works each phase out in double, with the camera's place and
+  the time in it: 20 km out and hours later they are as fine as at the start. Neighboring surfaces continue each other's waves; steep ones show none.
+- **Time is the scene's** (`Scene::GetTime`): the edited scene, a paused game and tests hold it still, and frames of a paused game are equal.
+- **One normal for everything:** `GetShadingNormal` (`Include/MaterialTextures.slang`) adds the waves after the normal map, so the
+  prepass's surface target (planar and screen-space reflections, ambient occlusion) and the forward pass's light bend alike; the path tracer adds the same
+  (`ST_RAY_HIT_RIPPLES`), and starts its picture again as they move. GI's rays light water as if it were flat.
+- **What a pixel cannot show becomes roughness.** Each wave is filtered by a Gaussian half a pixel wide over the pixel's footprint, and the
+  slopes that takes away widen the specular lobe (`AddHiddenSlopes`): a lake far away is a broad glitter path, neither a mirror nor sparkling
+  noise. Slopes are spread as Gauss spread them, without GGX's long tails, so the sun's highlight takes the hidden slopes' share of its width from Beckmann's
+  distribution (`DistributionHiddenSlopes`, `SurfaceData::HiddenSlopes`); GGX alone lit the glitter path of a low sun up to 4.5 times too bright where a wave is a few
+  pixels long. Its **light** is the finely drawn one's within a fifth there, on the path and beside it, and within a tenth from far away.
+- **No cost for others.** Rippling materials draw with the box-projected ones' buckets, sort key bit and pipelines ("No cost for Mesh" above:
+  `BoxProjected` there means either), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::Ripples`) only while the scene
+  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one makes those pipelines, 11 ms in one frame for the two of a scene of blocks; after that
+  400 box-projected cubes at 4K cost 0.01 ms more with a rippling pond beside them than with a still one. A moving lake that fills most of a 4K view at High costs 0.5 to
+  0.6 ms more than the same one flat (`PerfGPU.Renderer.RipplesLakeHigh4K`, RTX 5090), four fifths of it where its reflection is found and followed.
+- **Per view:** each renderer writes `MaterialRipples::c_RowCount` rows for each rippling material (`GetRipples`, by
+  `MaterialData::RippleIndex`) behind the box-world offsets in `u_MaterialViews`, from row `FrameConstants::TimeParams.y` on: the waves, then how far each turned since the
+  view's previous frame (`BuildTurns`), then the gusts. A mirrored view's own camera has its own rows.
+- **Motion:** [Planar reflections](#planar-reflections) ("Nothing smears"). For it the prepass writes a mark in place of the metallic factor into the surface
+  target's w (`MarkRipples`, the first 31 rippling materials; later ones are followed as if their waves stood): the material's `RippleIndex`, its metallic
+  factor in thirds and its own roughness in fifteenths, which z holds widened by the hidden slopes. Read them with `GetSurfaceMetallic` and `GetMaterialRoughness`, never `surface.w`: a
+  plane claims water by the latter, so that a windy lake keeps its reflection to the horizon.
+- **Water in the editor** (`lighting.addWater`, Shift+A > Water: `Commands/WaterCommands.cpp`) is a scaled plane with an opaque, dark material of the project
+  and a Planar Reflection fitted to it, which the Resize tool stretches with it ([Shaping](#shaping)). `Materials/Water.stmat` is an asset, not a built-in, because it is there to be changed; lakes share it
+  while it is as it was made. Transparent water, waves that move the surface, foam and shallows are not there yet.
+- **Tests:** `Renderer.MaterialRipples` (the waves' statistics, speeds, precision, odd values), `GPU.SceneRenderer.Ripples` (light and the surface target
+  against the waves worked out on the CPU, both draw paths, 20 km out, far water, two lakes beside box-world blocks, blended and clear water and water under a decal, the path tracer; a low sun's glitter, a box in a rough lake,
+  a wall behind a windy one, a closed room's floor and the flicker with temporal anti-aliasing),
+  `GPU.RenderSceneGPU`'s list, `GPU.SceneRenderer.PlanarReflections.Motion`, `Editor.Water`, `Editor.UI.Daily.Water`, and the feature project's Feature Water.
 
 ### Decals
 
@@ -11958,7 +12005,7 @@ samples}` and `viewport.comparePathTraced` are its only users.
   planes (`SceneRenderOptions::PlanarReflections`), and one that stops being it lets their memory go.
 - **Surfaces take the pictures** in `Effects/PlanarSurfaces.comp` (`SceneRendererPlanarSurfaces.cpp`), at full resolution in a target
   of its own that the forward pass reads where it reads screen-space reflections (SRV 18). In a frame that shows a plane the prepass
-  writes the surface target (shading normal, roughness, metallic) in every quality, also without motion vectors
+  writes the surface target (shading normal, roughness, metallic, and in it a rippling material's mark) in every quality, also without motion vectors
   (`DepthPrepassSurfaceStill` forms); a frame without one costs nothing and compiles nothing. A pixel's view ray is reflected about the
   plane, bent by the normal map as the surface's normals say times `Distortion`, and followed to where the picture's own depth says it
   meets something: a flat mirror's ray stays on one texel, whose center it finds exactly in a picture of the view's size; a ripple moves what
@@ -11993,8 +12040,10 @@ samples}` and `viewport.comparePathTraced` are its only users.
   it stands for is where it meets something. How far that is says the mean around it, never one texel, so outlines do not show in the blur
   and nothing appears twice; a table's foot is sharp in a waxed floor and its top is not. `Effects/PlanarPicture.comp` writes the levels they read
   from the picture's half size on, of what belongs to the mirror alone: the light (`PlanarReflection::Blurred`) and how near it is
-  (`PlanarReflection::Nearness`: 1 on the plane, 0 for the sky, averaged by its sixth power so that a near thing counts before a far one),
-  both with the share of the texel that counts. As many levels are written as `MaxRoughness` can read. Under half a texel of blur one
+  (`PlanarReflection::Nearness`: 1 on the plane, 0 for the sky; the means of its sixth and seventh powers and of itself), both with the share of the
+  texel that counts. The sixth power lets a near thing count before a far one, and the seventh tells its nearness from its share of the place
+  (`GetWideNearness`). Where a ray's wide place holds near and far things the ray looks at the near ones first, and at the far ones as far as the picture
+  shows nothing near there and nothing near hides them: a box in a wide lake so leaves no rectangle of its own on the water behind it. As many levels are written as `MaxRoughness` can read. Under half a texel of blur one
   sharp read is all. Against the integral of the microfacets over a hard edge the error is at most 0.055 (rms, of 1) up to roughness 0.35;
   against a path-traced picture a lit streak is within about a tenth of its peak and the contrast of slats within 0.07 up to 0.4.
 - **The mirror's own surface occludes** what stands on it, though the mirrored view leaves it out: `AODenoise`'s form for views with a clip
@@ -12006,7 +12055,11 @@ samples}` and `viewport.comparePathTraced` are its only users.
   instances and joints, its own previous camera), and `Effects/PlanarSurfaces.comp` (its `ST_PLANAR_MOTION` form) writes where each pixel's
   reflected image was a frame ago: the picture's motion turned left to right, which holds the camera's, the mirror's and the thing's. On a
   rippled surface it then looks for the place whose ripples showed the same thing then, from the previous frame's camera and where the plane
-  was (`FollowRipples`: two steps of Newton's method; the ripples stay on the surface). The resolve's planar form
+  was (`FollowRipples`: two steps of Newton's method; a normal map's ripples stay on the surface, moving [ripples](#ripples) are
+  taken back to where their waves stood, `GetPreviousNormal`). Waves fold the picture, and what a pixel shows may have been nowhere: where the place found misses it by
+  more than a pixel, the reflection is lost (`ST_LOST_REFLECTED_MOTION`) and the resolve takes four fifths of the pixel from this frame, as far as the reflection is what
+  the pixel shows, through a filter that takes the frame's jitter out (`GetFrameAlone`). The whole history washed moving water out to 1.8 times one frame's error; one
+  jittered sample of the frame alone flickered 1.7 times as much as no anti-aliasing. Now it is at most 1.5 times the error and 1.1 times the flicker. The resolve's planar form
   (`PostProcess/TAA.comp`, `ST_PLANAR_REFLECTIONS`) takes its history from there as far as the reflection is what the pixel shows
   (`GetReflectionFollow`: by the squares of what either would miss, so that a dark floor whose reflection is a small part of its light keeps to
   its own texture) and from the surface's own motion otherwise, which the edges of what stands before a mirror take whole: they are anti-aliased

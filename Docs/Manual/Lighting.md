@@ -490,6 +490,30 @@ points out of the mirror.
   one. Thin things, a wire or a far pole, may flicker in it at half size. Rough floors do not need it.
 - A lamp shows as its bulb in a mirror. A light without any bulb or fixture shows nothing there, as it does when you look at it.
 
+## Water
+
+In the Scene view point the mouse at the ground and choose **Shift+A > Water**: a lake of 20 x 20 m with ripples and its true reflection. **Ctrl+Z**
+takes all of it back. Make it any size with the Scale or the Resize tool or by its Dimensions: the reflection goes with it, and the ripples keep their
+size. Press Play to see them move; in the edited scene and while the game is paused they rest. What you change in the material while playing stays.
+
+The lake is a flat plane, 5 cm over the ground you pointed at, and everything above it stands out of the water. A shore takes ground that is lower there:
+model a hollow in Blender and import it ([Importing](Importing.md)), or stand banks around the lake, blocks or rocks that reach below its surface. Nothing
+collides with it, so a character walks on the bed. Seen from below there is no water: keep the camera above it, or keep players out with a collider.
+
+How the water looks is in its material, `Materials/Water.stmat`, which all lakes of the project share until you change it; the next lake then gets
+its own. Under **Edit material**, below the **Ripples** heading at its end:
+
+- **Ripples** is the wind: 0.1 a pond, 0.2 (as made) a breeze, 0.5 a windy lake, 1 as steep as it goes.
+- **Ripple Size** is the length of the longest waves in meters: 0.3 for a puddle, 1 for a pond, 2 to 5 for a lake. Gusts, many times that long, make them
+  steeper here and flatter there.
+- **Ripple Direction** is where the wind drives them, **Ripple Speed** how fast against real water (1).
+- **Base Color**, at the material's top, is what the depth looks like: near black for a deep lake, a brown green for a muddy one.
+
+The water is opaque: its bed does not show through. For water seen through, a glass of it or a pool's tiles, use a material with **Transmission**
+([Materials](Materials.md)), which shows no planar reflection yet. The reflection has the limits and the cost of any
+[planar reflection](#planar-reflections): one at once at Low and Medium, two at High and Ultra, and none from farther than its **Max Distance** (500 m for a lake).
+A lake beyond them, or with its Planar Reflection deleted, takes its light from the sky and the probes: it ripples, and shows nothing of what stands around it.
+
 ## Materials that keep their energy
 
 A rough metal scatters the light it receives between the tiny facets of its surface before it leaves; Strata counts that

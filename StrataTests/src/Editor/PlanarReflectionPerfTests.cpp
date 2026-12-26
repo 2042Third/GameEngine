@@ -12,6 +12,8 @@
 
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/BuiltinAssets.h>
+#include <Strata/Core/Timestep.h>
+#include <Strata/Renderer/Material.h>
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererQuality.h>
@@ -250,6 +252,70 @@ TEST_SUITE("PerfGPU.Renderer")
 					return values;
 				});
 			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// Statistic: the median difference of the frames' GPU times over the runs in turn of the same lake, rippling and flat, both with their mirror.
+	TEST_CASE("What moving ripples cost a lake that fills most of a 4K view of the showcase at High")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: the device has no clip distances");
+			return;
+		}
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			ShowcaseMirrors showcase;
+			Scene& scene = showcase.Sample.GetScene();
+			MaterialProperties water;
+			water.BaseColor = glm::vec4(0.012f, 0.03f, 0.032f, 1.0f);
+			water.Roughness = 0.03f;
+			water.IOR = 1.33f;
+			const AssetHandle flat = AssetManager::GetActive()->AddMemoryAsset(Material::Create(water), {});
+			water.Ripples = 0.2f;
+			water.RippleSize = 2.0f;
+			const AssetHandle rippling = AssetManager::GetActive()->AddMemoryAsset(Material::Create(water), {});
+			Entity lake = scene.CreateEntity("Measured lake");
+			constexpr float c_Height = 0.3f; // Over the whole apron
+			lake.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, c_Height, 0.0f);
+			lake.GetComponent<TransformComponent>().Scale = glm::vec3(60.0f, 1.0f, 60.0f);
+			lake.MarkModified<TransformComponent>();
+			lake.AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::PlaneMesh;
+			scene.OnRuntimeStart(); // The waves run with the scene's time
+			const auto draw = [&](AssetHandle material)
+			{
+				MeshRendererComponent& surface = lake.GetComponent<MeshRendererComponent>();
+				if (surface.Material != material)
+				{
+					surface.Material = material;
+					lake.MarkModified<MeshRendererComponent>();
+				}
+				scene.OnUpdateRuntime(Timestep(1.0f / 60.0f));
+				REQUIRE(showcase.With->Render(scene, showcase.Camera));
+			};
+			showcase.Settle(gpu, RendererQuality::GetPreset(RendererQualityPreset::High), 1);
+			Entity mirror = showcase.Mirrors.front();
+			mirror.GetComponent<TransformComponent>().Translation.y = c_Height;
+			mirror.GetComponent<PlanarReflectionComponent>().Size = glm::vec2(60.0f);
+			mirror.MarkModified<TransformComponent>();
+			for (int frame = 0; frame < 60; frame++)
+				Perf::MeasureFrames(gpu, 0, 1, [&] { draw(frame % 2 == 0 ? rippling : flat); }); // Their pipelines
+			const std::string key = "PerfGPU.Renderer.RipplesLakeHigh4K";
+			std::vector<std::string> keys;
+			if (Perf::MeasuresGPU())
+				keys = { key };
+			Perf::CheckBudgetsConfirmed(keys, [&]
+			{
+				const Perf::FrameCostDifference difference = Perf::MeasureDifference(gpu, [&] { draw(flat); }, [&] { draw(rippling); });
+				CHECK(showcase.With->GetStats().PlanarReflections == 1);
+				CHECK(scene.GetTime() > 1.0);
+				MESSAGE(key, ": ", difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU");
+				return keys.empty() ? Perf::MetricValues {} : Perf::MetricValues { { key, difference.GPUMs } };
+			});
+			scene.OnRuntimeStop();
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

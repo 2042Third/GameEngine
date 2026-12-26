@@ -29,6 +29,7 @@
 #define ST_MATERIAL_TRANSMISSIVE 32u
 #define ST_MATERIAL_BOX_OBJECT   64u // The box projections (Include/MaterialTextures.slang's GetMaterialUV)
 #define ST_MATERIAL_BOX_WORLD    128u
+#define ST_MATERIAL_RIPPLES      256u // Moving ripples (Include/MaterialTextures.slang's AddRipples)
 
 #define ST_INSTANCE_MIRRORED 1u // Negative determinant: winding and tangent handedness are flipped
 #define ST_INSTANCE_SKINNED  2u // Posed: SkinPalette is the first joint matrix of its palette (the skinned pipelines)
@@ -41,6 +42,40 @@
 static const float c_SurfaceLightMarker = -1.0;
 // The same of an unlit surface's, which reflects nothing but sends light where it is reflected.
 static const float c_SurfaceUnlitMarker = -0.25;
+
+// The pixels of the first c_MarkedRipples rippling materials hold a mark there instead: which waves run over them
+// (MaterialData::RippleIndex), for what follows their planar reflections, the metallic factor, in thirds, and the material's own
+// roughness, in fifteenths, which the target's roughness hides (it holds the slopes a pixel cannot show). A whole number from 2 on,
+// at most 2048, as a half float holds it. Read the factor with GetSurfaceMetallic and that roughness with GetMaterialRoughness.
+static const uint c_MarkedRipples = 31u;
+static const uint c_RippleMarkSteps = 64u; // 4 metallic factors times 16 roughnesses
+
+float MarkRipples(float metallic, float roughness, uint rippleIndex)
+{
+	if (rippleIndex >= c_MarkedRipples)
+		return metallic;
+	uint shares = uint(round(clamp(metallic, 0.0, 1.0) * 3.0)) + 4u * uint(round(clamp(roughness, 0.0, 1.0) * 15.0));
+	return float(2u + rippleIndex * c_RippleMarkSteps + shares);
+}
+
+bool GetMarkedRipples(float marked, out uint rippleIndex)
+{
+	bool rippling = marked > 1.5;
+	rippleIndex = rippling ? (uint(marked) - 2u) / c_RippleMarkSteps : 0u;
+	return rippling;
+}
+
+float GetSurfaceMetallic(float marked)
+{
+	return marked > 1.5 ? float((uint(marked) - 2u) & 3u) / 3.0 : clamp(marked, 0.0, 1.0);
+}
+
+// The roughness of a pixel's material by its texel of the surface target: without the waves a pixel cannot show, which are ripples however
+// far away they are, not a surface too rough for a mirror.
+float GetMaterialRoughness(float4 surface)
+{
+	return surface.w > 1.5 ? float(((uint(surface.w) - 2u) % c_RippleMarkSteps) >> 2u) / 15.0 : surface.z;
+}
 
 #define ST_LIGHT_POINT 0u
 #define ST_LIGHT_SPOT  1u
@@ -91,7 +126,7 @@ struct FrameConstants
 	uint4 LightCounts;              // x: punctual lights in the light buffer, z: decals in the decal buffer (Include/Decals.slang)
 	uint4 ClusterGrid;              // xyz: light clusters along screen x, screen y and depth, w: lights per cluster
 	float4 ClusterDepth;              // Depth slice = log(view depth) * x + y; z, w: near and far view depth
-	float4 TimeParams;                // x: scene time in seconds
+	float4 TimeParams;                // x: scene time in seconds, y: the row of u_MaterialViews the materials' ripples begin at (Include/Ripples.slang)
 	// x: background mip (blur), y: 1 when the environment is the background; the scene's rooms (Include/OutdoorAir.slang), in frames
 	// with haze or fog: z: 1 when the scene has any, w: how near the camera (meters) no ray from it enters one in view
 	float4 SkyParams;
@@ -277,8 +312,8 @@ struct MaterialData
 	float4 Absorption;         // rgb: absorbed per world unit inside a transmissive volume (Beer's law), w: the dielectric's F0 from its IOR
 	uint MetallicMap;
 	uint MapChannels;          // The channel (0 R, 1 G, 2 B, 3 A) of the roughness (bits 0-1), metallic (2-3) and occlusion (4-5) maps
-	uint ProjectionIndex;      // ST_MATERIAL_BOX_WORLD: its entry in u_BoxWorldOffsets (Include/MaterialTextures.slang)
-	uint Padding0;
+	uint ProjectionIndex;      // ST_MATERIAL_BOX_WORLD: its row of u_MaterialViews (Include/MaterialTextures.slang)
+	uint RippleIndex;          // ST_MATERIAL_RIPPLES: its place among the rippling materials there
 };
 
 StructuredBuffer<MaterialData> u_Materials : register(t1);

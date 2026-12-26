@@ -424,6 +424,10 @@ makes one fitted to the room's walls, floor and ceiling and bakes it until settl
 fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
 so set it too on a probe of a closed room you sized by hand. Rooms of older scenes that look foggy have it off:
 `lighting.keepHazeOut` turns it on for every closed room (or `{"entities": [...]}`; one undo step), then bake them again.
+Water: `lighting.addWater {"translation": [x, y, z], "size"?: [20, 20], "parent"?, "name"?}` makes a lake with ripples and its reflection in one
+undo step (y is the water's height: over the bed, below the banks; `size` in world meters under any parent, and without a `translation` it lies on a parent
+mesh's top; `entity.resize` takes the reflection along). Its look is the returned `material`'s: `material.set` with `Ripples` (the wind: 0.1 a
+pond, 0.2 a breeze, 0.5 windy), `RippleSize` (meters), `RippleDirection`, `BaseColor` (the depth). Ripples move in play only (`play.start`).
 A mirror, a polished floor or still water shows a true reflection with a Planar Reflection on its face:
 `lighting.addPlanarReflection {"surface": <id>, "direction"?: [0, 1, 0], "point"?, "viewer"?}` lays one on the mesh's flat face, as
 large as the face (without `surface`: on what is at `point`). It is a child of the surface and moves with it;

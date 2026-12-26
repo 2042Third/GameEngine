@@ -5,23 +5,23 @@
 // a material reads them on a surface (GetMaterialUV): the one projection every pass that samples materials uses (the forward
 // pass, the depth prepass with its entity ids and selection mask, the alpha-masked shadow casters; both draw paths).
 //
-// Box-projected materials draw with pipelines of their own, which set c_BoxProjectedDraws (SceneRenderer::GetBoxSpecialization;
-// the draws' batches and buckets keep the two apart). In every other pipeline GetMaterialUV returns the mesh's coordinates
-// whatever the material says, so the driver drops the box's code, its derivatives and its sampling branches from the shader:
-// with them in, mesh-projected draws took more registers and lost up to 6% of the opaque pass.
+// Box-projected and rippling materials draw with pipelines of their own, which set c_MaterialForms
+// (SceneRenderer::GetMaterialSpecialization; the draws' batches and buckets keep them apart from the others). In every other pipeline
+// GetMaterialUV returns the mesh's coordinates and GetShadingNormal the normal map's whatever the material says, so the driver drops
+// the box's and the ripples' code, their derivatives and sampling branches from the shader: with the box's in, mesh-projected draws
+// took more registers and lost up to 6% of the opaque pass.
 
+#include "Include/Ripples.slang"
 #include "Include/Scene.slang"
 
 // The anisotropy of the material samplers (Renderer.cpp, SceneRenderer.cpp): what the hardware's level of detail divides
 // the longer footprint axis by.
 #define ST_MATERIAL_MAX_ANISOTROPY 16.0
 
-// Whether the pipeline draws box-projected materials (SceneRenderer::GetBoxSpecialization sets specialization constant 0).
-[vk::constant_id(0)] const bool c_BoxProjectedDraws = false;
-
-// The box-world materials' camera offsets (RenderData::BoxWorldOffset), by MaterialData::ProjectionIndex: the renderer's own
-// (SceneRenderer::UploadBoxWorldOffsets), as renderers of one scene have other cameras.
-StructuredBuffer<float4> u_BoxWorldOffsets : register(t66);
+// What the materials a pipeline draws need (SceneRenderer::GetMaterialSpecialization sets specialization constant 0).
+#define ST_MATERIAL_FORM_BOX     1u // Box projections
+#define ST_MATERIAL_FORM_RIPPLES 2u // Ripples: only in scenes with a rippling material
+[vk::constant_id(0)] const uint c_MaterialForms = 0u;
 
 // Where a material's textures are read at a pixel (GetMaterialUV): the tiled and offset texture coordinates; for the box
 // projections also their screen-space derivatives, taken from the projection's own (SampleGrad: the levels of detail do not
@@ -42,7 +42,7 @@ struct MaterialUV
 // its scale (the world matrix's columns; a mirroring transform takes the mirror on its X axis, so no face shows its texture
 // mirrored), with the face's center of a 1 m cube at the texture's center: the built-in cube's six faces read exactly its
 // texture coordinates. Box world measures in the world's axes from the world's origin, the camera's place in each tile coming
-// from u_BoxWorldOffsets, worked out in double, so the projection keeps its precision far from the origin. `positionDx` and
+// from u_MaterialViews, worked out in double, so the projection keeps its precision far from the origin. `positionDx` and
 // `positionDy` are the footprint's axes on the surface: a pixel's derivatives (GetMaterialUV) or a ray's cone
 // (Include/RayHit.slang).
 MaterialUV ProjectMaterialBox(MaterialData material, InstanceData instance, float3 relativePosition, float3 positionDx, float3 positionDy, float3 normal)
@@ -103,7 +103,7 @@ MaterialUV ProjectMaterialBox(MaterialData material, InstanceData instance, floa
 	{
 		// The camera's world position in tiles, but for whole tiles: x of X and z of Z along u (right is X or Z), y of Y and w of
 		// Z along v (up is Y or Z).
-		float4 camera = u_BoxWorldOffsets[material.ProjectionIndex];
+		float4 camera = u_MaterialViews[material.ProjectionIndex];
 		result.UV += float2(dot(right, float3(camera.x, 0.0, camera.z)), -dot(up, float3(0.0, camera.y, camera.w)));
 	}
 	result.Dx = float2(dot(right, positionDx), -dot(up, positionDx)) * tiling;
@@ -121,7 +121,7 @@ MaterialUV ProjectMaterialBox(MaterialData material, InstanceData instance, floa
 MaterialUV GetMaterialUV(MaterialData material, InstanceData instance, float2 texCoord, float3 relativePosition, bool frontFacing)
 {
 	uint projection = material.Flags & (ST_MATERIAL_BOX_OBJECT | ST_MATERIAL_BOX_WORLD);
-	if (!c_BoxProjectedDraws || projection == 0u || (instance.Flags & ST_INSTANCE_SKINNED) != 0u)
+	if ((c_MaterialForms & ST_MATERIAL_FORM_BOX) == 0u || projection == 0u || (instance.Flags & ST_INSTANCE_SKINNED) != 0u)
 	{
 		MaterialUV result;
 		result.UV = TransformUV(material, texCoord);
@@ -289,11 +289,45 @@ float3 GetMappedNormal(uint normalMap, float normalScale, MaterialUV uv, float3 
 	return ApplyNormalSample(frame, SampleMaterialTexture(normalMap, uv).xy, normalScale) * side;
 }
 
-// The normal-mapped normal of a surface (world space), as the forward pass shades it and the prepass's surface target stores
-// it.
-float3 GetShadingNormal(MaterialData material, MaterialUV uv, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
+// A surface's normal tilted by its material's ripples at a camera-relative position (GetRippleSlope). The slopes the footprint hides are
+// returned (`hidden`: the sum of their squares' means): the surface is as much rougher there (AddHiddenSlopes). Steep surfaces keep
+// their normal.
+float3 AddRipples(MaterialData material, float3 normal, float3 relativePosition, float3 positionDx, float3 positionDy, out float hidden)
 {
-	return GetMappedNormal(material.NormalMap, material.NormalScale, uv, vertexNormal, vertexTangent, frontFacing);
+	float2 slope = GetRippleSlope(material.RippleIndex, relativePosition, positionDx, positionDy, hidden);
+	float3 uphill = float3(slope.x, 0.0, slope.y);
+	uphill -= normal * dot(normal, uphill);
+	hidden *= normal.y * normal.y;
+	return normalize(normal - uphill * normal.y);
+}
+
+// Whether a material ripples in a pipeline that draws ripples.
+bool IsRippling(MaterialData material)
+{
+	return (c_MaterialForms & ST_MATERIAL_FORM_RIPPLES) != 0u && (material.Flags & ST_MATERIAL_RIPPLES) != 0u;
+}
+
+// The normal of a surface (world space) as the forward pass shades it and the prepass's surface target stores it: normal-mapped, and
+// tilted by the material's ripples.
+struct ShadingNormal
+{
+	float3 Normal;
+	// Before the ripples: what the roughness is widened by (WidenRoughness). The waves have a filter of their own, whose rest is
+	// HiddenSlopes; their bends counted here too would light water from a sun its facets do not face.
+	float3 Still;
+	float HiddenSlopes; // AddRipples', 0 without
+};
+
+// Takes derivatives of the position in the pipelines of rippling materials: call it as GetMaterialUV.
+ShadingNormal GetShadingNormal(MaterialData material, MaterialUV uv, float3 relativePosition, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
+{
+	ShadingNormal result;
+	result.Normal = GetMappedNormal(material.NormalMap, material.NormalScale, uv, vertexNormal, vertexTangent, frontFacing);
+	result.Still = result.Normal;
+	result.HiddenSlopes = 0.0;
+	if (IsRippling(material))
+		result.Normal = AddRipples(material, result.Still, relativePosition, ddx(relativePosition), ddy(relativePosition), result.HiddenSlopes);
+	return result;
 }
 
 #endif

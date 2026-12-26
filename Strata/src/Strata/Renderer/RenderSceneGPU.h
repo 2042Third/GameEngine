@@ -5,6 +5,7 @@
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/GPUUploadQueue.h"
 #include "Strata/Renderer/MaterialData.h"
+#include "Strata/Renderer/MaterialRipples.h"
 #include "Strata/Renderer/SceneRenderData.h"
 
 #include <nvrhi/nvrhi.h>
@@ -170,7 +171,14 @@ namespace Strata
 		// offset per entry every frame (MaterialGPU::GetBoxWorldOffset of the slot's tiling): renderers of other cameras share
 		// the mirror.
 		static constexpr uint32_t c_NoBoxWorldSlot = ~0u;
-		std::span<const uint32_t> GetBoxWorldSlots() const { return m_BoxWorldSlots; }
+		std::span<const uint32_t> GetBoxWorldSlots() const { return m_BoxWorld.Slots; }
+		// The rippling materials (RenderData::c_MaterialRipples) by their MaterialData::RippleIndex, in the same way: each renderer
+		// works out their waves for its camera and the scene's time every frame (MaterialRipples::Build). Entries no slot holds have
+		// strength 0.
+		std::span<const MaterialRipples::Settings> GetRipples() const { return m_RippleSettings; }
+		bool HasRipplingMaterials() const { return m_Ripples.Used > 0; }
+		// Whether some of them move with the scene's time.
+		bool HasMovingRipples() const;
 		// Changes whenever a buffer is replaced, to a value no mirror had before, but for a mirror that took over a released
 		// mirror's buffers, which takes over their value: binding sets made for another value are made again.
 		uint64_t GetBufferVersion() const { return m_BufferVersion; }
@@ -247,9 +255,17 @@ namespace Strata
 		void BuildMeshEntry(uint32_t slot, AssetHandle mesh, const AssetManagerBase* assets);
 		void BuildMaterial(uint32_t slot, AssetHandle material, const AssetManagerBase* assets);
 		void SetMaterialFlags(uint32_t slot, uint32_t flags);
-		// Lists a box-world material's slot (or takes a slot that is no longer one off the list) and sets its data's
-		// ProjectionIndex.
-		void SetBoxWorldIndex(uint32_t slot, RenderData::MaterialData& data);
+		// The material slots of one kind, each with an index of its own among them for as long as it is of that kind; indices are
+		// reused.
+		struct MaterialList
+		{
+			std::vector<uint32_t> Slots;   // Per index: the material slot, or c_NoBoxWorldSlot
+			std::vector<uint32_t> Indices; // Per material slot: its index (~0: not of the kind)
+			std::vector<uint32_t> Free;    // Indices no slot holds
+			uint32_t Used = 0;
+		};
+		// Lists a slot, or takes it off the list; its index, or nullopt when it is not listed.
+		static std::optional<uint32_t> SetListed(MaterialList& list, uint32_t slot, bool listed);
 		void RemoveTextureUsers(uint32_t slot);
 		// The buffers in BufferSet's order: instances, proxies, palette, mesh table, materials, material flags, light records,
 		// proxy visibility.
@@ -339,9 +355,9 @@ namespace Strata
 		uint32_t m_AlphaMaskedMaterials = 0;
 		std::vector<uint32_t> m_TransparentSlots;
 		std::vector<uint32_t> m_TransparentPositions; // Per material slot: its place in m_TransparentSlots (~0: not listed)
-		std::vector<uint32_t> m_BoxWorldSlots;        // GetBoxWorldSlots
-		std::vector<uint32_t> m_BoxWorldIndices;      // Per material slot: its index in m_BoxWorldSlots (~0: not listed)
-		std::vector<uint32_t> m_BoxWorldFree;         // Entries of m_BoxWorldSlots no slot holds
+		MaterialList m_BoxWorld;                      // GetBoxWorldSlots
+		MaterialList m_Ripples;
+		std::vector<MaterialRipples::Settings> m_RippleSettings; // GetRipples, by m_Ripples' indices
 		GrowingBuffer m_MeshTableBuffer;
 		GrowingBuffer m_MaterialBuffer;
 		GrowingBuffer m_MaterialFlagBuffer;

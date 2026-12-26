@@ -597,7 +597,7 @@ namespace Strata
 		}
 		const bool doubleSided = mirror.HasDoubleSidedMaterials();
 		const bool alphaMask = mirror.HasAlphaMaskedMaterials();
-		const bool boxProjected = mirror.HasBoxProjectedMaterials();
+		const bool boxProjected = mirror.HasBoxProjectedMaterials() || mirror.HasRipplingMaterials();
 
 		// The buckets the frame can have get dense indices, the view's first.
 		const bool mirrored = renderScene.GetStats().MirroredProxies > 0;

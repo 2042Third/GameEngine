@@ -22,7 +22,7 @@ namespace Strata
 	{
 
 		// How a frame draws a material (RenderData::c_CullMaterial*: available, double-sided, alpha-masked, transparent,
-		// transmissive, always with transparent, and box-projected).
+		// transmissive, always with transparent, box-projected and rippling).
 		uint32_t GetFlags(const MaterialProperties& properties);
 		// The MaterialData flags of a projection (RenderData::c_MaterialBoxObject, c_MaterialBoxWorld; 0 for Mesh).
 		uint32_t GetProjectionFlags(MaterialUVProjection projection);

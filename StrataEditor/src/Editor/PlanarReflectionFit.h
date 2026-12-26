@@ -108,6 +108,7 @@ namespace Strata
 			bool RoughnessMapped = false;  // A texture decides the roughness from place to place
 			float Metallic = 0.0f;
 			float Reflectance = 0.0f;      // Of its material seen head-on (0 to 1)
+			bool Rippling = false;         // Water: it is meant to reflect little from above
 			bool SingleMaterial = false;   // The surface draws one material, so another can take its place whole
 			// None: a surface that would show the reflection too goes on past an edge of the rectangle, where the reflection ends.
 			bool Continues = false;
@@ -122,7 +123,8 @@ namespace Strata
 		std::string DescribeEdge(const SurfaceReport& report);
 		// The share of the light the surface reflects toward an eye that sees it under `cosine` of the angle to its normal (Schlick).
 		float GetReflectance(const SurfaceReport& report, float cosine);
-		// Why a plane without a problem shows little from there: the surface is no metal and is seen from the front. Else empty.
+		// Why a plane without a problem shows little from there: the surface is no metal and is seen from the front. Else empty, as
+		// for water, which is no failed mirror.
 		std::string DescribeFaint(const SurfaceReport& report, float cosine);
 
 	}
