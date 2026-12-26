@@ -343,9 +343,11 @@ set_tests_properties(StrataTests.GPU PROPERTIES LABELS "gpu")
 add_test(NAME StrataTests.GPU.GlobalIllumination
 	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-# The same cases with the probes' rays traced against the scene's triangles (on a device that does).
+# The same cases with the probes' rays traced against the scene's triangles (on a device that does; elsewhere it says "skipped: no
+# ray tracing"), without those that no ray changes: the voxels' own and the count of this process's GPU time.
 add_test(NAME StrataTests.GPU.GlobalIlluminationRays
-	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --gi-rays --no-intro=true
+	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination*
+		--test-suite-exclude=GPU.SceneRenderer.GlobalIlluminationVoxels,GPU.SceneRenderer.GlobalIlluminationFrameTime --gi-rays --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 # Each takes about ten minutes in Debug beside other GPU tests, and longer where the graphics card is busy.
 set_tests_properties(StrataTests.GPU.GlobalIllumination StrataTests.GPU.GlobalIlluminationRays PROPERTIES LABELS "gpu" TIMEOUT 3000)

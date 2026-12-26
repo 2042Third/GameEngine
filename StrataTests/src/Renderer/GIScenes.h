@@ -163,8 +163,11 @@ namespace Strata::Tests
 
 	// Which tracer the GI's cases ask for: the march through the voxels, or (the run's --gi-rays) rays against the scene's triangles.
 	// Every case that names a level of the march gets the traced level of the same layout then (GetTracerLevel), so the same cases hold
-	// both; where the physics differs a case states a limit for each (PerTracer). On a device without ray queries the run marches.
+	// both; where the physics differs a case states a limit for each (PerTracer). On a device without ray queries the run would march
+	// again and is skipped (CanRunGIRays: false there, but true where the driver offers ray queries and the device lacks them, so
+	// that the cases fail; without a graphics card the cases say so).
 	void SetGIRays(bool enabled);
+	bool CanRunGIRays();
 	bool IsGIRaysRun();
 	GlobalIlluminationLevel GetTracerLevel(GlobalIlluminationLevel level);
 	template<typename T>

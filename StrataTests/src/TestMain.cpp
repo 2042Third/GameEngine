@@ -1609,7 +1609,11 @@ int main(int argc, char** argv)
 		Strata::Tests::SetGIRays(true);
 
 	doctest::Context context(argc, argv);
-	const int result = context.run();
+	int result = 0;
+	if (HasArgument(argc, argv, "--gi-rays") && !Strata::Tests::CanRunGIRays())
+		std::printf("skipped: no ray tracing\n");
+	else
+		result = context.run();
 
 	Strata::Tests::GPUContext::ShutdownShared();
 	Strata::Log::Shutdown();

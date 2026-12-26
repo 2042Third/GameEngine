@@ -542,7 +542,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// 0.9.0 measures the field at a third (the ruin) and a fifth (Room 1) of the reference from 3.5 m; from 11.5 m the far
 		// wall lies beyond High's field (7.5 m at full weight and a 2 m fade around the camera), so GI on there is the probe's
 		// light. The bounds hold those values. The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
-		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it.
+		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it. With rays the walls read 0.94 and 0.96, the floor 0.98 and
+		// 0.95 and the floor in the field 0.98 and 0.94.
 		// The probe alone (GI off) lights the walls and the floor within 1.4 times the reference (0.11's goal; measured 1.06 to
 		// 1.22). Each face by itself (0.95 to 1.16 in the ruin, 1.10 to 1.44 in Room 1, the window's own wall last) and the
 		// walls' p90 (1.23 and 1.69) are bounded at about 1.1 times the measure. Until 0.11 the whole room took the light of its middle, from bakes that had not settled: the far walls read 2.02
@@ -608,7 +609,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			// GI-1's measures of the characters (the plan): the reference where they stand, for the field's irradiance there.
 			text += DescribeReferenceAt(*tracer, "a skeleton inside the ruin (Skeleton (2))", { -3.0f, 1.0f, -22.0f });
 			text += DescribeReferenceAt(*tracer, "the knight at its start, outside", { 0.0f, 1.0f, 8.0f });
-			check(measure, { 0.30f, 0.30f, 0.29f, 1.28f, 1.35f });
+			check(measure, { PerTracer(0.30f, 0.84f), PerTracer(0.30f, 0.88f), PerTracer(0.29f, 0.88f), 1.28f, 1.35f });
 			text += CheckSpheres(scene, assets, room, { { "the ruin's north-west corner", { -4.5f, 1.2f, -24.5f } },
 				{ "its north-east corner, beside the window", { 4.5f, 1.2f, -24.5f }, 3.4f }, { "near its middle", { 1.0f, 1.2f, -21.5f } } });
 		}
@@ -618,7 +619,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			const AuditRoom room = BuildPuzzleRoom(scene, assets);
 			const AuditMeasure measure = MeasureAuditRoom(scene, assets, room, "\nthe puzzle's Room 1");
 			text += measure.Text;
-			check(measure, { 0.20f, 0.21f, 0.21f, 1.58f, 1.86f });
+			check(measure, { PerTracer(0.20f, 0.86f), PerTracer(0.21f, 0.85f), PerTracer(0.21f, 0.84f), 1.58f, 1.86f });
 			text += CheckSpheres(scene, assets, room, { { "Room 1's south-west corner", { -4.9f, 1.2f, 4.9f } },
 				{ "its north-east corner, beside the window", { 4.9f, 1.2f, -4.9f }, 5.9f }, { "under its ceiling in the north-west", { -4.9f, 3.4f, -4.9f } } });
 		}
@@ -644,10 +645,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// The specular: GI changes none today (the forward join keeps the specular light, Scene/Forward.frag.slang), so GI on
 		// over GI off is 1.00 at both places (25.2 and 9.8 nits) by design: c_MaxSpecularChange guards later joins (a stop is
 		// the plan's line; a few percent shows a change long before it).
-		constexpr float c_MinKnight = 0.31f;
-		constexpr float c_MinSkeleton = 0.24f;
-		constexpr float c_MinKnightMoving = 0.28f;
-		constexpr float c_MinSkeletonMoving = 0.24f;
+		// With rays 0.90, 0.85, 0.88 and 0.86.
+		const float c_MinKnight = PerTracer(0.31f, 0.81f);
+		const float c_MinSkeleton = PerTracer(0.24f, 0.76f);
+		const float c_MinKnightMoving = PerTracer(0.28f, 0.79f);
+		const float c_MinSkeletonMoving = PerTracer(0.24f, 0.77f);
 		constexpr float c_MaxSpecularChange = 0.03f;
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());

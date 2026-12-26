@@ -807,6 +807,12 @@ namespace Strata::Tests
 		s_GIRays = enabled;
 	}
 
+	bool CanRunGIRays()
+	{
+		GPUContext gpu;
+		return !gpu.IsValid() || gpu.GetDevice().GetInfo().SupportsRayQuery || (GPUContext::IsRayTracingWanted() && DriverOffersRayQueries(gpu));
+	}
+
 	bool IsGIRaysRun()
 	{
 		if (!s_GIRays)
