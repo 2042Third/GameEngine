@@ -420,6 +420,8 @@ reaches the application only through `EditorHost`. Details:
   `GTAO.comp`'s loops.
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
   comes from the IOR ([Reflections](Docs/DeveloperGuide.md#reflections)); a light's size never changes its diffuse light.
+- Planes own their pixels (`GetPlaneWeight`): a trace skips what `IsOwnedByPlane` says, and the planes' passes run after
+  the traces ([Planar reflections](Docs/DeveloperGuide.md#planar-reflections)).
 - Rays: shaders trace with ray queries where `GraphicsDeviceInfo::SupportsRayQuery`, and what traces has a way without;
   structures are requested every frame and their addresses hold for one ([Ray
   tracing](Docs/DeveloperGuide.md#ray-tracing)).
