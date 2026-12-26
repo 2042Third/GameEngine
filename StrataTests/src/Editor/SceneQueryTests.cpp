@@ -179,7 +179,7 @@ TEST_SUITE("Editor.SceneQuery")
 		const glm::vec3 normal = glm::normalize(glm::vec3(0.1f, 1.0f, -0.2f));
 		constexpr float c_Reach = 2.0f;
 		std::vector<glm::vec3> points;
-		for (int row = 0; row < 7; row++)
+		for (int row = 0; row < 8; row++) // More than the 64 a mesh is walked for at once
 		{
 			for (int column = 0; column < 9; column++)
 				points.push_back(glm::vec3(-2.03f + 0.61f * static_cast<float>(column), 0.8f, -3.51f + 0.53f * static_cast<float>(row)));
