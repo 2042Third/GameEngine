@@ -99,6 +99,16 @@ Things to know:
 - **Thumbnails.** A box-projected material's thumbnail and preview show it on a block sized to two tiles, not on the
   sphere Mesh materials are shown on.
 
+## Ripples
+
+**Ripples** above 0 makes a surface shade as water in a breeze: light and reflections bend with waves that run over it while the game plays, and the
+surface itself stays flat. **Ripple Size** is the longest wave's length in meters, **Ripple Speed** how fast they run against real water's 1, **Ripple Direction** the way
+they go, in degrees about the up axis (0 is +X, 90 is -Z). They lie on the world, not on the object: scaling it does not stretch them, two planes side by side
+continue each other's, and steep faces show none. They add to a normal map, so a river can keep its own.
+
+The quickest way to use them is **Shift+A > Water**, which makes a lake with its reflection ([Lighting](Lighting.md#water)). For wet ground give a dark, smooth
+material (Roughness 0.05, IOR 1.33) Ripples of 0.05 and a Ripple Size of 0.3.
+
 ## Blocks and new materials
 
 - **Create menu blocks.** A **Cube** or **Plane** from the Create menu (or Shift+A in the Scene view) draws the
@@ -159,6 +169,8 @@ Mesh materials cost what they always did: they draw with shaders that hold none 
 projections work out their coordinates per pixel and sample with their own derivatives: a box-projected surface costs
 about 4 to 9% more in the opaque pass than the same surface with Mesh (in a test scene of 400 textured cubes, Release,
 RTX 5090, that was 1.5 to 2.5% of the frame when every cube used them).
+
+Ripples cost only the surfaces that have them.
 
 Decals cost nothing while none is in view (or near enough to show): the frame draws with the shaders of before decals.
 With decals in view every opaque, lit pixel looks up the decals near it and samples each one's maps where it covers it.
