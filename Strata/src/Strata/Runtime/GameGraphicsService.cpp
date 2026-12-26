@@ -245,8 +245,7 @@ namespace Strata
 			if (!illumination || !illumination->is_string())
 				return;
 			const std::optional<GlobalIlluminationLevel> level = RendererQuality::GlobalIlluminationLevelFromString(illumination->get_ref<const std::string&>());
-			// By the layout a level draws: traced or marched is not a matter of more or less.
-			if (level && RendererQuality::GetMarchedGlobalIllumination(*level) > Recommended->GlobalIllumination)
+			if (level && *level > Recommended->GlobalIllumination)
 				*illumination = RendererQuality::GlobalIlluminationLevelToString(Recommended->GlobalIllumination);
 		}
 
