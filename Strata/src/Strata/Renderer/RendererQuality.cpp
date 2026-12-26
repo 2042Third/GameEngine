@@ -947,7 +947,7 @@ namespace Strata
 			section.Fields.push_back(EnumField("PlanarReflections", "Planar reflections", "How many flat mirrors, still waters and polished "
 				"floors show their whole reflection at once, in scenes that have them (Planar Reflection): one to four, the most important in "
 				"view, drawn at half the view's size each way, or two at its full size (TwoFull), the sharpest. Each draws the scene once more: at 3840x2160 and half "
-				"size the first takes about 300 MB of GPU memory and 1 ms on a large graphics card, every further one about 190 MB and 0.7 ms more. Off shows "
+				"size the first takes about 300 MB of GPU memory and 1 ms on a large graphics card, every further one about 200 MB and 0.5 ms more. Off shows "
 				"those surfaces with the other reflections they have. In the editor the active view shows them.",
 				EnumOptions(c_PlanarReflectionsNames), PlanarReflectionsLevelToString(high.PlanarReflections)));
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "

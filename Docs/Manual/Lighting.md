@@ -440,31 +440,37 @@ and need TAA to smooth them; at **Low** there are none.
 ## Planar reflections
 
 A **Planar Reflection** makes a flat surface show its whole reflection, also of what is behind the camera or beside the view: a wall mirror, a
-polished or wet floor, still water with an opaque material. In the Scene view, select the mirror's or the floor's object (or point the mouse at
-its face) and choose **Shift+A > Planar Reflection**: the editor lays it on the face, as large as the face, and the surface shows its reflection
-in a moment. Agents use `lighting.addPlanarReflection`.
+polished or wet floor, still water with an opaque material. In the Scene view, point the mouse at the mirror's or the floor's face
+and choose **Shift+A > Planar Reflection**: the editor lays it on the face, as large as the face, and the surface shows its reflection
+in a moment. From the Hierarchy or the Entity menu, or with the mouse over nothing, it goes onto the selected object. Agents use
+`lighting.addPlanarReflection`.
 
 Every surface that lies in the rectangle takes the reflection, blurred by its own roughness and bent by its normal map; nothing on
-the material changes. **Size** is the rectangle's, times the entity's scale; the green arrow points out of the mirror.
+the material changes. **Size** is the rectangle's, times the scale of the entity and of its parents (**Dimensions** shows the meters); the green arrow
+points out of the mirror.
 
-- **Moved or resized the floor?** Click **Fit to Surface** in the component's section: it lays the rectangle on the surface under it again, as large as
-  that is now. Or drag its edges with the [Resize tool](Shaping.md#the-resize-tool).
-- **Nothing shows?** The component's section says why, and what to do:
-  - *Is too rough to mirror*: the material has to be smoother than **Max Roughness** (0.5; the reflection fades out over the last 30% below it). A new block's
-    material is rougher. Click **Use Mirror Material** for a perfect mirror, or lower the material's **Roughness**: 0 is a mirror, 0.1 to 0.3 a polished floor.
+- **A wall mirror needs a metal:** Metallic 1 and Roughness 0, which is what **Use Mirror Material** gives. Anything else reflects strongly only at a low
+  angle, as a polished floor or water does: seen from the front it returns about 4% of the light and looks like a painted wall. The component's section says so.
+- **Moving or resizing the object** takes the reflection along: it is a child of its surface. Click **Fit to Surface** in the component's section when the mesh's
+  shape changed or you put the plane on another surface; a **Blend Distance** or **Max Roughness** you set yourself stays. Or drag its edges with the
+  [Resize tool](Shaping.md#the-resize-tool).
+- **Nothing shows?** The top of the component's section says why, and what to do:
+  - *Is too rough to mirror*: the material has to be smoother than **Max Roughness** (0.5; the reflection fades out over the last 30% below it), its **Roughness Map**
+    included, as most floors have one. A new block's material is rougher. Click **Use Mirror Material** for a perfect mirror, or lower the material's
+    **Roughness**, which multiplies the map: 0.1 to 0.3 is a polished floor.
   - *Is transparent*: clear water and glass do not show planes yet. Use an opaque material; for water a dark one, of roughness 0 to 0.05 and
     an IOR of 1.33.
-  - *Not drawn*: the camera is behind it, it is too small on the screen, farther than its **Max Distance**, or the graphics quality draws no more at once. The
-    outline of such a plane is faint.
-- **Cover the whole floor**, or let the rectangle end at a wall or where the material changes: beyond it the floor takes its light from the
-  probes, the sky or screen-space reflections, whose color and sharpness differ. **Blend Distance** softens the edge; set it to 0 for a mirror
-  with a frame.
+  - *Not drawn*: the camera is behind it, it is too small on the screen, farther than its **Max Distance**, or the graphics quality draws no more at once (raise its
+    **Priority**, or follow the link to [Graphics Quality](Graphics.md)). The outline of such a plane is faint in the view you work in.
+- **The surface goes on beyond it** (a floor of several tiles, one of which has the plane): the reflection ends there, and the rest takes its light from the
+  probes, the sky or screen-space reflections, whose color and sharpness differ. Enlarge the rectangle with the Resize tool, or let it end at a wall or where the
+  material changes. **Blend Distance** softens the edge. The fit sets it to 0 for a mirror with a frame, and around a puddle it leaves the rougher ground out.
 - **What it costs** is in its section too: "Drawn at 1280 x 720: 0.8 ms of the frame's 6.4 on the GPU". A small mirror costs nearly as much as a large
   floor. Out of view it costs nothing.
-- **At most two show at once** in a view (one at Low and Medium), the highest **Priority** first; a scene that needs three or four chooses so in
+- **Two show at once** in a view at High and Ultra, one at Low and Medium, the highest **Priority** first; a scene that needs three or four chooses so in
   Custom: [Graphics.md](Graphics.md).
 - **A mirror you stand in front of looks soft** below the Ultra preset, which draws it at half the view's size: set **Resolution** to 2 for that
-  one. Rough floors do not need it.
+  one. Thin things, a wire or a far pole, may flicker in it at half size. Rough floors do not need it.
 - A lamp shows as its bulb in a mirror. A light without any bulb or fixture shows nothing there, as it does when you look at it.
 
 ## Materials that keep their energy

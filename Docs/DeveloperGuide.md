@@ -11788,7 +11788,7 @@ samples}` and `viewport.comparePathTraced` are its only users.
   the pictures on the surfaces that lie in the planes. A frame without a plane costs nothing.
 - **How many:** the quality row `PlanarReflections` (`PlanarReflectionsLevel`): One at Low and Medium and Two at High at half
   the view's size each way, two at its whole size at Ultra (`TwoFull`); `Three` and `Four`, at half, are Custom's alone, for a hall of
-  mirrors whose maker measured it (each plane costs what the second does). A mirror is content, so no preset turns it off;
+  mirrors whose maker measured it (each further plane costs 0.4 to 0.6 ms: "GPU time" below). A mirror is content, so no preset turns it off;
   Custom and the players' options can. `SceneRendererSpecification::MaxPlanarReflections` limits a renderer on top of it: 0
   by default (tests, thumbnails, probe bakes), while the game's, the editor views' and captures' renderers take what the
   quality says; `PlanarReflectionScale` is for tests. The recommended quality keeps its preset's row: Low's one plane costs a
@@ -11902,7 +11902,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   297 MB), held while the scene has a plane, in view or not. Each further view of the limit takes the 190 MB again.
 - **GPU time** in the Showcase at 4K, the whole difference to the frame without planes (RTX 5090, `PlanarReflectionPerfTests.cpp`):
   one plane costs 1.25 to 1.4 ms at Low (whose frames also write the surface target for it alone), 1.3 at Medium, 1.04 to 1.17 at High and 1.4 to 1.8 at
-  Ultra, two 1.5 to 2.0 at High and 2.1 to 2.6 at Ultra, run by run.
+  Ultra, two 1.5 to 2.0 at High and 2.1 to 2.6 at Ultra, run by run. One to four at High's half size in one run: 1.13, 1.50, 2.14 and 2.52 ms on the GPU,
+  0.46, 0.82, 1.35 and 1.83 ms on the main thread, 200 to 210 MB for each further one.
   One plane at High: 0.36 ms its view, 0.75 ms the passes on the surfaces, 0.04 ms in the TAA, less 0.12 ms of screen-space reflections that
   are not traced where the plane claims them. The traces run before those passes: behind them the spatial resolve took up to five times as long in
   some processes. **A small mirror costs nearly as much as a floor:** the view is drawn whole, and the passes on the
@@ -11949,28 +11950,50 @@ samples}` and `viewport.comparePathTraced` are its only users.
   - The rectangle is made in the space of the plane's **parent**, where its transform is written, so a parent that is stretched, turned or
     mirrored gives an exact one; a new plane is a child of its surface and reads the mesh's own positions. It lies along the parent's axes,
     or along an edge of the face where that takes 5% off the area. The scale is 1, `Size` in the parent's units.
-  - A face whose corners lie within 2 mm of one plane gets `BlendDistance` 0: the rectangle ends where the surface does, and a fade
-    there would show the probes' light along a mirror's edge. An uneven one keeps its fade. Nothing else of the component changes.
-  - Without a surface named, `FindSurface` casts along the plane's normal through its middle, else through four places around it, within a
-    meter either way. A rectangle does not follow its surface's later size: Fit to Surface again.
+  - **The edge** (`Fit::Framed`): a face whose corners lie within 2 mm of one plane gets `BlendDistance` 0 where the reflection ends with the
+    surface, as a framed mirror's does; a fade would show the probes' light along its edge. The places just outside the rectangle, and those
+    inside it that the face leaves (the corners around a round puddle), are looked at first: where another surface lies in the plane that would
+    take the reflection too, the fade stays, since the reflection would otherwise end at a ruler-straight line on the ground. Of what lies there only the uppermost counts (another puddle's disc runs on under the asphalt). Where that surface
+    is rougher (asphalt around the puddle), `MaxRoughness` goes down to what the fitted material needs, which leaves it out.
+  - **What the person set stays** (`Apply`): the fit writes `BlendDistance` only over the default or 0 and `MaxRoughness` only over the default.
+  - A face that an active plane covers already gets no second one (`FindCovering`): the command answers with that plane and `existing`
+    true, without an undo step, and the menu selects it and says so.
+  - Without a surface named, `FindSurface` looks along the plane's normal through its middle, else through four places around it, within a
+    meter either way, past skinned meshes and entities whose mesh is missing. A plane made this way is a child of its surface, so it moves and scales
+    with it; it is fitted again when the mesh's shape changed or the plane goes to another surface.
 - **Shift+A > Planar Reflection** (`SceneHierarchyPanel`'s `CreatePlanarReflection`) lays it on the parent's mesh in a row's Create Child, else on the
-  selected mesh (the face under the mouse where the menu was opened over it, else the largest turned to the camera), else on the
-  surface a preset would rest on; the command makes a 10 x 10 m one where there is none.
+  surface under the mouse where the menu was opened over one, as every entry of the menu goes where the mouse is, else on the selected mesh (its largest
+  face turned to the camera), else on the surface a preset would rest on; the command makes a 10 x 10 m one where there is none.
 - **The Inspector** (`InspectorPanel::DrawPlanarReflectionStatus`, texts in `Editor/PlanarReflectionStatus`) says of one selected plane:
   - What the view the person looks at does with it (`FindShownRenderer`: the active Scene view, else the Game view): "Drawn at 1920 x 1080: 0.8 ms of
     the frame's 6.4 on the GPU", or why not, for each `PlanarReflectionOrder::State`. The time is the mirrored view's own and an equal part of the passes
     on the surfaces (`ViewportRenderer::FindPlanarReflection`), the frame's holds the mirrored views (`GetFrameMilliseconds`). Both are
-    of a few frames ago, looked at four times a second and smoothed (`PlanarReflectionWatch`).
+    of a few frames ago, looked at four times a second and smoothed (`PlanarReflectionWatch`). These texts and their buttons stand at the top of
+    the section, over the properties: the answer to "why do I see nothing" must not be below the panel's edge. Where the quality is the reason,
+    a link opens Graphics Quality at the row (`EditorShell::ShowProjectSettings` with a field).
   - A hint above 1.5 ms **and** 15% of the frame: an idle graphics card's low clocks stretch a plane's time as they do the frame's, so its time
     alone would warn on every quiet desktop.
-  - What keeps its surface from showing it (`JudgeSurface`: rays at five places within its `Thickness`): nothing in the plane, a surface turned
-    by more than 15 degrees, a blended or glass material, an unlit one, one too rough. One material that takes it is enough for none to be named, and a
-    roughness map's is not judged. A too rough surface with one material offers **Use Mirror Material**.
+  - What keeps its surface from showing it (`JudgeSurface`: what lies at five places within its `Thickness`): nothing in the plane, a surface turned
+    by more than 15 degrees, a blended or glass material, an unlit one, one too rough. One material that takes it is enough for none to be named. A
+    roughness map is judged by its mean (`Texture::GetLinearMean`) times the factor, a missing material as the default one that is drawn for it. A too
+    rough surface with one material offers **Use Mirror Material**.
+  - Without a problem, what is worth knowing: the surface goes on beyond the rectangle, or it is no metal and seen from the front, where it reflects a few
+    percent and looks like a painted wall (`DescribeFaint`, with the Mirror material offered).
+- **A `SurfaceReport` holds values, never an `Entity`:** the watch keeps it over frames, in which Stop or another scene frees the scene it was made of. It is
+  of one scene (a `weak_ptr`: the running copy has the edited scene's ids), and whoever acts on it finds the entity by its id in the scene shown.
+- **Judging walks the triangles** of every mesh that reaches the plane, so it is done again only when its answer can have changed (`SceneQuery::GetState`,
+  the plane's own values) and, while things move all the time, for at most 2% of the time (10% after the person's edits): on a floor of a million
+  triangles it takes 11 ms. Several questions of one place go through `SceneQuery::FindFronts` (all points in one walk of each
+  mesh), never through a ray each. A fit takes about 145 ms there, once per command (`Perf.Editor.PlanarReflection1MTriangles*`).
+- **Outlines:** in the view that draws planes, those it leaves out are faint (`SceneGizmoSettings::FaintPlanes`: every state but drawn, getting ready
+  and out of view), and all are where the quality draws none (`AllPlanesFaint`). The other Scene views draw no planes and say nothing of them: their
+  outlines stay whole. An outline lies a little over its rectangle, toward the viewer, so that the surface it was fitted to does not cut it into dashes.
 - `editor.perf`'s `renderStats.planes` has every plane's state, size, coverage and `gpuMs`.
 - The Resize tool and the Inspector's Dimensions take the rectangle as a flat box (`BoxResize::GetLocalBounds`): four handles, which scale the
   entity. A box without a thickness has none across it.
-- Tests: `Editor.PlanarReflections` (the fit on turned, stretched, mirrored and skewed blocks; faces; the commands; the judgement; the texts),
-  `Editor.UI.Shaping` (Shift+A), `Editor.UI.Inspector`, `GPU.Editor.Views` (states and times), `Renderer.DebugDraw` (the faint outline).
+- Tests: `Editor.PlanarReflections` (the fit on turned, stretched, mirrored and skewed blocks; faces, edges, tiles and a round one; the commands, also while a
+  mesh loads; the judgement; the texts; the watch), `Editor.SceneQuery` (`FindFronts`), `Editor.UI.Shaping` (Shift+A, the four handles), `Editor.UI.Inspector` (Play and Stop
+  with a plane selected), `GPU.Editor.Views` (states, times, the faint list), `Renderer.DebugDraw` (the outlines), `StrataEditor.FirstPerson` (the players' switch).
 
 ### Overlays
 
