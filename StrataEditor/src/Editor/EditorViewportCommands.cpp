@@ -264,7 +264,7 @@ namespace Strata
 		{
 			const SceneRendererStats& stats = renderer.GetStats();
 			nlohmann::json result = { { "ran", stats.GlobalIllumination }, { "pending", stats.GlobalIlluminationPending },
-				{ "settled", stats.GlobalIlluminationSettled }, { "voxelizedTriangles", stats.GIVoxelizedTriangles }, { "queuedRegions", stats.GIQueuedRegions },
+				{ "settled", stats.GlobalIlluminationSettled }, { "rays", stats.GlobalIlluminationRays }, { "voxelizedTriangles", stats.GIVoxelizedTriangles }, { "queuedRegions", stats.GIQueuedRegions },
 				{ "waitingProxies", stats.GIWaitingProxies }, { "movingProxies", stats.GIMovingProxies },
 				{ "memoryMiB", static_cast<double>(renderer.GetGlobalIlluminationMemoryBytes()) / (1024.0 * 1024.0) } };
 			nlohmann::json levels = nlohmann::json::array();

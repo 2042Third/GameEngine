@@ -9695,14 +9695,14 @@ probe-field levels and local lights follow.
   radiance (`rgb / a`, levels' Radiance at t8-11) through the frame's pre-exposure and the curve `x / (1 + x)`, no darker
   than its albedo times 0.03 (where no light arrives); two-sided voxels in the theme's error color, nothing hit in the background color. The legend
   names the two-sided color and the note the levels ("levels 4, 10-80 cm, valid 4 of 4"); `viewport.capture` adds
-  `debugView.globalIllumination: {ran, pending, settled, voxelizedTriangles, queuedRegions, waitingProxies,
+  `debugView.globalIllumination: {ran, pending, settled, rays, voxelizedTriangles, queuedRegions, waitingProxies,
   movingProxies, memoryMiB, voxelLevels: [{voxelSize, dimensions, valid}], probeSpacing, probeGrid, cascades,
   directions, liveProbes, deadProbes}` (the probes' fields once a layout has cascades, the counts once the GPU's counters
   arrived) for the four GI views, `gi` and `open` also the `lighting` statistics (EV100, and `open`'s value median), and
   waits up to `c_MaxCaptureGIFrames` (`c_GIMaxSettleFrames` + 16) frames for it to settle (the capture renderer voxelizes
   without a budget, so only scenes past a frame's work items or triangle groups, or bouncing light, wait; `waitedFrames`
   counts them); every capture's result has
-  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled}`.
+  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays}`.
 - **Statistics** (`SceneRendererStats`): `GlobalIllumination`, `GlobalIlluminationPending`, `GlobalIlluminationSettled`,
   `GlobalIlluminationShaded` (the frame drew with the forward shaders that read the field),
   `GIVoxelizedTriangles`, `GIQueuedRegions`, `GIWaitingProxies`, `GIMovingProxies` (moving, or resting for less than
@@ -9908,7 +9908,8 @@ probe-field levels and local lights follow.
     characters' palettes and gives the history a region (short histories, Moving objects above) where a lamp's light reaches
     or a character stands or stood.
   - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 3.5 ms at
-    HighTraced in the sun room and 3.7 in the yard (marched 5.0 and 5.1), 5.3 at UltraTraced (7.5) and 0.47 at LowTraced (1.2).
+    HighTraced in the sun room and 3.7 in the yard (marched 5.0 and 5.1), 5.3 at UltraTraced (7.5) and 0.47 at LowTraced (1.2). In the Showcase (118 meshes'
+    structures, 455,000 triangles in reach) single frames read 4.5 to 4.6 ms against 5.1 to 5.3.
     The structures and characters are timed apart (`GPU.RayTracingScene`, `GPU.RayCharacters`) and take nothing in a still scene.
     Memory: 45.4 MiB more at High, the rays' atlas of cascade 0.
   - **Half the probes a frame** (measured, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
