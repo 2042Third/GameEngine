@@ -343,12 +343,12 @@ set_tests_properties(StrataTests.GPU PROPERTIES LABELS "gpu")
 add_test(NAME StrataTests.GPU.GlobalIllumination
 	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-set_tests_properties(StrataTests.GPU.GlobalIllumination PROPERTIES LABELS "gpu")
 # The same cases with the probes' rays traced against the scene's triangles (on a device that does).
 add_test(NAME StrataTests.GPU.GlobalIlluminationRays
 	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --gi-rays --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-set_tests_properties(StrataTests.GPU.GlobalIlluminationRays PROPERTIES LABELS "gpu")
+# Each takes about ten minutes in Debug beside other GPU tests, and longer where the graphics card is busy.
+set_tests_properties(StrataTests.GPU.GlobalIllumination StrataTests.GPU.GlobalIlluminationRays PROPERTIES LABELS "gpu" TIMEOUT 3000)
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
