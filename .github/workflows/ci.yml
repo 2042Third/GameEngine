@@ -28,6 +28,9 @@ jobs:
             config: release
             cache: sccache
             key: windows-release
+            # A build that finds little in the compiler cache can take 100 minutes on a hosted runner: 120 minutes cancelled
+            # wave 11's P2T6 with 121 of 122 tests passed and the last one running.
+            timeout: 180
           # Debug builds keep the asserts and checks Release drops; no other job builds them.
           - name: Windows (Debug)
             os: windows-2022
