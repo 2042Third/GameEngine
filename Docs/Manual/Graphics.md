@@ -75,7 +75,8 @@ what each one costs:
   view's size each way or, at Ultra, at its full size. At High and 3840 x 2160 the first costs about 1.1 ms on a current high-end GPU and
   about 300 MiB of memory, two about 1.5 to 2 ms; at Ultra two cost about 2.1 to 2.6 ms. A small mirror costs nearly as much as a large floor. A
   scene without the component pays nothing. No preset turns them off, because a mirror is part of the scene: **Off** is a choice of
-  Custom's. In the editor mirrors show in the active view only: click the view to see them there.
+  Custom's, and so are **Three** and **Four** at half the size, for a scene with more mirrors in one view: every further one costs about what the second
+  does. In the editor mirrors show in the active view only: click the view to see them there.
 - **Screen-space reflections** apply only to scenes whose Post Process turns them on. Medium keeps 0.6.0's half-resolution
   trace, which needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
   steps), for GPU time in the `GPU.Reflections` stage and memory: 20 MiB at 1920 x 1080 and 79 MiB at 3840 x 2160 at

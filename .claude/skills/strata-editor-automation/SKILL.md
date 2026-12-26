@@ -424,6 +424,12 @@ makes one fitted to the room's walls, floor and ceiling and bakes it until settl
 fits an existing one. Both turn on the probe's `Room`: the sky's aerial perspective and the height fog stay outside its box,
 so set it too on a probe of a closed room you sized by hand. Rooms of older scenes that look foggy have it off:
 `lighting.keepHazeOut` turns it on for every closed room (or `{"entities": [...]}`; one undo step), then bake them again.
+A mirror, a polished floor or still water shows a true reflection with a Planar Reflection on its face:
+`lighting.addPlanarReflection {"surface": <id>, "direction"?: [0, 1, 0], "point"?, "viewer"?}` lays one on the mesh's flat face, as
+large as the face (without `surface`: on what is at `point`), and `lighting.fitPlanarReflection {"entity"}` fits it again after the
+surface changed. Read `problem` in the result: the surface's material has to be opaque and smooth (`Roughness` 0 to 0.3; the
+built-in material "Mirror", asset `0000000000000013`, is a perfect one). Few show at once, and each draws the scene again:
+`editor.perf`'s `renderStats.planes` says of each whether it is drawn, why not, and its GPU time.
 An emissive
 panel (a box or plane with an emissive material) lights the room only through GI until it is made a light:
 `lighting.makeAreaLight {"entity": <id>, "side"?: "auto" | "+X" | ... | "-Z", "twoSided"?, "castShadows"?, "offset"?}`

@@ -6028,6 +6028,9 @@ editor, previewed in the Scene view while the scene is edited.
   next free "Room Probe (1)"; the Create menu's Room Probe (Shift+A) runs it with `bake: false` a meter off the surface
   under the mouse, else above the 3D cursor, else off the pivot's surface, selects it and then runs
   `lighting.bakeProbes {untilSettled}` through the runner.
+- **`lighting.addPlanarReflection`** and **`lighting.fitPlanarReflection`** (`Commands/PlanarReflectionCommands.cpp`, `MayDefer`:
+  they wait while the surface's mesh loads) lay a Planar Reflection on a flat face (["Planar reflections in the
+  editor"](#planar-reflections-in-the-editor)), one undo step each, refused while playing.
 - **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
   probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
   loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
@@ -7513,7 +7516,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `Reflections` (screen-space reflections a scene asks for) | Off | Checkerboard (TAA only) | Spatial | SpatialHigh |
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
-| `PlanarReflections` (planes a view draws at once, and their pictures' size of the view's; "Planar reflections") | One, half | One, half | Two, half | TwoFull: two, whole |
+| `PlanarReflections` (planes a view draws at once, and their pictures' size of the view's; "Planar reflections") | One, half | One, half | Two, half | TwoFull: two, whole (Custom: also Three, Four, half) |
 | `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
 | `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
@@ -11633,7 +11636,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   patches (`ThumbnailCache::c_Version` 12).
 - **Defaults.** The Create menu's Cube and Plane (`SceneHierarchyPanel`'s block presets) draw the built-in blockout
   material (`BuiltinAssets::BlockoutMaterial`, `Renderer/BlockoutMaterial`: a 128 x 128 sRGB grid of meters with
-  quarter lines, `BlockoutGridTexture`, laid by Box object at a tile per meter), so blocks show their size in meters; other
+  quarter lines, `BlockoutGridTexture`, laid by Box object at a tile per meter), so blocks show their size in meters
+  (`BuiltinAssets::MirrorMaterial`, a perfect mirror, is what a Planar Reflection's Use Mirror Material sets); other
   shapes keep the default material. A material starts with `Mesh` (`material.create` without `UVProjection`, the Content
   Browser's New Material). The Inspector's New Material (`InspectorPanel::DrawMaterialSection`) passes `BoxObject` when every selected
   entity draws the built-in cube or plane (the blocks the Create menu makes), and nothing for other meshes: round shapes
@@ -11783,7 +11787,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   screen and behind other things too, on every GPU with clip distances (`SceneRenderer::GetPlanarReflections`), and a pass lays
   the pictures on the surfaces that lie in the planes. A frame without a plane costs nothing.
 - **How many:** the quality row `PlanarReflections` (`PlanarReflectionsLevel`): One at Low and Medium and Two at High at half
-  the view's size each way, two at its whole size at Ultra (`TwoFull`). A mirror is content, so no preset turns it off;
+  the view's size each way, two at its whole size at Ultra (`TwoFull`); `Three` and `Four`, at half, are Custom's alone, for a hall of
+  mirrors whose maker measured it (each plane costs what the second does). A mirror is content, so no preset turns it off;
   Custom and the players' options can. `SceneRendererSpecification::MaxPlanarReflections` limits a renderer on top of it: 0
   by default (tests, thumbnails, probe bakes), while the game's, the editor views' and captures' renderers take what the
   quality says; `PlanarReflectionScale` is for tests. The recommended quality keeps its preset's row: Low's one plane costs a
@@ -11918,7 +11923,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
 - What the mirror shows and the view has never drawn (something behind the camera, alone in its kind) compiles its
   pipelines in the frame it first shows, as anything new in view does.
 - **The editor** draws every plane's outline and, on the selected ones, an arrow the way it mirrors
-  (`SceneGizmoSettings::PlaneEntities`).
+  (`SceneGizmoSettings::PlaneEntities`); planes the view does not draw though they are in it have faint ones (`FaintPlanes`:
+  the frame before said so).
 - Tests: `GPU.SceneRenderer.PlanarReflections` (each picture equal, within one code, and its depth equal to the same camera's direct
   picture of the scene without what stands behind the mirror: tilted, 10 km out, every kind of material, skinned and mirrored
   meshes, decals and lights, both draw paths, Low to Ultra; the view bit-equal with and without planes; no pipelines asked for
@@ -11931,6 +11937,40 @@ samples}` and `viewport.comparePathTraced` are its only users.
   beyond a wall), `GPU.SceneRenderer.PlanarReflections.Motion` (the smear, the edges before a mirror, the dark floor),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
   `PlanarReflectionShowcaseHigh4K`, `Low4K` and `Ultra4K` (`...ViewGPU` is the mirrored view alone, `...WholeGPU` all a plane costs).
+
+### Planar reflections in the editor
+
+- **Fit to Surface** (`Editor/PlanarReflectionFit.h`; `lighting.addPlanarReflection`, `lighting.fitPlanarReflection`) reads the triangles
+  of a mesh's full detail from its CPU copy. A seed triangle chooses the face: the nearest to a point, else the largest triangle of the
+  flat piece with the most area, of those that look within 60 degrees of a direction or are turned toward the viewer (a one-sided panel
+  seen from behind still gives its one face; with a direction there is none, and the command fails). The face is what lies within 10 degrees and
+  2.5 cm of the seed and hangs together with it, over gaps of a cell of a 256 x 256 grid over them all: boards with joints are one floor, the
+  next room of the same model at the same height is not.
+  - The rectangle is made in the space of the plane's **parent**, where its transform is written, so a parent that is stretched, turned or
+    mirrored gives an exact one; a new plane is a child of its surface and reads the mesh's own positions. It lies along the parent's axes,
+    or along an edge of the face where that takes 5% off the area. The scale is 1, `Size` in the parent's units.
+  - A face whose corners lie within 2 mm of one plane gets `BlendDistance` 0: the rectangle ends where the surface does, and a fade
+    there would show the probes' light along a mirror's edge. An uneven one keeps its fade. Nothing else of the component changes.
+  - Without a surface named, `FindSurface` casts along the plane's normal through its middle, else through four places around it, within a
+    meter either way. A rectangle does not follow its surface's later size: Fit to Surface again.
+- **Shift+A > Planar Reflection** (`SceneHierarchyPanel`'s `CreatePlanarReflection`) lays it on the parent's mesh in a row's Create Child, else on the
+  selected mesh (the face under the mouse where the menu was opened over it, else the largest turned to the camera), else on the
+  surface a preset would rest on; the command makes a 10 x 10 m one where there is none.
+- **The Inspector** (`InspectorPanel::DrawPlanarReflectionStatus`, texts in `Editor/PlanarReflectionStatus`) says of one selected plane:
+  - What the view the person looks at does with it (`FindShownRenderer`: the active Scene view, else the Game view): "Drawn at 1920 x 1080: 0.8 ms of
+    the frame's 6.4 on the GPU", or why not, for each `PlanarReflectionOrder::State`. The time is the mirrored view's own and an equal part of the passes
+    on the surfaces (`ViewportRenderer::FindPlanarReflection`), the frame's holds the mirrored views (`GetFrameMilliseconds`). Both are
+    of a few frames ago, looked at four times a second and smoothed (`PlanarReflectionWatch`).
+  - A hint above 1.5 ms **and** 15% of the frame: an idle graphics card's low clocks stretch a plane's time as they do the frame's, so its time
+    alone would warn on every quiet desktop.
+  - What keeps its surface from showing it (`JudgeSurface`: rays at five places within its `Thickness`): nothing in the plane, a surface turned
+    by more than 15 degrees, a blended or glass material, an unlit one, one too rough. One material that takes it is enough for none to be named, and a
+    roughness map's is not judged. A too rough surface with one material offers **Use Mirror Material**.
+- `editor.perf`'s `renderStats.planes` has every plane's state, size, coverage and `gpuMs`.
+- The Resize tool and the Inspector's Dimensions take the rectangle as a flat box (`BoxResize::GetLocalBounds`): four handles, which scale the
+  entity. A box without a thickness has none across it.
+- Tests: `Editor.PlanarReflections` (the fit on turned, stretched, mirrored and skewed blocks; faces; the commands; the judgement; the texts),
+  `Editor.UI.Shaping` (Shift+A), `Editor.UI.Inspector`, `GPU.Editor.Views` (states and times), `Renderer.DebugDraw` (the faint outline).
 
 ### Overlays
 

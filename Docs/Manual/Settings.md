@@ -101,7 +101,7 @@ to find a page or a field), the selected page on the right:
   shadows, the level-of-detail error, the smallest size drawn, the shadow filter quality: taps of the sun's wide
   penumbrae (rect lights take twice as many), the point and spot shadows' softness, the contact shadows' steps, the
   ambient occlusion's quality, the sky reflections' resolution, the
-  screen-space reflections, how many planar reflections show at once and at what size (one or two at half size, two at
+  screen-space reflections, how many planar reflections show at once and at what size (one to four at half size, two at
   full size, or none), and the motion blur's samples: Low has none, Medium 8, High 12, Ultra 16, for scenes whose
   Post Process turns motion blur on): choosing a preset keeps your Custom values for when you come back, and editing
   the column under a preset switches to Custom from the values it shows (your earlier Custom values, or that preset's
