@@ -19,6 +19,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -215,12 +216,26 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(static_cast<int>(GlobalIlluminationLevel::Low) == 1);
 		CHECK(static_cast<int>(GlobalIlluminationLevel::High) == 2);
 		CHECK(static_cast<int>(GlobalIlluminationLevel::Ultra) == 3);
+		CHECK(static_cast<int>(GlobalIlluminationLevel::LowTraced) == 4);
+		CHECK(static_cast<int>(GlobalIlluminationLevel::HighTraced) == 5);
+		CHECK(static_cast<int>(GlobalIlluminationLevel::UltraTraced) == 6);
 		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::Off, GlobalIlluminationLevel::Low, GlobalIlluminationLevel::High,
-				 GlobalIlluminationLevel::Ultra })
+				 GlobalIlluminationLevel::Ultra, GlobalIlluminationLevel::LowTraced, GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::UltraTraced })
 			CHECK(RendererQuality::GlobalIlluminationLevelFromString(RendererQuality::GlobalIlluminationLevelToString(level)) == level);
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Low)) == "Low");
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Ultra)) == "Ultra");
+		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::HighTraced)) == "HighTraced");
 		CHECK_FALSE(RendererQuality::GlobalIlluminationLevelFromString("Highest").has_value());
+		const std::pair<GlobalIlluminationLevel, GlobalIlluminationLevel> traced[] = { { GlobalIlluminationLevel::LowTraced, GlobalIlluminationLevel::Low },
+			{ GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::High }, { GlobalIlluminationLevel::UltraTraced, GlobalIlluminationLevel::Ultra } };
+		for (const auto& [rays, march] : traced)
+		{
+			CHECK(RendererQuality::IsTracedGlobalIllumination(rays));
+			CHECK_FALSE(RendererQuality::IsTracedGlobalIllumination(march));
+			CHECK(RendererQuality::GetMarchedGlobalIllumination(rays) == march);
+			CHECK(RendererQuality::GetMarchedGlobalIllumination(march) == march);
+		}
+		CHECK_FALSE(RendererQuality::IsTracedGlobalIllumination(GlobalIlluminationLevel::Off));
 		CHECK(static_cast<int>(LocalShadowFilter::Fixed) == 0);
 		CHECK(static_cast<int>(LocalShadowFilter::LightSize) == 1);
 		for (const LocalShadowFilter filter : { LocalShadowFilter::Fixed, LocalShadowFilter::LightSize })

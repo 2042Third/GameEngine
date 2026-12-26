@@ -3619,7 +3619,10 @@ namespace Strata
 		m_GIFieldConstants = {};
 		if (giWanted)
 		{
-			std::optional<GlobalIlluminationLayout> giLayout = GlobalIllumination::ComputeLayout(giLevel != GlobalIlluminationLevel::Off ? giLevel
+			// A graphics card that traces no rays marches the traced levels' layouts.
+			const GlobalIlluminationLevel drawnLevel = Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery ? giLevel
+				: RendererQuality::GetMarchedGlobalIllumination(giLevel);
+			std::optional<GlobalIlluminationLayout> giLayout = GlobalIllumination::ComputeLayout(drawnLevel != GlobalIlluminationLevel::Off ? drawnLevel
 				: GlobalIlluminationLevel::High);
 			if (giLayout)
 				giLayout->Cells = giLayout->Cells && m_Specification.GlobalIllumination.SubVoxelCells;

@@ -7,6 +7,15 @@
 
 #include "Include/Common.slang"
 
+// Where global illumination's own resources are bound: `register(<kind><slot>)`; in its passes that trace rays (ST_GI_RAYS,
+// Include/GIRays.slang) in set 3 at slots no other set uses (`raySlot`), because the scene's, the bindless textures' and the ray
+// tracing scene's sets are bound beside them.
+#ifdef ST_GI_RAYS
+#define ST_GI_REGISTER(kind, slot, raySlot) register(kind##raySlot, space3)
+#else
+#define ST_GI_REGISTER(kind, slot, raySlot) register(kind##slot)
+#endif
+
 #define ST_GI_MAX_VOXEL_LEVELS 4          // c_GIMaxVoxelLevels
 #define ST_GI_SCROLL_VOXELS 4.0           // c_GIScrollVoxels
 #define ST_GI_LEVEL_GUARD_VOXELS 2.0      // c_GILevelGuardVoxels
@@ -211,7 +220,7 @@ struct GlobalIlluminationConstants
 #endif
 };
 
-ConstantBuffer<GlobalIlluminationConstants> u_GI : register(b1);
+ConstantBuffer<GlobalIlluminationConstants> u_GI : ST_GI_REGISTER(b, 1, 6);
 
 // A direction of a cascade's tile turned by the frame's rotation (the field's history: every frame the probes' rays point
 // elsewhere, and cascade 0's probes accumulate them; GI/CascadeMarch.comp, FieldReduce.comp). Every cascade turns by the same

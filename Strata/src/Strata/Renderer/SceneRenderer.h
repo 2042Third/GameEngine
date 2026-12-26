@@ -907,6 +907,7 @@ namespace Strata
 		bool GlobalIllumination = false;
 		bool GlobalIlluminationPending = false;
 		bool GlobalIlluminationSettled = true;
+		bool GlobalIlluminationRays = false; // Its rays were traced against the scene's triangles this frame, not marched through the voxels
 		// The frame's forward passes drew with the shaders that read global illumination's field (PipelineKey::Field): the field
 		// was joined into the image, or one of its views showed. False in every other frame, the pending ones too: those draw
 		// with shaders that hold nothing of the field.
@@ -2686,6 +2687,9 @@ namespace Strata
 		// GlobalIlluminationSettled under re-injection, once the frame's sun and sky are known: not until GISettleFrames frames
 		// after the light's inputs or the bounce's source last changed.
 		void SettleGlobalIllumination(const RenderData::FrameConstants& frame);
+		// What changes the light rays meet and the voxels do not hold: lights, and the poses of skinned meshes, those that reach
+		// the probe field from `fieldMinimum` on.
+		void FollowGlobalIlluminationRayLight(const RenderScene& renderScene, const glm::dvec3& fieldMinimum);
 		// The GI's passes (GPU.RadianceCascades): the frame's voxelization batches, then the counters' copy. False (reported) when
 		// its resources could not be made or brought up to date: the frame's voxels were not written.
 		bool RecordGlobalIllumination(nvrhi::ICommandList* commandList);
@@ -2696,6 +2700,8 @@ namespace Strata
 		// The GI's light (GPU.RadianceCascades after the voxelization): injection, probes, cascades, the field. False (reported) when
 		// its pipelines or bindings could not be made.
 		bool RecordGlobalIlluminationLight(nvrhi::ICommandList* commandList);
+		// The binding sets and pipelines of the rays against the scene's triangles (a layout with GlobalIlluminationLayout::Rays; else none).
+		bool MakeGlobalIlluminationRaySets();
 		void SubmitGlobalIlluminationReadback();
 		void ResolveGlobalIlluminationCounters(bool wait);
 		// What the scene binding sets bind at SRV 35, 37, 38-40, 54, 55 and 61-65: the field's harmonics, cascade 0's validity, voxel

@@ -11,6 +11,7 @@
 #include "Perf/StressProject.h"
 #include "Perf/WorldFixture.h"
 #include "Reflection/ComponentSchema.h"
+#include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RayTracingPicture.h"
 #include "Runtime/PerfLogReader.h"
@@ -1602,6 +1603,10 @@ int main(int argc, char** argv)
 	// And without clip distances, which every driver these tests run on has.
 	if (HasArgument(argc, argv, "--no-clip-distances"))
 		Strata::Tests::GPUContext::SetClipDistances(false);
+
+	// The global illumination suites with their rays traced against the scene's triangles.
+	if (HasArgument(argc, argv, "--gi-rays"))
+		Strata::Tests::SetGIRays(true);
 
 	doctest::Context context(argc, argv);
 	const int result = context.run();

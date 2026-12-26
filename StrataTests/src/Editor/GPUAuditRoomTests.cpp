@@ -46,7 +46,7 @@ namespace
 	SceneRendererSpecification AuditSpecification()
 	{
 		SceneRendererSpecification specification = ExactSpecification();
-		specification.Quality.GlobalIllumination = GlobalIlluminationLevel::High;
+		specification.Quality.GlobalIllumination = GetTracerLevel(GlobalIlluminationLevel::High);
 		specification.GlobalIllumination.VoxelizeTrianglesOnCut = 0;
 		specification.GlobalIllumination.BounceGain = 1.0f;
 		return specification;

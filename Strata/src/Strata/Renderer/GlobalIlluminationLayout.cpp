@@ -16,6 +16,13 @@ namespace Strata
 	namespace
 	{
 
+		// Where the rays of a traced level's cascades end (m) with cascade 0's probes c_RayIntervalSpacing apart; the last goes on. The
+		// Cornell box against its path-traced reference (High, every bounce; the points' mean |log2| of the ratio, the median ratio)
+		// and High's cost in the sun room at 3840 x 2160: the march's own 0.5, 2 and 8 m 0.353, 0.82 and 3.16 ms; 1, 4 and 16 m 0.217,
+		// 0.94 and 3.46 ms; 2, 8 and 32 m 0.240, 0.95 and 3.68 ms; 2, 4 and 8 m 0.231, 0.98 and 3.69 ms (the march 0.432 and 0.98).
+		constexpr float c_RayIntervalEnds[] = { 1.0f, 4.0f, 16.0f };
+		constexpr float c_RayIntervalSpacing = 0.5f;
+
 		int64_t FloorDivide(int64_t value, int64_t divisor)
 		{
 			const int64_t quotient = value / divisor;
@@ -101,7 +108,7 @@ namespace Strata
 		{
 			const ProbeCascadeLayout& cascade = Cascades[k];
 			const uint64_t probes = static_cast<uint64_t>(cascade.Grid.x) * cascade.Grid.y * cascade.Grid.z;
-			if (k > 0) // Cascade 0's rays go straight into the field
+			if (k > 0 || Rays) // Cascade 0's marched rays go straight into the field
 				memory.Atlases += probes * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis * c_RayBytes;
 			if (k + 1 < Cascades.size())
 				memory.Weights += probes * c_WeightBytes;
@@ -111,6 +118,8 @@ namespace Strata
 				memory.Field = probes * (c_FieldBytes + c_FieldBoundBytes);
 				memory.FieldDepth = probes * c_FieldDepthBytes;
 				memory.FieldIrradiance = probes * c_FieldIrradianceBytes;
+				if (Rays && Bounces)
+					memory.Validity += probes * c_ValidityBytes; // The frame before's, for the light of the rays' hits
 				memory.FieldHistory = probes * (c_FieldHistoryBytes + (Bounces ? c_FrameFieldBytes : 0)) + (Bounces ? 0 : 8)
 					+ RenderData::c_GIMaxHistoryRegions * sizeof(RenderData::GIHistoryRegion);
 			}
@@ -124,7 +133,7 @@ namespace Strata
 			memory.NearProbes += probes * (c_ValidityBytes + c_WeightBytes);
 			if (k == 0)
 				memory.NearProbes += probes * (c_FieldBytes + c_FieldDepthBytes + c_FieldIrradianceBytes + c_FieldHistoryBytes) + 8;
-			else
+			if (k > 0 || Rays)
 				memory.NearProbes += probes * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis * c_RayBytes;
 		}
 		memory.Tiles = c_MaxTiles * c_TileBytes;
@@ -181,6 +190,8 @@ namespace Strata
 		{
 			if (level == GlobalIlluminationLevel::Off)
 				return std::nullopt;
+			const bool traced = RendererQuality::IsTracedGlobalIllumination(level);
+			level = RendererQuality::GetMarchedGlobalIllumination(level);
 			// Ultra is High's layout and the near probes.
 			const bool high = level == GlobalIlluminationLevel::High || level == GlobalIlluminationLevel::Ultra;
 			const uint32_t levelCount = high ? 4 : 3;
@@ -224,7 +235,8 @@ namespace Strata
 			layout.FieldFade = 2.0f;
 			layout.Bounces = high;
 			layout.Cells = true;
-			layout.OrphanWeight = high ? RenderData::c_GIOrphanWeight : 0.0f;
+			layout.Rays = traced;
+			layout.OrphanWeight = high || traced ? RenderData::c_GIOrphanWeight : 0.0f;
 			// Ultra's near cascades: the field's cascades but the top at half their spacings and intervals over 13 x 7 x 13 m (the
 			// finest 52 x 28 x 52 probes of 0.25 m, then 0.5 m and 1 m), the last marching on to the top cascade's start (over
 			// [1, 8] m), so each near cascade's parents are the next one's probes and the last's the top cascade's. They move in whole
@@ -266,6 +278,18 @@ namespace Strata
 				layout.NearProbes.FullExtent = glm::vec2(4.8f, 1.6f);
 				layout.NearProbes.Fade = 0.8f;
 			}
+			// The rays' intervals, the near cascades' the field's: a hit is exact at any distance, but a parent's ray sees the scene from
+			// beside the child, which shows most near walls (c_RayIntervalEnds).
+			const auto setRayIntervals = [scale = firstSpacing / c_RayIntervalSpacing](std::vector<ProbeCascadeLayout>& cascades)
+			{
+				for (size_t k = 0; k < cascades.size(); k++)
+				{
+					cascades[k].RayStart = k == 0 ? 0.0f : c_RayIntervalEnds[k - 1] * scale;
+					cascades[k].RayEnd = std::isinf(cascades[k].IntervalEnd) ? cascades[k].IntervalEnd : c_RayIntervalEnds[k] * scale;
+				}
+			};
+			setRayIntervals(layout.Cascades);
+			setRayIntervals(layout.NearProbes.Cascades);
 			return layout;
 		}
 

@@ -149,6 +149,7 @@ strata_add_shaders(Strata_Renderer
 		GI/ProbeValidity.comp
 		GI/ProbeWeights.comp
 		GI/CascadeMarch.comp
+		GI/CascadeRays.comp
 		GI/FieldReduce.comp
 		GI/ProbeView.frag
 		PostProcess/Fullscreen.vert
@@ -286,6 +287,11 @@ strata_add_shaders(Strata_Renderer
 		"GI/CascadeMarch.comp|GI/CascadeMarchNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
 		"GI/FieldReduce.comp|GI/FieldReduceCells.comp|ST_GI_CELL_MARCH"
 		"GI/FieldReduce.comp|GI/FieldReduceNearCells.comp|ST_GI_NEAR_PASS,ST_GI_CELL_MARCH"
+		"GI/ProbeWeights.comp|GI/ProbeWeightsRays.comp|ST_GI_TRACED"
+		"GI/ProbeWeights.comp|GI/ProbeWeightsNearRays.comp|ST_GI_NEAR_PASS,ST_GI_TRACED"
+		"GI/CascadeRays.comp|GI/CascadeRaysNear.comp|ST_GI_NEAR_PASS"
+		"GI/FieldReduce.comp|GI/FieldReduceRays.comp|ST_GI_TRACED"
+		"GI/FieldReduce.comp|GI/FieldReduceNearRays.comp|ST_GI_NEAR_PASS,ST_GI_TRACED"
 		"VFX/Events.comp|VFX/EventsCount.comp|ST_EVENTS_COUNT"
 		"VFX/Events.comp|VFX/EventsAdvance.comp|ST_EVENTS_ADVANCE"
 		"VFX/Scan.comp|VFX/ScanAdd.comp|ST_SCAN_ADD"
@@ -323,6 +329,12 @@ strata_add_shaders(Strata_Renderer
 		GI/CascadeMarchNearCells.comp
 		GI/FieldReduceCells.comp
 		GI/FieldReduceNearCells.comp
+		GI/ProbeWeightsRays.comp
+		GI/ProbeWeightsNearRays.comp
+		GI/CascadeRays.comp
+		GI/CascadeRaysNear.comp
+		GI/FieldReduceRays.comp
+		GI/FieldReduceNearRays.comp
 		# Particles are simulated on the GPU once for every view and grouping of steps into frames, and tests hold them to
 		# their CPU twin (VFX/ParticleMath.cpp): no fused operation may make one compile differ from another or the twin.
 		VFX/Update.comp

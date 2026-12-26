@@ -6,6 +6,7 @@
 #include "Strata/Renderer/RayTracingScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
+#include "Strata/Renderer/SceneRendererGlobalIllumination.h"
 #include "Strata/Scene/Scene.h"
 #include "Strata/Scene/SceneServices.h"
 
@@ -26,6 +27,8 @@ namespace Strata
 		// After a failure (memory, most likely) the frames go on without rays for a while: making the whole scene again every frame
 		// would cost the most exactly when there is the least.
 		constexpr uint32_t c_RayTracingPauseFrames = 120;
+		// What global illumination's rays need: they stand for a wide share of what a probe sees, so coarse triangles and textures do.
+		constexpr RaySceneSettings c_GlobalIlluminationRays { .Reach = 200.0f, .MinAngle = 0.0035f, .LevelError = 0.02f, .TextureDetail = 0.05f };
 
 	}
 
@@ -39,6 +42,8 @@ namespace Strata
 			add(options.RayTracing.Scene);
 		if (const std::optional<RaySceneSettings> pathTracing = GetPathTracingScene(options))
 			add(*pathTracing);
+		if (m_GIFrame && m_GI->Layout.Rays)
+			add(c_GlobalIlluminationRays);
 		return settings;
 	}
 

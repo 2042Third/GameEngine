@@ -91,6 +91,10 @@ c_RayQueryEntries=(
 	Debug/ShadeRaysField.comp
 	Debug/ShadeRaysFieldNear.comp
 	RayTracing/PathTrace.comp
+	GI/CascadeRays.comp
+	GI/CascadeRaysNear.comp
+	GI/ProbeWeightsNearRays.comp
+	GI/ProbeWeightsRays.comp
 )
 
 IsRayQueryEntry()

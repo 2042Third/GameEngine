@@ -64,6 +64,10 @@ namespace Strata
 		// Meters of occlusion-only march before IntervalStart: the whole way from the probe for every cascade but the first, so
 		// a wall between a child's interval and its parents' is always crossed by a marched side.
 		float LeadIn = 0.0f;
+		// The interval of its rays where they are traced against the scene's triangles (GlobalIlluminationLayout::Rays); the march
+		// that stands in until the scene's structures are built keeps the one above.
+		float RayStart = 0.0f;
+		float RayEnd = 0.0f;
 		// Meters its rays march past IntervalEnd, gathering light (one spacing; 0 for the top cascade): a parent's interval starts
 		// from the parent, up to 1.3 parent spacings beside the child, so a surface just past the child's interval end lies
 		// before the parents' starts (in their occlusion-only lead-in). The overlap takes it on the child's own line: the sun
@@ -153,6 +157,10 @@ namespace Strata
 		// (part of the level's cost); GlobalIlluminationSettings::SubVoxelCells off drops them (what the tests compare with). Without
 		// them a level binds a texel in their place.
 		bool Cells = false;
+		// Whether the probes' rays are traced against the scene's triangles (GI/CascadeRays.comp; the quality row's ...Traced levels)
+		// instead of marched through the voxels, in frames whose ray tracing scene is ready. Cascade 0 and the finest near cascade
+		// then keep their rays in an atlas too.
+		bool Rays = false;
 
 		GlobalIlluminationMemory GetMemory() const;
 		uint64_t GetMemoryBytes() const { return GetMemory().GetTotal(); }

@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
+#include "Strata/Renderer/RendererQuality.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -212,6 +214,51 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(lowCells.GetMemory().Scratch == 14155776);
 		CHECK(lowCells.GetMemory().Movers == 2651136);
 		CHECK(lowCells.GetMemoryBytes() == 40563320);
+	}
+
+	TEST_CASE("The traced levels keep the marched ones' layouts and hold the finest probes' rays")
+	{
+		const std::pair<GlobalIlluminationLevel, GlobalIlluminationLevel> levels[] = { { GlobalIlluminationLevel::LowTraced, GlobalIlluminationLevel::Low },
+			{ GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::High }, { GlobalIlluminationLevel::UltraTraced, GlobalIlluminationLevel::Ultra } };
+		for (const auto& [rays, march] : levels)
+		{
+			CAPTURE(RendererQuality::GlobalIlluminationLevelToString(rays));
+			GlobalIlluminationLayout traced = GetLayout(rays);
+			const GlobalIlluminationLayout marched = GetLayout(march);
+			CHECK(traced.Rays);
+			CHECK_FALSE(marched.Rays);
+			CHECK(traced.Levels.size() == marched.Levels.size());
+			CHECK(traced.Cascades.size() == marched.Cascades.size());
+			CHECK(traced.Cascades.front().Grid == marched.Cascades.front().Grid);
+			CHECK(traced.NearProbes.Cascades.size() == marched.NearProbes.Cascades.size());
+			CHECK(traced.Bounces == marched.Bounces);
+			CHECK(traced.GetMemoryBytes() > marched.GetMemoryBytes());
+			// The march that stands in for the rays keeps its own intervals; the rays' are longer and join end to start.
+			for (size_t k = 0; k < traced.Cascades.size(); k++)
+			{
+				CAPTURE(k);
+				const ProbeCascadeLayout& cascade = traced.Cascades[k];
+				CHECK(cascade.IntervalStart == marched.Cascades[k].IntervalStart);
+				CHECK(cascade.IntervalEnd == marched.Cascades[k].IntervalEnd);
+				CHECK(cascade.RayStart == (k == 0 ? 0.0f : traced.Cascades[k - 1].RayEnd));
+				CHECK(cascade.RayEnd == (k + 1 == traced.Cascades.size() ? std::numeric_limits<float>::infinity() : 2.0f * cascade.IntervalEnd));
+			}
+			// The near cascades' rays end where the field's do, the last where the top cascade's start.
+			for (size_t k = 0; k < traced.NearProbes.Cascades.size(); k++)
+			{
+				CAPTURE(k);
+				CHECK(traced.NearProbes.Cascades[k].RayStart == traced.Cascades[k].RayStart);
+				CHECK(traced.NearProbes.Cascades[k].RayEnd == traced.Cascades[k].RayEnd);
+			}
+			// Without its rays' textures it holds what the marched layout holds.
+			traced.Rays = false;
+			CHECK(traced.GetMemoryBytes() == marched.GetMemoryBytes());
+		}
+		// High: cascade 0's 92,160 probes of 64 rays, 8 bytes each, and their validity of the frame before; Ultra: the 75,712 of the
+		// finest near cascade too; Low: 11,520 probes, whose hits take no bounce.
+		CHECK(GetLayout(GlobalIlluminationLevel::HighTraced).GetMemoryBytes() == 244665968 + 47185920 + 368640);
+		CHECK(GetLayout(GlobalIlluminationLevel::UltraTraced).GetMemoryBytes() == 314751628 + 47185920 + 368640 + 38764544);
+		CHECK(GetLayout(GlobalIlluminationLevel::LowTraced).GetMemoryBytes() == 40563320 + 5898240);
 	}
 
 	TEST_CASE("Directions and solid angles")

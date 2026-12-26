@@ -262,7 +262,7 @@ namespace Strata
 		constexpr uint32_t c_MotionBlurSampleCounts[] = { 0, 8, 12, 16 };
 		constexpr const char* c_AntiAliasingChoiceNames[] = { "Scene", "Off", "FXAA", "TAA", "Morphological" };
 		constexpr const char* c_SceneEffectChoiceNames[] = { "Scene", "Off" };
-		constexpr const char* c_GlobalIlluminationNames[] = { "Off", "Low", "High", "Ultra" };
+		constexpr const char* c_GlobalIlluminationNames[] = { "Off", "Low", "High", "Ultra", "LowTraced", "HighTraced", "UltraTraced" };
 		constexpr const char* c_LocalShadowFilterNames[] = { "Fixed", "LightSize" };
 
 		template<typename T, size_t N>
@@ -676,6 +676,22 @@ namespace Strata
 			return EnumFromString<GlobalIlluminationLevel>(name, c_GlobalIlluminationNames);
 		}
 
+		bool IsTracedGlobalIllumination(GlobalIlluminationLevel level)
+		{
+			return GetMarchedGlobalIllumination(level) != level;
+		}
+
+		GlobalIlluminationLevel GetMarchedGlobalIllumination(GlobalIlluminationLevel level)
+		{
+			switch (level)
+			{
+				case GlobalIlluminationLevel::LowTraced:   return GlobalIlluminationLevel::Low;
+				case GlobalIlluminationLevel::HighTraced:  return GlobalIlluminationLevel::High;
+				case GlobalIlluminationLevel::UltraTraced: return GlobalIlluminationLevel::Ultra;
+				default:                                   return level;
+			}
+		}
+
 		const char* LocalShadowFilterToString(LocalShadowFilter filter)
 		{
 			return EnumToString(filter, c_LocalShadowFilterNames);
@@ -894,7 +910,10 @@ namespace Strata
 				"their neighbors. Low traces a coarser, shorter field for about 39 MiB of GPU memory per view (rooms are much darker than at High), High a finer one for about 233 "
 				"MiB and several milliseconds of GPU time at 3840x2160, Ultra (no preset's) adds probes twice as fine within about 5 m of the "
 				"camera, from 3 m below it to 1.6 m above (slightly fewer blotches on near floors and walls, deeper contact shadows) for "
-				"about 67 MiB and 2.9 ms more; Off draws none.", EnumOptions(c_GlobalIlluminationNames),
+				"about 67 MiB and 2.9 ms more; Off draws none. LowTraced, HighTraced and UltraTraced are the same three with their rays "
+				"traced against the scene itself, on graphics cards with ray tracing (on others they draw as Low, High and Ultra): brighter, "
+				"truer rooms, bounce light from lamps and characters and less GPU time, for about 45 MiB more at HighTraced; light from the "
+				"sun that turns or objects that move settles a little less smoothly.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			section.Fields.push_back(NumberField("EffectsDensity", "Effects density", "How many particles fire, smoke, sparks and dust make: 1 "
 				"makes all of them, 0.5 (Low) half, which saves GPU time where effects fill the screen; thin smoke and fire look sparser. "

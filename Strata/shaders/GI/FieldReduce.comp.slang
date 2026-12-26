@@ -95,6 +95,11 @@ struct GIHistoryRegion
 	float4 Maximum;
 };
 StructuredBuffer<GIHistoryRegion> u_HistoryRegions : register(t61);
+#ifdef ST_GI_TRACED
+// The rays of the probes as GI/CascadeRays.comp traced and merged them, a tile of directions a probe (FieldReduceRays.comp and its near
+// twin march nothing).
+Texture3D<float4> u_Rays : register(t62);
+#endif
 
 #define ST_GI_REDUCE_GROUP 64u
 
@@ -401,12 +406,25 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
 		float3 origin = GetPassProbePosition(probe, spacing) + move;
+#ifndef ST_GI_TRACED
 		bool hasParents = u_Pass.ParentGrid.w > 0u;
+#endif
 		[loop]
 		for (uint direction = index; direction < a * a; direction += ST_GI_REDUCE_GROUP)
 		{
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
+#ifdef ST_GI_TRACED
+			// GI/CascadeRays.comp traced the ray and merged it: its light with the share of the sky, or minus the distance to what it met.
+			float4 traced = u_Rays.Load(int4(int2(probe.xy * a + texel), int(probe.z), 0));
+			if (direction < ST_GI_FIELD_DIRECTIONS)
+			{
+				s_Directions[direction] = d;
+				float met = traced.a < 0.0 ? min(-traced.a, missDistance) : missDistance;
+				s_Distances[direction] = float2(met, met * met);
+			}
+			precise float4 light = max(traced, float4(0.0, 0.0, 0.0, 0.0));
+#else
 			// The ray over the interval and its overlap: its hits are the probe's visibility (the depth moments). With parents it
 			// marches without the cells (Include/GIMarch.slang's MarchRay).
 			bool left;
@@ -423,6 +441,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			float parentWeight;
 			float4 rest = ray.a > 0.0 && hasParents ? MergeParents(probe, texel, a, parentWeight) : float4(0.0, 0.0, 0.0, 0.0);
 			precise float4 light = float4(ray.rgb + ray.a * rest.rgb, ray.a * rest.a);
+#endif
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
 			precise float4 value = light * solidAngle;
 			if (direction < ST_GI_FIELD_DIRECTIONS)
