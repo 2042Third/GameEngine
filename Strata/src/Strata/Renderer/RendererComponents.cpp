@@ -564,15 +564,17 @@ namespace Strata
 				"draws the scene once more; the graphics quality says how many show at once (Planar reflections). Nothing shows? Put it on the "
 				"surface's face, not in its middle; the material must be opaque and smoother than Max Roughness")
 			.Section("Mirror")
-			.Property("Size", &PlanarReflectionComponent::Size, { .Tooltip = "Meters along the entity's X and Z axes, times its scale: the outline "
-				"in the Scene view", .Flags = PropertyFlags::HorizontalAxes, .Min = PlanarReflectionComponent::c_MinSize, .Max = c_Unbounded, .Speed = 0.05f })
+			.Property("Size", &PlanarReflectionComponent::Size, { .Tooltip = "Meters along the entity's X and Z axes, times its scale and its "
+				"parents': the outline in the Scene view, whose size in meters the Transform's Dimensions show", .Flags = PropertyFlags::HorizontalAxes, .Min = PlanarReflectionComponent::c_MinSize, .Max = c_Unbounded, .Speed = 0.05f })
 			.Property("Thickness", &PlanarReflectionComponent::Thickness, WithTooltip(Range(0.001f, 10.0f, 0.005f), "Meters from the plane within "
 				"which surfaces take the reflection: larger lets one plane serve puddles of slightly different heights"))
 			.Property("BlendDistance", &PlanarReflectionComponent::BlendDistance, WithTooltip(Range(0.0f, c_Unbounded, 0.01f), "Meters inside the "
-				"rectangle's edges over which the reflection fades out; 0 for a framed mirror"))
+				"rectangle's edges over which the reflection fades out; 0 for a framed mirror, whose surface ends there too. Fit to Surface decides it "
+				"while it is 0.25 or 0"))
 			.Section("Surface")
 			.Property("MaxRoughness", &PlanarReflectionComponent::MaxRoughness, WithTooltip(Slider(0.0f, 1.0f), "Surfaces rougher than this do not take "
-				"the reflection: they would blur it away. It fades out over the last 30% below"))
+				"the reflection: they would blur it away. It fades out over the last 30% below. Fit to Surface lowers the default 0.5 where a rougher surface goes on "
+				"beside the fitted one"))
 			.Property("Distortion", &PlanarReflectionComponent::Distortion, WithTooltip(Range(0.0f, 10.0f, 0.01f), "How strongly the surfaces' normal "
 				"maps bend the reflection (ripples on water): 1 as the normals say, 0 a flat mirror"))
 			.Section("Cost")

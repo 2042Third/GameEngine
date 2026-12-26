@@ -570,17 +570,24 @@ namespace Strata
 				if (!view.IsVisible(center, glm::length(glm::abs(plane.HalfX) + glm::abs(plane.HalfZ))))
 					continue;
 				glm::vec4 color = settings.PlaneColor;
-				if (IsListed(settings.FaintPlanes, scene, entity))
+				if (settings.AllPlanesFaint || IsListed(settings.FaintPlanes, scene, entity))
 					color.a *= SceneGizmoSettings::c_FaintPlaneAlpha;
 				const uint32_t packed = DebugDraw::PackColor(color);
-				const glm::vec3 corners[4] = { center - plane.HalfX - plane.HalfZ, center + plane.HalfX - plane.HalfZ, center + plane.HalfX + plane.HalfZ,
-					center - plane.HalfX + plane.HalfZ };
+				// Drawn just above the surface the plane lies on, whose own depth would otherwise break the lines up.
+				const auto lift = [&settings, &plane](const glm::vec3& point)
+				{
+					constexpr float c_Lift = 0.002f; // Of the distance to the view: about two pixels
+					return settings.View ? point + plane.Normal * (c_Lift * glm::distance(point, settings.View->Position)) : point;
+				};
+				const glm::vec3 middle = lift(center);
+				const glm::vec3 corners[4] = { lift(center - plane.HalfX - plane.HalfZ), lift(center + plane.HalfX - plane.HalfZ),
+					lift(center + plane.HalfX + plane.HalfZ), lift(center - plane.HalfX + plane.HalfZ) };
 				for (uint32_t corner = 0; corner < 4; corner++)
 					debugDraw.Line(corners[corner], corners[(corner + 1) % 4], packed, depth);
 				if (settings.AllPlaneArrows || IsListed(settings.PlaneEntities, scene, entity))
 				{
 					const float length = 0.5f * std::min(glm::length(plane.HalfX), glm::length(plane.HalfZ));
-					debugDraw.Arrow(center, center + plane.Normal * length, color, depth, 0.4f * length);
+					debugDraw.Arrow(middle, middle + plane.Normal * length, color, depth, 0.4f * length);
 				}
 			}
 		}
