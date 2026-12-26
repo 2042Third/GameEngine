@@ -166,7 +166,7 @@
 				"MinProjectedPixels": 0.75,
 				"MotionBlur": "Scene",
 				"MotionBlurQuality": "Samples16",
-				"PlanarReflections": "Two",
+				"PlanarReflections": "TwoFull",
 				"Preset": "Custom",
 				"ContactShadows": 16,
 				"ReflectionProbeResolution": "256",
