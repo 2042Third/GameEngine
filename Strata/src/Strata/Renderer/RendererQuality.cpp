@@ -284,7 +284,7 @@ namespace Strata
 		constexpr const char* c_AntiAliasingChoiceNames[] = { "Scene", "Off", "FXAA", "TAA", "Morphological" };
 		constexpr const char* c_SceneEffectChoiceNames[] = { "Scene", "Off" };
 		constexpr const char* c_GlobalIlluminationNames[] = { "Off", "Low", "High", "Ultra" };
-		constexpr const char* c_PlanarReflectionsNames[] = { "Off", "One", "Two", "TwoFull" };
+		constexpr const char* c_PlanarReflectionsNames[] = { "Off", "One", "Two", "TwoFull", "Three", "Four" };
 		constexpr const char* c_LocalShadowFilterNames[] = { "Fixed", "LightSize" };
 
 		template<typename T, size_t N>
@@ -720,6 +720,8 @@ namespace Strata
 				case PlanarReflectionsLevel::One: return 1;
 				case PlanarReflectionsLevel::Two: return 2;
 				case PlanarReflectionsLevel::TwoFull: return 2;
+				case PlanarReflectionsLevel::Three: return 3;
+				case PlanarReflectionsLevel::Four: return 4;
 			}
 			return 0;
 		}
@@ -943,9 +945,9 @@ namespace Strata
 				"view that shows a probe (17 MiB at 128, 68 MiB at 256 for 16 probes) and more GPU time when a probe's picture is prepared.",
 				{ "128", "256" }, std::to_string(high.ReflectionProbeResolution)));
 			section.Fields.push_back(EnumField("PlanarReflections", "Planar reflections", "How many flat mirrors, still waters and polished "
-				"floors show their whole reflection at once, in scenes that have them (Planar Reflection): one or two, the most important in "
-				"view, drawn at half the view's size each way or at its full size, the sharpest. Each draws the scene once more: at 3840x2160 and half "
-				"size the first takes about 300 MB of GPU memory and 1 ms on a large graphics card, a second about 190 MB and 0.7 ms more. Off shows "
+				"floors show their whole reflection at once, in scenes that have them (Planar Reflection): one to four, the most important in "
+				"view, drawn at half the view's size each way, or two at its full size (TwoFull), the sharpest. Each draws the scene once more: at 3840x2160 and half "
+				"size the first takes about 300 MB of GPU memory and 1 ms on a large graphics card, every further one about 190 MB and 0.7 ms more. Off shows "
 				"those surfaces with the other reflections they have. In the editor the active view shows them.",
 				EnumOptions(c_PlanarReflectionsNames), PlanarReflectionsLevelToString(high.PlanarReflections)));
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "

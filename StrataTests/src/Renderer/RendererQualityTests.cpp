@@ -224,6 +224,18 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Low)) == "Low");
 		CHECK(std::string(RendererQuality::GlobalIlluminationLevelToString(GlobalIlluminationLevel::Ultra)) == "Ultra");
 		CHECK_FALSE(RendererQuality::GlobalIlluminationLevelFromString("Highest").has_value());
+		CHECK(static_cast<int>(PlanarReflectionsLevel::Off) == 0);
+		CHECK(static_cast<int>(PlanarReflectionsLevel::TwoFull) == 3);
+		CHECK(static_cast<int>(PlanarReflectionsLevel::Four) == 5);
+		const uint32_t planes[] = { 0, 1, 2, 2, 3, 4 };
+		for (const PlanarReflectionsLevel level : { PlanarReflectionsLevel::Off, PlanarReflectionsLevel::One, PlanarReflectionsLevel::Two, PlanarReflectionsLevel::TwoFull,
+				 PlanarReflectionsLevel::Three, PlanarReflectionsLevel::Four })
+		{
+			CHECK(RendererQuality::PlanarReflectionsLevelFromString(RendererQuality::PlanarReflectionsLevelToString(level)) == level);
+			CHECK(RendererQuality::GetPlanarReflectionCount(level) == planes[static_cast<size_t>(level)]);
+			CHECK(RendererQuality::GetPlanarReflectionScale(level) == (level == PlanarReflectionsLevel::TwoFull ? 1.0f : 0.5f));
+		}
+		CHECK_FALSE(RendererQuality::PlanarReflectionsLevelFromString("Five").has_value());
 		CHECK(static_cast<int>(LocalShadowFilter::Fixed) == 0);
 		CHECK(static_cast<int>(LocalShadowFilter::LightSize) == 1);
 		for (const LocalShadowFilter filter : { LocalShadowFilter::Fixed, LocalShadowFilter::LightSize })
@@ -354,7 +366,7 @@ TEST_SUITE("Renderer.Quality")
 		refused({ { "EnvironmentResolution", "1024" } });
 		refused({ { "EnvironmentResolution", 512 } });
 		refused({ { "Reflections", "Mirror" } });
-		refused({ { "PlanarReflections", "Three" } });
+		refused({ { "PlanarReflections", "Five" } });
 		refused({ { "PlanarReflections", 1 } });
 		refused({ { "ReflectionProbeResolution", "512" } });
 		refused({ { "ReflectionProbeResolution", 256 } });
@@ -928,6 +940,9 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(MemoryMiB(high, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (1920ull * 1080 * 32 + 1920ull * 1080 * 16 / 3 + 6ull * 2048 * 2048 * 4)) >> 20);
 		CHECK(MemoryMiB(ultra, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (3840ull * 2160 * 32 + 3840ull * 2160 * 16 / 3 + 6ull * 2048 * 2048 * 4)) >> 20);
 		RendererQualitySettings withoutPlanes = high;
+		withoutPlanes.PlanarReflections = PlanarReflectionsLevel::Four;
+		CHECK(MemoryMiB(withoutPlanes, { 3840, 2160 }, "PlanarReflections")
+			== (3840ull * 2160 * 12 + 4 * (1920ull * 1080 * 32 + 1920ull * 1080 * 16 / 3 + 6ull * 2048 * 2048 * 4)) >> 20);
 		withoutPlanes.PlanarReflections = PlanarReflectionsLevel::Off;
 		CHECK(MemoryBytes(withoutPlanes, { 3840, 2160 }, "PlanarReflections") == 0);
 		// The rows that allocate nothing of their own have no estimate.
