@@ -91,7 +91,7 @@ what each one costs:
   and 0.4 ms at 1920 x 1080 outdoors, against 1.0 to 1.2 and 0.3 ms for Every pixel, and 0.1 to 0.3 ms more for keeping the
   scene ready for rays. In a room of rough concrete TracedHigh takes 2.6 ms, and with global illumination Traced 2.8 ms.
   Memory is 71 MiB at 1920 x 1080 and 285 MiB at 3840 x 2160, and the scene's ray tracing structures on top. What is not in
-  them: haze and fog between a surface and what it reflects, particles, decals, what lies behind glass, and reflections in
+  them: haze and fog between a surface and what it reflects, particles, decals, the ripples of water, what lies behind glass, and reflections in
   reflections (a mirror in a mirror shows the reflection probes and the sky). The brightest small things, a bare bulb or the
   sun's glint on metal, are dimmer in rough floors than they would be, so that they leave no dots, and so is a bright
   window's wide sheen on a rough floor: a room of rough concrete can look closer to life with Every pixel.

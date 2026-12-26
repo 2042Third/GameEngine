@@ -512,7 +512,8 @@ its own. Under **Edit material**, below the **Ripples** heading at its end:
 The water is opaque: its bed does not show through. For water seen through, a glass of it or a pool's tiles, use a material with **Transmission**
 ([Materials](Materials.md)), which shows no planar reflection yet. The reflection has the limits and the cost of any
 [planar reflection](#planar-reflections): one at once at Low and Medium, two at High and Ultra, and none from farther than its **Max Distance** (500 m for a lake).
-A lake beyond them, or with its Planar Reflection deleted, takes its light from the sky and the probes: it ripples, and shows nothing of what stands around it.
+A lake beyond them, or with its Planar Reflection deleted, takes its light from the sky and the probes: it ripples, and shows nothing of what stands around it,
+unless the scene's Post Process turns on **Reflections**.
 
 ## Materials that keep their energy
 

@@ -11310,7 +11310,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     roughness alone decides), `TracedHigh` all. The Post Process's maximum roughness, a limit for sharp screen-space
     rays, does not count; its switch and its intensity do (an intensity of 0 sends none). 0.5 is where a study of the Outpost
     ended: two thirds of the light's error that rays can take away lies below it, and above it a pixel's rays cost more and
-    change less. No ray leaves what a planar reflection covers, an unlit surface or a light's own panel (the prepass writes
+    change less. No ray leaves what a planar reflection covers (as the planes do, water is judged by its material's own roughness,
+    `GetMaterialRoughness`, not by the waves a pixel cannot show), an unlit surface or a light's own panel (the prepass writes
     `c_SurfaceUnlitMarker` and `c_SurfaceLightMarker` as their metalness).
   - **Which ray** (`Include/TracedReflections.slang`): up to roughness 0.2 (`c_MirrorRayRoughness`) the mirror's, one a pixel,
     whose neighbors' rays fill the lobe: those meet every small thing pixel by pixel. Above it one drawn from the lobe, from
@@ -11347,7 +11348,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     structures fail in the very frame that counts on them, that frame shows the probes and the sky, says it waits, and the
     next ones draw the stand-in until a new attempt succeeds.
   - **What is not there yet:** the air between a surface and what it reflects (haze, fog), particles, what decals
-    paint on the hit, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays meet"), and reflections in
+    paint on the hit, the ripples of water a ray meets, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays meet"), and reflections in
     reflections: a mirror seen in a mirror shows the probes and the sky. Characters and foliage are there, in their pose.
   - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
     the direct view of the same place (in a room also with global illumination), rough floors and curved metal against the path
@@ -11841,7 +11842,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
 - **Time is the scene's** (`Scene::GetTime`): the edited scene, a paused game and tests hold it still, and frames of a paused game are equal.
 - **One normal for everything:** `GetShadingNormal` (`Include/MaterialTextures.slang`) adds the waves after the normal map, so the
   prepass's surface target (planar and screen-space reflections, ambient occlusion) and the forward pass's light bend alike; the path tracer adds the same
-  (`ST_RAY_HIT_RIPPLES`), and starts its picture again as they move. GI's rays light water as if it were flat.
+  (`ST_RAY_HIT_RIPPLES`), and starts its picture again as they move. The rays of GI and of traced
+  reflections meet water as if it were flat.
 - **What a pixel cannot show becomes roughness.** Each wave is filtered by a Gaussian half a pixel wide over the pixel's footprint, and the
   slopes that takes away widen the specular lobe (`AddHiddenSlopes`): a lake far away is a broad glitter path, neither a mirror nor sparkling
   noise. Slopes are spread as Gauss spread them, without GGX's long tails, so the sun's highlight takes the hidden slopes' share of its width from Beckmann's
@@ -11864,7 +11866,7 @@ samples}` and `viewport.comparePathTraced` are its only users.
   while it is as it was made. Transparent water, waves that move the surface, foam and shallows are not there yet.
 - **Tests:** `Renderer.MaterialRipples` (the waves' statistics, speeds, precision, odd values), `GPU.SceneRenderer.Ripples` (light and the surface target
   against the waves worked out on the CPU, both draw paths, 20 km out, far water, two lakes beside box-world blocks, blended and clear water and water under a decal, the path tracer; a low sun's glitter, a box in a rough lake,
-  a wall behind a windy one, a closed room's floor and the flicker with temporal anti-aliasing),
+  a wall behind a windy one, a closed room's floor, windy water under traced reflections and the flicker with temporal anti-aliasing),
   `GPU.RenderSceneGPU`'s list, `GPU.SceneRenderer.PlanarReflections.Motion`, `Editor.Water`, `Editor.UI.Daily.Water`, and the feature project's Feature Water.
 
 ### Decals

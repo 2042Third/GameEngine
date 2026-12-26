@@ -59,6 +59,16 @@ namespace
 		return box;
 	}
 
+	// A closed room, 6 m wide, 8 m deep and 3 m high, without a floor.
+	void AddRoom(SceneTestAssets& assets, Scene& scene, const MaterialProperties& walls)
+	{
+		AddBox(assets, scene, glm::vec3(0.0f, 1.5f, 4.1f), glm::vec3(6.4f, 3.0f, 0.2f), walls);
+		AddBox(assets, scene, glm::vec3(0.0f, 1.5f, -4.1f), glm::vec3(6.4f, 3.0f, 0.2f), walls);
+		AddBox(assets, scene, glm::vec3(3.1f, 1.5f, 0.0f), glm::vec3(0.2f, 3.0f, 8.4f), walls);
+		AddBox(assets, scene, glm::vec3(-3.1f, 1.5f, 0.0f), glm::vec3(0.2f, 3.0f, 8.4f), walls);
+		AddBox(assets, scene, glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(6.4f, 0.2f, 8.4f), walls);
+	}
+
 	void AddSkyAndGround(SceneTestAssets& assets, Scene& scene)
 	{
 		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Procedural;
@@ -227,6 +237,60 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Windy water that a plane serves whole takes nothing more from traced reflections")
+	{
+		// The waves a pixel cannot show make water rougher than its plane's MaxRoughness, which is no reason for the plane to leave it to
+		// rays: with them on, the water is the same picture.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu) || !HasRayQueries(gpu))
+			return;
+		const glm::uvec2 size(320, 180);
+		const SceneCamera camera = LookAt(glm::vec3(-0.5f, 1.6f, -3.5f), glm::vec3(0.0f, 0.2f, 2.0f), c_Aspect);
+		for (const bool mirrored : { true, false })
+		{
+			CAPTURE(mirrored);
+			SceneTestAssets assets;
+			Scene scene;
+			PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+			postProcess.ScreenSpaceReflections = true;
+			postProcess.ScreenSpaceReflectionsIntensity = 1.0f;
+			AddDarkSky(scene);
+			MaterialProperties water = MadeWater(1.0f);
+			water.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f); // Only what it reflects
+			water.RippleSize = 0.3f;
+			AddWater(assets, scene, water, glm::vec2(6.2f, 8.2f), mirrored);
+			for (auto [entity, plane] : scene.GetRegistry().view<PlanarReflectionComponent>().each())
+				plane.MaxRoughness = 0.1f;
+			AddRoom(assets, scene, Glowing(glm::vec3(1.0f)));
+			std::vector<glm::vec3> pictures[2];
+			for (int index = 0; index < 2; index++)
+			{
+				SceneRendererSpecification specification = HighSpecification();
+				specification.Quality.Reflections = index == 0 ? ReflectionsQuality::Off : ReflectionsQuality::Traced;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(size.x, size.y);
+				REQUIRE(RunFramesUntil(gpu, [&]()
+				{
+					REQUIRE(renderer.Render(scene, camera));
+					return renderer.GetStats().PendingAssets == 0 && !renderer.GetStats().TracedReflectionsPending;
+				}));
+				pictures[index] = DrawPicture(gpu, renderer, scene, camera);
+				CHECK(renderer.GetStats().TracedReflections == (index == 1));
+				CHECK(renderer.GetStats().PlanarReflections == (mirrored ? 1 : 0));
+			}
+			float added = 0.0f;
+			for (size_t pixel = 0; pixel < pictures[0].size(); pixel++)
+				added = std::max(added, std::abs(pictures[1][pixel].g - pictures[0][pixel].g));
+			MESSAGE(std::string(mirrored ? "with" : "without"), " its mirror rays change the water by up to ", added, " of walls of 1");
+			if (mirrored)
+				CHECK(added < 0.001f);
+			else
+				CHECK(added > 0.05f); // Rays do reach this water
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Daylight from beyond a closed room's walls never sparkles on the water that covers its floor")
 	{
 		GPUContext gpu;
@@ -245,11 +309,7 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 			Scene scene;
 			AddNeutralPostProcess(scene).AmbientOcclusion = false;
 			AddDarkSky(scene);
-			AddBox(assets, scene, glm::vec3(0.0f, 1.5f, 4.1f), glm::vec3(6.4f, 3.0f, 0.2f), dim);
-			AddBox(assets, scene, glm::vec3(0.0f, 1.5f, -4.1f), glm::vec3(6.4f, 3.0f, 0.2f), dim);
-			AddBox(assets, scene, glm::vec3(3.1f, 1.5f, 0.0f), glm::vec3(0.2f, 3.0f, 8.4f), dim);
-			AddBox(assets, scene, glm::vec3(-3.1f, 1.5f, 0.0f), glm::vec3(0.2f, 3.0f, 8.4f), dim);
-			AddBox(assets, scene, glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(6.4f, 0.2f, 8.4f), dim);
+			AddRoom(assets, scene, dim);
 			// What the mirrored camera sees past the feet of the walls: one of the world's sides, whichever way it looks.
 			std::vector<Entity> world;
 			for (const float side : { -1.0f, 1.0f })
