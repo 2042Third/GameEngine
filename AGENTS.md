@@ -422,6 +422,8 @@ reaches the application only through `EditorHost`. Details:
   comes from the IOR ([Reflections](Docs/DeveloperGuide.md#reflections)); a light's size never changes its diffuse light.
 - Planes own their pixels (`GetPlaneWeight`): a trace skips what `IsOwnedByPlane` says, and the planes' passes run after
   the traces ([Planar reflections](Docs/DeveloperGuide.md#planar-reflections)).
+- Mirrors are laid and judged through `PlanarReflectionFit`; many points on one surface are looked up with
+  `SceneQuery::FindFronts` ([Planar reflections in the editor](Docs/DeveloperGuide.md#planar-reflections-in-the-editor)).
 - Rays: shaders trace with ray queries where `GraphicsDeviceInfo::SupportsRayQuery`, and what traces has a way without;
   structures are requested every frame and their addresses hold for one ([Ray
   tracing](Docs/DeveloperGuide.md#ray-tracing)).
