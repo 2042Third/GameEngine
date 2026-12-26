@@ -680,13 +680,14 @@ namespace Strata
 			.Property("ScreenSpaceReflections", &PostProcessComponent::ScreenSpaceReflections,
 				WithTooltip({}, "Reflections of what the screen shows, found each frame: smooth floors, water and metal reflect what stands near "
 					"them. At Graphics Quality Medium (Reflections Checkerboard) only with TAA; High and Ultra trace every pixel with or without it. "
-					"Where they find nothing (off screen, hidden, the sky) the reflection probes and the sky reflect as before"))
+					"Where they find nothing (off screen, hidden, the sky) the reflection probes and the sky reflect as before. With Reflections at "
+					"Traced, on graphics cards that trace rays, they show what is not on the screen too"))
 			.Property("ScreenSpaceReflectionsIntensity", &PostProcessComponent::ScreenSpaceReflectionsIntensity,
 				WithTooltip(Slider(0.0f, 1.0f), "How much the screen-space reflections replace the probes' and the sky's reflection where they "
 					"find something; 1: fully"))
 			.Property("ScreenSpaceReflectionsMaxRoughness", &PostProcessComponent::ScreenSpaceReflectionsMaxRoughness,
 				WithTooltip(Slider(0.0f, 1.0f), "Surfaces rougher than this get none, and they fade out over the last quarter below it: rough "
-					"surfaces blur what they reflect, which screen-space reflections do not"))
+					"surfaces blur what they reflect, which screen-space reflections do not. Traced reflections do, and have a limit of their own"))
 			.Section("Lens")
 			.Property("Vignette", &PostProcessComponent::Vignette,
 				WithTooltip(Slider(0.0f, 1.0f), "Natural darkening toward the image's corners, as a lens's (cos^4 of the field angle): 0 none, 1 a "

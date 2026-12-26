@@ -150,6 +150,11 @@ namespace Strata
 						copyTexels += static_cast<uint64_t>(std::max(1u, halfWidth >> level)) * std::max(1u, halfHeight >> level);
 					return pixels * (8 * 3 + 4) + copyTexels * 4;
 				}
+				case ReflectionsQuality::Traced:
+				case ReflectionsQuality::TracedHigh:
+					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved
+					// reflections. The scene's structures, which grow with the scene, are not counted.
+					return pixels * (8 * 4 + 4);
 				default:
 					return 0;
 			}
@@ -275,7 +280,8 @@ namespace Strata
 		};
 		constexpr ReflectionsName c_ReflectionsNames[] = { { ReflectionsQuality::Off, "Off", { 24, 6, 1 } },
 			{ ReflectionsQuality::Checkerboard, "Checkerboard", { 24, 6, 1 } }, { ReflectionsQuality::Spatial, "Spatial", { 32, 6, 2 } },
-			{ ReflectionsQuality::SpatialHigh, "SpatialHigh", { 48, 8, 3 } } };
+			{ ReflectionsQuality::SpatialHigh, "SpatialHigh", { 48, 8, 3 } }, { ReflectionsQuality::Traced, "Traced", { 32, 6, 2 } },
+			{ ReflectionsQuality::TracedHigh, "TracedHigh", { 48, 8, 3 } } };
 
 		constexpr ResolutionName c_ResolutionNames[] = { { ShadowMapResolution::Auto, "Auto" }, { ShadowMapResolution::AutoFine, "AutoFine" },
 			{ ShadowMapResolution::Size1024, "1024" }, { ShadowMapResolution::Size2048, "2048" }, { ShadowMapResolution::Size4096, "4096" },
@@ -604,7 +610,7 @@ namespace Strata
 			if (static_cast<uint8_t>(clamped.AmbientOcclusionQuality) > static_cast<uint8_t>(AmbientOcclusionLevel::Ultra))
 				clamped.AmbientOcclusionQuality = medium.AmbientOcclusionQuality;
 			clamped.EnvironmentResolution = clamped.EnvironmentResolution == 512 ? 512 : 256;
-			if (static_cast<uint8_t>(clamped.Reflections) > static_cast<uint8_t>(ReflectionsQuality::SpatialHigh))
+			if (static_cast<uint8_t>(clamped.Reflections) > static_cast<uint8_t>(ReflectionsQuality::TracedHigh))
 				clamped.Reflections = medium.Reflections;
 			if (static_cast<size_t>(clamped.MotionBlurQuality) >= std::size(c_MotionBlurSamplesNames))
 				clamped.MotionBlurQuality = medium.MotionBlurQuality;
@@ -849,6 +855,23 @@ namespace Strata
 			return quality == ReflectionsQuality::Spatial || quality == ReflectionsQuality::SpatialHigh;
 		}
 
+		bool IsTracedReflections(ReflectionsQuality quality)
+		{
+			return quality == ReflectionsQuality::Traced || quality == ReflectionsQuality::TracedHigh;
+		}
+
+		ReflectionsQuality GetReflectionsWithoutRays(ReflectionsQuality quality)
+		{
+			if (quality == ReflectionsQuality::Traced)
+				return ReflectionsQuality::Spatial;
+			return quality == ReflectionsQuality::TracedHigh ? ReflectionsQuality::SpatialHigh : quality;
+		}
+
+		bool UsesRays(const RendererQualitySettings& settings)
+		{
+			return IsTracedReflections(settings.Reflections) || IsTracedGlobalIllumination(settings.GlobalIllumination);
+		}
+
 		uint32_t GetPrefilterSamples(uint32_t size, uint32_t mip)
 		{
 			// At 512 the narrow lobes of levels 1 and 2 (roughness 0.2 and 0.4) need fewer samples: the filtered importance
@@ -950,10 +973,12 @@ namespace Strata
 			std::vector<std::string> reflectionModes;
 			for (const ReflectionsName& entry : c_ReflectionsNames)
 				reflectionModes.emplace_back(entry.Name);
-			section.Fields.push_back(EnumField("Reflections", "Screen-space reflections", "How the screen-space reflections of scenes that use "
-				"them are traced: Off draws none; Checkerboard traces at half resolution and needs TAA; Spatial and SpatialHigh trace every pixel "
-				"at full resolution with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view at "
-				"3840x2160.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
+			section.Fields.push_back(EnumField("Reflections", "Reflections", "How the reflections of scenes whose Post Process has Screen Space "
+				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
+				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
+				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
+				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all. They need a graphics card that traces rays (others show Spatial "
+				"and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
 			section.Fields.push_back(EnumField("MotionBlurQuality", "Motion blur samples", "Samples per pixel of the motion blur, in scenes that "
 				"use it: more samples show less streak noise where things move fast, for more GPU time (Off: no motion blur).",
 				EnumOptions(c_MotionBlurSamplesNames), MotionBlurSamplesToString(high.MotionBlurQuality)));

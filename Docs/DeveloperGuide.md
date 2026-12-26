@@ -6662,14 +6662,14 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   "hiddenCanvases", "elements", "drawCalls", "pendingGlyphs"}, "debugView":
   {"view", "tintedEntities", "pendingEntities", "failedEntities", "placeholderBoxes", "entitiesPerLOD",
   "entitiesPerMipShortfall", "shadows"?, "lighting"?, "lightingPending"?}, "renderStats", "screenSpaceReflectionsPending",
-  "notice"?, "path"?, "incomplete", "complete"}` (every wait is bounded in frames and the command succeeds when a bound runs
-  out, so `incomplete` lists, as JSON pointers into the result, the fields that say what the picture lacks:
+  "tracedReflectionsPending", "notice"?, "path"?, "incomplete", "complete"}` (every wait is bounded in frames and the
+  command succeeds when a bound runs out, so `incomplete` lists, as JSON pointers into the result, the fields that say what the picture lacks:
   `ListIncompleteCapture`'s `/pendingAssets`, `/texturesBelowWanted`, `/stalePoses`, `/pendingTextGlyphs`,
   `/ui/pendingGlyphs`, `/localShadowViewsPending`, `/reflectionProbesPending`, `/renderStats/deferredInstanceBytes`,
   `/preExposureSettled`, `/globalIlluminationSettled`, `/previewLighting` (lit by the editor's preview, not the scene;
   not for `prefabEdit`, the editor camera's picture of a prefab in prefab edit mode, which the preview lights by design),
-  `/temporalFrames` (under TAA, fewer than 8), `/screenSpaceReflectionsPending`, `/debugView/shadows/complete`,
-  `/debugView/lightingPending` and `/notice` (another camera than the one asked for), and `complete` is true when it is
+  `/temporalFrames` (under TAA, fewer than 8), `/screenSpaceReflectionsPending`, `/tracedReflectionsPending`,
+  `/debugView/shadows/complete`, `/debugView/lightingPending` and `/notice` (another camera than the one asked for), and `complete` is true when it is
   empty; the mip view counts entities
   with textures by the mip levels their worst texture lacks: none, 1, 2, 3 or more or still loading; the motion view colors
   pixels by their motion since the capture renderer's previous frame, so it renders a second frame, and a still scene shows
@@ -7518,7 +7518,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `ContactShadows` (steps of the sun's contact shadows; 0 off) | 0 | 0 | 0 | 0 |
 | `AmbientOcclusionQuality` (slices x steps per side) | Low 1 x 4 | Medium 2 x 6 | High 3 x 8 | Ultra 4 x 12 |
 | `EnvironmentResolution` (prefiltered sky per face) | 256 | 256 | 512 | 512 |
-| `Reflections` (screen-space reflections a scene asks for) | Off | Checkerboard (TAA only) | Spatial | SpatialHigh |
+| `Reflections` (reflections a scene asks for; `Traced`, `TracedHigh`: on rays, no preset's; "Traced reflections") | Off | Checkerboard (TAA only) | Spatial | SpatialHigh |
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
 | `PlanarReflections` (planes a view draws at once, and their pictures' size of the view's; "Planar reflections") | One, half | One, half | Two, half | TwoFull: two, whole |
@@ -7529,7 +7529,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
 | Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
-| Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
+| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 71 MiB, 285 MiB at 2160 rows, without the scene's structures) | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Planar reflections per view (scenes with as many planes; estimate) | 70 MiB, 197 MiB at 2160 rows | 122 MiB, 249 MiB at 2160 rows | 253 MiB, 435 MiB at 2160 rows | 363 MiB, 878 MiB at 2160 rows |
@@ -11290,6 +11290,40 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
   where rejected candidates cost.
+- **Traced reflections** (the row's `Traced` and `TracedHigh`; `SceneRenderer::TraceReflections` in
+  `SceneRendererScreenReflections.cpp`, in `GPU.Reflections`): rays through the frame's ray tracing scene
+  ("Ray tracing") from the prepass's depth and surface target, so floors, water and metal also show what the screen does
+  not. They take the screen-space trace's place whole, never beside it: two traces of one surface differ in brightness and
+  sharpness, and the line between them would show. No history and no random number that changes with the frame: a still
+  view's frames are the same to the bit, and TAA is not needed.
+  - **How rough:** `Traced` reflects surfaces up to roughness 0.5 and fades out over 0.15 above it (`GetTracedShare`; the
+    roughness alone decides), `TracedHigh` all. The Post Process's maximum roughness, a limit for sharp screen-space
+    rays, does not count; its switch and its intensity do. 0.5 is where a study of the Outpost ended: two thirds of the
+    light's error that rays can take away lies below it, and above it a pixel's rays cost more and change less.
+  - **Which ray** (`Include/TracedReflections.slang`): up to roughness 0.15 the mirror's, whose neighbors' rays fill the
+    lobe; above it one drawn from the lobe, from 0.3 on from every other pixel (a chessboard, two pixels a thread, so that
+    no thread waits idle), at one of sixteen parts of the lobe by the pixel's place. At most four alpha tests a ray:
+    behind more leaves than that nothing shows.
+  - **What a hit shows** is `ShadeHit`'s ("Light at a hit"): the sun and its shadow, up to four lamps each with its
+    shadow (`c_TracedReflectionLamps`), rect lights, emission, and the light around it, from global illumination's field in
+    frames that join it (`TracedReflectionsField.comp`).
+  - **The gather** (`Effects/ReflectionGather.comp`) weighs sixteen neighbors by how much light the center's lobe takes
+    from the very place a neighbor's ray hit over how densely such rays were drawn, times the plane weight of the
+    screen-space resolve, which then runs on it as it stands. What only one, two or three of the rays met counts at most 4,
+    8 and 16 times the next brightest (`c_MostOverNext`): a bulb seen by few of them would leave flakes, and blots that
+    come and go as the camera moves. The price of no history is that a bare glowing bulb leaves almost no streak on a rough
+    floor; the highlight of the point light in it does ("Lighting").
+  - **While there are no rays** (the scene's structures or the pipelines are still being made, a card without ray tracing,
+    `--no-ray-tracing`), `Traced` draws as `Spatial` and `TracedHigh` as `SpatialHigh`, bit for bit
+    (`RendererQuality::GetReflectionsWithoutRays`). `SceneRendererStats::TracedReflectionsPending` says it waits; captures,
+    thumbnails and tests wait for it.
+  - **What is not there yet:** the air between a surface and what it reflects (haze, fog), particles, and what decals
+    paint on the hit. Characters and foliage are, in their pose.
+  - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
+    the direct view of the same place, rough floors against the path tracer (nearer than `Spatial`), the fade, small lamps
+    without flakes and the way without rays; the planes' composition and the strafe cases run at `Traced` too.
+    `PerfGPU.Renderer.TracedReflections4KStageGPU` (target 1.8 ms) and `...Grass4KAddedGPU` (what 5,000 cards of grass add
+    over screen-space, target 2 ms) are provisional.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
   `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
   SRV 89 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)
@@ -11906,7 +11940,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
     nothing: that goes to the probes and the sky. It gets the product of `1 - GetPlaneClaim` over the planes
     (`Effects/PlanarSurfacesMerge.comp`), whose claim is the weight without that fade: it holds to `MaxRoughness` and falls to 0 over as much
     again. The traces skip pixels whose whole reach a plane claims (`IsOwnedByPlane`).
-  - Rays that blur by the roughness themselves may take all that is left, `target + (1 - target.a) * traced`.
+  - Rays that blur by the roughness themselves may take all that is left, `target + (1 - target.a) * traced`: the traced
+    reflections do (`PlanarSurfacesMergeTraced.comp`), and send no ray only where the planes' weight is 1 (`GetPlanesLeave`).
 - **Lamps:** a mirror's picture holds the lamp's bulb, over which the point or spot light's highlight would lie as a second, blown-out one: the
   forward pass takes the highlight out by the planes' weight on a mirror (`GetMirroredHighlight`) and gives it back up to roughness 0.15, where
   a blurred picture of a small bulb cannot replace it. A bare light without a bulb so leaves no dot in a perfect mirror, as it shows none to a

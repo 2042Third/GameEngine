@@ -85,6 +85,16 @@ float GetPlaneClaim(PlanarSurfaceData plane, float3 position, float3 geometricNo
 	return polish > 0.0 ? GetPlaneCover(plane, position, geometricNormal) * polish : 0.0;
 }
 
+// The share of the surface's specular indirect light the planes leave: what a reflection as blurred as the surface gets.
+float GetPlanesLeave(PlanarSurfaceBuffer planes, float3 position, float3 geometricNormal, float roughness)
+{
+	float left = 1.0;
+	uint count = min(planes.PlaneCounts.x, ST_MAX_PLANAR_SURFACES);
+	for (uint index = 0u; index < count; index++)
+		left *= 1.0 - GetPlaneWeight(planes.Planes[index], position, geometricNormal, roughness);
+	return left;
+}
+
 float3 WithoutRounding(float3 tilt)
 {
 	float amount = length(tilt);

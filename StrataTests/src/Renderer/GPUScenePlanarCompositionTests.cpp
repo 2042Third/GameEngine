@@ -2,6 +2,7 @@
 
 #include "Asset/AssetTestUtils.h"
 #include "Renderer/PlanarReflectionTestUtils.h"
+#include "Renderer/RayTracingTestUtils.h"
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -83,8 +84,12 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 		probeComponent.Capture = green;
 		probeComponent.Extents = glm::vec3(40.0f);
 		for (const auto& [quality, probed] : { std::pair(ReflectionsQuality::Checkerboard, false), std::pair(ReflectionsQuality::Spatial, false),
-				 std::pair(ReflectionsQuality::Spatial, true) })
+				 std::pair(ReflectionsQuality::Spatial, true), std::pair(ReflectionsQuality::Traced, false) })
 		{
+			// Rays keep the same contract: the plane's pixels send none, and beside it they show what the plane does not.
+			const bool rays = RendererQuality::IsTracedReflections(quality);
+			if (rays && !HasRayQueries(gpu))
+				continue;
 			CAPTURE(static_cast<int>(quality));
 			CAPTURE(probed);
 			probe.SetActive(probed);
@@ -92,7 +97,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 			postProcess.AntiAliasing = temporal;
 			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
 			ReadbackImage traces[2]; // What the spatial trace found, without the plane and with it
-			const auto render = [&, quality = quality, probed = probed](bool planes, bool screen)
+			const auto render = [&, quality = quality, probed = probed, rays](bool planes, bool screen)
 			{
 				SceneRendererSpecification specification = MirrorSpecification(planes ? 1 : 0);
 				specification.TemporalAntiAliasing = temporal;
@@ -106,14 +111,17 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 				do
 				{
 					REQUIRE(renderer.Render(scene, camera, nullptr, options));
-				} while ((renderer.GetStats().ReflectionProbes != (probed ? 1u : 0u) || renderer.GetStats().ReflectionProbesPending > 0 || !renderer.GetStats().EnvironmentLighting)
-					&& std::chrono::steady_clock::now() < deadline);
+					if (renderer.GetStats().TracedReflectionsPending)
+						RunEmptyFrame(gpu); // What rays meet is built between frames
+				} while ((renderer.GetStats().ReflectionProbes != (probed ? 1u : 0u) || renderer.GetStats().ReflectionProbesPending > 0 || !renderer.GetStats().EnvironmentLighting
+					|| renderer.GetStats().TracedReflectionsPending) && std::chrono::steady_clock::now() < deadline);
 				CHECK(renderer.GetStats().ReflectionProbes == (probed ? 1u : 0u));
 				for (int frame = 0; frame < (temporal ? 32 : 1); frame++)
 					REQUIRE(renderer.Render(scene, camera, nullptr, options));
-				if (screen && quality == ReflectionsQuality::Spatial)
+				if (screen && !temporal)
 					traces[planes ? 1 : 0] = ReadColor(renderer.GetTracedReflectionTexture());
-				CHECK(renderer.GetStats().ScreenSpaceReflections == screen);
+				CHECK(renderer.GetStats().ScreenSpaceReflections == (screen && !rays));
+				CHECK(renderer.GetStats().TracedReflections == (screen && rays));
 				CHECK(renderer.GetStats().PlanarReflections == (planes ? 1u : 0u));
 				return ReadColor(renderer.GetHDRTexture());
 			};
@@ -155,7 +163,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 					{
 						CHECK(alike(at(both), at(planeOnly), 1e-6f)); // Whole: no other reflection shows
 						owned++;
-						if (quality == ReflectionsQuality::Spatial && x > -1.75f && x < -1.25f && std::abs(z) < 1.4f)
+						if (!temporal && x > -1.75f && x < -1.25f && std::abs(z) < 1.4f)
 						{
 							// And nothing is traced where nothing could show, here or in the pixels around, whose resolve reads this one.
 							CHECK(at(traces[1]).w == 0.0f);
@@ -192,7 +200,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 			CHECK(outside > 1000);
 			CHECK(traced > 200); // The trace does find the wall
 			CHECK(between > 200);
-			CHECK((skipped > 100) == (quality == ReflectionsQuality::Spatial)); // It would have found the wall there
+			CHECK((skipped > 100) == !temporal); // It would have found the wall there
 			MESSAGE("in ", between, " places the blend is what the shares make of the parts, to ", worstBlend);
 			CHECK(worstBlend < 0.02f);
 		}

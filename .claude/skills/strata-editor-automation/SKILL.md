@@ -155,7 +155,7 @@ editor started with `--no-gpu` (use `--headless`):
   quality?, waitForAssets?, path?}` returns `{"Image": {"MimeType": "image/png", "Data"}, width, height, camera, view, waitedFrames,
   temporalFrames, overlays, pendingAssets, texturesBelowWanted, stalePoses, pendingTextGlyphs, previewLighting, screenSpaceTexts,
   hiddenScreenSpaceTexts, ui: {canvases, hiddenCanvases, elements, drawCalls, pendingGlyphs}, debugView, renderStats,
-  screenSpaceReflectionsPending, notice?, path?, incomplete, complete}`. Every wait below is bounded and the capture still
+  screenSpaceReflectionsPending, tracedReflectionsPending, notice?, path?, incomplete, complete}`. Every wait below is bounded and the capture still
   succeeds when one runs out: check `complete` (true when the picture lacks nothing), else `incomplete` lists the JSON
   pointers of the fields that say what it lacks (`"/pendingAssets"`, `"/preExposureSettled"`, `"/temporalFrames"`,
   `"/previewLighting"`, `"/notice"`, ...). `renderer: {...}` switches techniques for that one picture to show what they

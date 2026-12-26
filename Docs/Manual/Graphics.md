@@ -26,7 +26,7 @@ what each one costs:
 | Contact shadow steps | Off | Off | Off | Off |
 | Ambient occlusion samples (slices x steps each side) | 1 x 4 | 2 x 6 | 3 x 8 | 4 x 12 |
 | Sky reflection resolution (per face) | 256 | 256 | 512 | 512 |
-| Screen-space reflections (scenes that use them) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
+| Reflections (scenes that use screen-space reflections) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
 | Motion blur samples (scenes with motion blur) | Off | 8 | 12 | 16 |
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
 | Planar reflections (scenes with mirrors; how many at once, and their size) | 1, half size | 1, half size | 2, half size | 2, full size |
@@ -81,6 +81,14 @@ what each one costs:
   steps), for GPU time in the `GPU.Reflections` stage and memory: 20 MiB at 1920 x 1080 and 79 MiB at 3840 x 2160 at
   Medium, 58 MiB and 232 MiB at High and Ultra. Low turns them off. With them, a scene's look changes with the preset:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
+- **Traced reflections** (the **Reflections** row's **Traced** and **TracedHigh**, set by hand or with the button below: no
+  preset's) send rays through the scene instead of across the screen: wet ground, polished floors and metal then also show
+  what is behind the camera, above the view or hidden behind something else, and nothing ends at the screen's edge. Traced
+  reflects surfaces up to roughness 0.5, TracedHigh every surface. They need a graphics card with ray tracing; on others the
+  same choice draws as Every pixel (TracedHigh: with longer rays). At 3840 x 2160 the `GPU.Reflections` stage takes about 1.4 ms
+  instead of 1.1 in an open scene, more in rooms with many lamps, or where grass and leaves fill the reflections, and with
+  global illumination; memory is 71 MiB at 1920 x 1080 and 285 MiB at 3840 x 2160, and the scene's ray tracing structures on top.
+  Haze and fog between a surface and what it reflects are missing there, and particles do not show.
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
   about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and about 5.2-5.3 ms of GPU time at 3840 x 2160
@@ -177,7 +185,8 @@ have.
    HighTraced takes about 3 ms less than High.
 2. **Ambient occlusion samples**: 1.1 ms at Medium, 1.8 at High and 3.0 at Ultra at 3840 x 2160, less on smaller
    displays.
-3. **Screen-space reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase.
+3. **Reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase; traced ones 1.4 to 2 ms on a card with
+   ray tracing.
 4. **Sun shadow resolution** (with the number of cascades): 0.5 to 0.7 ms at High at 3840 x 2160 while the camera moves,
    and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 

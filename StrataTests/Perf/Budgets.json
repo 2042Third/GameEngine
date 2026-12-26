@@ -325,6 +325,8 @@
 	"PerfGPU.Renderer.SSRSpatialHigh4K": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Renderer.SSRSpatialHigh4KGPU": { "Measured": 2.544, "Budget": 3.816, "Unit": "ms" },
 	"PerfGPU.Renderer.SSRSpatialHigh4KStageGPU": { "Measured": 0.7028, "Budget": 1.054, "Unit": "ms" },
+	"PerfGPU.Renderer.TracedReflections4KStageGPU": { "Unit": "ms", "Provisional": true, "Target": 1.8 },
+	"PerfGPU.Renderer.TracedReflectionsGrass4KAddedGPU": { "Unit": "ms", "Provisional": true, "Target": 2.0 },
 	"PerfGPU.Renderer.ProbeConversion128MaxStageGPU": { "Unit": "ms", "Provisional": true },
 	"PerfGPU.Renderer.ProbeConversion256MaxStageGPU": { "Unit": "ms", "Provisional": true, "Target": 2.0 },
 	"PerfGPU.Renderer.Transmission": { "Measured": 0.2536, "Budget": 0.337, "Unit": "ms" },

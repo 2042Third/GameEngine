@@ -1,3 +1,4 @@
+#include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/ReflectionMetrics.h"
 #include "Renderer/TAATestUtils.h"
 
@@ -97,7 +98,9 @@ namespace
 		{
 			REQUIRE(renderer.Render(scene, camera));
 			FinishFrame(gpu);
-		} while (!renderer.GetStats().EnvironmentLighting && std::chrono::steady_clock::now() < deadline);
+			if (renderer.GetStats().TracedReflectionsPending)
+				RunEmptyFrame(gpu); // What rays meet is built between frames
+		} while ((!renderer.GetStats().EnvironmentLighting || renderer.GetStats().TracedReflectionsPending) && std::chrono::steady_clock::now() < deadline);
 		REQUIRE(renderer.GetStats().EnvironmentLighting);
 		renderer.ResetHistory();
 	}
@@ -396,7 +399,8 @@ namespace
 			sequence.Add(std::move(read));
 			FinishFrame(gpu);
 		}
-		CHECK(renderer.GetStats().ScreenSpaceReflections == screenReflections);
+		CHECK((renderer.GetStats().ScreenSpaceReflections || renderer.GetStats().TracedReflections) == screenReflections);
+		CHECK(renderer.GetStats().TracedReflections == (screenReflections && RendererQuality::IsTracedReflections(reflections)));
 		CHECK(renderer.GetStats().TemporalAntiAliasing == (antiAliasing == StrafeAntiAliasing::TAA));
 		StrafeMeasure measure;
 		measure.Flicker = sequence.GetResult();
@@ -1632,8 +1636,10 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		};
 		const std::pair<StrafeAntiAliasing, std::string> antiAliasingModes[] = { { StrafeAntiAliasing::Off, "no AA" }, { StrafeAntiAliasing::FXAA, "FXAA" },
 			{ StrafeAntiAliasing::TAA, "TAA" } };
-		const std::pair<ReflectionsQuality, std::string> reflectionModes[] = { { ReflectionsQuality::Spatial, "Spatial" },
+		std::vector<std::pair<ReflectionsQuality, std::string>> reflectionModes = { { ReflectionsQuality::Spatial, "Spatial" },
 			{ ReflectionsQuality::SpatialHigh, "SpatialHigh" } };
+		if (HasRayQueries(gpu)) // Traced reflections hold as still, by the same bounds
+			reflectionModes.emplace_back(ReflectionsQuality::Traced, "Traced");
 		const double addedMeanBounds[] = { 0.008, 0.005 }; // The sheet's, the wet plane's
 		const auto report = [](const StrafePath& path, const std::string& antiAliasing, const std::string& reflections, const StrafeMeasure& measure)
 		{

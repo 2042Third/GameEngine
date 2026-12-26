@@ -242,10 +242,11 @@ namespace Strata
 		// The Post Process's reflections line, made again when what it says changes.
 		struct ReflectionsLine
 		{
-			bool Asks = false;              // An inspected Post Process turns screen-space reflections on
+			bool Asks = false;              // An inspected Post Process turns Screen Space Reflections on
 			int32_t Mode = -1;              // ReflectionsQuality of the quality drawn
 			int32_t DrawnPreset = -1;       // The Scene view's latest frame's preset (-1: no frame)
 			int32_t ProjectPreset = -1;
+			bool Rays = false;              // The graphics device traces rays (it never changes while the editor runs)
 			std::string Text;
 
 			bool Matches(const ReflectionsLine& other) const

@@ -3561,7 +3561,13 @@ namespace Strata
 		// Spatial modes trace every frame from the previous frame's color copy, along the motion vectors they ask for.
 		const ReflectionsQuality reflectionsQuality = m_Specification.Quality.Reflections;
 		const bool reflectionsAsked = postProcess.ScreenSpaceReflections && reflectionsQuality != ReflectionsQuality::Off;
-		const bool spatialReflectionsWanted = reflectionsAsked && RendererQuality::IsSpatialReflections(reflectionsQuality);
+		// The traced modes trace once every mesh in reach was met; until then, and on devices without ray queries, they are the spatial ones.
+		m_TracedReflectionsWanted = reflectionsAsked && RendererQuality::IsTracedReflections(reflectionsQuality)
+			&& Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
+		const bool traceReflections = m_TracedReflectionsWanted && m_RayTracingPrograms && PrepareTracedReflectionPipelines() && m_RayTracingScene
+			&& m_RayTracingPause == 0 && m_RayTracingScene->IsReadyFor(renderScene);
+		const bool spatialReflectionsWanted = reflectionsAsked && !traceReflections
+			&& RendererQuality::IsSpatialReflections(RendererQuality::GetReflectionsWithoutRays(reflectionsQuality));
 
 		// Motion: the history holds the renderer's previous frame when that frame copied it (its latest frame asked for motion
 		// too) and drew this render scene or the one it is a clone of (the same slots).
@@ -3628,7 +3634,16 @@ namespace Strata
 		// clone of), without a camera cut or a reset since; every frame makes the copy for the next.
 		bool reflectionsWanted = false;
 		m_ReflectionCopyFrame = false;
-		if (spatialReflectionsWanted)
+		m_TracedReflectionFrame = false;
+		if (traceReflections)
+		{
+			reflectionsWanted = true;
+			m_TracedReflectionFrame = EnsureTracedReflectionResources();
+			m_ReflectionFrame = m_TracedReflectionFrame;
+			if (!m_TemporalFrame)
+				m_ResetHistory = false;
+		}
+		else if (spatialReflectionsWanted)
 		{
 			reflectionsWanted = true;
 			m_ReflectionCopyFrame = m_MotionFrame && EnsureSpatialReflectionResources();
@@ -3642,7 +3657,9 @@ namespace Strata
 			reflectionsWanted = m_TemporalFrame && m_TemporalFrames > 1 && reflectionsAsked && reflectionsQuality == ReflectionsQuality::Checkerboard;
 			m_ReflectionFrame = reflectionsWanted && EnsureScreenReflectionResources();
 		}
-		m_Stats.ScreenSpaceReflections = m_ReflectionFrame;
+		m_Stats.ScreenSpaceReflections = m_ReflectionFrame && !m_TracedReflectionFrame;
+		m_Stats.TracedReflections = m_TracedReflectionFrame;
+		m_Stats.TracedReflectionsPending = m_TracedReflectionsWanted && !traceReflections && m_RayTracingPause == 0;
 		m_Stats.ScreenSpaceReflectionsPending = m_ReflectionCopyFrame && !m_ReflectionFrame;
 
 		// Per-pixel noise turns by the golden ratio's fraction of a turn each frame of the history (from its reset on, so captures
@@ -4261,7 +4278,9 @@ namespace Strata
 			gpuTimer.Next(gpuStages.Reflections);
 			commandList->beginMarker("Reflections");
 			ConvertReflectionProbes(commandList);
-			if (m_ReflectionFrame && m_SpatialReflectionResources)
+			if (m_TracedReflectionFrame)
+				TraceReflections(commandList, postProcess);
+			else if (m_ReflectionFrame && m_SpatialReflectionResources)
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)
 				TraceScreenReflections(commandList, postProcess);

@@ -40,6 +40,8 @@
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Reflection/ComponentRegistry.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/GraphicsDevice.h>
+#include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
@@ -1810,6 +1812,7 @@ namespace Strata
 		line.Asks = std::any_of(entities.begin(), entities.end(), [](Entity entity)
 			{ return entity.HasComponent<PostProcessComponent>() && entity.GetComponent<PostProcessComponent>().ScreenSpaceReflections; });
 		line.Mode = static_cast<int32_t>(drawn.Reflections);
+		line.Rays = Renderer::IsInitialized() && Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
 		line.DrawnPreset = stats ? static_cast<int32_t>(stats->Quality.Preset) : -1;
 		line.ProjectPreset = static_cast<int32_t>(project.Preset);
 		if (!line.Matches(m_ReflectionsLine) || m_ReflectionsLine.Text.empty())
@@ -1839,6 +1842,11 @@ namespace Strata
 					case ReflectionsQuality::SpatialHigh:
 						line.Text = fmt::format("Screen-space reflections: every pixel, longer rays, with any anti-aliasing ({})", source);
 						break;
+					case ReflectionsQuality::Traced:
+					case ReflectionsQuality::TracedHigh:
+						line.Text = line.Rays ? fmt::format("Reflections: rays through the scene{} ({})", drawn.Reflections == ReflectionsQuality::TracedHigh
+							? ", from every surface" : "", source) : fmt::format("Screen-space reflections: this graphics card traces no rays ({})", source);
+						break;
 				}
 			}
 			m_ReflectionsLine = std::move(line);
@@ -1847,7 +1855,7 @@ namespace Strata
 		ImGui::TextUnformatted(m_ReflectionsLine.Text.c_str());
 		ImGui::PopTextWrapPos();
 		UI::ItemProbe::Record("Inspector.PostProcess.ReflectionsQuality", true, 0, m_ReflectionsLine.Text);
-		if (UI::LinkButton("Inspector.PostProcess.ReflectionsQuality.Open", "Graphics Quality", Icons::ExternalLink, "How screen-space "
+		if (UI::LinkButton("Inspector.PostProcess.ReflectionsQuality.Open", "Graphics Quality", Icons::ExternalLink, "How "
 			"reflections are traced is the project's Reflections row: choose it in Project Settings") && panelContext.Shell)
 		{
 			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId));

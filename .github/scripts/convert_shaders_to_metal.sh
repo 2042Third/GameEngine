@@ -97,6 +97,9 @@ c_RayQueryEntries=(
 	GI/CascadeRaysNear.comp
 	GI/ProbeWeightsNearRays.comp
 	GI/ProbeWeightsRays.comp
+	Effects/TracedReflections.comp
+	Effects/TracedReflectionsField.comp
+	Effects/TracedReflectionsFieldNear.comp
 )
 
 IsRayQueryEntry()

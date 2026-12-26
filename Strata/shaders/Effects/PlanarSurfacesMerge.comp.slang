@@ -6,6 +6,9 @@
 // Lays the frame's screen-space reflections (premultiplied by their confidence, at any resolution) under its planar ones
 // (Effects/PlanarSurfaces.comp), where the planes leave them room (GetPlaneClaim): the planes' share first, then what the trace found of
 // what they do not claim; the forward pass gives what remains to the probes and the sky.
+//
+// Effects/PlanarSurfacesMergeTraced.comp (ST_TRACED_REFLECTIONS) lays traced reflections under them: those blur as rough surfaces do, so
+// they also take what a plane leaves because the surface is rough (GetPlanesLeave).
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // The prepass's surface target: the shading normal, roughness, metallic
@@ -32,9 +35,13 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float3 position = relative.xyz / relative.w;
 	float3 geometricNormal = mul((float3x3)(u_Frame.InverseView), OctahedralDecode(u_Normals.Load(int3(pixel, 0)).xy));
 	float roughness = u_Surface.Load(int3(pixel, 0)).z;
+#ifdef ST_TRACED_REFLECTIONS
+	float left = GetPlanesLeave(u_PlanarSurfaces[0], position, geometricNormal, roughness);
+#else
 	float left = 1.0;
 	uint count = min(u_PlanarSurfaces[0].PlaneCounts.x, ST_MAX_PLANAR_SURFACES);
 	for (uint index = 0u; index < count; index++)
 		left *= 1.0 - GetPlaneClaim(u_PlanarSurfaces[0].Planes[index], position, geometricNormal, roughness);
+#endif
 	o_Reflections[pixel] = planar + screen * left;
 }

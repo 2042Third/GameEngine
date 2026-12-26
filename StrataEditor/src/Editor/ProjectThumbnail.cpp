@@ -171,8 +171,9 @@ namespace Strata
 				|| stats.LocalShadowViewsPending > 0 || stats.ReflectionProbesPending > 0 || renderer->CountTexturesBelowWanted() > 0;
 			const bool waiting = incomplete && ++m_Frames < c_MaxFrames;
 			const bool exposureWaiting = !stats.PreExposureSettled && ++m_ExposureFrames < c_MaxExposureFrames;
-			// A traced level settles after all its rays meet is there.
-			const bool raysWaiting = stats.GlobalIlluminationWaitsForRays && ++m_RaySceneFrames < c_MaxRaySceneFrames;
+			// A traced level of global illumination settles after all its rays meet is there; traced reflections show screen-space ones
+			// until then.
+			const bool raysWaiting = (stats.GlobalIlluminationWaitsForRays || stats.TracedReflectionsPending) && ++m_RaySceneFrames < c_MaxRaySceneFrames;
 			const bool giWaiting = !stats.GlobalIlluminationSettled && !raysWaiting && ++m_GIFrames < c_MaxGIFrames;
 			if (waiting || exposureWaiting || raysWaiting || giWaiting)
 			{
