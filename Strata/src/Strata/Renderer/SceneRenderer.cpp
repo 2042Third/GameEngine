@@ -1693,6 +1693,8 @@ namespace Strata
 			MaterialRipples::Build(ripples[index], cameraPosition, time, std::span<RenderData::RippleWave, MaterialRipples::c_WaveCount>(waves, MaterialRipples::c_WaveCount));
 			MaterialRipples::BuildTurns(ripples[index], sincePrevious, std::span<const RenderData::RippleWave, MaterialRipples::c_WaveCount>(waves, MaterialRipples::c_WaveCount),
 				std::span<glm::vec4, MaterialRipples::c_WaveCount / 2>(waves + MaterialRipples::c_WaveCount, MaterialRipples::c_WaveCount / 2));
+			MaterialRipples::BuildGusts(ripples[index], cameraPosition, time,
+				std::span<glm::vec4, MaterialRipples::c_GustCount>(waves + MaterialRipples::c_WaveCount + MaterialRipples::c_WaveCount / 2, MaterialRipples::c_GustCount));
 		}
 		if (m_MaterialViewBuild.empty() || (!bufferRecreated && m_MaterialViewBuild == m_MaterialViewUploaded))
 			return;
@@ -2852,6 +2854,12 @@ namespace Strata
 		return frustum;
 	}
 
+	bool SceneRenderer::NeedsRipples(const PipelineKey& key) const
+	{
+		return key.BoxProjected && m_SceneGPU->HasRipplingMaterials()
+			&& ((key.PassType == Pass::Prepass && key.Surface) || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass);
+	}
+
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
 	{
 		// The forward passes of a frame whose scene has a rect light take the shaders' forms that shade them, and its prepass with
@@ -2872,9 +2880,7 @@ namespace Strata
 			&& (key.PassType == Pass::Prepass || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
 				|| key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadowMasked
 				|| key.PassType == Pass::LocalShadowBackMasked);
-		// And that with the ripples' code only where a scene has a rippling material and the pass reads normals.
-		key.Ripples = key.BoxProjected && m_SceneGPU->HasRipplingMaterials()
-			&& ((key.PassType == Pass::Prepass && key.Surface) || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass);
+		key.Ripples = NeedsRipples(key);
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)

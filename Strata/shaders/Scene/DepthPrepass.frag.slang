@@ -66,16 +66,14 @@ void st_Main()
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, false);
-		float hiddenSlopes;
-		float3 shadingNormal = GetShadingNormal(material, uv, v_RelativePosition, v_Normal, v_Tangent, st_FrontFacing, hiddenSlopes);
+		ShadingNormal shading = GetShadingNormal(material, uv, v_RelativePosition, v_Normal, v_Tangent, st_FrontFacing);
 		// The roughness the forward pass shades (its specular anti-aliasing, the same derivatives of the same normal), so
 		// screen-space reflections trace the lobe the surface shows.
 		float materialRoughness = clamp(material.Roughness * maps.Roughness, 0.0, 1.0);
-		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(shadingNormal), ddy(shadingNormal), u_Frame.MaterialParams.z),
-			materialRoughness, hiddenSlopes);
-		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shadingNormal))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
+		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(shading.Still), ddy(shading.Still), u_Frame.MaterialParams.z), shading.HiddenSlopes);
+		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shading.Normal))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
 		if (IsRippling(material))
-			surface.w = MarkRipples(surface.w, material.RippleIndex);
+			surface.w = MarkRipples(surface.w, materialRoughness, material.RippleIndex);
 	}
 #ifdef ST_PREPASS_LIGHT_SURFACES
 	if ((instance.Flags & ST_INSTANCE_LIGHT_SURFACE) != 0u)

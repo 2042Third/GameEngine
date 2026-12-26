@@ -8,7 +8,8 @@
 // The levels of a plane's picture that rough surfaces read (SceneRenderer::ComposePlanarSurfaces; Effects/PlanarSurfaces.comp), a level
 // a dispatch, each half the size of the one before and about twice as blurred, the first from the picture itself. Only what belongs to the
 // mirror counts (IsPictureSeen), so both targets hold sums over what was seen and in their alpha the share that was: o_Light the reflected
-// luminance (pre-exposed), o_Nearness in red the sixth power of how near it is (GetNearness), which says how far a blur spreads there.
+// luminance (pre-exposed), o_Nearness the sixth and seventh power of how near it is (GetNearness) and that itself, which say how far a blur
+// spreads there (GetWideDistances in Effects/PlanarSurfaces.comp).
 //
 // With ST_DOWNSAMPLE (registered as Effects/PlanarPictureDownsample.comp) a level comes from the one above, through a filter four of its
 // texels wide: that of two, twice as fast, would show its texels in the wide blurs.
@@ -40,7 +41,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	if (any(texel >= size))
 		return;
 	float4 light = float4(0.0);
-	float2 nearness = float2(0.0);
+	float4 nearness = float4(0.0);
 #ifdef ST_DOWNSAMPLE
 	// 1, 3, 3, 1 along each axis: four bilinear reads.
 	float2 step = 0.75 / float2(TextureSize(u_LightAbove, 0));
@@ -49,7 +50,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	{
 		float2 at = uv + step * float2((corner & 1u) != 0u ? 1.0 : -1.0, (corner & 2u) != 0u ? 1.0 : -1.0);
 		light += u_LightAbove.SampleLevel(u_LinearClampSampler, at, 0.0) * 0.25;
-		nearness += u_NearnessAbove.SampleLevel(u_LinearClampSampler, at, 0.0).ra * 0.25;
+		nearness += u_NearnessAbove.SampleLevel(u_LinearClampSampler, at, 0.0) * 0.25;
 	}
 #else
 	PlanarSurfaceData plane = u_PlanarSurfaces[0].Planes[u_Picture.Plane];
@@ -64,9 +65,10 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			continue;
 		light += float4(u_MirrorColor.Load(int3(at, 0)).rgb, 1.0) * 0.25;
 		float here = distance > 0.0 ? GetNearness(sight, distance) : 0.0;
-		nearness += float2(here * here * here * here * here * here, 1.0) * 0.25;
+		float sixth = here * here * here * here * here * here;
+		nearness += float4(sixth, sixth * here, here, 1.0) * 0.25;
 	}
 #endif
 	o_Light[texel] = float4(SanitizeHDR(light.rgb), light.a);
-	o_Nearness[texel] = float4(nearness.x, 0.0, 0.0, nearness.y);
+	o_Nearness[texel] = nearness;
 }

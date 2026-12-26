@@ -1221,6 +1221,8 @@ namespace Strata
 		// confidence). Null until a frame traces them; released with the other targets.
 		nvrhi::ITexture* GetSurfaceTexture() const { return m_SurfaceTexture; }
 		nvrhi::ITexture* GetScreenReflectionTexture() const { return m_ScreenReflectionTexture; }
+		// How the images in planar reflections moved (Include/PlanarMotion.slang; R32_UINT): null until a frame with motion vectors shows one.
+		nvrhi::ITexture* GetPlanarMotionTexture() const { return m_PlanarMotionTexture; }
 		// Spatial and SpatialHigh's trace before the resolve (the same layout at full resolution); null in the other modes.
 		nvrhi::ITexture* GetTracedReflectionTexture() const { return m_TracedReflectionTexture; }
 		// The scene-color copy transmissive surfaces read (SceneRendererStats::SceneColorCopies): the HDR image before the
@@ -1527,7 +1529,8 @@ namespace Strata
 			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
 			bool Clipped = false;
 			// With BoxProjected, in a scene with a rippling material (RenderSceneGPU::HasRipplingMaterials): the specialization holds the
-			// ripples' code as well. GetScenePipeline sets it from the frame, so box-projected draws of other scenes keep their shaders.
+			// ripples' code as well (NeedsRipples). GetScenePipeline sets it from the frame, so box-projected draws of other scenes keep
+			// their shaders.
 			bool Ripples = false;
 			bool operator==(const PipelineKey&) const = default;
 		};
@@ -2206,6 +2209,9 @@ namespace Strata
 		// The scene's first active post-processing settings, or the defaults.
 		static PostProcessComponent GetPostProcessSettings(Scene& scene);
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
+		// PipelineKey::Ripples of a key that is whole but for it: only where the scene has a rippling material and the pass reads normals.
+		// What makes one key from another asks again: the prepass reads them only with the surface target.
+		bool NeedsRipples(const PipelineKey& key) const;
 		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
 		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
 		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of

@@ -114,8 +114,9 @@ namespace Strata
 				.Property("AttenuationDistance", &MaterialProperties::AttenuationDistance,
 					PropertyOptions { .Tooltip = "World units after which light in a transmissive volume has the attenuation color (0: the volume "
 						"absorbs nothing)", .Min = 0.0f, .Max = c_Unbounded, .Speed = 0.01f })
+				.Section("Ripples") // Water's own: the Inspector heads them
 				.Property("Ripples", &MaterialProperties::Ripples,
-					WithTooltip(range(0.0f, 1.0f), "Moving ripples, for water: how steep they are (0: none, 0.1 a quiet pond, 0.3 a breeze, 1 choppy). "
+					WithTooltip(range(0.0f, 1.0f), "Moving ripples, for water: how steep they are (0: none, 0.1 a pond, 0.2 a breeze, 0.5 a windy lake, 1 as steep as it goes). "
 						"Light and reflections bend with them; the surface itself stays flat. They run while the game does, and stand still in the edited "
 						"scene and while paused. They lie on the world's level plane, so steep surfaces show none"))
 				.Property("RippleSize", &MaterialProperties::RippleSize,
@@ -123,7 +124,7 @@ namespace Strata
 						"sixteenth. A puddle 0.3, a pond 1, a lake 2 to 5", .Min = 0.01f, .Max = 100.0f, .Speed = 0.01f })
 				.Property("RippleSpeed", &MaterialProperties::RippleSpeed,
 					PropertyOptions { .Tooltip = "How fast they run, times real water's speed: 1 as waves of their length do (a 1 m wave 1.25 m/s, short ones "
-						"slower), 0 stands still", .Min = 0.0f, .Max = 10.0f, .Speed = 0.01f })
+						"slower), 0 stands still. Press Play to see them run", .Min = 0.0f, .Max = 10.0f, .Speed = 0.01f })
 				.Property("RippleDirection", &MaterialProperties::RippleDirection,
 					PropertyOptions { .Tooltip = "The way the wind drives them, in degrees about the up axis: 0 toward +X (red), 90 toward -Z", .Min = -360.0f,
 						.Max = 360.0f, .Speed = 1.0f });

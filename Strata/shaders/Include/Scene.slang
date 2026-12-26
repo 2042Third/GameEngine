@@ -41,25 +41,38 @@
 // The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
 static const float c_SurfaceLightMarker = -1.0;
 
-// A rippling material's pixels name its waves there too (MaterialData::RippleIndex, of the first c_MarkedRipples), for what follows their
-// planar reflections: 2 for each index and 2 more are added to the factor. Read the factor with GetSurfaceMetallic.
-static const uint c_MarkedRipples = 64u;
+// The pixels of the first c_MarkedRipples rippling materials hold a mark there instead: which waves run over them
+// (MaterialData::RippleIndex), for what follows their planar reflections, the metallic factor, in thirds, and the material's own
+// roughness, in fifteenths, which the target's roughness hides (it holds the slopes a pixel cannot show). A whole number from 2 on,
+// at most 2048, as a half float holds it. Read the factor with GetSurfaceMetallic and that roughness with GetMaterialRoughness.
+static const uint c_MarkedRipples = 31u;
+static const uint c_RippleMarkSteps = 64u; // 4 metallic factors times 16 roughnesses
 
-float MarkRipples(float metallic, uint rippleIndex)
+float MarkRipples(float metallic, float roughness, uint rippleIndex)
 {
-	return rippleIndex < c_MarkedRipples ? metallic + 2.0 * float(rippleIndex + 1u) : metallic;
+	if (rippleIndex >= c_MarkedRipples)
+		return metallic;
+	uint shares = uint(round(clamp(metallic, 0.0, 1.0) * 3.0)) + 4u * uint(round(clamp(roughness, 0.0, 1.0) * 15.0));
+	return float(2u + rippleIndex * c_RippleMarkSteps + shares);
 }
 
 bool GetMarkedRipples(float marked, out uint rippleIndex)
 {
 	bool rippling = marked > 1.5;
-	rippleIndex = rippling ? uint(0.5 * marked) - 1u : 0u;
+	rippleIndex = rippling ? (uint(marked) - 2u) / c_RippleMarkSteps : 0u;
 	return rippling;
 }
 
 float GetSurfaceMetallic(float marked)
 {
-	return marked > 1.5 ? marked - 2.0 * floor(0.5 * marked) : clamp(marked, 0.0, 1.0);
+	return marked > 1.5 ? float((uint(marked) - 2u) & 3u) / 3.0 : clamp(marked, 0.0, 1.0);
+}
+
+// The roughness of a pixel's material by its texel of the surface target: without the waves a pixel cannot show, which are ripples however
+// far away they are, not a surface too rough for a mirror.
+float GetMaterialRoughness(float4 surface)
+{
+	return surface.w > 1.5 ? float(((uint(surface.w) - 2u) % c_RippleMarkSteps) >> 2u) / 15.0 : surface.z;
 }
 
 #define ST_LIGHT_POINT 0u

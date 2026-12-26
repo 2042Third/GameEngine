@@ -107,6 +107,7 @@ namespace Strata
 		if (key.Velocity && !m_MotionFrame)
 			return true; // Of frames with motion vectors: this one's mirrored views draw without, and may have no targets for them
 		PipelineKey mirrored = GetMirroredKey(key);
+		mirrored.Ripples = NeedsRipples(mirrored); // Of the same scene
 		SceneRenderer& renderer = *m_PlanarViews.front().Renderer;
 		const bool ready = renderer.PrepareScenePipeline(mirrored);
 		if (!m_PlanarDecals || key.PassType != Pass::Opaque)

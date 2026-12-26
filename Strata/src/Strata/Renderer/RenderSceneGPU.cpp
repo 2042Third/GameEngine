@@ -515,6 +515,11 @@ namespace Strata
 		SetMaterialFlags(slot, flags);
 	}
 
+	bool RenderSceneGPU::HasMovingRipples() const
+	{
+		return std::any_of(m_RippleSettings.begin(), m_RippleSettings.end(), [](const MaterialRipples::Settings& ripples) { return ripples.Strength > 0.0f && ripples.Speed > 0.0f; });
+	}
+
 	std::optional<uint32_t> RenderSceneGPU::SetListed(MaterialList& list, uint32_t slot, bool listed)
 	{
 		if (slot >= list.Indices.size())

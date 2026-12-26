@@ -5,11 +5,13 @@
 #include "Renderer/TAATestUtils.h"
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/packing.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <string>
 #include <tuple>
@@ -93,15 +95,17 @@ namespace
 		return assets.AddTexture(c_Texels, c_Texels, pixels, TextureFormat::RGBA8, TextureFilter::Linear);
 	}
 
-	double GetError(const ReadbackImage& image, const ReadbackImage& reference, const std::vector<glm::uvec2>& pixels)
+	// `compressed`: as a display shows light above its white, which single glints of a sun on water exceed hundreds of times.
+	double GetError(const ReadbackImage& image, const ReadbackImage& reference, const std::vector<glm::uvec2>& pixels, bool compressed = false)
 	{
+		const auto show = [compressed](const glm::vec3& light) { return compressed ? light / (1.0f + light) : light; };
 		double sum = 0.0;
 		for (const glm::uvec2& pixel : pixels)
 		{
 			glm::vec3 exact(0.0f);
 			for (uint32_t sample = 0; sample < c_Finer * c_Finer; sample++)
 				exact += glm::vec3(ReadHalfTexel(reference, pixel.x * c_Finer + sample % c_Finer, pixel.y * c_Finer + sample / c_Finer));
-			const glm::vec3 difference = glm::vec3(ReadHalfTexel(image, pixel.x, pixel.y)) - exact / static_cast<float>(c_Finer * c_Finer);
+			const glm::vec3 difference = show(glm::vec3(ReadHalfTexel(image, pixel.x, pixel.y))) - show(exact / static_cast<float>(c_Finer * c_Finer));
 			sum += glm::dot(difference, difference) / 3.0;
 		}
 		return std::sqrt(sum / static_cast<double>(std::max<size_t>(pixels.size(), 1)));
@@ -115,6 +119,8 @@ namespace
 		glm::quat Rotation = c_FacesFront;
 		bool Ripples = false;      // Of a normal map
 		float WaterSpeed = -1.0f;  // Of a breeze's ripples on the material (RippleSpeed), 0 or more; the scenes' time runs with the frames
+		bool Dielectric = false;   // The water lighting.addWater makes, under a sun, in place of a perfect mirror
+		bool Plane = true;         // False: without its Planar Reflection
 	};
 
 	struct SmearErrors
@@ -157,12 +163,31 @@ namespace
 			polished.NormalMap = AddRipples(assets);
 		if (smear.WaterSpeed >= 0.0f)
 		{
+			if (smear.Dielectric)
+			{
+				polished = MaterialProperties {};
+				polished.BaseColor = glm::vec4(0.012f, 0.03f, 0.032f, 1.0f);
+				polished.Roughness = 0.03f;
+				polished.IOR = 1.33f;
+			}
 			polished.Ripples = 0.2f;
 			polished.RippleSize = 2.0f;
 			polished.RippleSpeed = smear.WaterSpeed;
 		}
+		// A rippling material nothing shows comes first, so that the water's waves are not the scene's first.
+		MaterialProperties unseen;
+		unseen.Ripples = 1.0f;
+		unseen.RippleSize = 5.0f;
+		const AssetHandle other = assets.AddMaterial(unseen);
 		const auto addMirror = [&](Scene& scene)
 		{
+			if (smear.WaterSpeed >= 0.0f)
+				AddMesh(scene, BuiltinAssets::PlaneMesh, other, glm::vec3(0.0f, -50.0f, 0.0f), "Other water");
+			if (smear.Dielectric)
+			{
+				scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Procedural;
+				AddSun(scene, glm::normalize(glm::vec3(0.1f, -0.5f, -1.0f)), 3.0f, false);
+			}
 			Entity mirror = AddMirror(scene, glm::vec3(0.0f), smear.Rotation, glm::vec2(16.0f));
 			mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
 			Entity surface = AddMirrorSurface(assets, scene, glm::vec3(0.0f), smear.Rotation, glm::vec2(16.0f));
@@ -178,7 +203,7 @@ namespace
 		fill(stillScene, false);
 		const auto [stillMirror, stillSurface] = addMirror(stillScene);
 
-		SceneRendererSpecification specification = MirrorSpecification();
+		SceneRendererSpecification specification = MirrorSpecification(smear.Plane ? 1 : 0);
 		SceneRendererSpecification finer = specification;
 		SceneRendererSpecification single = specification;
 		single.PlanarReflectionScale = scale;
@@ -202,12 +227,15 @@ namespace
 			move(scene, mirror, surface, seconds);
 			move(openScene, {}, {}, seconds);
 			REQUIRE(renderer.Render(scene, smear.Camera(seconds), nullptr, options));
+			REQUIRE(renderer.GetStats().PlanarReflections == (smear.Plane ? 1u : 0u));
+			if (!smear.Plane)
+				continue;
 			REQUIRE(FindReflection(renderer, mirror).State == PlanarState::Drawn);
 			reflected = FindReflection(renderer, mirror).Camera;
 			REQUIRE(direct.Render(openScene, reflected, nullptr, options));
 		}
 		REQUIRE(renderer.GetStats().TemporalFrames == c_MovingFrames);
-		REQUIRE(direct.GetStats().TemporalFrames == c_MovingFrames);
+		REQUIRE((!smear.Plane || direct.GetStats().TemporalFrames == c_MovingFrames));
 
 		SmearErrors errors;
 		move(stillScene, stillMirror, stillSurface, seconds);
@@ -222,8 +250,10 @@ namespace
 		large.SetViewportSize(c_Size * c_Finer, c_Size * c_Finer);
 		REQUIRE(large.Render(stillScene, smear.Camera(seconds), nullptr, options));
 		const ReadbackImage reference = ReadColor(large.GetHDRTexture());
-		errors.Mirrored = GetError(ReadColor(renderer.GetResolvedHDRTexture()), reference, pixels);
-		errors.MirroredSingle = GetError(ReadColor(one.GetHDRTexture()), reference, pixels);
+		errors.Mirrored = GetError(ReadColor(renderer.GetResolvedHDRTexture()), reference, pixels, smear.Dielectric);
+		errors.MirroredSingle = GetError(ReadColor(one.GetHDRTexture()), reference, pixels, smear.Dielectric);
+		if (!smear.Plane)
+			return errors;
 		for (glm::uvec2& pixel : pixels)
 			pixel.x = c_Size - 1 - pixel.x;
 		stillScene.DestroyEntity(stillMirror);
@@ -415,6 +445,124 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Motion")
 			const SmearErrors walking = ReportSmear("walking toward " + water, { .Camera = WalkTowardPuddle, .Rotation = c_Puddle, .WaterSpeed = speed }, 1.0f);
 			CHECK(walking.Mirrored <= 1.5 * walking.MirroredSingle);
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("At half the frame's size, too, and on the water a lake is made with, moving ripples stay about as sharp as one frame of them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		for (const bool made : { false, true })
+		{
+			CAPTURE(made);
+			const std::string water = made ? "a made lake" : "moving water";
+			using View = std::pair<const char*, SceneCamera (*)(float)>; // Written out: GCC cannot deduce a pair of functions
+			for (const auto& [what, camera] : { View("standing before ", StandOverPuddle), View("strafing past ", StrafeOverPuddle), View("walking toward ", WalkTowardPuddle) })
+			{
+				const SmearErrors errors = ReportSmear(what + water, { .Camera = camera, .Rotation = c_Puddle, .WaterSpeed = 1.0f, .Dielectric = made }, 0.5f);
+				CHECK(errors.Mirrored <= 1.5 * errors.MirroredSingle);
+			}
+		}
+		const SmearErrors open = ReportSmear("standing before a made lake without its mirror",
+			{ .Camera = StandOverPuddle, .Rotation = c_Puddle, .WaterSpeed = 1.0f, .Dielectric = true, .Plane = false }, 0.5f);
+		CHECK(open.Mirrored <= 1.5 * open.MirroredSingle);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Moving water is drawn as still water is in the first frame after its time jumped, and settles while it is paused")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		const AssetHandle picture = AddPicture(assets);
+		// The lake's motion is taken back over a step of play alone (MaterialRipples::BuildTurns): the image's own motion is what it is without
+		// waves that moved where the time stood still, went back (Stop, a level again) or jumped (a level that loaded).
+		const auto fill = [&](Scene& scene, float speed)
+		{
+			PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+			postProcess.AntiAliasing = true;
+			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+			MaterialProperties wall = UnlitColor(glm::vec4(1.0f));
+			wall.BaseColorMap = picture;
+			wall.UVTiling = glm::vec2(4.0f);
+			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(wall), glm::vec3(0.0f, 0.0f, 9.5f), "Wall").GetComponent<TransformComponent>().Scale = glm::vec3(24.0f, 24.0f, 1.0f);
+			AddMirror(scene, glm::vec3(0.0f), c_Puddle, glm::vec2(16.0f)).GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+			MaterialProperties water = PerfectMirror();
+			water.Ripples = 0.2f;
+			water.RippleSize = 2.0f;
+			water.RippleSpeed = speed;
+			SetMaterial(AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Puddle, glm::vec2(16.0f)), assets.AddMaterial(water));
+		};
+		SceneRendererSpecification specification = MirrorSpecification();
+		specification.TemporalAntiAliasing = true;
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		// The share of the image's pixels that moved, by a tenth of a pixel or so far that they are lost.
+		const auto getMoving = [](const SceneRenderer& renderer)
+		{
+			REQUIRE(renderer.GetPlanarMotionTexture());
+			ReadbackImage motion;
+			REQUIRE(Renderer::ReadTexture(renderer.GetPlanarMotionTexture(), motion));
+			REQUIRE(motion.BytesPerPixel == 4);
+			uint32_t moving = 0;
+			for (size_t pixel = 0; pixel < motion.Pixels.size() / 4; pixel++)
+			{
+				uint32_t packed = 0;
+				std::memcpy(&packed, motion.Pixels.data() + pixel * 4, sizeof(packed));
+				const glm::vec2 moved = glm::unpackHalf2x16(packed);
+				if (moved.x < 0.5f * RenderData::c_NoReflectedMotion && glm::length(moved) * static_cast<float>(c_Size) > 0.1f)
+					moving++;
+			}
+			return static_cast<double>(moving) / static_cast<double>(motion.Pixels.size() / 4);
+		};
+		Scene scene;
+		fill(scene, 1.0f);
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		scene.OnRuntimeStart();
+		const auto play = [&](float seconds)
+		{
+			if (seconds > 0.0f)
+				scene.OnUpdateRuntime(Timestep(seconds));
+			REQUIRE(renderer.Render(scene, StandOverPuddle(0.0f), nullptr, options));
+			return getMoving(renderer);
+		};
+		for (int frame = 0; frame < 4; frame++)
+			play(c_FrameSeconds);
+		const double moving = play(c_FrameSeconds);
+		const double paused = play(0.0f);
+		play(c_FrameSeconds);
+		scene.SetTimeScale(4.0f); // One frame of more than a quarter of a second
+		const double jumped = play(0.2f);
+		scene.SetTimeScale(1.0f);
+		const double after = play(c_FrameSeconds);
+		scene.OnRuntimeStop();
+		scene.OnRuntimeStart(); // The time begins again
+		const double restarted = play(0.0f);
+		MESSAGE("moving pixels: playing ", moving, ", paused ", paused, ", after a jump ", jumped, ", playing on ", after, ", started again ", restarted);
+		CHECK(moving > 0.5);
+		CHECK(paused < 0.02);
+		CHECK(jumped < 0.02);
+		CHECK(after > 0.5);
+		CHECK(restarted < 0.02);
+
+		// Paused, the picture settles to what ripples that never moved show.
+		for (int frame = 0; frame < 30; frame++)
+			play(0.0f);
+		Scene still;
+		fill(still, 0.0f);
+		SceneRenderer rest(specification);
+		rest.SetViewportSize(c_Size, c_Size);
+		still.OnRuntimeStart();
+		for (uint64_t frame = 0; frame < renderer.GetStats().TemporalFrames; frame++)
+			REQUIRE(rest.Render(still, StandOverPuddle(0.0f), nullptr, options));
+		const ImageDifference difference = Compare(ReadColor(renderer.GetResolvedHDRTexture()), ReadColor(rest.GetResolvedHDRTexture()));
+		MESSAGE("paused moving water settles to within ", difference.Codes, " codes of water that never moved");
+		CHECK(difference.Codes <= 4);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

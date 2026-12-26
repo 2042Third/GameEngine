@@ -25,6 +25,25 @@ namespace Strata::MaterialRipples
 		constexpr double c_PlasticRatio = 0.7548776662466927;
 		constexpr double c_PlasticRatio2 = 0.5698402909980532;
 
+		// The gusts: their lengths over the longest wave's, their ways against the wind's, and how much each changes the waves. They
+		// drift as fast as the longest waves carry their energy, half the speed of their crests.
+		struct Gust
+		{
+			double Length;
+			double Degrees;
+			double Amount;
+		};
+		constexpr Gust c_Gusts[c_GustCount] = { { 7.9, 24.0, 0.3 }, { 14.7, -57.0, 0.3 }, { 26.3, 81.0, 0.25 } };
+
+		// A wave's phase at the camera within half a turn of 0, where a float is finest. A camera or a time that is no number leaves the wave
+		// where it starts.
+		float GetPhase(const glm::dvec2& wave, const glm::vec3& cameraPosition, double turnsPerSecond, double time, double start)
+		{
+			const double fullTurn = glm::two_pi<double>();
+			const double turns = (wave.x * cameraPosition.x + wave.y * cameraPosition.z) / fullTurn - turnsPerSecond * time + start;
+			return std::isfinite(turns) ? static_cast<float>((turns - std::round(turns)) * fullTurn) : 0.0f;
+		}
+
 		double GetFraction(double value)
 		{
 			return value - std::floor(value);
@@ -62,7 +81,10 @@ namespace Strata::MaterialRipples
 	{
 		const double fullTurn = glm::two_pi<double>();
 		// Waves of every length are as steep, as the wind leaves them; together they make the strength's slope.
-		const double slope = static_cast<double>(settings.Strength) * c_SteepestSlope * std::sqrt(2.0 / c_WaveCount);
+		double gustPower = 1.0;
+		for (const Gust& gust : c_Gusts)
+			gustPower += 0.5 * gust.Amount * gust.Amount;
+		const double slope = static_cast<double>(settings.Strength) * c_SteepestSlope * std::sqrt(2.0 / c_WaveCount / gustPower);
 		for (uint32_t index = 0; index < c_WaveCount; index++)
 		{
 			const double octave = (index + 0.8 * GetFraction(index * c_PlasticRatio)) * c_Octaves / c_WaveCount;
@@ -73,10 +95,24 @@ namespace Strata::MaterialRipples
 			const double x = std::cos(angle) * number;
 			const double z = -std::sin(angle) * number;
 			const double turnsPerSecond = static_cast<double>(settings.Speed) * GetFrequency(number) / fullTurn;
-			const double turns = (x * cameraPosition.x + z * cameraPosition.z) / fullTurn - turnsPerSecond * time + index * c_PlasticRatio2;
-			// Within half a turn of 0, where a float is finest. A camera or a time that is no number leaves the wave where it starts.
-			const double phase = std::isfinite(turns) ? (turns - std::round(turns)) * fullTurn : 0.0;
-			waves[index] = RenderData::RippleWave(static_cast<float>(x), static_cast<float>(z), static_cast<float>(slope / number), static_cast<float>(phase));
+			waves[index] = RenderData::RippleWave(static_cast<float>(x), static_cast<float>(z), static_cast<float>(slope / number),
+				GetPhase({ x, z }, cameraPosition, turnsPerSecond, time, index * c_PlasticRatio2));
+		}
+	}
+
+	void BuildGusts(const Settings& settings, const glm::vec3& cameraPosition, double time, std::span<glm::vec4, c_GustCount> gusts)
+	{
+		const double fullTurn = glm::two_pi<double>();
+		const double longest = fullTurn / static_cast<double>(settings.Size);
+		const double drift = 0.5 * static_cast<double>(settings.Speed) * GetFrequency(longest) / longest; // Meters a second
+		for (uint32_t index = 0; index < c_GustCount; index++)
+		{
+			const Gust& gust = c_Gusts[index];
+			const double length = gust.Length * static_cast<double>(settings.Size);
+			const double angle = glm::radians(static_cast<double>(settings.Direction) + gust.Degrees);
+			const glm::dvec2 wave = glm::dvec2(std::cos(angle), -std::sin(angle)) * (fullTurn / length);
+			gusts[index] = glm::vec4(static_cast<float>(wave.x), static_cast<float>(wave.y), static_cast<float>(gust.Amount),
+				GetPhase(wave, cameraPosition, drift / length, time, index * c_PlasticRatio));
 		}
 	}
 

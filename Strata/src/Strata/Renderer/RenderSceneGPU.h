@@ -177,6 +177,8 @@ namespace Strata
 		// strength 0.
 		std::span<const MaterialRipples::Settings> GetRipples() const { return m_RippleSettings; }
 		bool HasRipplingMaterials() const { return m_Ripples.Used > 0; }
+		// Whether some of them move with the scene's time.
+		bool HasMovingRipples() const;
 		// Changes whenever a buffer is replaced, to a value no mirror had before, but for a mirror that took over a released
 		// mirror's buffers, which takes over their value: binding sets made for another value are made again.
 		uint64_t GetBufferVersion() const { return m_BufferVersion; }

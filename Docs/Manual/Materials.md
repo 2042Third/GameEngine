@@ -101,8 +101,8 @@ Things to know:
 
 ## Ripples
 
-**Ripples** above 0 makes a surface shade as water in a breeze: light and reflections bend with waves that run over it while the game plays, and the
-surface itself stays flat. **Ripple Size** is the longest wave's length in meters, **Ripple Speed** how fast they run against real water's 1, **Ripple Direction** the way
+**Ripples** above 0 makes a surface shade as water in the wind (0.1 a pond, 0.2 a breeze, 0.5 a windy lake, 1 as steep as it goes): light and reflections
+bend with waves that run over it while the game plays, and the surface itself stays flat. **Ripple Size** is the longest wave's length in meters, **Ripple Speed** how fast they run against real water's 1, **Ripple Direction** the way
 they go, in degrees about the up axis (0 is +X, 90 is -Z). They lie on the world, not on the object: scaling it does not stretch them, two planes side by side
 continue each other's, and steep faces show none. They add to a normal map, so a river can keep its own.
 

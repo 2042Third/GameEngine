@@ -37,6 +37,20 @@ float DistributionGGX(float NoH, float alpha)
 	return alpha2 / (PI * f * f);
 }
 
+// The facets' distribution of a surface whose lobe (`alpha`, with everything that widens it) holds slopes the pixel hides (`hidden`,
+// AddHiddenSlopes'). Waves' slopes are spread as a sum of many: normally, without the long tail of GGX, which would light water far
+// beside the sun's glitter from facets it does not have. The more of the lobe they are, the more of it is a normal distribution.
+float DistributionHiddenSlopes(float NoH, float alpha, float hidden)
+{
+	float ggx = DistributionGGX(NoH, alpha);
+	if (hidden <= 0.0)
+		return ggx;
+	float alpha2 = alpha * alpha;
+	float cosine2 = max(NoH * NoH, 1.0e-4);
+	float normal = exp((cosine2 - 1.0) / (cosine2 * alpha2)) / (PI * alpha2 * cosine2 * cosine2);
+	return lerp(ggx, normal, min(hidden / alpha2, 1.0));
+}
+
 float VisibilitySmithGGXCorrelated(float NoV, float NoL, float alpha)
 {
 	float alpha2 = alpha * alpha;
@@ -91,14 +105,13 @@ float WidenRoughness(float perceptualRoughness, float3 normalDx, float3 normalDy
 }
 
 // The roughness a surface shades with whose material hides slopes the pixel cannot show (AddRipples in Include/MaterialTextures.slang:
-// `hidden`, the mean of their squares): the lobe of `perceptualRoughness` as wide as those slopes spread it, or `widened` (WidenRoughness'
-// of what the pixel does show) where that is wider. Without hidden slopes `widened` to the bit.
-float AddHiddenSlopes(float widened, float perceptualRoughness, float hidden)
+// `hidden`, the mean of their squares): the lobe of `perceptualRoughness` as wide as those slopes spread it. Without any the same to the bit.
+float AddHiddenSlopes(float perceptualRoughness, float hidden)
 {
 	if (hidden <= 0.0)
-		return widened;
+		return perceptualRoughness;
 	float alpha = perceptualRoughness * perceptualRoughness;
-	return max(widened, sqrt(sqrt(min(alpha * alpha + hidden, 1.0))));
+	return sqrt(sqrt(min(alpha * alpha + hidden, 1.0)));
 }
 
 // How far below the geometric surface image light may still be reflected: a normal map can turn the reflected vector into
@@ -121,6 +134,7 @@ struct SurfaceData
 	float Alpha;
 	float Metallic;
 	float Roughness;  // Perceptual roughness
+	float HiddenSlopes; // Of it, what the ripples' waves the pixel cannot show make (AddHiddenSlopes); 0 elsewhere
 	float Occlusion;
 	float3 Emissive;
 	float3 SpecularEnergy; // GetSpecularEnergy at the surface's NoV and roughness: multiplies its specular light
@@ -151,7 +165,7 @@ float3 EvaluateLightWeighted(SurfaceData surface, float3 lightDirection, float3 
 	float alpha = roughness * roughness;
 
 	float3 F = FresnelSchlick(surface.F0, VoH);
-	float3 specular = DistributionGGX(NoH, GetLobeAlpha(alpha, sourceAlpha2)) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * F * surface.SpecularEnergy;
+	float3 specular = DistributionHiddenSlopes(NoH, GetLobeAlpha(alpha, sourceAlpha2), surface.HiddenSlopes) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * F * surface.SpecularEnergy;
 	// Diffuse keeps 1 - F: the compensated light leaves a dielectric's specular under 0.5% brighter, below what the diffuse
 	// lobe's approximation already is off by.
 	float3 diffuse = (1.0 - F) * (1.0 - surface.Metallic) * surface.Albedo * INV_PI * diffuseWeight;

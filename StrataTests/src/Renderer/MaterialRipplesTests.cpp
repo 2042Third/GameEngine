@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Renderer/RipplesTestUtils.h"
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
@@ -30,15 +31,6 @@ namespace
 		return waves;
 	}
 
-	// The surface's slope along X and Z at a place relative to the camera, as AddRipples sums it near the camera.
-	glm::dvec2 GetSlope(const Waves& waves, const glm::dvec2& relative)
-	{
-		glm::dvec2 slope(0.0);
-		for (const RenderData::RippleWave& wave : waves)
-			slope += glm::dvec2(wave.x, wave.y) * (static_cast<double>(wave.z) * std::cos(wave.x * relative.x + wave.y * relative.y + wave.w));
-		return slope;
-	}
-
 	double GetPhaseDifference(double a, double b)
 	{
 		const double difference = a - b;
@@ -57,20 +49,56 @@ TEST_SUITE("Renderer.MaterialRipples")
 		{
 			MaterialRipples::Settings settings = c_Lake;
 			settings.Strength = strength;
-			const Waves waves = Build(settings, glm::vec3(0.0f), 3.0);
+			const Tests::RippledWater water(settings, glm::vec3(0.0f), 3.0);
 			double sum = 0.0;
 			uint32_t places = 0;
-			// Far more meters than the longest wave, at steps no wave divides.
-			for (double x = 0.0; x < 120.0; x += 0.377)
+			// Far more meters than the longest gust, at steps no wave divides.
+			for (double x = 0.0; x < 600.0; x += 1.777)
 			{
-				for (double z = 0.0; z < 120.0; z += 0.411)
+				for (double z = 0.0; z < 600.0; z += 1.711)
 				{
-					const glm::dvec2 slope = GetSlope(waves, glm::dvec2(x, z));
+					const glm::dvec2 slope = water.GetSlope(glm::dvec2(x, z));
 					sum += glm::dot(slope, slope);
 					places++;
 				}
 			}
-			CHECK(std::sqrt(sum / places) == doctest::Approx(strength * MaterialRipples::c_SteepestSlope).epsilon(0.03));
+			CHECK(std::sqrt(sum / places) == doctest::Approx(strength * MaterialRipples::c_SteepestSlope).epsilon(0.03).scale(0.0));
+		}
+	}
+
+	TEST_CASE("The gusts let the waves be steeper in one place than in another, over many of their lengths, and drift with the wind")
+	{
+		const Tests::RippledWater water(c_Lake, glm::vec3(0.0f), 0.0);
+		double least = 10.0;
+		double most = -10.0;
+		for (double x = 0.0; x < 600.0; x += 1.777)
+		{
+			for (double z = 0.0; z < 600.0; z += 1.711)
+			{
+				const double gust = water.GetGust(glm::dvec2(x, z));
+				least = std::min(least, gust);
+				most = std::max(most, gust);
+				// Even within a wave.
+				CHECK(std::abs(water.GetGust(glm::dvec2(x + 0.5 * c_Lake.Size, z)) - gust) < 0.25);
+			}
+		}
+		CHECK(least > 0.1); // Nowhere turned over
+		CHECK(least < 0.4);
+		CHECK(most > 1.6);
+		const Tests::RippledWater later(c_Lake, glm::vec3(0.0f), 0.1);
+		const double wave = glm::two_pi<double>() / static_cast<double>(c_Lake.Size);
+		for (uint32_t index = 0; index < MaterialRipples::c_GustCount; index++)
+		{
+			CAPTURE(index);
+			const double number = std::hypot(water.Gusts[index].x, water.Gusts[index].y);
+			CHECK(glm::two_pi<double>() / number > 5.0 * c_Lake.Size);
+			// At the speed the longest waves carry their energy.
+			const double turned = water.Gusts[index].w - later.Gusts[index].w;
+			CHECK(turned / 0.1 / number == doctest::Approx(0.5 * std::sqrt(9.81 / wave + 7.28e-5 * wave)).epsilon(0.01).scale(0.0));
+			// Fixed in the world, as the waves are.
+			const glm::vec3 camera(7.0f, 2.0f, -3.0f);
+			const Tests::RippledWater elsewhere(c_Lake, camera, 0.0);
+			CHECK(GetPhaseDifference(elsewhere.Gusts[index].w, water.Gusts[index].w + water.Gusts[index].x * camera.x + water.Gusts[index].y * camera.z) < 1.0e-4);
 		}
 	}
 
@@ -105,7 +133,7 @@ TEST_SUITE("Renderer.MaterialRipples")
 		CHECK(shortest < c_Lake.Size / 10.0);
 		// 30 degrees about up from +X: toward -Z, as an entity turns.
 		const double heading = glm::degrees(std::atan2(-mean.y, mean.x));
-		CHECK(heading == doctest::Approx(30.0).epsilon(0.35));
+		CHECK(heading == doctest::Approx(30.0).epsilon(0.1).scale(0.0));
 	}
 
 	TEST_CASE("The ripples lie fixed in the world and go on smoothly 20 kilometers out and after a day")
@@ -122,7 +150,7 @@ TEST_SUITE("Renderer.MaterialRipples")
 				const glm::vec3 second(origin + glm::dvec3(-2.5, 1.0, 4.0));
 				const auto slopeFrom = [&](const glm::vec3& camera, double seconds)
 				{
-					return GetSlope(Build(c_Lake, camera, seconds), glm::dvec2(origin.x, origin.z) + place - glm::dvec2(camera.x, camera.z));
+					return Tests::RippledWater(c_Lake, camera, seconds).GetSlope(glm::dvec2(origin.x, origin.z) + place - glm::dvec2(camera.x, camera.z));
 				};
 				const glm::dvec2 slope = slopeFrom(first, time);
 				CHECK(glm::length(slope - slopeFrom(second, time)) < 1.0e-4);
@@ -130,7 +158,7 @@ TEST_SUITE("Renderer.MaterialRipples")
 				const double step = glm::length(slopeFrom(first, time + 1.0 / 60.0) - slope);
 				CHECK(step > 0.0);
 				CHECK(step < 0.05);
-				CHECK(glm::length(slopeFrom(first, time + 1.0 / 6000.0) - slope) == doctest::Approx(step / 100.0).epsilon(0.35));
+				CHECK(glm::length(slopeFrom(first, time + 1.0 / 6000.0) - slope) == doctest::Approx(step / 100.0).epsilon(0.35).scale(0.0));
 			}
 		}
 	}
@@ -158,6 +186,11 @@ TEST_SUITE("Renderer.MaterialRipples")
 					for (int component = 0; component < 4; component++)
 						CHECK(std::isfinite(wave[component]));
 					CHECK(std::abs(wave.w) <= glm::pi<float>() + 1.0e-5f);
+				}
+				for (const glm::vec4& gust : Tests::RippledWater(settings, camera, time).Gusts)
+				{
+					for (int component = 0; component < 4; component++)
+						CHECK(std::isfinite(gust[component]));
 				}
 			}
 		}

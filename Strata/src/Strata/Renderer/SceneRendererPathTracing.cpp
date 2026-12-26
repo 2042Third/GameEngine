@@ -363,7 +363,7 @@ namespace Strata
 		inputs.TexturesVersion = m_RayTracingScene->FollowTextureLevels(m_Assets);
 		inputs.GeometryVersion = m_RayTracingScene->GetGeometryVersion();
 		inputs.LampsVersion = state.LampsVersion;
-		inputs.RippleTime = m_SceneGPU->HasRipplingMaterials() ? frame.TimeParams.x : 0.0f;
+		inputs.RippleTime = m_SceneGPU->HasMovingRipples() ? frame.TimeParams.x : 0.0f;
 		inputs.Environment = m_Environment;
 		inputs.SunDirection = frame.DirectionalLightDirection;
 		inputs.SunColor = frame.DirectionalLightColor;

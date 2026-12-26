@@ -225,6 +225,25 @@ float GetReflectedShare(int2 pixel, float2 uv, float depth, float3 current, floa
 	return clamp(reflected / (Luminance(current) * exposure + c_Dark), 0.0, 1.0);
 }
 
+// The frame alone at the pixel's middle: its jittered samples around weighed by how far from there each lies, as the history would have
+// averaged them (and by their luminance). What takes one sample of a frame instead shimmers with the jitter.
+float3 GetFrameAlone(int2 pixel, int2 size, float exposure)
+{
+	static const float c_Sharpness = 2.29; // About a Blackman-Harris filter's, 3.3 pixels wide
+	float2 jitter = u_Frame.JitterParams.xy * float2(0.5, -0.5) * u_Frame.ViewportSize.xy;
+	float4 sum = float4(0.0);
+	for (int y = -1; y <= 1; y++)
+	{
+		for (int x = -1; x <= 1; x++)
+		{
+			float3 color = u_Current.Load(int3(clamp(pixel + int2(x, y), int2(0), size - 1), 0)).rgb;
+			float2 offset = float2(x, y) - jitter;
+			sum += float4(color, 1.0) * (exp(-c_Sharpness * dot(offset, offset)) / (1.0 + Luminance(color) * exposure));
+		}
+	}
+	return sum.rgb / sum.a;
+}
+
 // How much of the history to take from where the reflection was: all of it where the pixel's light is the reflection, and where both
 // have a part of it more of the history that is closer to this frame.
 float GetReflectionFollow(float share, float3 surfaceHistory, float3 reflectedHistory, float3 current, float exposure)
@@ -292,9 +311,15 @@ void st_Main()
 		if (!edge && HasReflectedMotion(reflectedMotion) && all((reflectedUV >= float2(0.0))) && all((reflectedUV <= float2(1.0))))
 			share = GetReflectedShare(pixel, uv, depth, current, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure);
 		// What moving ripples showed nowhere a frame ago is this frame's alone, as far as the reflection is what the pixel shows.
+		static const float c_LostWeight = 0.8;
 		float unseen = 0.0;
 		if (!edge && IsReflectionLost(reflectedMotion))
 			unseen = GetReflectedShare(pixel, uv, depth, current, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure);
+		if (unseen > 0.0)
+		{
+			current = lerp(current, GetFrameAlone(pixel, size, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure), unseen);
+			result = current;
+		}
 		if (held || share > 0.0)
 #else
 		if (held)
@@ -347,7 +372,7 @@ void st_Main()
 			if (u_Temporal.ReactiveMask != 0u)
 				weight = max(weight, u_Reactive.Load(int3(pixel, 0)).r);
 #ifdef ST_PLANAR_REFLECTIONS
-			weight = max(weight, unseen);
+			weight = max(weight, unseen * c_LostWeight);
 #endif
 			float currentWeight = weight / (1.0 + Luminance(current) * exposure);
 			float historyWeight = (1.0 - weight) / (1.0 + Luminance(max(history, float3(0.0))) * exposure);

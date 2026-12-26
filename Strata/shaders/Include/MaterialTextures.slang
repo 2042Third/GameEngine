@@ -308,16 +308,26 @@ bool IsRippling(MaterialData material)
 }
 
 // The normal of a surface (world space) as the forward pass shades it and the prepass's surface target stores it: normal-mapped, and
-// tilted by the material's ripples. `hiddenSlopes`: AddRipples', 0 without. Takes derivatives of the position in the pipelines of
-// rippling materials: call it as GetMaterialUV.
-float3 GetShadingNormal(MaterialData material, MaterialUV uv, float3 relativePosition, float3 vertexNormal, float4 vertexTangent, bool frontFacing,
-	out float hiddenSlopes)
+// tilted by the material's ripples.
+struct ShadingNormal
 {
-	float3 normal = GetMappedNormal(material.NormalMap, material.NormalScale, uv, vertexNormal, vertexTangent, frontFacing);
-	hiddenSlopes = 0.0;
+	float3 Normal;
+	// Before the ripples: what the roughness is widened by (WidenRoughness). The waves have a filter of their own, whose rest is
+	// HiddenSlopes; their bends counted here too would light water from a sun its facets do not face.
+	float3 Still;
+	float HiddenSlopes; // AddRipples', 0 without
+};
+
+// Takes derivatives of the position in the pipelines of rippling materials: call it as GetMaterialUV.
+ShadingNormal GetShadingNormal(MaterialData material, MaterialUV uv, float3 relativePosition, float3 vertexNormal, float4 vertexTangent, bool frontFacing)
+{
+	ShadingNormal result;
+	result.Normal = GetMappedNormal(material.NormalMap, material.NormalScale, uv, vertexNormal, vertexTangent, frontFacing);
+	result.Still = result.Normal;
+	result.HiddenSlopes = 0.0;
 	if (IsRippling(material))
-		normal = AddRipples(material, normal, relativePosition, ddx(relativePosition), ddy(relativePosition), hiddenSlopes);
-	return normal;
+		result.Normal = AddRipples(material, result.Still, relativePosition, ddx(relativePosition), ddy(relativePosition), result.HiddenSlopes);
+	return result;
 }
 
 #endif

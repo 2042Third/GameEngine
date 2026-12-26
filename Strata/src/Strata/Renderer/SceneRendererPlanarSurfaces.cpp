@@ -177,6 +177,7 @@ namespace Strata
 		PipelineKey twin = key;
 		twin.Surface = !key.Surface;
 		twin.AreaLights = m_AreaLightsFrame && twin.Surface && twin.Velocity;
+		twin.Ripples = NeedsRipples(twin);
 		return PrepareScenePipeline(twin);
 	}
 

@@ -43,7 +43,8 @@ struct HitSurface
 	float3 Albedo;
 	float3 Emission;        // Nits
 	float Metallic;
-	float Roughness;        // Perceptual, as the material says
+	float Roughness;        // Perceptual, as the material says and with HiddenSlopes
+	float HiddenSlopes;     // SurfaceData's: of ripples too short for the ray's footprint
 	float Occlusion;
 	float F0;               // The dielectric's reflectance at normal incidence
 	float Transmission;     // 0 when not transmissive
@@ -109,6 +110,7 @@ HitSurface GetHitSurface(RayHit hit, float3 direction, RayCone cone)
 	surface.Normal = surface.VertexNormal;
 	surface.Metallic = 0.0;
 	surface.Roughness = 1.0;
+	surface.HiddenSlopes = 0.0;
 	surface.Occlusion = 1.0;
 	surface.F0 = material.Absorption.w;
 	surface.Transmission = 0.0;
@@ -144,9 +146,12 @@ HitSurface GetHitSurface(RayHit hit, float3 direction, RayCone cone)
 #ifdef ST_RAY_HIT_RIPPLES
 	if ((material.Flags & ST_MATERIAL_RIPPLES) != 0u)
 	{
+		// Many rays through a pixel average the waves they meet themselves: only what is far smaller than it is taken out.
+		static const float c_RippleFootprint = 0.25;
 		float hiddenSlopes;
-		surface.Normal = AddRipples(material, surface.Normal, surface.Position, footprintX, footprintY, hiddenSlopes);
-		surface.Roughness = AddHiddenSlopes(surface.Roughness, surface.Roughness, hiddenSlopes);
+		surface.Normal = AddRipples(material, surface.Normal, surface.Position, footprintX * c_RippleFootprint, footprintY * c_RippleFootprint, hiddenSlopes);
+		surface.Roughness = AddHiddenSlopes(surface.Roughness, hiddenSlopes);
+		surface.HiddenSlopes = hiddenSlopes;
 	}
 #endif
 	surface.Coat.Normal = surface.Normal;
@@ -303,6 +308,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	surface.Alpha = 1.0;
 	surface.Metallic = hit.Metallic;
 	surface.Roughness = hit.Roughness;
+	surface.HiddenSlopes = hit.HiddenSlopes;
 	surface.Occlusion = hit.Occlusion;
 	surface.Emissive = hit.Emission;
 	surface.F0 = lerp(float3(hit.F0), hit.Albedo, hit.Metallic);

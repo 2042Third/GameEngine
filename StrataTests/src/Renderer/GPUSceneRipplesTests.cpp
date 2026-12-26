@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Renderer/PathTracingTestUtils.h"
+#include "Renderer/RipplesTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TextureStreamingTestUtils.h"
 #include "Strata/Renderer/MaterialRipples.h"
@@ -10,9 +11,9 @@
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
+#include <numeric>
 #include <string>
 #include <vector>
 
@@ -46,15 +47,6 @@ namespace
 		lake.GetComponent<TransformComponent>().Scale = glm::vec3(size, 1.0f, size);
 		lake.MarkModified<TransformComponent>();
 		return lake;
-	}
-
-	// The normal of level rippling water at a place relative to the camera, from the CPU's waves with nothing filtered.
-	glm::vec3 GetRippledNormal(const std::array<RenderData::RippleWave, MaterialRipples::c_WaveCount>& waves, const glm::dvec2& relative)
-	{
-		glm::dvec2 slope(0.0);
-		for (const RenderData::RippleWave& wave : waves)
-			slope += glm::dvec2(wave.x, wave.y) * (static_cast<double>(wave.z) * std::cos(wave.x * relative.x + wave.y * relative.y + wave.w));
-		return glm::normalize(glm::vec3(-slope.x, 1.0f, -slope.y));
 	}
 
 	// Where a pixel's ray meets the level plane through the origin, relative to the camera.
@@ -116,8 +108,7 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 			AddLake(scene, assets.AddMaterial(water));
 			if (time > 0.0)
 				Play(scene, time);
-			std::array<RenderData::RippleWave, MaterialRipples::c_WaveCount> waves;
-			MaterialRipples::Build(MaterialRipples::GetSettings(water), camera.Position, scene.GetTime(), waves);
+			const RippledWater waves(MaterialRipples::GetSettings(water), camera.Position, scene.GetTime());
 			for (const GPUDrivenMode mode : { GPUDrivenMode::Auto, GPUDrivenMode::Off })
 			{
 				CAPTURE(mode == GPUDrivenMode::Auto);
@@ -144,7 +135,7 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 				{
 					for (uint32_t x = 0; x < c_Size; x++)
 					{
-						const glm::vec3 expected = GetRippledNormal(waves, GetPlaceOnWater(camera, x, y, c_Size));
+						const glm::vec3 expected = waves.GetNormal(GetPlaceOnWater(camera, x, y, c_Size));
 						const glm::vec4 stored = ReadHalfTexel(surface, x, y);
 						worstNormal = std::max(worstNormal, glm::length(toWorld * DecodeOctahedral(glm::vec2(stored)) - expected));
 						const float lit = std::max(glm::dot(expected, toSun), 0.0f) * 0.8f * 3.0f / glm::pi<float>();
@@ -163,6 +154,162 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 		CHECK(pictures[0].Pixels == pictures[1].Pixels);
 		CHECK(pictures[2].Pixels == pictures[3].Pixels);
 		CHECK(pictures[0].Pixels != pictures[2].Pixels);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Two lakes and a box-projected block beside them: each lake ripples with its own waves and is marked with them")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		const SceneCamera camera = LookDown();
+		Scene scene;
+		AddNeutralPostProcess(scene).ScreenSpaceReflections = true; // They need the surface target
+		AddDarkSky(scene);
+		// Block materials laid in the world have offsets of their own before the waves.
+		for (const float tiling : { 1.0f, 2.0f })
+		{
+			MaterialProperties block;
+			block.UVProjection = MaterialUVProjection::BoxWorld;
+			block.UVTiling = glm::vec2(tiling);
+			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(block), glm::vec3(4.0f, 0.0f, 6.0f * tiling), "Block");
+		}
+		MaterialProperties left = MatteWater();
+		left.Metallic = 1.0f;
+		MaterialProperties right = MatteWater();
+		right.Ripples = 0.3f;
+		right.RippleSize = 0.9f;
+		right.RippleDirection = -110.0f;
+		AddLake(scene, assets.AddMaterial(left), 10.0f, glm::vec3(-5.0f, 0.0f, 0.0f));
+		AddLake(scene, assets.AddMaterial(right), 10.0f, glm::vec3(5.0f, 0.0f, 0.0f));
+		Play(scene, 0.7);
+		const RippledWater leftWaves(MaterialRipples::GetSettings(left), camera.Position, scene.GetTime());
+		const RippledWater rightWaves(MaterialRipples::GetSettings(right), camera.Position, scene.GetTime());
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.Quality.Reflections = ReflectionsQuality::SpatialHigh;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		for (int frame = 0; frame < 3; frame++)
+			REQUIRE(renderer.Render(scene, camera));
+		REQUIRE(renderer.GetSurfaceTexture());
+		ReadbackImage surface;
+		REQUIRE(Renderer::ReadTexture(renderer.GetSurfaceTexture(), surface));
+		const glm::mat3 toWorld = glm::transpose(glm::mat3(camera.View));
+		float worst = 0.0f;
+		float otherWaves = 0.0f; // How far off the other lake's would be
+		glm::vec2 marks[2] = { glm::vec2(1.0e9f, -1.0e9f), glm::vec2(1.0e9f, -1.0e9f) };
+		for (uint32_t y = 0; y < c_Size; y++)
+		{
+			for (uint32_t x = 0; x < c_Size; x++)
+			{
+				const glm::dvec2 place = GetPlaceOnWater(camera, x, y, c_Size);
+				if (std::abs(place.x) < 0.05)
+					continue; // The seam
+				const bool isRight = place.x > 0.0;
+				const glm::vec4 stored = ReadHalfTexel(surface, x, y);
+				const glm::vec3 normal = toWorld * DecodeOctahedral(glm::vec2(stored));
+				worst = std::max(worst, glm::length(normal - (isRight ? rightWaves : leftWaves).GetNormal(place)));
+				otherWaves = std::max(otherWaves, glm::length(normal - (isRight ? leftWaves : rightWaves).GetNormal(place)));
+				// MarkRipples (Include/Scene.slang): 64 numbers a material from 2 on, the metalness in thirds and the roughness in fifteenths.
+				const float inMaterial = std::fmod(stored.w - 2.0f, 64.0f);
+				CHECK(inMaterial == (isRight ? 60.0f : 63.0f));
+				glm::vec2& mark = marks[isRight ? 1 : 0];
+				mark = glm::vec2(std::min(mark.x, stored.w), std::max(mark.y, stored.w));
+			}
+		}
+		MESSAGE("normals at most ", worst, " off, ", otherWaves, " from the other lake's waves; marked ", marks[0].x, " and ", marks[1].x);
+		CHECK(worst < 0.05f); // The filter of the shortest waves, shorter here
+		CHECK(otherWaves > 0.2f);
+		CHECK(marks[0].x == marks[0].y);
+		CHECK(marks[1].x == marks[1].y);
+		CHECK(std::abs(marks[0].x - marks[1].x) > 60.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Blended water, clear water and water under a decal ripple as opaque water does")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::PlaneMesh));
+		const auto draw = [&](const MaterialProperties& water, bool decal)
+		{
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			AddDarkSky(scene);
+			AddSun(scene, SunDirection(35.0f, 200.0f), 3.0f, false);
+			AddLake(scene, assets.AddMaterial(water));
+			if (decal)
+			{
+				// Of the lake's own color, over the right half of the picture.
+				MaterialProperties paint;
+				paint.BaseColor = water.BaseColor;
+				paint.Roughness = 1.0f;
+				paint.Specular = 0.0f;
+				Entity entity = scene.CreateEntity("Decal");
+				entity.GetComponent<TransformComponent>().Translation = glm::vec3(5.0f, 0.0f, 0.0f);
+				DecalComponent& component = entity.AddComponent<DecalComponent>();
+				component.Material = assets.AddMaterial(paint);
+				component.Size = glm::vec3(10.0f, 1.0f, 10.0f);
+			}
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			SceneRenderOptions options;
+			options.PreExposure = 1.0f;
+			for (int frame = 0; frame < 3; frame++)
+				REQUIRE(renderer.Render(scene, LookDown(), nullptr, options));
+			ReadbackImage color;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), color));
+			return color;
+		};
+		// How far apart two pictures are over a half of them, as a share of their light, once each is scaled to the same mean.
+		const auto getDistance = [](const ReadbackImage& a, const ReadbackImage& b, bool rightHalf)
+		{
+			const uint32_t first = rightHalf ? c_Size / 2 + 2 : 0;
+			const uint32_t last = rightHalf ? c_Size : c_Size / 2 - 2;
+			double sums[2] = {};
+			for (uint32_t y = 0; y < c_Size; y++)
+			{
+				for (uint32_t x = first; x < last; x++)
+				{
+					sums[0] += ReadHalfTexel(a, x, y).g;
+					sums[1] += ReadHalfTexel(b, x, y).g;
+				}
+			}
+			REQUIRE(sums[0] > 0.0);
+			REQUIRE(sums[1] > 0.0);
+			double apart = 0.0;
+			for (uint32_t y = 0; y < c_Size; y++)
+			{
+				for (uint32_t x = first; x < last; x++)
+					apart += std::abs(ReadHalfTexel(a, x, y).g / sums[0] - ReadHalfTexel(b, x, y).g / sums[1]);
+			}
+			return apart;
+		};
+		const MaterialProperties water = MatteWater();
+		MaterialProperties still = water;
+		still.Ripples = 0.0f;
+		const ReadbackImage opaque = draw(water, false);
+		const ReadbackImage flat = draw(still, false);
+		const double ripples = getDistance(opaque, flat, true);
+		CHECK(ripples > 0.1);
+		MaterialProperties blended = water;
+		blended.AlphaMode = MaterialAlphaMode::Blend;
+		blended.BaseColor.a = 0.999f;
+		MaterialProperties clear = water;
+		clear.Transmission = 0.5f; // Over darkness: what it passes on is black, and its own light half
+		const double ofBlended = getDistance(opaque, draw(blended, false), true);
+		const double ofClear = getDistance(opaque, draw(clear, false), true);
+		const ReadbackImage painted = draw(water, true);
+		const double ofPainted = getDistance(opaque, painted, true);
+		MESSAGE("the light's pattern against flat water's ", ripples, " apart; blended ", ofBlended, ", clear ", ofClear, ", under a decal ", ofPainted, ", beside it ",
+			getDistance(opaque, painted, false));
+		CHECK(ofBlended < 0.02 * ripples);
+		CHECK(ofClear < 0.1 * ripples);
+		CHECK(ofPainted < 0.1 * ripples);
+		CHECK(getDistance(opaque, painted, false) == 0.0);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -297,14 +444,13 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 			REQUIRE(renderer.Render(scene, camera, nullptr, options));
 		ReadbackImage color;
 		REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), color));
-		std::array<RenderData::RippleWave, MaterialRipples::c_WaveCount> waves;
-		MaterialRipples::Build(MaterialRipples::GetSettings(water), camera.Position, 0.0, waves);
+		const RippledWater waves(MaterialRipples::GetSettings(water), camera.Position, 0.0);
 		float worst = 0.0f;
 		for (uint32_t y = 0; y < c_Size; y++)
 		{
 			for (uint32_t x = 0; x < c_Size; x++)
 			{
-				const glm::vec3 expected = GetRippledNormal(waves, GetPlaceOnWater(camera, x, y, c_Size));
+				const glm::vec3 expected = waves.GetNormal(GetPlaceOnWater(camera, x, y, c_Size));
 				worst = std::max(worst, std::abs(ReadHalfTexel(color, x, y).g - std::max(glm::dot(expected, toSun), 0.0f) * 0.8f * 3.0f / glm::pi<float>()));
 			}
 		}
@@ -326,6 +472,7 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 		water.Roughness = 0.05f;
 		water.Ripples = 0.4f;
 		water.RippleSize = 0.5f;
+		constexpr uint32_t c_Small = 48;
 		const auto render = [&](const MaterialProperties& properties, uint32_t size)
 		{
 			Scene scene;
@@ -341,32 +488,89 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 				REQUIRE(renderer.Render(scene, LookAt(glm::vec3(0.0f, 60.0f, 50.0f), glm::vec3(0.0f), 1.0f, 40.0f), nullptr, options));
 			ReadbackImage color;
 			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), color));
-			double sum = 0.0;
-			double roughness = 0.0;
+			// As c_Small x c_Small pixels, each the mean of what it holds.
+			std::vector<double> light(static_cast<size_t>(c_Small) * c_Small, 0.0);
+			const uint32_t finer = size / c_Small;
 			for (uint32_t y = 0; y < size; y++)
 			{
 				for (uint32_t x = 0; x < size; x++)
-				{
-					const double value = ReadHalfTexel(color, x, y).g;
-					sum += value;
-					if (x > 0)
-						roughness += std::abs(value - ReadHalfTexel(color, x - 1, y).g);
-				}
+					light[static_cast<size_t>(y / finer) * c_Small + x / finer] += ReadHalfTexel(color, x, y).g / static_cast<double>(finer * finer);
 			}
-			const double pixels = static_cast<double>(size) * size;
-			return std::pair(sum / pixels, roughness / pixels / std::max(sum / pixels, 1.0e-9));
+			return light;
 		};
-		constexpr uint32_t c_Small = 48;
-		const auto [mean, unevenness] = render(water, c_Small);
-		const auto [fineMean, fineUnevenness] = render(water, 2048);
+		const auto getMean = [](const std::vector<double>& light) { return std::accumulate(light.begin(), light.end(), 0.0) / static_cast<double>(light.size()); };
+		const std::vector<double> light = render(water, c_Small);
+		const std::vector<double> fine = render(water, c_Small * 42);
 		MaterialProperties still = water;
 		still.Ripples = 0.0f;
-		const auto [stillMean, stillUnevenness] = render(still, c_Small);
-		MESSAGE("mean light ", mean, " (waves drawn finely ", fineMean, ", still water ", stillMean, "); neighboring pixels ", unevenness * 100.0, "% apart, drawn finely ",
-			fineUnevenness * 100.0, "%");
-		CHECK(mean > 0.8 * fineMean);
-		CHECK(mean < 1.25 * fineMean);
-		CHECK(unevenness < 0.2);
+		const double mean = getMean(light);
+		const double fineMean = getMean(fine);
+		const double stillMean = getMean(render(still, c_Small));
+		// The gusts are there to see, and what they make of the glitter is what the waves drawn finely make of it: no pixel sparkles.
+		double apart = 0.0;
+		for (size_t pixel = 0; pixel < light.size(); pixel++)
+			apart += std::abs(light[pixel] - fine[pixel]) / static_cast<double>(light.size());
+		MESSAGE("mean light ", mean, " (waves drawn finely ", fineMean, ", still water ", stillMean, "); a pixel is ", apart / fineMean * 100.0, "% off the finely drawn ones in it");
+		CHECK(mean > 0.9 * fineMean);
+		CHECK(mean < 1.1 * fineMean);
+		CHECK(mean > 1.1 * stillMean);
+		CHECK(apart < 0.25 * fineMean); // Point samples of the waves lie 70% from their neighbors
+
+		// Reflections read the same roughness from the prepass, and the path tracer's picture has the same light.
+		Scene scene;
+		AddNeutralPostProcess(scene).ScreenSpaceReflections = true;
+		AddDarkSky(scene);
+		AddSun(scene, SunDirection(50.0f, 270.0f), 50'000.0f, false);
+		AddLake(scene, assets.AddMaterial(water), 400.0f);
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.Quality.Reflections = ReflectionsQuality::SpatialHigh;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Small, c_Small);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 60.0f, 50.0f), glm::vec3(0.0f), 1.0f, 40.0f);
+		const std::vector<glm::vec3> drawn = DrawPicture(gpu, renderer, scene, camera);
+		for (int frame = 0; frame < 3; frame++) // Whole frames, whose reflections write the surface target
+			REQUIRE(renderer.Render(scene, camera));
+		REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+		REQUIRE(renderer.GetSurfaceTexture());
+		ReadbackImage surface;
+		REQUIRE(Renderer::ReadTexture(renderer.GetSurfaceTexture(), surface));
+		const RippledWater waves(MaterialRipples::GetSettings(water), camera.Position, 0.0);
+		double storedSlopes = 0.0;
+		double slopes = 0.0;
+		double least = 1.0;
+		uint32_t compared = 0;
+		for (uint32_t y = 0; y < c_Small; y++)
+		{
+			for (uint32_t x = 0; x < c_Small; x++)
+			{
+				const glm::dvec2 place = GetPlaceOnWater(camera, x, y, c_Small);
+				if (-(camera.View * glm::vec4(glm::vec3(place.x, -camera.Position.y, place.y) + camera.Position, 1.0f)).z > camera.Far - 1.0f)
+					continue; // The camera sees no farther
+				const double alpha = static_cast<double>(water.Roughness) * water.Roughness;
+				const double stored = ReadHalfTexel(surface, x, y).z;
+				least = std::min(least, stored);
+				storedSlopes += std::pow(stored, 4.0) - alpha * alpha;
+				slopes += waves.GetHiddenSlopes(place);
+				compared++;
+			}
+		}
+		MESSAGE("the surface target's roughness in ", compared, " pixels is ", least, " or more, with ", storedSlopes / slopes, " times the waves' slopes");
+		CHECK(compared > c_Small * c_Small / 2);
+		CHECK(least > 0.12); // Of a material of 0.05; where the gusts leave the least
+		CHECK(storedSlopes / slopes == doctest::Approx(1.0).epsilon(0.05));
+		if (HasRayQueries(gpu))
+		{
+			const std::vector<glm::vec3> traced = TracePicture(gpu, renderer, scene, camera, PathOptions(64));
+			double sums[2] = {};
+			for (size_t pixel = 0; pixel < traced.size(); pixel++)
+			{
+				sums[0] += drawn[pixel].g;
+				sums[1] += traced[pixel].g;
+			}
+			MESSAGE("drawn ", sums[0] / sums[1], " times as bright as path traced");
+			CHECK(sums[0] / sums[1] > 0.9);
+			CHECK(sums[0] / sums[1] < 1.1);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -409,14 +613,20 @@ TEST_SUITE("GPU.SceneRenderer.Ripples")
 		scene.OnUpdateRuntime(Timestep(0.05f));
 		finish();
 		CHECK(renderer.GetStats().PathTracing.Restarts == restarts + 1);
-		// Without ripples the scene's time leaves the picture alone.
-		lake.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(MaterialProperties {});
-		lake.MarkModified<MeshRendererComponent>();
-		finish();
-		restarts = renderer.GetStats().PathTracing.Restarts;
-		scene.OnUpdateRuntime(Timestep(0.05f));
-		finish();
-		CHECK(renderer.GetStats().PathTracing.Restarts == restarts);
+		// Without ripples, or with ones that stand still, the scene's time leaves the picture alone.
+		MaterialProperties still = MatteWater();
+		still.RippleSpeed = 0.0f;
+		for (const MaterialProperties& material : { MaterialProperties {}, still })
+		{
+			CAPTURE(material.Ripples);
+			lake.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(material);
+			lake.MarkModified<MeshRendererComponent>();
+			finish();
+			restarts = renderer.GetStats().PathTracing.Restarts;
+			scene.OnUpdateRuntime(Timestep(0.05f));
+			finish();
+			CHECK(renderer.GetStats().PathTracing.Restarts == restarts);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

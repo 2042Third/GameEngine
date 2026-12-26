@@ -31,7 +31,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float4 relative = mul(u_Frame.InverseViewProjection, float4(UVToNDC(uv), depth, 1.0));
 	float3 position = relative.xyz / relative.w;
 	float3 geometricNormal = mul((float3x3)(u_Frame.InverseView), OctahedralDecode(u_Normals.Load(int3(pixel, 0)).xy));
-	float roughness = u_Surface.Load(int3(pixel, 0)).z;
+	float roughness = GetMaterialRoughness(u_Surface.Load(int3(pixel, 0)));
 	float left = 1.0;
 	uint count = min(u_PlanarSurfaces[0].PlaneCounts.x, ST_MAX_PLANAR_SURFACES);
 	for (uint index = 0u; index < count; index++)

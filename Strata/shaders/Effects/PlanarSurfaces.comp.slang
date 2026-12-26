@@ -149,8 +149,8 @@ float LoadMirrorDepth(uint index, int2 texel)
 }
 
 // The picture between its texels where some of them show what no flat mirror would (IsPictureSeen): of the others alone, else of the
-// nearest that belong to the mirror, and all of them where there is none around, which ripples ask for.
-float3 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 uv)
+// nearest that belong to the mirror. Alpha: 0 where there is none around, which ripples may ask for; else 1.
+float4 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 uv)
 {
 	float2 texel = uv * plane.Size.xy - 0.5;
 	int2 first = int2(floor(texel));
@@ -167,15 +167,15 @@ float3 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 uv)
 			seen += float4(LoadMirror(index, at), 1.0) * weight;
 	}
 	static const float c_Little = 0.01; // Of a rounding's weight a place next to it would be made alone
-	for (float level = 0.0; seen.a < c_Little && level < min(plane.Shown.z, 4.0); level += 1.0)
+	for (float level = 0.0; seen.a < c_Little && level < plane.Shown.z; level += 1.0)
 		seen = SampleMirrorLight(index, uv, level);
-	return seen.a >= c_Little ? seen.rgb / seen.a : SampleMirror(index, uv);
+	return seen.a >= c_Little ? float4(seen.rgb / seen.a, 1.0) : float4(0.0);
 }
 
 // The picture between its texels with a Catmull-Rom kernel (five bilinear samples of it, without the corners): what ripples move off
 // the texels, and a picture of fewer pixels than the frame, stay as sharp as they were drawn. On a texel's center it is that texel.
-// Never outside what the samples hold, so bright edges ring no dark or brighter lines.
-float3 SampleMirrorSharp(uint index, PlanarSurfaceData plane, float2 uv)
+// Never outside what the samples hold, so bright edges ring no dark or brighter lines. Alpha: SampleMirrorSeen's.
+float4 SampleMirrorSharp(uint index, PlanarSurfaceData plane, float2 uv)
 {
 	if (plane.Shown.z >= 1.0 && SampleMirrorLight(index, uv, 0.0).a < c_Seen)
 		return SampleMirrorSeen(index, plane, uv);
@@ -200,7 +200,7 @@ float3 SampleMirrorSharp(uint index, PlanarSurfaceData plane, float2 uv)
 	float3 sum = inner * innerWeight + left * outerWeights.x + right * outerWeights.y + top * outerWeights.z + bottom * outerWeights.w;
 	float3 least = min(inner, min(min(left, right), min(top, bottom)));
 	float3 most = max(inner, max(max(left, right), max(top, bottom)));
-	return clamp(sum / (innerWeight + dot(outerWeights, float4(1.0, 1.0, 1.0, 1.0))), least, most);
+	return float4(clamp(sum / (innerWeight + dot(outerWeights, float4(1.0, 1.0, 1.0, 1.0))), least, most), 1.0);
 }
 
 // The picture's mean over a part of the lobe, times the share of it that belongs to the mirror, and that share. Of a part less than two
@@ -335,7 +335,7 @@ SurfaceWaves GetSurfaceWaves(float marked, int2 pixel, float depth, float3 posit
 		float2 center = float2(pixel) + 0.5;
 		dx = GetTangentPlace(center + float2(1.0, 0.0), depth, position, geometricNormal) - position;
 		dy = GetTangentPlace(center + float2(0.0, 1.0), depth, position, geometricNormal) - position;
-		waves.Shown = GetShownWaves(ripples, dx, dy);
+		waves.Shown = GetShownWaves(ripples, position, dx, dy);
 	}
 	return waves;
 }
@@ -456,16 +456,44 @@ float GetSpread(PlanarSurfaceData plane, float3 end, float reach)
 	return 2.0 * reach * focal / max(dot(plane.ViewProjection[3], float4(end, 1.0)), 1.0e-3);
 }
 
-// How far along a ray lies what the picture shows around the place it shows `end` at, by the mean of how near that is
-// (u_MirrorNearness0...), not by single texels, so that the blur knows no outlines. `known` where nothing around it belongs to the mirror.
-float GetWideDistance(float4 nearness, PlanarSurfaceData plane, float3 end, float3 position, float3 ray, float known)
+// How near lies what the picture shows around a place, by its means (u_MirrorNearness0...), not by single texels, so that the blur knows
+// no outlines.
+struct WideNearness
+{
+	float Near;  // The mean by sixth powers, in which near things count before far ones
+	float Far;   // Of what is left without the nearest
+	float Share; // How much of the place the nearest take
+	float Sixth; // The mean of the sixth powers
+	bool Known;  // False where nothing around belongs to the mirror
+};
+
+WideNearness GetWideNearness(float4 nearness)
 {
 	static const float c_Least = 0.02;
-	PictureSight sight = u_Frame.CameraForward.w > 0.5 ? GetPictureSight(plane, GetMirrorUV(plane, end)) : GetSightThrough(plane, end);
-	if (nearness.a < c_Least || sight.Length <= 0.0)
-		return known;
-	float3 thing = sight.Crossing + sight.Direction * GetSightDistance(sight, pow(nearness.r / nearness.a, 1.0 / 6.0));
+	static const float c_Faint = 1.0e-6; // Of the sixth power: things as far as this are one with the sky
+	WideNearness wide;
+	wide.Known = nearness.a >= c_Least;
+	float3 mean = nearness.rgb / max(nearness.a, c_Least);
+	// The higher the power, the more the nearest alone make the mean, and two powers give both their nearness and their share.
+	wide.Sixth = mean.r;
+	float nearest = mean.r > c_Faint ? clamp(mean.g / mean.r, mean.b, 1.0) : mean.b;
+	float whole = nearest * nearest * nearest;
+	wide.Share = mean.r > c_Faint ? clamp(mean.r / (whole * whole), 0.0, 1.0) : 1.0;
+	wide.Far = wide.Share < 0.99 ? clamp((mean.b - wide.Share * nearest) / (1.0 - wide.Share), 0.0, nearest) : nearest;
+	wide.Near = pow(mean.r, 1.0 / 6.0);
+	return wide;
+}
+
+// How far along a ray lies what the picture shows as near as that around the place it shows `end` at.
+float GetDistanceAlong(PictureSight sight, float nearness, float3 position, float3 ray)
+{
+	float3 thing = sight.Crossing + sight.Direction * GetSightDistance(sight, nearness);
 	return clamp(dot(thing - position, ray), 0.0, c_SkyMeters);
+}
+
+PictureSight GetSightAt(PlanarSurfaceData plane, float3 end)
+{
+	return u_Frame.CameraForward.w > 0.5 ? GetPictureSight(plane, GetMirrorUV(plane, end)) : GetSightThrough(plane, end);
 }
 
 // The rays that microfacets around one turn to the eye, in the clip space of the plane's picture: its own, and those of the ones tilted
@@ -502,8 +530,9 @@ Footprint GetFootprint(PlanarSurfaceData plane, float4 start, LobePart lobe, flo
 // What a surface as rough as `roughness` reflects of the plane's picture: the light its microfacets (GGX, the forward pass's) turn to the
 // eye, weighed as they shade it. Six of them stand for a sixth each, tilted along the way the view runs over the surface, where
 // a rough reflection is drawn out the most; the picture's blurred levels cover what lies between them and beside them. How wide that is
-// in the picture follows how far away each finds something: at its foot a thing's reflection is sharp, and higher up it is not.
-float3 GetMirroredLight(uint index, PlanarSurfaceData plane, float2 uv, float3 position, float3 view, float3 normal, float roughness)
+// in the picture follows how far away each finds something: at its foot a thing's reflection is sharp, and higher up it is not. Alpha: 0 where
+// the picture holds nothing that belongs to the mirror for it, else 1.
+float4 GetMirroredLight(uint index, PlanarSurfaceData plane, float2 uv, float3 position, float3 view, float3 normal, float roughness)
 {
 	// Tilts, in units of the roughness squared, that split the distribution of the microfacets' into six equal parts (their middles,
 	// and the parts' widths). Beside them the distribution is as wide as the root of 1 and their square; the reads widen what they are
@@ -512,6 +541,8 @@ float3 GetMirroredLight(uint index, PlanarSurfaceData plane, float2 uv, float3 p
 	static const float c_Widths[3] = { 0.354, 0.541, 1.6 };
 	static const float c_WidthBeside = 0.6;
 	static const uint c_ReachSteps = 2u;
+	static const float c_Traced = 0.05; // The share of a place from which on its nearest things alone say how far to look
+	static const float c_Met = 0.25;    // Of what is near around a place, how much a ray has to find there to have met it
 
 	float alpha = roughness * roughness;
 	if (plane.Shown.z < 1.0 || alpha <= 0.0)
@@ -523,8 +554,10 @@ float3 GetMirroredLight(uint index, PlanarSurfaceData plane, float2 uv, float3 p
 	float3 end = position;
 	for (uint step = 0u; step < c_ReachSteps; step++)
 	{
-		float4 nearness = SampleMirrorNearness(index, GetMirrorUV(plane, end), clamp(log2(max(spread, 1.0)) - 1.0, 0.0, plane.Shown.z - 1.0));
-		reach = GetWideDistance(nearness, plane, end, position, direction, 0.5 * min(reach, length(position)));
+		WideNearness wide = GetWideNearness(SampleMirrorNearness(index, GetMirrorUV(plane, end), clamp(log2(max(spread, 1.0)) - 1.0, 0.0, plane.Shown.z - 1.0)));
+		PictureSight sight = GetSightAt(plane, end);
+		reach = wide.Known && sight.Length > 0.0 ? GetDistanceAlong(sight, lerp(wide.Far, wide.Near, smoothstep(0.0, c_Traced, wide.Share)), position, direction)
+			: 0.5 * min(reach, length(position));
 		end = position + direction * reach;
 		spread = alpha * GetSpread(plane, end, reach);
 	}
@@ -558,13 +591,40 @@ float3 GetMirroredLight(uint index, PlanarSurfaceData plane, float2 uv, float3 p
 		lobe.Ray = mul(plane.ViewProjection, float4(ray, 0.0));
 		lobe.Along = GetPictureRay(plane, view, tilted - along * (0.5 * side * c_Widths[part]));
 		lobe.Across = GetPictureRay(plane, view, tilted - across * (0.5 * alpha * c_WidthBeside * beside));
-		float4 nearness = SampleMirrorNearness(index, plane, GetFootprint(plane, start, lobe, reach));
-		float found = GetWideDistance(nearness, plane, position + ray * reach, position, ray, 0.5 * reach);
-		sum += SampleMirrorWide(index, plane, GetFootprint(plane, start, lobe, found)) * (weight * GetPictureShare(start + lobe.Ray * found));
+		WideNearness wide = GetWideNearness(SampleMirrorNearness(index, plane, GetFootprint(plane, start, lobe, reach)));
+		PictureSight sight = GetSightAt(plane, position + ray * reach);
+		bool known = wide.Known && sight.Length > 0.0;
+		float near = known ? GetDistanceAlong(sight, wide.Near, position, ray) : 0.5 * reach;
+		Footprint nearest = GetFootprint(plane, start, lobe, near);
+		// Of near things and far ones around there the ray meets the near ones only where the picture shows them that near, too: what stands
+		// beside a far lake's reflection does not lie in it. Where the picture has them before the far ones, too, they hide what the ray would
+		// meet there, and what shows beside them stands for it.
+		float met = 1.0;
+		if (known && wide.Share < 1.0 - c_Traced)
+		{
+			float enough = max(c_Met * wide.Sixth, 1.0e-9);
+			WideNearness there = GetWideNearness(SampleMirrorNearness(index, plane, nearest));
+			met = there.Known ? smoothstep(0.0, enough, there.Sixth) : 0.0;
+			if (met < 1.0)
+			{
+				float far = GetDistanceAlong(sight, wide.Far, position, ray);
+				Footprint beyond = GetFootprint(plane, start, lobe, far);
+				WideNearness behind = GetWideNearness(SampleMirrorNearness(index, plane, beyond));
+				met = max(met, behind.Known ? smoothstep(0.0, enough, behind.Sixth) : 1.0);
+				if (met < 1.0)
+					sum += SampleMirrorWide(index, plane, beyond) * (weight * (1.0 - met) * GetPictureShare(start + lobe.Ray * far));
+			}
+		}
+		if (met > 0.0)
+			sum += SampleMirrorWide(index, plane, nearest) * (weight * met * GetPictureShare(start + lobe.Ray * near));
 	}
 	if (sum.a <= 0.02)
 		return SampleMirrorSharp(index, plane, uv);
-	return blurred < 1.0 ? lerp(SampleMirrorSharp(index, plane, uv), sum.rgb / sum.a, blurred) : sum.rgb / sum.a;
+	float4 rough = float4(sum.rgb / sum.a, 1.0);
+	if (blurred >= 1.0)
+		return rough;
+	float4 sharp = SampleMirrorSharp(index, plane, uv);
+	return sharp.a > 0.0 ? lerp(sharp, rough, blurred) : rough;
 }
 
 [numthreads(8, 8, 1)]
@@ -591,14 +651,16 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		for (uint index = 0u; index < count; index++)
 		{
 			PlanarSurfaceData plane = u_PlanarSurfaces[0].Planes[index];
-			float weight = GetPlaneWeight(plane, position, geometricNormal, surface.z);
+			float weight = GetPlaneWeight(plane, position, geometricNormal, GetMaterialRoughness(surface));
 			if (weight <= 0.0)
 				continue;
 			float3 normal = GetMirrorNormal(plane, geometricNormal, shadingNormal);
 			float3 direction = GetMirrorDirection(plane, view, normal);
 			float2 uv;
 			float distance = FollowRay(index, plane, position, direction, uv);
-			reflection = lerp(reflection, float4(GetMirroredLight(index, plane, uv, position, view, normal, surface.z), 1.0), weight);
+			float4 light = GetMirroredLight(index, plane, uv, position, view, normal, surface.z);
+			weight *= light.a; // What a ripple sends past everything the mirror could show keeps the probes' light
+			reflection = lerp(reflection, float4(light.rgb, 1.0), weight);
 #ifdef ST_PLANAR_MOTION
 			if (weight >= 0.5 * reflection.a) // The plane that shows most of what the pixel has
 			{
