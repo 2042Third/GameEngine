@@ -29,10 +29,11 @@ what each one costs:
 | Screen-space reflections (scenes that use them) | Off | Half resolution, TAA only | Every pixel | Every pixel, longer rays |
 | Motion blur samples (scenes with motion blur) | Off | 8 | 12 | 16 |
 | Reflection probe resolution (per face) | 128 | 128 | 256 | 256 |
+| Planar reflections (scenes with mirrors; how many at once, and their size) | 1, half size | 1, half size | 2, half size | 2, full size |
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
-| Memory of one view, 1920 x 1080 (see below) | 66 MiB | 262 MiB | 863 MiB | 2.17 GiB |
-| Memory of one view, 3840 x 2160 | 66 MiB | 394 MiB | 2.05 GiB | 2.44 GiB |
+| Memory of one view, 1920 x 1080 (see below) | 136 MiB | 384 MiB | 1.09 GiB | 2.53 GiB |
+| Memory of one view, 3840 x 2160 | 263 MiB | 643 MiB | 2.48 GiB | 3.3 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -68,6 +69,13 @@ what each one costs:
   probes) and a little more GPU time when a probe's picture is prepared (in the `GPU.Reflections` stage). After a change
   the old pictures stay on screen until the probes in view have their new ones, two per frame, so nothing flashes to the sky
   (both sizes are in memory for those frames).
+- **Planar reflections** are how many **Planar Reflection** components show at once: flat mirrors, still water with an opaque material,
+  polished and wet floors ([Lighting.md](Lighting.md#planar-reflections)). A view draws at most two at once, the highest **Priority** first,
+  then the largest on screen; the others show the reflections those surfaces have without one. Each draws the scene once more, at half the
+  view's size each way or, at Ultra, at its full size. At High and 3840 x 2160 the first costs about 1.1 ms on a current high-end GPU and
+  about 300 MiB of memory, two about 1.5 to 2 ms; at Ultra two cost about 2.1 to 2.6 ms. A small mirror costs nearly as much as a large floor. A
+  scene without the component pays nothing. No preset turns them off, because a mirror is part of the scene: **Off** is a choice of
+  Custom's. In the editor mirrors show in the active view only: click the view to see them there.
 - **Screen-space reflections** apply only to scenes whose Post Process turns them on. Medium keeps 0.6.0's half-resolution
   trace, which needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
   steps), for GPU time in the `GPU.Reflections` stage and memory: 20 MiB at 1920 x 1080 and 79 MiB at 3840 x 2160 at
@@ -102,9 +110,11 @@ what each one costs:
   for later, and the column keeps showing them. Editing it while a preset is chosen switches to Custom, starting from
   the values the column shows: your earlier Custom values, or that preset's when you have none (its tooltip says which).
 - The memory is that of one view, the shadow maps and atlas (with the rect lights' depth ranges over it and their back faces, a second atlas of its size, both made with the first rect light that casts a shadow), the sky's reflection map, the screen-space reflections'
-  and motion blur's targets, the ambient occlusion's copies of the depth and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
+  and motion blur's targets, the planar reflections' views (as many as the preset draws), the
+  ambient occlusion's copies of the depth and global illumination's field: each renderer holds its own (the editor's Scene and Game views and its captures, the
   exported game one); shadow maps exist only while a light casts shadows, the sky's map only with a sky, the reflections'
-  and motion blur's targets, the ambient occlusion's copies and global illumination only while a scene uses them.
+  and motion blur's targets, the ambient occlusion's copies and global illumination only while a scene uses them, the planar reflections' views only
+  while a scene has a Planar Reflection: without one a view takes 70, 122, 253 and 363 MiB less at 1920 x 1080, from Low to Ultra.
 - The page also shows how long the Scene view's shadows and meshes take on the GPU now, so you can see a change's cost.
 
 ## What a player starts with

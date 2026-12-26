@@ -7442,7 +7442,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Screen-space reflections' targets per view (scenes that ask for them; "Reflections") | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
-| Planar reflections per view (scenes with as many planes; estimate) | 67 MiB, 186 MiB at 2160 rows | 119 MiB, 238 MiB at 2160 rows | 247 MiB, 413 MiB at 2160 rows | 342 MiB, 793 MiB at 2160 rows |
+| Planar reflections per view (scenes with as many planes; estimate) | 70 MiB, 197 MiB at 2160 rows | 122 MiB, 249 MiB at 2160 rows | 253 MiB, 435 MiB at 2160 rows | 363 MiB, 878 MiB at 2160 rows |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
 - **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
@@ -11718,25 +11718,39 @@ samples}` and `viewport.comparePathTraced` are its only users.
   indirect light that is the plane's. It is 1 on a smooth surface in the rectangle and falls to 0 over `BlendDistance` inside its edges,
   over the last quarter of `Thickness` off its plane, between 15 and 20 degrees of tilt (of the triangles, not of the normal map) and
   over the last 30% of `MaxRoughness`, times `PlanarReflection::Fade`. **Where it is 1 the plane alone lights the pixel, and nothing
-  else traces a reflection there** (the traces skip pixels whose whole reach a plane owns: `IsOwnedByPlane`). Below 1 what remains is lit as
-  without a plane: the target holds the plane's light times its weight, whatever traces (screen-space reflections, rays) lays its result,
-  premultiplied by its own confidence, under it (`target + (1 - target.a) * traced`: `Effects/PlanarSurfacesMerge.comp`), and the forward
-  pass gives the rest to the probes and the sky. Where two planes meet the more important one lies over the other.
+  else traces a reflection there.** Below 1 what remains is lit as without a plane: the target holds the plane's light times its weight,
+  whatever traces lays its result, premultiplied by its own confidence, under it, and the forward pass gives the rest to the probes and the
+  sky. Where two planes meet the more important one lies over the other.
+  - A screen-space trace is sharp where the plane is already blurred, so of what a plane leaves only because its surface is **rough** it gets
+    nothing: that goes to the probes and the sky. It gets the product of `1 - GetPlaneClaim` over the planes
+    (`Effects/PlanarSurfacesMerge.comp`), whose claim is the weight without that fade: it holds to `MaxRoughness` and falls to 0 over as much
+    again. The traces skip pixels whose whole reach a plane claims (`IsOwnedByPlane`).
+  - Rays that blur by the roughness themselves may take all that is left, `target + (1 - target.a) * traced`.
+- **Lamps:** a mirror's picture holds the lamp's bulb, over which the point or spot light's highlight would lie as a second, blown-out one: the
+  forward pass takes the highlight out by the planes' weight on a mirror (`GetMirroredHighlight`) and gives it back up to roughness 0.15, where
+  a blurred picture of a small bulb cannot replace it. A bare light without a bulb so leaves no dot in a perfect mirror, as it shows none to a
+  direct look.
 - **Not on every surface:** unlit surfaces reflect nothing; transparent surfaces and glass keep their probes, and so does a clear coat's
   own layer; decals change the roughness and the normal after the prepass, so a puddle painted by a decal does not become a mirror.
 - **Sharp between texels:** where ripples bend the ray off a texel's center, and in a picture smaller than the frame, the picture is
   read with a Catmull-Rom kernel (`SampleMirrorSharp`), held between what its samples have.
-- **Rough surfaces blur it** (`GetMirroredLight`): eight of the surface's microfacets, an equal eighth of their distribution
-  each, tilted mostly along the way the view runs over the surface (there a rough reflection is drawn out), each followed
-  through the picture's depth to what it meets and read from the picture's blurred levels as wide as what it stands for is
-  there. So a table's foot is sharp in a waxed floor and its top is not. The levels are a copy of the picture at half its
-  size and less (`PlanarReflection::Blurred`, the mirrored view's scene-color copy: `CopySceneColor`). Under half a texel of
-  blur one sharp read is all. What lies outside the picture counts less, and not at all from a tenth of its size on. Against
-  the integral of the microfacets over a hard edge the error is 0.03 (rms, of 1) up to roughness 0.2 and grows with it, 0.1
-  at 0.4 and 0.2 at 0.6: `MaxRoughness` stays at 0.5 for real floors.
+- **What belongs to the mirror** (`Include/PlanarPicture.slang`, `IsPictureSeen`): the picture shows everything above the plane, so past the foot
+  of a wall that stands on it lies what is behind the wall, seen from under the floor. No flat mirror shows that, but a blur and a filter
+  between texels would: light from outside in a dark room's floor. A texel counts where the camera sees the plane at the place its line of
+  sight comes through, and not where that line, which starts a millimeter above the plane, slips under the foot of a wall there.
+- **Rough surfaces blur it** (`GetMirroredLight`): six of the surface's microfacets, an equal sixth of their distribution each, tilted along the
+  way the view runs over the surface (there a rough reflection is drawn out), each read with an anisotropic filter as long and as wide as what
+  it stands for is where it meets something. How far that is says the mean around it, never one texel, so outlines do not show in the blur
+  and nothing appears twice; a table's foot is sharp in a waxed floor and its top is not. `Effects/PlanarPicture.comp` writes the levels they read
+  from the picture's half size on, of what belongs to the mirror alone: the light (`PlanarReflection::Blurred`) and how near it is
+  (`PlanarReflection::Nearness`: 1 on the plane, 0 for the sky, averaged by its sixth power so that a near thing counts before a far one),
+  both with the share of the texel that counts. As many levels are written as `MaxRoughness` can read. Under half a texel of blur one
+  sharp read is all. Against the integral of the microfacets over a hard edge the error is at most 0.055 (rms, of 1) up to roughness 0.35;
+  against a path-traced picture a lit streak is within about a tenth of its peak and the contrast of slats within 0.07 up to 0.4.
 - **The mirror's own surface occludes** what stands on it, though the mirrored view leaves it out: `AODenoise`'s form for views with a clip
   plane (`ST_CLIP_PLANE`) multiplies the occlusion by what the plane leaves open of each pixel's hemisphere, in closed form. So a thing is
-  as dark at its foot in the mirror as beside it.
+  as dark at its foot in the mirror as beside it. A slice may find more than the whole hemisphere open, and holding each to 1 would darken
+  the mean: with a clip plane the denoiser holds the mean instead (`AOParameters::MostVisibility`).
 - **Nothing smears in motion.** Temporal anti-aliasing follows a surface's motion, and what a mirror shows moves otherwise: like the thing
   as far behind it. In frames it resolves, a mirrored view draws motion vectors of its own (`LentView::Motion`: the view's previous
   instances and joints, its own previous camera), and `Effects/PlanarSurfaces.comp` (its `ST_PLANAR_MOTION` form) writes where each pixel's
@@ -11744,10 +11758,14 @@ samples}` and `viewport.comparePathTraced` are its only users.
   rippled surface it then looks for the place whose ripples showed the same thing then, from the previous frame's camera and where the plane
   was (`FollowRipples`: two steps of Newton's method; the ripples stay on the surface). The resolve's planar form
   (`PostProcess/TAA.comp`, `ST_PLANAR_REFLECTIONS`) takes its history from there as far as the reflection is what the pixel shows
-  (`GetReflectionFollow`) and from the surface's own motion otherwise. The pass costs a frame without a plane nothing. Motion blur
+  (`GetReflectionFollow`: by the squares of what either would miss, so that a dark floor whose reflection is a small part of its light keeps to
+  its own texture) and from the surface's own motion otherwise, which the edges of what stands before a mirror take whole: they are anti-aliased
+  by their own history. The pass costs a frame without a plane nothing. Motion blur
   still streaks a mirror by its surface's motion. `GPU.SceneRenderer.PlanarReflections.Motion` measures it: the error of the mirrored
   pixels against a finer picture without anti-aliasing is at most 1.25 times that of the same things seen directly, for a camera at
-  2 m/s, a mirror that moves and things that do; what is softer already at rest (ripples, a half-size picture) gains no more by moving.
+  2 m/s, a mirror that moves and things that do; what is softer already at rest (ripples, a half-size picture) gains no more by moving. A picture
+  has no vectors (`PlanarReflection::Motion` null) in the first frame of its view on a plane and in one whose instance buffers grow: the
+  history then follows the surface for that frame.
 - **Which planes** is pure code (`Renderer/PlanarReflectionOrder`, `Renderer.PlanarReflectionOrder` tests): a plane seen from
   behind, outside the view, below 0.1% of the screen or beyond `MaxDistance` is not drawn, and says why
   (`PlanarReflectionOrder::State`). Of the others as many as the quality says are, by `Priority`, then by their share of the
@@ -11787,19 +11805,27 @@ samples}` and `viewport.comparePathTraced` are its only users.
   `PipelineCache::PrepareGraphicsPipeline`), and draws each once, unseen, which allocates its resources
   (`ArePlanarReflectionsReady`); until that is done a plane is `Preparing` and surfaces keep the reflections they have. Another scene starts this again, after one
   frame of it (a level that follows its loading screen draws with pipelines the renderer has not met). From then on, a pipeline
-  the view compiles has its clipped form compiled beside it. Renderers of single images (`SpreadLightingUpdates` off) make everything at once.
+  the view compiles has its clipped form compiled beside it. The first time a view starts or stops drawing motion vectors (a player changes the
+  anti-aliasing before a mirror) its mirrors go until the other forms are compiled, and fade in again. Renderers of single images (`SpreadLightingUpdates` off) make everything at once.
   A copy of the scene (entering Play) goes on with what the scene had. The renderers stay while the scene has planes, in view or
   not, active or not; afterwards, and those over a limit that fell, they go once an event query says the GPU has finished with
   them, because destroying a renderer waits for the device (`GraphicsDeviceCounters::IdleWaits` counts such waits).
-- **Memory:** a plane takes about 180 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
+- **Memory:** a plane takes about 190 MB of the device's memory in a 4K view at High (its half-size targets, its own cascades and
   shadow atlas), and the first about 100 MB more for the targets on the surfaces (`PlanarReflectionShowcaseHigh4K` prints the
-  284 MB), held while the scene has a plane, in view or not. Each further view of the limit takes the 180 MB again.
-- **GPU time:** one plane over the Showcase's apron at High in 4K costs 0.8 to 1.1 ms, run by run: 0.37 ms its view, 0.57 ms the passes on
-  the surfaces, 0.04 ms in the TAA, less 0.15 ms of screen-space reflections that are not traced where the plane shows.
+  297 MB), held while the scene has a plane, in view or not. Each further view of the limit takes the 190 MB again.
+- **GPU time** in the Showcase at 4K, the whole difference to the frame without planes (RTX 5090, `PlanarReflectionPerfTests.cpp`):
+  one plane costs 1.25 to 1.4 ms at Low (whose frames also write the surface target for it alone), 1.3 at Medium, 1.04 to 1.17 at High and 1.4 to 1.8 at
+  Ultra, two 1.5 to 2.0 at High and 2.1 to 2.6 at Ultra, run by run.
+  One plane at High: 0.36 ms its view, 0.75 ms the passes on the surfaces, 0.04 ms in the TAA, less 0.12 ms of screen-space reflections that
+  are not traced where the plane claims them. The traces run before those passes: behind them the spatial resolve took up to five times as long in
+  some processes. **A small mirror costs nearly as much as a floor:** the view is drawn whole, and the passes on the
+  surfaces run over the whole screen (about 0.2 ms of the cost). Move a mirror out of view, or set its `MaxDistance`; its size saves little.
+  Low's mirrored view keeps occlusion and particles, though they are a part of its cost: a thing without its contact shadow floats in the
+  mirror, and a fire that is missing in it is a fault anyone sees. `DrawEffects` off saves the particles of one plane.
 - **Timing:** `GPU.PlanarReflections` is what planes cost the GPU: every pass of the mirrored views (`GPUPassTimer::CountAs`:
   they are not in the stages of the view that shows them) and the passes on the surfaces. One plane's own passes, stage by
   stage: `SceneRenderer::FindPlanarRenderer(entity)->GetGPUStats()`.
-- **Main thread:** a mirrored view records what any view does, about 0.4 ms in the Showcase: its two culling phases and the sort
+- **Main thread:** a mirrored view records what any view does, about 0.4 ms in the Showcase (two planes 0.8): its two culling phases and the sort
   of its particles are the largest parts (`DrawEffects` off leaves the second out).
 - **What a mirror shows differently** from a direct look, beside its size: no contact shadows and no reflections in it (a chrome
   thing looks flatter there); no sun disk and no glow of area lights' faces, because the surface's own highlights of the sun and of area
@@ -11817,11 +11843,12 @@ samples}` and `viewport.comparePathTraced` are its only users.
   without one; the preparation; the lent field), `GPU.SceneRenderer.PlanarReflections.Views` (two mirrors at once, kept and
   retired views, a scene's copy, the fades, the jitter, the lamps, particles, the lent sky, the lighting views),
   `GPU.SceneRenderer.PlanarReflections.Surfaces` (the air's start, the light sources left out; a perfect mirror equal, within a code, to
-  the picture of its camera; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; the blur by roughness; the
-  occlusion at a contact; a place as the camera turns; who owns a pixel),
-  `GPU.SceneRenderer.PlanarReflections.Motion` (the smear),
+  the picture of its camera; a lamp in a mirror; the fog's two ways; the weight at the edges, off the plane, tilted and rough; the normal map; the
+  occlusion at a contact; a place as the camera turns), `GPU.SceneRenderer.PlanarReflections.Composition` (who owns a pixel: planes,
+  traces and probes, by each one's share), `GPU.SceneRenderer.PlanarReflections.Blur` (against the integral and the path tracer; no light from
+  beyond a wall), `GPU.SceneRenderer.PlanarReflections.Motion` (the smear, the edges before a mirror, the dark floor),
   `Renderer.DebugDraw` (the outline), `GPU.FeatureTest`, `PerfGPU.Renderer.PlanarReflection100kHigh4K` and
-  `PlanarReflectionShowcaseHigh4K`.
+  `PlanarReflectionShowcaseHigh4K`, `Low4K` and `Ultra4K` (`...ViewGPU` is the mirrored view alone, `...WholeGPU` all a plane costs).
 
 ### Overlays
 
