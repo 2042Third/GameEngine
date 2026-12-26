@@ -130,7 +130,7 @@ Register the server with your MCP client, e.g. `{"command": "<bin>/StrataCLI", "
 | What does the person have selected, what does the inspector show? | `selection.get` (`entities`, the last is the primary one; `inspectedAsset` while the inspector shows an asset); `selection.set {entities?, asset?}` changes them |
 | Select what a box of a view holds, or what is like the selection | `selection.box {rect: {x, y, width, height}, view?, mode?: "replace" \| "add" \| "remove", through?}` (the view's pixels; without `through` what its image shows, which needs a drawn view; `through: true` everything in the box, also behind); `selection.similar {by: "prefab" \| "mesh" \| "material" \| "tag"}` adds what is like the selection |
 | Hide entities for editing, lock them, isolate them in one view | `viewport.hide {entities, hidden?, unselected?}` and `viewport.reveal` (the Scene views only; the game and captures with `camera: "game"` still show them), `viewport.lock {entities, locked?}` (drawn, never picked in the view), `viewport.localView {view?, entities}` or `{view?, off: true}` (Blender's local view); `viewport.getHidden` lists all three. Rays without a view (`scene.raycast {origin, direction}`, `asset.place {ray}`) go through hidden entities (`asset.place {ray, view}` also through what that view's local view leaves out); with `all: true` `scene.raycast` lists every hit along the ray |
-| What does the game play (sound)? | `audio.state` (play mode): `voices` (entity or null for one-shots, clip, playing, looping, position...), `oneShots` (`playing`, `played`, `dropped`), `listener`, `masterVolume` |
+| What does the game play (sound)? | `audio.state` (play mode): `voices` (entity or null for one-shots, clip, group, playing, looping, position...), `oneShots` (`playing`, `played`, `dropped`), `listener`, `masterVolume`, `groupVolumes` |
 | What happened (errors, script output)? | `log.read` (`{"newest": true, "limit": 20}` for the latest first, paging with `before` = the returned `oldest`; oldest first with `after` = the previous `latest`; `minLevel`; `logger`: `Strata` engine, `App` editor, `Script` scripts) |
 | How much memory do assets use, what is loaded or streaming? | `asset.stats` (`assets: true` lists them; `sort`, `limit`; `importMemoryMB`: the imports' memory estimates against their budget); `asset.setBudget` changes the open project's budgets (MB of memory, staging and uploads per frame; ms of finalization and of upload steps per frame; `importMB`, the memory imports may take together: imports beyond it wait their turn) |
 | Make a world | `world.create {"path": "Worlds/Island", "cellSize": 64}` (layers default to Terrain, Buildings, Props, Gameplay; opens it unless `open: false`) |
@@ -440,7 +440,8 @@ brings them along into a folder named after the model (`Models/Quad/Quad.gltf`, 
 to two folders above it, such as `../Textures`, keep their layout), so it imports textured. A failed import **fails the
 command** (the message names the file; the error's data has `items` with each `error`) and its copied files are removed
 again, unless `"keepOnFailure": true`; the result lists `items` with their `assets`. `asset.info` reports import errors and warnings, the import
-settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Compression`, `Quality`, `MaxSize`,
+settings and what each accepts (`importSettingsProperties`: textures `Usage`, `Alpha` ("Alpha From": Brightness or
+Darkness make a grayscale splat or crack a cutout for decals), `Compression`, `Quality`, `MaxSize`,
 `Filter`, `Wrap`, `GenerateMips`, `FlipVertically`, `FlipGreen` (DirectX normal maps), `RemoveSun`, `FlipbookColumns` and
 `FlipbookRows` (particle flipbooks: mips per frame); models `Scale` (baked into the model's meshes, skeleton and clips: the
 root keeps scale 1 and placed instances follow a change), `GenerateLODs`, `LODCount`, `MaxTextureSize`,
@@ -544,25 +545,27 @@ returns the length, runs and slope between two points (and draws a ruler in the 
 hides them in a view).
 
 **Particle effects** (toolset `vfx`): `vfx.addPreset {"preset": "Fire", "translation": [x, y, z]}` adds an entity playing a
-preset (Fire, Smoke, Sparks, Dust, Empty; it reuses `Effects/<Preset>.stparticles` while that still holds the preset, else
-makes a fresh copy `Effects/<Preset> 2.stparticles`, so changing one effect never changes another), `vfx.create {path,
-preset}` makes an effect asset (or `{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get {asset}` returns its
-content (emitters, modules with every field, parameters), its warnings and every module type's schema; change it with
-`vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing), `vfx.addEmitter`,
-`vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each). In the edited scene
-`vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities, bounds}` plays the
-selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it reached the time), and
-`vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured: the first one placed
-copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the same undo step), and
-Fire lights its surroundings through its flames' `Light` module (a warm, flickering point light with shadows; remove
-the module with `vfx.removeModule` for an unlit fire), so a placed preset needs nothing more. The
-Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase copy>/Assets/Generated/VFX,
-<a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff over their
-lives, 8 x 8 frames, and the puff's normals) into the project, `asset.setImportSettings {asset, settings: {"Usage": "Data" (or "NormalMap" for
-`Smoke_nor_gl`), "Wrap": "Clamp", "FlipbookColumns": 8, "FlipbookRows": 8}}`, then add the `Flipbook` module (Columns
-and Rows 8, Mode OverLife) and set the Renderer's `Texture` (and `NormalMap`) to the images' handles; flames draw
-`Vertical` with `Pivot` [0, -0.4]. `Tools/GenerateShowcaseProps.py`'s `campfire_content` is a worked fire (Docs/Manual/Effects.md,
-"Textures and flipbooks", has its values).
+preset (Fire, Campfire, Smoke, Sparks, Dust, Empty; outdoors take Campfire, whose flames hold against sunlight and keep
+their color at dusk (it brings no logs: place some at its foot); it reuses `Effects/<Preset>.stparticles` while that
+still holds the preset, else makes a fresh copy `Effects/<Preset> 2.stparticles`, so changing one effect never changes another), `vfx.create {path, preset}` makes an effect asset (or
+`{path, content}` a copy of `vfx.get`'s content), and `asset.place` puts an effect's origin on a surface. `vfx.get
+{asset}` returns its content (emitters, modules with every field, parameters), its warnings and every module type's
+schema; change it with `vfx.set {asset, emitter, module, properties}` (`"save": false` previews without writing),
+`vfx.addEmitter`, `vfx.removeEmitter`, `vfx.addModule`, `vfx.removeModule` and `vfx.setParameter` (one undo step each).
+In the edited scene `vfx.preview {action: "play" | "pause" | "stop" | "restart" | "seek", time, speed, all, entities,
+bounds}` plays the selected (or pinned, or all) effects (a seek re-runs the same steps and spawns, and answers once it
+reached the time), and `vfx.stats` tells what plays; capture the Scene view to look at them. The presets are textured:
+the first one placed copies its **flipbooks** into `Effects/Flipbooks` with their handles and import settings (in the
+same undo step), and Fire and Campfire light their surroundings through their flames' `Light` module (a warm, flickering
+point light with shadows; remove the module with `vfx.removeModule` for an unlit fire), so a placed preset needs nothing
+more. The Showcase's own `Campfire`/`LanternFlame` effects: `asset.import {"directories": [<a Showcase
+copy>/Assets/Generated/VFX, <a Showcase copy>/Assets/Effects]}` brings them with their textures' `.meta` files. A
+flipbook of your own by hand: copy the Showcase sample's `Assets/Generated/VFX/` images (a flame tongue and a smoke puff
+over their lives, 8 x 8 frames, and the puff's normals) into the project, `asset.setImportSettings {asset, settings:
+{"Usage": "Data" (or "NormalMap" for `Smoke_nor_gl`), "Wrap": "Clamp", "FlipbookColumns": 8, "FlipbookRows": 8}}`, then
+add the `Flipbook` module (Columns and Rows 8, Mode OverLife) and set the Renderer's `Texture` (and `NormalMap`) to the
+images' handles; flames draw `Vertical` with `Pivot` [0, -0.4]. `Tools/GenerateShowcaseProps.py`'s `campfire_content` is
+a worked fire (Docs/Manual/Effects.md, "Textures and flipbooks", has its values).
 
 **Edit**: `component.add` (adds if missing, then sets values), `component.set` (component must exist),
 `component.remove`, `entity.setActive`: each takes `"entities": [...]` instead of `"entity"` to change all of them in one
@@ -601,9 +604,10 @@ its root entity is the animator (`Animator` component: `Skeleton`, `Controller`,
 `ApplyRootMotion`, `CullingMode`), its skinned meshes follow it (`Skin`), and joints that carry rigid parts follow their
 joint (`AttachToJoint`). `animation.info {"asset": "Models/Hero.glb"}` lists the model's skeleton (joint names) and
 clips (handles, names, durations, origin; `clip.rename {clip, name}` names one without touching the model, `clip.remove`
-takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender` or `Mirror`
+takes away one that `<model>.stkeys` beside the model added, or gives the model's own back; `origin` `Blender`, `Mirror` or `Draft`
 means that file made the clip, which plays instead of the model's own; `clip.mirror {clip, name}` adds one with left and
-right swapped, `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}`
+right swapped, `clip.derive {"clip": <a walk>, "name": "StrafeLeft", "mirror": "StrafeRight"}` drafts a strafe from a walk without
+Blender (`direction` `left`, `right` or `back`, `turn` for degrees between them; `stride` and `hipTurn` tune it, also later on the draft itself; left out, the stride suits the legs), `clip.play {clip}` plays one on the character in edit mode); `{"asset": <skeleton|clip|controller>}`
 describes one; `{"entity": "<id>"}` an animator, and while playing its current state, normalized time, blending and
 parameter values. The person poses clips in their own Blender: `blender.newClip {asset, name, use, from, mirror}` and
 `blender.edit {asset, clip, frame}` open it (only when they are at the screen), and each save there reaches the project.
@@ -622,7 +626,10 @@ script only moves the character. Read `notes`, and show it walking with
 strafe, `animgraph.useClip {"controller": "Animations/Hero.stanimator", "clips": [<left>, <right>, <back>], "as":
 "Moving"}` with the character in the open scene turns its blend by speed into one by direction (read `notes` in the
 answer; `reached: false` means a new state that needs a transition). To the sides and back a new clip replaces the one there
-(`beside: true` keeps both). A strafe also needs a script that moves the character without turning it: `script.strafe
+(`beside: true` keeps both). Other clips go in with the same command: `"as": "Staying"` (a state while a Bool is on: a dance over and over, sitting down once), `"Once"` (a
+state by a Trigger from any state, back when the clip ends: a hit) or `"Gesture"` (over the upper body, or what hangs from `joint`, while
+the legs go on: a wave); `parameter` names the Bool or Trigger, and `script` in the answer has the lines that set it, for the end of `OnUpdate` in the script they name. When `clip.analyze`
+finds no feet because the joints' names say nothing, name them with `clip.setBody {model, leftFoot, rightFoot}`. A strafe also needs a script that moves the character without turning it: `script.strafe
 {controller?}` tells whether its script does and gives the lines to paste (they read the input action `Gameplay/Aim`), and
 `script.updatePlayer` gives a copy of the Third-Person sample whose player nobody changed today's one. A controller is
 made and changed without writing JSON files:
@@ -712,7 +719,8 @@ clip.create {"path": "Animations/Hero.Walk.stclip", "source": "<walk clip>", "tr
     {"Start": 0.0, "Duration": 0.25, "Foot": "LeftFootDown"}, {"Start": 0.25, "Duration": 0.25, "Foot": "RightFootPassing"},
     {"Start": 0.5, "Duration": 0.25, "Foot": "RightFootDown"}, {"Start": 0.75, "Duration": 0.25, "Foot": "LeftFootPassing"}]},
   {"Name": "Footsteps", "Type": "ID", "Events": [{"Start": 0.02, "ID": "Footstep"}, {"Start": 0.52, "ID": "Footstep"}]}]}
-                  (the same for the run, whose phases have the same names; clip.setEvents replaces a setup's tracks,
+                  (or leave out "tracks": both are measured from the clip and follow it when it is exported again;
+                   by hand, the same for the run, whose phases have the same names; clip.setEvents replaces a setup's tracks,
                    clip.info shows the sync track it makes)
 animgraph.create {"path": "Animations/Hero.stanimator", "parameters": [{"Name": "Speed", "Type": "Float", "Default": 0},
   {"Name": "Grounded", "Type": "Bool", "Default": true}, {"Name": "Jump", "Type": "Trigger"}, {"Name": "Wave", "Type": "Trigger"}],
@@ -881,6 +889,7 @@ input.gamepadAxis {"axis": "LeftY", "value": 1}           # stick up, held until
 input.gamepadAxis {"axis": "RightTrigger", "value": 1, "steps": 30} # 30 fixed steps, then back to rest
 input.action      {"action": "Gameplay/Jump"}             # an input action, whatever its bindings; mode tap|press|release
 input.action      {"action": "Move", "mode": "press", "value": [0, 1]} # a Vector2's value (an Axis' [x, 0]), until released
+input.focus       {"focused": false}                      # the player switches to another program; true: comes back
 input.state       {}                                      # what simulated input holds; input.releaseAll lets go of it
 input.click       {"entity": "<button id>"}               # a UI element where the player sees it: clicked, events
 input.type        {"text": "Player 1"}                    # typed text (Input::GetTypedText), UTF-8, at most 1,024 bytes

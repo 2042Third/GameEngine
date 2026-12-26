@@ -1,11 +1,17 @@
 #include "FeatureTest/FeatureTestUtils.h"
 
 #include "Scripting/ScriptTestUtils.h"
+#include "Strata/Animation/AnimationClip.h"
+#include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/AnimatorInstance.h"
 #include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 #include "Strata/Animation/Graph/AnimationGraphInstance.h"
 #include "Strata/Animation/Graph/Blend2DNode.h"
 #include "Strata/Animation/Graph/ClipNode.h"
+#include "Strata/Animation/Skeleton.h"
+#include "Strata/Asset/AssetImporter.h"
+#include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/FileSystem.h"
 #include "Strata/GameUI/GameUIScene.h"
 #include "Strata/Input/Input.h"
@@ -25,6 +31,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <variant>
 
@@ -534,6 +541,38 @@ namespace Strata::Tests
 		CHECK(shares[3] == doctest::Approx(0.25f).epsilon(0.03));
 		CHECK(movement->GetDuration() == doctest::Approx(0.5f).epsilon(0.02));
 		CHECK(animation->GetStats().Graphs == 5);
+		// The strider steps to its left with the clip the import drafted from its walk: its feet stay on their sides.
+		const Entity strider = RequireEntity(scene, "Strider Rig");
+		const AnimatorInstance* stride = animation->FindInstance(strider);
+		REQUIRE(stride != nullptr);
+		CHECK(stride->IsPlaying());
+		CHECK(strider.GetComponent<AnimatorComponent>().Clip == DeriveSubAssetHandle(UUID(0xF7A000000000A180ull), "Animation/StrideLeft"));
+		IAnimatorControl* animators = scene.GetService<IAnimatorControl>();
+		REQUIRE(animators != nullptr);
+		const std::optional<glm::mat4> leftFoot = animators->GetJointTransform(strider, "Foot.L");
+		const std::optional<glm::mat4> rightFoot = animators->GetJointTransform(strider, "Foot.R");
+		REQUIRE(leftFoot);
+		REQUIRE(rightFoot);
+		CHECK((*leftFoot)[3].x - (*rightFoot)[3].x > 0.02f);
+		// Over the clip a foot goes much further to the side than ahead, which a walk's does not.
+		const Ref<AnimationClip> strideClip = AssetManager::LoadAssetSync<AnimationClip>(strider.GetComponent<AnimatorComponent>().Clip);
+		const Ref<Skeleton> striderJoints = AssetManager::LoadAssetSync<Skeleton>(strider.GetComponent<AnimatorComponent>().Skeleton);
+		REQUIRE(strideClip);
+		REQUIRE(striderJoints);
+		const JointIndex foot = striderJoints->FindJoint("Foot.L");
+		REQUIRE(foot != c_NoJoint);
+		glm::vec3 low(std::numeric_limits<float>::max());
+		glm::vec3 high(std::numeric_limits<float>::lowest());
+		for (int sample = 0; sample <= 32; sample++)
+		{
+			std::vector<JointPose> pose(striderJoints->GetRestPose().begin(), striderJoints->GetRestPose().end());
+			strideClip->Sample(strideClip->Bind(*striderJoints), strideClip->GetDuration() * static_cast<float>(sample) / 32.0f, pose);
+			std::vector<glm::mat4> model(pose.size());
+			striderJoints->ComputeModelTransforms(pose, model);
+			low = glm::min(low, glm::vec3(model[foot][3]));
+			high = glm::max(high, glm::vec3(model[foot][3]));
+		}
+		CHECK(high.x - low.x > 3.0f * (high.z - low.z));
 	}
 
 	int32_t PlayFeatureQuitFrame(Scene& scene, ScriptEngine& engine, const std::function<void()>& advanceFrame)

@@ -162,7 +162,7 @@ modules:
 drew: draw calls, instances, triangles, visible and occluded proxies, instance uploads), then what the renderer and its device hold and have counted (the `Renderer.*` columns of [Soak runs](#soak-runs)), also headless; `--save-directory <dir>` keeps the game's save files there instead of the player's data directory (tests); `--help` prints the options (`c_Arguments`), and an argument it does not understand or a bad value ends the run with the problem and the usage on stderr and exit code 3, as in the editor (`Core/CommandLineOptions`: `FindUnknownArgument`, `FormatUsage`, `c_UsageExitCode`). Patch packs the manifest lists (`PatchPacks`) are mounted over the game's pack. |
 | `Samples/` | Games made through the editor by an AI agent, as projects (`.stproj`, `Assets/` with `.meta` files, `Scripts/`): `Showcase` ([The showcase](#the-showcase)), and `ThirdPerson`, `OpenWorld`, `PhysicsPlayground`, `Tetris` and `FirstPerson` (played and exported by the CTests `StrataEditor.ThirdPerson`, `StrataEditor.OpenWorld`, `StrataEditor.PhysicsPlayground`, `StrataEditor.Tetris` and `StrataEditor.FirstPerson`), each with `README.md`, `CREDITS.md` and `Picture.png` ([Samples](#samples): how they are made, credited and kept within budgets). `Samples.json` lists them; the build copies them next to the executables (`StrataSamples`), where the launcher's Open Sample and `project.openSample` offer them as copies. Open one in place only to change the sample: `StrataEditor --project Samples/<Game>`. |
 | `Blender/` | The scripts the editor runs in the person's Blender, under GPL-3.0-or-later (its `README.md`, [Blender](#blender)). |
-| `Tools/` | Standard-library Python tools: generators whose outputs are committed (`GenerateBrandAssets.py` draws the strata mark into `StrataEditor/Resources/Brand/`: PNGs, raw RGBA for the window icon, the `.ico` of the executables; `GenerateIslandTerrain.py` makes the Open World sample's island: its terrain tiles and palette, and the command script that scatters its vegetation; `GenerateBlueNoise.py` writes the sun shadows' 64x64 blue-noise tile, `Strata/src/Strata/Renderer/BlueNoise.h`, and `--check` verifies the committed one; `FitFilmic.py` fits the Filmic tone curve into `FilmicConstants.slang` and `FilmicConstants.h` (`--rewrite` writes both from the committed constants), `GenerateWhiteBalance.py` writes the white balance's locus, `Renderer/WhiteBalanceLocus.inl`, and `GenerateAreaTable.py` the morphological anti-aliasing's area table, `Renderer/MorphologicalAreaTable.inl`: see [Post-processing](#post-processing); `ConvertLTCTable.py` writes the rect lights' tables of linearly transformed cosines, `Renderer/LTCTable.inl`, value for value from the fit published with Heitz, Dupuy, Hill and Neubelt's "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016; [ltc_code](https://github.com/selfshadow/ltc_code)'s `fit/results/ltc.js`, a pinned file it checks by hash), and its `selftest` verifies the committed file: CTest `StrataTools.LTCTable`), `PerfStability.py` (runs the perf tests repeatedly and reports how stable every metric is, see [Testing](#testing)), `PerfLock.py` (runs a command under the GPU lock or a build slot in the user's temporary directory, so that the measurements of agents run by one user never overlap and at most four builds run, serving waiters in a fair queue, see [Perf tests](#perf-tests); the command gets its standard streams, on Windows also a windowed program such as the editor, which Windows would otherwise start without any; `--selftest`: CTest `StrataTools.PerfLock`), `Soak.py` (runs a game or the editor for a long session and reports what grows and whether the device was lost, see [Soak runs](#soak-runs); `--selftest`: CTest `StrataTools.Soak`), `PhysicsSweep.py` (the physics tuning sweep over the settle scenes and the Physics Playground, see [Settling and the sweep](#settling-and-the-sweep)), `CompatLint.py` (compiles changed files with GCC 14 and LLVM 16, the compilers closest to CI's, without precompiled headers, before a push: AGENTS.md, "CI before main"), `CIStatus.py` (the state of a commit's CI runs and the failure annotations its jobs left, readable without a job log), `SecondGPU.py` (runs the GPU suites on a second driver and compares what fails with a list, see [The second GPU driver](#the-second-gpu-driver); `--selftest`: CTest `StrataTools.SecondGPU`) and `LookDev.py` (pictures of fixed shots through headless editors and their comparison between builds, see [Look-dev harness](#look-dev-harness)). |
+| `Tools/` | Standard-library Python tools: generators whose outputs are committed (`GenerateBrandAssets.py` draws the strata mark into `StrataEditor/Resources/Brand/`: PNGs, raw RGBA for the window icon, the `.ico` of the executables; `GenerateIslandTerrain.py` makes the Open World sample's island: its terrain tiles and palette, and the command script that scatters its vegetation; `GenerateBlueNoise.py` writes the sun shadows' 64x64 blue-noise tile, `Strata/src/Strata/Renderer/BlueNoise.h`, and `--check` verifies the committed one; `FitFilmic.py` fits the Filmic tone curve into `FilmicConstants.slang` and `FilmicConstants.h` (`--rewrite` writes both from the committed constants), `GenerateWhiteBalance.py` writes the white balance's locus, `Renderer/WhiteBalanceLocus.inl`, and `GenerateAreaTable.py` the morphological anti-aliasing's area table, `Renderer/MorphologicalAreaTable.inl`: see [Post-processing](#post-processing); `ConvertLTCTable.py` writes the rect lights' tables of linearly transformed cosines, `Renderer/LTCTable.inl`, value for value from the fit published with Heitz, Dupuy, Hill and Neubelt's "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016; [ltc_code](https://github.com/selfshadow/ltc_code)'s `fit/results/ltc.js`, a pinned file it checks by hash), and its `selftest` verifies the committed file: CTest `StrataTools.LTCTable`; `GenerateMusic.py` writes the First Person kit's music, a 32-second loop, and its `check` verifies the committed one: CTest `StrataTools.Music`), `PerfStability.py` (runs the perf tests repeatedly and reports how stable every metric is, see [Testing](#testing)), `PerfLock.py` (runs a command under the GPU lock or a build slot in the user's temporary directory, so that the measurements of agents run by one user never overlap and at most four builds run, serving waiters in a fair queue, see [Perf tests](#perf-tests); the command gets its standard streams, on Windows also a windowed program such as the editor, which Windows would otherwise start without any; `--selftest`: CTest `StrataTools.PerfLock`), `Soak.py` (runs a game or the editor for a long session and reports what grows and whether the device was lost, see [Soak runs](#soak-runs); `--selftest`: CTest `StrataTools.Soak`), `PhysicsSweep.py` (the physics tuning sweep over the settle scenes and the Physics Playground, see [Settling and the sweep](#settling-and-the-sweep)), `CompatLint.py` (compiles changed files with GCC 14 and LLVM 16, the compilers closest to CI's, without precompiled headers, before a push: AGENTS.md, "CI before main"), `CIStatus.py` (the state of a commit's CI runs and the failure annotations its jobs left, readable without a job log), `SecondGPU.py` (runs the GPU suites on a second driver and compares what fails with a list, see [The second GPU driver](#the-second-gpu-driver); `--selftest`: CTest `StrataTools.SecondGPU`) and `LookDev.py` (pictures of fixed shots through headless editors and their comparison between builds, see [Look-dev harness](#look-dev-harness)). |
 | `Docs/` | Documentation of how the engine works, linked to the code: `README.md` (index), `Architecture.md` (targets and dependencies, modules, frame loop, threading, asset pipeline, streaming and residency, render scene, animation, scripting, editor, export and runtime), `Roadmap.md` (the pillars, the waves of workstreams and what each landed wave delivered; update its Status when a wave lands), `Manual/` (guides for people making games in the editor: `Scripting.md`), `Releases/` (the notes of each release, `<version>.md`, and the README of the release archives, `PackageReadme.md`). |
 | `.claude/skills/` | Task-specific skills for agents (build/test, adding components, script API, editor automation, making a game end to end: `strata-make-a-game`). |
 
@@ -2064,6 +2064,14 @@ registration (and the tests'), and any a module registers. They hold for every p
   before a frame would be smaller than `TextureCooker::c_MinFlipbookCellTexels` (4) or of an odd size, so distant
   particles never blend the frames beside theirs. A grid that does not divide the image (after `MaxSize`) imports it as an
   ordinary image with a warning; frames whose odd size stops the mips early warn too. Importer version 8.
+- Textures: `Alpha` ("Alpha From": Image, the default, Brightness or Darkness; color and data only) makes the alpha of a
+  picture that has none, from the decoded pixels before the resize: the color is taken off its black or white paper
+  (divided by the alpha), clear texels take the average color, and texels within `TextureImporter::c_AlphaFloor` of
+  clear or whole count as such (JPEG noise). The paper is read from the picture's border (`FindPaper`: the median color of
+  the border's texels the file shows, when it lies within 96 of the clear end and 60% of the border is even with it), the
+  picture is stretched so that it becomes black or white, and its grain widens the floor; a picture that fills its frame
+  keeps the clear end itself. With Image the cooked bytes are what they were, so the importer's version
+  stayed.
 - **Companions:** a file that belongs to a source and is no asset is a companion (`AssetImporter::GetCompanionExtensions`,
   named by what follows the source's file name: a model's clips, `Robot.glb.stkeys`). It is no dependency like others: it
   moves, is copied, deleted, trashed and restored with its source (also when another program moved the source and left it
@@ -2118,12 +2126,15 @@ registration (and the tests'), and any a module registers. They hold for every p
   - `GltfImporter`'s `CheckStrayMeshes`: at most three meshes at the top of a file with a skinned mesh, which no skin, joint or
     animation reaches (the start scene's cube).
 - **Clips beside a model** (`Asset/ModelClipFiles.h`, `GltfImporter`): `<model file>.stkeys` holds what was made for a
-  model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, names given in Strata, and which
-  versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
+  model outside its own file: keys from Blender (a small `.glb` per clip), mirrored clips, drafts (a walk that goes another way, with
+  its settings), names given in Strata, and which versions were removed. It cannot be made again from the model, so it is committed with it. A clip has three names: `Key`
   (its asset handle, never changes), `Name` (what people see) and `Action` (Blender's). Merge rules: Blender's keys replace
   the model's clip of the same key, other clips are added after the model's own, joints match by name, and what cannot be
   used is a warning while the model keeps its own clip; the animator's default clip is always one of the model's own file.
-  Change the rules in `ModelClipFile` (`TakeActions`, `Rename`, `Remove`, `AddMirror`), never in the importer or a command. A
+  Change the rules in `ModelClipFile` (`TakeActions`, `Rename`, `Remove`, `AddMirror`, `AddDraft`, `SetDraft`), never in the importer or a command.
+  Mirrored clips and drafts have no keys: every import makes them of the clip they follow (drafts first, of the model's or Blender's
+  clips only; a mirrored clip may follow a draft). A file is written as version 2 only while it holds a draft, so that an older Strata still
+  reads the others. A
   change of the format extends `Asset.ModelClipFile.Sweep`; one of the merge bumps `GltfImporter::GetVersion`.
 - Importers (`Asset/AssetImporter.h`, built-ins in `Asset/AssetImporters.cpp`) turn source files into
   the stored form, cached per handle in `<project>/.strata/Cache` (derived data, never committed). A
@@ -2136,7 +2147,8 @@ registration (and the tests'), and any a module registers. They hold for every p
   a power of two), matching the keys of `GetDefaultSettings`; the asset inspector draws them and
   `asset.setImportSettings` validates against them (`NormalizeImportSettings`), so a new setting is one entry there. A
   setting that other settings can leave without effect says so in `GetInactiveReason` (the inspector then shows it
-  disabled, with the reason).
+  disabled, with the reason). A `.meta` without a setting reads as the default, so one that would change what the assets of
+  existing projects do is off there and on in `GetNewFileSettings`, what a file without a `.meta` gets (`ClipSteps`).
   Editors re-import in the background (`EditorAssetManager::SetImportSettingsInBackground`, `ReimportAssetInBackground`,
   `IsImportPending`); the blocking forms are for tools and tests. The editor also opens projects with their imports in the
   background (`Scan(ScanImports::InBackground)`, `EditorContextSpecification::ImportInBackground`; tests and scripted runs
@@ -2389,7 +2401,8 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   `ICharacterControl` (the `PhysicsSystem`, see Docs/Architecture.md, "Engine modules", Physics). A controller is an entity
   with an enabled `CharacterControllerComponent` and no `RigidBodyComponent`; its contacts reach the scripts like a body's.
 - Audio: `AudioSource` and `Audio` go through the scene's `IAudioPlayback` (the `AudioSystem`); without it (simulate mode)
-  the calls fail. The master volume belongs to the engine (the engine service `IAudioOutput`), so it works in any scene.
+  the calls fail. The master volume and the groups' belong to the engine (the engine service `IAudioOutput`), so they
+  work in any scene.
 - Animation: `Animator` (`Entity::GetAnimator`: play and cross-fade states, play clips, parameters, speed, the current
   state, joint transforms; host functions `AnimatorPlay` to `AnimatorGetJointTransform`, appended to ABI version 1 after
   scene streaming's; the graph parameters `SetVector`, `SetID`, `SetTarget`, `SetJointTarget` and `ClearTarget`, host
@@ -2436,17 +2449,22 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   0. The SDK's class `UI` and helpers named like engine classes are checked only inside script modules: no engine,
   editor or test translation unit includes the SDK's C++ headers (`Architecture.ScriptSDK`).
 - The game's shell belongs to the program running it, through engine services (`Core/EngineServices.h`, provided while it
-  runs the game with `EngineServices::ScopedProvider`): `Game::SetWindowMode`, `SetResolution`, `SetVSync` and
-  `GetWindowSize` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame; the editor's
-  `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files (`Game::WriteSaveFile`,
-  `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user data>/<Game>/Saves` in a
-  shipped game, `<project>/.strata/Saves` in the editor). Save names are checked in the engine before any path is formed
-  (`SaveFiles::ValidateName`: no separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the
-  title from `IGameTitle` (the manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene`
-  is the running scene's `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window,
-  the saves and `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are reported, provides `IGameTitle` when
-  its scripts read the title, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()`
-  after its frame's input ([Input actions](#input-actions)).
+  runs the game with `EngineServices::ScopedProvider`): `Game::SetWindowMode`, `SetResolution`, `SetVSync`,
+  `GetWindowSize` and `IsFocused` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame;
+  the editor's `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files
+  (`Game::WriteSaveFile`, `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user
+  data>/<Game>/Saves` in a shipped game, `<project>/.strata/Saves` in the editor). `Game::IsFocused` is the focus of the
+  window the game runs in: in play mode the editor's, not the Game view's, so that tuning a playing game in the
+  Inspector does not pause it, and what `input.focus` says until play stops (`EditorGameWindow::SetSimulatedFocus`);
+  true without a window. Every loss reaches at least one update of the game: the program tells its window service of
+  `WindowLostFocusEvent` (`OnFocusLost`), which reports the game unfocused until its next update ran, because a
+  fullscreen window minimizes as it loses the focus and no frame runs until it is back. Save names are checked in the engine before any path is formed (`SaveFiles::ValidateName`: no
+  separators, no "..", no device names) and writes are atomic. `Game::GetTitle` reads the title from `IGameTitle` (the
+  manifest's, or the open project's; empty where nothing provides one), and `Game::GetScene` is the running scene's
+  `Scene::GetSourceAsset`. Code that runs a game in-process (tests, tools) provides the window, the saves and
+  `IGameGraphics` (a `GameGraphicsService`), or the calls fail and are reported, provides `IGameTitle` when its scripts
+  read the title, and provides `IProjectSettings` when it runs a project and calls `InputActions::Update()` after its
+  frame's input ([Input actions](#input-actions)).
 - Graphics options (`StrataScript/Graphics.h`; host functions `GraphicsGetOptionCount` to `GraphicsSaveOptions`): a
   game's options menu reads and sets the players' graphics options through `IGameGraphics` ([Quality
   settings](#quality-settings), "Players' options"): the options are `Renderer.Quality`'s fields of type Bool, Int, Float
@@ -2709,15 +2727,22 @@ and `AudioSystem`, the built-in "Audio" scene system.
   hierarchy order, else the primary camera. Pausing the scene (`Scene::SetPaused`, which calls
   `SceneSystem::OnPausedChanged`) pauses its sound; stopping it releases every voice.
 - **Gameplay API:** `AudioSystem::Play`, `Pause`, `Stop`, `IsPlaying`, `Seek` and `GetPlaybackPosition` per entity,
-  `PlayOneShot`/`PlayOneShotAt` by clip handle and the engine-wide master volume. Game code goes through the system rather
-  than `AudioEngine` directly, so that its sounds pause and stop with the scene. Scripts reach the same API through the SDK's
-  `AudioSource` (`Entity::GetAudioSource`) and `Audio` (`StrataScript/Audio.h`).
-- **Observing sound:** `AudioSystem::GetVoices` lists every source and one-shot (entity, clip, volume, pitch, playing,
-  paused, waiting, looping, spatial, position, seconds), and `AudioSystemStats` counts the one-shots played and dropped
-  (beyond `c_MaxOneShots`, the oldest is cut off; a clip that waited longer than `c_MaxOneShotClipWait`; a clip that cannot
-  play): each drop logs a warning naming the clip and the reason, at most once per clip per second. The editor's
-  `audio.state` (play mode only, `Editor/Commands/AudioCommands.cpp`) reports them with the listener and the master volume,
-  so tools hear a game without a sound card.
+  `PlayOneShot`/`PlayOneShotAt` by clip handle and the engine-wide master and group volumes. Game code goes through the
+  system rather than `AudioEngine` directly, so that its sounds pause and stop with the scene. Scripts reach the same
+  API through the SDK's `AudioSource` (`Entity::GetAudioSource`) and `Audio` (`StrataScript/Audio.h`).
+- **Volume groups:** `AudioGroup` (`Scene/AudioGroup.h`: Effects, the default, and Music) is a source's `Group` property
+  and a one-shot's last argument. `AudioEngine` keeps one mixer node a group between the voices and the endpoint, so
+  `SetGroupVolume` changes what plays at once, and a voice's own volume never holds its group's: `GetVoices` reports
+  both apart. Volumes set before the engine initializes are kept and applied then, as the master volume is; the editor
+  puts its own back when play ends (`EditorContext`). A new group is appended (scenes store the name, scripts the
+  number): the enum with its name and count, `StrataScriptAudioGroup`, the SDK's `AudioGroup` and the component's
+  `EnumProperty`.
+- **Observing sound:** `AudioSystem::GetVoices` lists every source and one-shot (entity, clip, group, volume, pitch,
+  playing, paused, waiting, looping, spatial, position, seconds), and `AudioSystemStats` counts the one-shots played and
+  dropped (beyond `c_MaxOneShots`, the oldest is cut off; a clip that waited longer than `c_MaxOneShotClipWait`; a clip
+  that cannot play): each drop logs a warning naming the clip and the reason, at most once per clip per second. The
+  editor's `audio.state` (play mode only, `Editor/Commands/AudioCommands.cpp`) reports them with the listener, the
+  master volume and the groups', so tools hear a game without a sound card.
 
 ## Animation
 
@@ -2747,6 +2772,24 @@ robot](#a-characters-graph-the-third-person-robot)). The commands and the graph 
   around). Mirrored clips (`ClipMirror`) take each joint's partner by name (`.L`/`.R`, `Left`/`Right`) and its turn away
   from the skin's bind pose or the rest pose, whichever is the more symmetric, never the joints' local rotations: the two
   sides' bones have different axes. Only the import has the skins, so nothing mirrors at run time.
+- **Drafts** (`ClipDerivation`, settings `ClipDraftSettings`) take a walk another way: the feet's path over the ground is turned about
+  the point between them and shortened by the stride, a foot that would cross the other is held a little to its own side, and each leg
+  is solved again with its own bones and bend. What the feet turn into the way goes to the hips and the knees by a part, the upper body
+  goes on facing ahead, and arms and body keep the walk's timing.
+  - The sole is measured from the walk itself: how low heel, ball and toes come below the ankle at each pitch of the foot while it is
+    down. A foot is placed by the part of the sole that is lowest, so neither the heel of a step to the side nor the toes of a walk back
+    go through the ground, and the planted end stays where it is. The lift of a swinging foot is the walk's.
+  - The walk's heel kick bends the ankle far more than a step back or to the side does: pitches are bounded, softly.
+  - Where a stride is longer than a leg reaches, the body sinks for the whole clip, by a quarter of the leg at most.
+  - `FindUsualStride` is the largest stride up to the usual one (0.65, back 0.9) at which the legs reach and no foot goes further than
+    half a leg to its side: long-legged walks would do the splits otherwise. `clip.derive` and the dialog use it until a person sets one.
+  - Only a walk ahead is a source. Drafts of a run are made and look like one that skips: they need work.
+
+  Legs are found from the feet up (`ClipAnalysis`' feet): a
+  thigh and a shin above the foot, or, for feet that hang from the root as rigs with leg controls export them, the two joints whose
+  end stays where the foot is, with the joints that aim the knees. It fails with a sentence, which `clip.derive` answers and the import warns with.
+  Measured on the robot's walk (`Asset.ModelClips`): a strafe covers the stride's share of the walk's speed, its feet never cross, and the planted
+  one stays on the ground.
 - **Poses are not entities.** An `AnimatorComponent` (skeleton, controller or clip, speed, loop, play on start, root
   motion, culling mode) owns a pose in the system; meshes follow it through a `SkinComponent` naming the animator, other
   entities through an `AttachToJointComponent`. Never create entities per joint or write joint transforms into the
@@ -3234,8 +3277,10 @@ of Strata's own) build on the blend tasks above; each family registers from its 
 do: when each lands and passes the other, which way the character goes and the ground a planted foot covers
 (`ClipFacts`; x and z of the model's space, its units per second). The importer stores them in clips that came from
 Blender and in mirrored ones (`AnimationClip::GetFacts`, cooked version 2), which then are their own sync track and raise
-`Footstep` events; the model's own clips store none, so games that existed hear no new steps (`ClipAnalysis::Measure`
-measures those on demand, once per clip and skeleton). A clip that does not loop, covers no ground or never lifts a foot
+`Footstep` events. The model's own clips do so with its import setting `ClipSteps`, which only files imported for the first
+time have on (`GltfImporter::GetNewFileSettings`), so games that existed hear no new steps (`ClipAnalysis::Measure`
+measures those on demand, once per clip and skeleton). Feet are found by the joints' names, or are those the import settings
+`LeftFoot` and `RightFoot` name (`Skeleton::SetFeet`, cooked version 2; `clip.setBody`). A clip that does not loop, covers no ground or never lifts a foot
 has no steps, and the reason is one sentence for people. Of a file that holds only animations nothing is stored: its nodes
 do not say how the character stands (`animgraph.useClip` measures such clips on the character's own skeleton). A change of what it measures bumps `GltfImporter::GetVersion`
 and is checked against the robot's hand-made setups (`Animation.ClipAnalysis`, `Asset.ModelClips`). A clip setup wins over
@@ -3258,6 +3303,13 @@ controllers and an Animator's own `Clip` play clips without setups, so their eve
   type or kind does not use, every limit (64 tracks, 1,024 events per track, 64 sync events, times up to an hour) and
   every rule above, with the track and event in the message; `DataToJson` writes the canonical form. Its loader never
   asserts (`Animation.ClipSetup.Sweep` loads truncated and flipped documents).
+- **Measured tracks** (`AnimationEventTrack::Measured`; Foot, or ID moments) hold what the clip's feet do and follow it: `Bind`
+  gives them the events of the facts the clip carries (`FollowClip`), so a new export moves them without a change of the
+  document, and until the first mark the clip is in the phase of the last one, as it is without a setup (an event of the bound form only: the document's
+  track begins with its first mark). `clip.create` without `tracks` starts with both. A clip that carries no facts leaves them the events they were
+  stored with. `ClipSetupEdit` reads documents with their tracks as they follow, and `SetData` ends the following of a
+  track whose events somebody changed: what a hand did is never overwritten. Documents with a measured track are version 2; all
+  others stay version 1, which older engines read.
 - **The clip source** (the seam of `Animation/AnimationClipSource.h`, which a Clip node finds with `dynamic_cast` on its
   resource): a setup is one once it is **bound** to its loaded clip. The loader makes it unbound (no clip to play, the
   default sync track, no events: a Clip node given it plays nothing), so whoever makes graph instances loads a setup's
@@ -4731,9 +4783,9 @@ editor, previewed in the Scene view while the scene is edited.
   the saver before it records the asset's creation (`AssetCreateAction`). Members a document holds that this engine does
   not know (a newer engine's) are listed in `vfx.get`'s warnings and the editor's banner, and a saved edit says it drops
   them (`ReadContent`'s `outDropped`).
-- **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Smoke, Sparks,
-  Dust or Empty (`ParticleSystemEdit::GetPresetNames`). Empty is made in code; the others are documents in the
-  repository's `Presets/VFX/`, which the `StrataPresets` target copies beside the editor and the install rule
+- **Presets.** `vfx.create {preset}`, `vfx.addPreset` and the Scene view's Shift+A > Effects make Fire, Campfire,
+  Smoke, Sparks, Dust or Empty (`ParticleSystemEdit::GetPresetNames`). Empty is made in code; the others are documents
+  in the repository's `Presets/VFX/`, which the `StrataPresets` target copies beside the editor and the install rule
   (`CMake/StrataPackaging.cmake`, checked by `StrataEditor.Install`) ships beside it
   (`EditorContext::GetPresetsDirectory`, `EditorContextSpecification::PresetsDirectory` for tests). They draw the
   flipbooks of `Presets/VFX/Flipbooks` (`Tools/GenerateVFXTextures.py --set presets`, `StrataTools.VFXPresetTextures`),
@@ -4748,8 +4800,8 @@ editor, previewed in the Scene view while the scene is edited.
   `AssetFolderCreateAction`s that keep a folder something else went into, and `AssetCreateAction`s), and
   `vfx.addPreset` joins the entity's step to it (`UndoStack::CombineLatest`), so Shift+A is one step. A preset whose files
   are missing fails with the path it lacks and leaves nothing; a flipbook that fails to import fails the copy, and every
-  flipbook that came in is the failure's own undo step. Fire lights its surroundings through its flames' Light module
-  (see Lights above), so the placement is one entity. `vfx.addPreset` and the menu reuse
+  flipbook that came in is the failure's own undo step. Fire and Campfire light their surroundings through their flames'
+  Light module (see Lights above), so the placement is one entity. `vfx.addPreset` and the menu reuse
   `Effects/<Preset>.stparticles` only while it still holds the preset as made (`ParticleSystemEdit::MatchesPresetContent`;
   flipbooks of it removed since are copied back first, in the placement's step), else
   the first of `<Preset> 2`, `<Preset> 3`... that does, or a fresh copy at the first free name, so a placed preset always
@@ -4757,8 +4809,12 @@ editor, previewed in the Scene view while the scene is edited.
   and shared. The Content Browser's New > Particle Effect makes a fresh effect (Empty or a preset) in the open folder,
   selected and renamed in place once written. A preset is changed in a project and its document copied back into
   `Presets/VFX` (`Presets/VFX/README.md`); its look is judged with the look-dev harness's `vfxpresets.*` shots (a new
-  project at noon and at dusk, 1 m and 6 m away, TAA on and off, paused and playing) and its cost with
-  `PerfGPU.VFX.Preset.*` (each preset at 3840x2160 from 6 m).
+  project at noon and at dusk, Campfire at sunset too, 1 m and 6 m away, TAA on and off, paused and playing) and its
+  cost with `PerfGPU.VFX.Preset.*` (each preset at 3840x2160 from 6 m). Campfire is the fire for daylight: its flames
+  hide what is behind them (Blend 0 and 0.1), are lit for noon (16,000 to 20,000 nits) and roll off low (Emission
+  Headroom 0.1, the field's least, and 0.3 stops) so that dusk keeps their color; its light is dim (120 cd) so that the
+  ground at dusk stays below the flames. `GPU.VFX.EndToEnd` holds it against a sunlit wall, where Fire vanishes, and
+  measures its body's displayed color before a dusk one.
 - **Placing.** `asset.place` takes effects: an effect's origin goes on the surface (`EditorPlacement::PlacesAtOrigin`,
   `PlacementRequest::AtOrigin`), its ghost is the effect's bounds (`GetEffectBounds`, pending while it loads), and the
   entity gets a `ParticleSystem` component named after the asset.
@@ -5008,7 +5064,7 @@ editor, previewed in the Scene view while the scene is edited.
   change outside the history: an undo that cannot be done now fails and keeps the step applied (`EditorAction::Undo`
   returns false with the reason, which `edit.undo` reports), a redo that no longer fits (the path holds other assets, or
   the delete would be refused now) fails and leaves the history with the steps after it.
-- **Import settings are undo steps too** (`ImportSettingsAction`): `asset.setImportSettings` records the change its
+- **Import settings are undo steps too** (`ImportSettingsAction`): `asset.setImportSettings` and `clip.setBody` record the change their
   `.meta` took (`ImportSettingsChange`: what the file stored before and after), also when the import then fails and none when
   nothing changed. Undo and redo write the `.meta` as it was stored and import in the background
   (`EditorAssetManager::ApplyImportSettingsChange`; a failed import is told as any other nobody waits for). They refuse, naming
@@ -5563,7 +5619,8 @@ editor, previewed in the Scene view while the scene is edited.
   `MaxMipWaitFrames`) and their skinned meshes stand in their skeleton's rest pose (the scene's own `AnimationPreview`); PNG files in `<project>/.strata/Thumbnails`, keyed by the content stamps of the asset and
   its dependencies (`EditorAssetManager::GetContentStamp`), carry them across sessions. Bump `ThumbnailCache::c_Version`
   when thumbnails would look different. A model file of clips alone (`ModelClipEdit::CountClipsAlone`) keeps its type's
-  icon. The Asset tab shows a preview rendered at the pixels it covers
+  icon. A texture with an alpha lies on a checkerboard, here and in the Asset tab (`UI::Checkerboard`). The Asset tab
+  shows a preview rendered at the pixels it covers
   (`RequestPreview`; the thumbnail stands in until it is ready), a model's summary and an audio clip's waveform with Play and Stop on a
   preview voice that belongs to no scene (`Editor/AudioPreview`).
 
@@ -6737,7 +6794,7 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   one command per edit of `Editor/AnimationGraphEdit`: `addNode`, `removeNodes`, `setNodeProperties`, `connect`,
   `disconnect`, `moveNodes`, `addState`, `addTransition`, `setTransition`, `setEntryState`, `setParameters`,
   `setBoneMask`, `renameBoneMask`, `addComment`, `setComment` and `paste`. `animgraph.useClip {controller, clips, as:
-  "Moving", state?}` (`Editor/AnimationGraphMovement`) puts clips that step where they belong: a state that blends clips
+  "Moving", state?}` (`Editor/AnimationGraphMovement`; other uses below) puts clips that step where they belong: a state that blends clips
   by speed with idle at 0 becomes a `Blend2D` by two parameters that fill themselves (`Side`, `Forward`), Idle in the
   center, every clip where its feet go (within 15 degrees of an axis: on it) with `MatchGroundSpeed` at its distance and
   `StartSyncEventOffset` at the foot phase the others start with. The first clip of a direction joins at the walk's pace (the slowest clip ahead),
@@ -6753,13 +6810,27 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   what else changed (clips replaced, paces, setups), and `script`, only for clips that go aside, when the game shows them: it reads the
   character's script (`PlayerStrafe`). The answer has the `state` and each clip's `node`, for a link to them.
 
+  The other uses (`AnimationGraphMovement::Purpose`) take any clip and add what starts it. `Staying` (a dance, sitting): a state
+  while a Bool is on, entered from and left to the state the graph starts in (or `state`). It loops when the clip ends in the pose it starts in
+  (`Closes`); sitting down plays once and holds its last pose (`loops: false`). `Once` (a hit, a jump): a state from any
+  state by a Trigger, back when the clip ends. `Gesture` (a wave): a state by a Trigger on a layer over the whole graph, whose
+  bone mask is the upper body (`FindUpperBody`: from the joint above the hips on) or what hangs from `joint`; the layer is made below the
+  graph's foot IK, and the first layer whose machine has a state that does nothing (`IsOffState`) gets the gesture, whatever that layer was made
+  for: each state brings its own mask. `parameter` names the Bool or Trigger (else it is
+  made from the clip's name; one that exists with that type is used, and `notes` say so), and `script` in the answer has the lines that set it, by a key as an
+  example. They work as they are pasted into the nearest script on the character or above it (`FindScriptReach`: a placed model's animator
+  is mostly on a child of what the script moves). A graph whose
+  result no state machine makes, or a layer it does not know, stays as it is: the clip gets a machine or layer of its own, and `reached` and
+  `notes` say what is left to connect.
+
   In the editor it is **Use for Movement**: in the clip's menu and page, in the **New, not used yet** note and in the New Animation
   dialog once the clip arrived (`UseForMovement::DrawButton` and `FindStepping`, those of the listed clips that step; disabled with the
   reason for clips without steps). All of them open one dialog of the shell (`UseForMovementDialog`, `EditorShell::ShowUseForMovement`),
   which asks for the graph when several could take the clips, and says in this order when each clip plays, what is left to do, what the
   script lacks (`StrafeHelp`) and, folded away, the details; its main button is **Play the Game** once nothing is missing. The other side
   of a mirrored pair goes along while nothing in the graph steps that way (`AnimationGraphMovement::StepsToward`), and is offered where
-  another clip does.
+  another clip does. **Use...** beside it (`EditorShell::ShowUseClip`, for clips without steps too) first asks which of the four uses
+  is meant and what the parameter is called, and ends with the script's line and **Copy**.
 
   Measured on the robot (walk 3, run 6.5, sides and back 2 m/s): on the axes the planted foot goes with the ground. With
   two keys the character goes between two clips, and where the point is outside the hull the nearest edge plays. At 2 m/s
@@ -6949,7 +7020,8 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   stays whole, the path in a tooltip), the update's events and a log of the events that entered and exited.
 
 - **Clip commands** (`Editor/Commands/ClipCommands.cpp`, toolset `animation`): `clip.create {path, source, loop?,
-  rootMotion?, tracks?}` makes a `.stclip` of an imported clip; `clip.setEvents {clip, tracks}` replaces every track;
+  rootMotion?, tracks?}` makes a `.stclip` of an imported clip, without `tracks` with the steps its feet make (measured tracks, which
+  follow the clip); `clip.setEvents {clip, tracks}` replaces every track;
   `clip.setOptions {clip, source?, loop?, rootMotion?}`; `clip.addEvent {clip, track, start, duration?, id?, foot?,
   rule?, trackType?}` (a track that does not exist is made: its type from `trackType`, immediate without a duration);
   `clip.moveEvent {clip, track, event, start?, duration?, toTrack?}` (events by index in their track, by start time;
@@ -6964,7 +7036,10 @@ answer; set the graph as the Animator's `Controller`, look at it with `animation
   through `ModelClipEdit::Run`: the file is read, edited and written on an I/O job, the edit is one undo step
   (`ModelClipAction`, which holds only the clips that changed), and the command
   answers once the clips are imported. A damaged file is refused, never written over. New commands on these clips use it.
-  `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror).
+  `clip.derive {clip, name, direction | turn, stride?, hipTurn?, mirror?}` drafts a strafe or a walk back from a walk, with its mirrored clip in
+  the same step, or changes a draft's settings; the edit's job makes the clip first (`ClipDrafts::Make`), so what the import could only warn
+  about is refused. Without `stride` a new draft gets the usual one of the character, which the answer tells. `clip.setBody {model, leftFoot, rightFoot}`
+  names the feet of a rig whose joints' names say nothing (import settings, a background import, one `ImportSettingsAction` step) and answers what the clips' feet do then. `animation.info` on a model tells each clip's `origin` (Model, Blender, Mirror, Draft).
   Commands, undo and redo all go through `ModelClipEditQueue`, which the `EditorContext` owns: one edit per model at a
   time, counted among the saves in flight, finished before a project closes. Undo and redo therefore answer before the file
   is written: when the clips were changed since (or the file cannot be written), nothing is written, the history has moved
@@ -7082,13 +7157,19 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
 - **Its commands:** `blender.edit`, `blender.newClip` (Session), `blender.link` (Edit, an undo step), `blender.sync`
   (Edit without a step: a clip's versions are `blender.restore`'s), `blender.restore`, `clip.mirror`, `clip.play`. They
   are deferred, answer when it is done, and refuse before anything is made. `blender.edit {open: false}` makes the file
-  without a window, for agents. `blender.edit` and `blender.newClip` are Session commands although they make the
+  without a window, for agents; not with `detach`, since a mirrored or drafted clip becomes one of its own in the window. `blender.edit` and `blender.newClip` are Session commands although they make the
   `.blend` and note its link: they open a program for the person, which a replay of the journal must never do, and what
   they write is made from the model and its clips. A new clip for a use that moves the character has 16 frames, two thirds of a second
   (`NewClip::GetLength`; other clips 24): a slower step covers too little ground at twice its speed. `clip.play {show}` also points the Scene view at the character; the
   Scene view draws what plays with its Stop, and Escape there ends it (`viewport.cancelOperation`).
 - **Menus.** `UI/BlenderActions` draws the same items everywhere (Content Browser, Asset tab, Clip Timeline, a Clip
-  node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). A
+  node, a character in the scene) and `UI/NewAnimationDialog` asks what a clip is for (kept: `BlenderBridge::GetUse`). For a step to
+  a side or back it starts from a draft of the model's walk (`ClipDrafts::FindWalk`), which `ClipDraftPreview` plays on the scene's
+  character while the sliders move: made on a job, shown through `ClipPlayback::PlayUnsaved` (`AnimationPreview::Request::Unsaved`, a clip that is
+  no asset), each version in the place of the one before at the same moment. The first one turns the view to a character it does not show well. Such a dialog stands beside what it shows and does
+  not dim it (`UI::ModalAside`), and the views behind it can be orbited, panned and zoomed, nothing else (`UI::IsBesideModal`). The preview's
+  problem and facts belong to `ClipDraftPreview::GetSettings`, not to what was asked for since: compare the two before acting on them. A
+  character no draft can be made for says why and starts from a pose; one without feet Strata finds has a button to where they are named. A
   model that cannot be posed keeps its items, greyed, with `BlenderBridge::DescribeUnavailable` as the reason.
 - **Tests:** `Editor.BlenderTools` (the search on machines made of files, jobs with the fake Blender),
   `Editor.BlenderBridge` and `Editor.UI.BlenderActions` (the ways of a save, menus and dialogs; `Editor/FakeBlender`
@@ -7128,6 +7209,7 @@ that changed. The person's side is [AnimateInBlender.md](Manual/AnimateInBlender
   seconds, wait}`, `input.mouseMove {position, wait}` (pixels from the Game view's top-left corner), `input.scroll {delta,
   wait}`, `input.gamepadButton {gamepad, button, action, steps | seconds, wait}`, `input.gamepadAxis {gamepad, axis, value,
   steps | seconds, wait}` (a value holds until replaced, `null` or for its duration; clamped to the axis' range),
+  `input.focus {focused}` (the player leaves the game for another program, or comes back: `Game::IsFocused`),
   `input.releaseAll {wait}` and `input.state` (also every hold with the fixed steps it covers). Keys, buttons and gamepad
   controls are named like the `Key::`/`Mouse::`/`GamepadButton::`/`GamepadAxis::` constants (`InputNames`, ignoring
   case); a gamepad simulated input used counts as connected until play stops. The commands feed the engine's virtual

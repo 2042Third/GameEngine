@@ -107,8 +107,8 @@ namespace Strata
 		// shadows at the scene's chroma; 9: both, so caches either branch's build wrote are made again; 5 on a third branch: wave
 		// 7's light (rough metals keep their energy, ambient occlusion and the preview sky changed); 10: all three; 11: the sun's
 		// highlight takes its disk's size (glossy materials' highlights widen); 12: materials' box projections (MaterialUVProjection),
-		// shown on a block (GetMaterialPreviewShape).
-		static constexpr uint32_t c_Version = 12;
+		// shown on a block (GetMaterialPreviewShape); 13: textures with an alpha lie on a checkerboard.
+		static constexpr uint32_t c_Version = 13;
 
 		// What a material is shown on (its thumbnail, the Asset tab's preview): the built-in sphere for UV projection Mesh; for the
 		// box projections, which seam round shapes, the built-in cube turned three faces to the view, `Size` meters on a side so

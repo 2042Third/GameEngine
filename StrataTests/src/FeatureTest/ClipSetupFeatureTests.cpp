@@ -10,6 +10,7 @@
 	#include "Strata/Animation/Graph/SampledEvents.h"
 #endif
 
+#include <array>
 #include <set>
 #include <string>
 #include <utility>
@@ -32,6 +33,7 @@ TEST_SUITE("FeatureTest")
 		bool syncTrack = false;
 		bool notLooping = false;
 		bool noRootMotion = false;
+		bool measured = false;
 		uint32_t setups = 0;
 		for (const AssetMetadata& metadata : manager->GetAllMetadata(AssetType::AnimationClipSetup))
 		{
@@ -68,6 +70,16 @@ TEST_SUITE("FeatureTest")
 			CHECK(source->GetDroppedEventCount() == 0);
 			if (const AnimationEventTrack* sync = setup->GetData().FindSyncTrack())
 				CHECK(clipSource->GetSyncTrack().GetEventCount() == static_cast<int32_t>(sync->Events.size()));
+			// Measured tracks play the steps the clip has now, whatever they were when the setup was made.
+			for (size_t track = 0; track < setup->GetTracks().size(); track++)
+			{
+				if (!setup->GetTracks()[track].Measured)
+					continue;
+				REQUIRE(clip->GetFacts());
+				const std::array<AnimationEventTrack, 2> made = AnimationClip::MakeFeetTracks(*clip->GetFacts(), clip->GetDuration());
+				CHECK(source->GetTracks()[track].Events == made[setup->GetTracks()[track].Type == AnimationEventType::Foot ? 0 : 1].Events);
+				measured |= setup->GetTracks()[track].Events != source->GetTracks()[track].Events;
+			}
 			uint32_t immediate = 0;
 			uint32_t exits = 0;
 			SampledEventBuffer buffer;
@@ -93,6 +105,8 @@ TEST_SUITE("FeatureTest")
 		}
 
 		CHECK(setups > 0);
+		INFO("A setup whose measured tracks (Stride.stclip) were stored before its clip was made again");
+		CHECK(measured);
 		for (const AnimationEventType type : { AnimationEventType::ID, AnimationEventType::Foot, AnimationEventType::Transition })
 		{
 			INFO("Event type ", AnimationEventTypeToString(type), ": add a track of it to a .stclip of StrataTests/FeatureTest/Assets");

@@ -19,6 +19,8 @@ only files whose content changed on purpose; the .meta files keep the handles ei
     Assets/Textures/Packed_mask.png 16x16 RGB data map with a different pattern per channel (a packed map: the feature
                                    materials read metallic and occlusion from its R and G channels, and the light panel's
                                    version 1 material reads it as glTF's metallic-roughness map)
+    Assets/Textures/Splat.png      32x32 grayscale disc with a soft rim, white on black (no alpha: its .meta's Alpha,
+                                   Brightness, makes one for the feature decal)
     Assets/Textures/Sky.hdr        16x8 Radiance HDR sky gradient (equirectangular environment map) with a sun: one texel
                                    of 900 nits (lighting.extractSun makes it a light; its .meta's RemoveSun paints it out)
     Assets/Lighting/Feature/Probe.hdr 32x16 Radiance HDR capture of a room (a reflection probe's, as lighting.bakeProbes
@@ -46,6 +48,10 @@ only files whose content changed on purpose; the .meta files keep the handles ei
     Assets/Models/Walker.gltf.stkeys clips as a person's Blender leaves them: a "StepLeft" of a unit a second, which plays
                                    in place of the model's own, "StepBack", which the model does not have, and "StepRight",
                                    the mirror image of the first
+    Assets/Models/Strider.gltf     glTF 2.0 skinned model: a figure of boxes, 1.8 tall, with whole legs (Thigh, Shin and Foot of
+                                   each side below its Hips) and the animation "Walk", 0.9 units a second ahead on the spot
+    Assets/Models/Strider.gltf.stkeys two clips the import makes of that walk: the draft of a strafe, "StrideLeft", and its
+                                   mirror image "StrideRight"
     Assets/Lighting/Feature/Warm.cube 17x17x17 3D color lookup (Cube LUT text): a warm grade that lifts the reds' mid-tones
                                    and lowers the blues', with a title, a comment and the default domain
 
@@ -114,6 +120,14 @@ def make_roughness_png():
 def make_packed_mask_png():
     # Red: stripes along x; green: a ramp along y; blue: a checker. No two channels are equal anywhere it matters.
     return encode_png(16, 16, 2, lambda x, y: (60 + 180 * ((x // 2) % 2), 70 + 10 * y, 200 if (x + y) % 2 == 0 else 30))
+
+
+def make_splat_png():
+    # Integers only: the squared distance from the center in half texels, 0 to 961 along an axis.
+    def texel(x, y):
+        distance = (2 * x - 31) ** 2 + (2 * y - 31) ** 2
+        return (max(0, min(255, (900 - distance) * 255 // 500)),)
+    return encode_png(32, 32, 0, texel)
 
 
 ################################################################################
@@ -637,7 +651,9 @@ def make_clip_file(clips, keys=None):
             clip["Keys"] = {"Offset": len(data), "Size": len(own), "Checksum": crc32c(own)}
             data += own
     index = json.dumps({"Blend": "", "Clips": clips, "FrameRate": 0.0}, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    return struct.pack("<4sIII", b"STKY", 1, len(index), crc32c(index)) + index + data
+    # Only readers of version 2 know drafts.
+    version = 2 if any(clip["Origin"] == "Draft" for clip in clips) else 1
+    return struct.pack("<4sIII", b"STKY", version, len(index), crc32c(index)) + index + data
 
 
 ################################################################################
@@ -721,6 +737,179 @@ def make_walker_clips():
     return make_clip_file(clips, keys)
 
 
+################################################################################
+# Strider.gltf
+################################################################################
+
+# A joint's name, its parent and where it rests in the model. Facing +Z, its left is +X.
+STRIDER_JOINTS = [
+    ("Root", None, (0.0, 0.0, 0.0)),
+    ("Hips", 0, (0.0, 1.0, 0.0)),
+    ("Spine", 1, (0.0, 1.3, 0.0)),
+    ("Head", 2, (0.0, 1.55, 0.0)),
+    ("Thigh.L", 1, (0.1, 0.95, 0.0)),
+    ("Shin.L", 4, (0.1, 0.5, 0.04)),
+    ("Foot.L", 5, (0.1, 0.08, 0.0)),
+    ("Thigh.R", 1, (-0.1, 0.95, 0.0)),
+    ("Shin.R", 7, (-0.1, 0.5, 0.04)),
+    ("Foot.R", 8, (-0.1, 0.08, 0.0)),
+    ("Arm.L", 2, (0.21, 1.45, 0.0)),
+    ("Arm.R", 2, (-0.21, 1.45, 0.0)),
+]
+
+# The box each joint carries: its lowest and highest corner in the model.
+STRIDER_BOXES = [
+    (1, (-0.15, 0.92, -0.08), (0.15, 1.12, 0.08)),
+    (2, (-0.17, 1.12, -0.09), (0.17, 1.5, 0.09)),
+    (3, (-0.09, 1.55, -0.1), (0.09, 1.8, 0.1)),
+    (4, (0.035, 0.5, -0.05), (0.165, 0.95, 0.07)),
+    (5, (0.045, 0.1, -0.05), (0.155, 0.5, 0.06)),
+    (6, (0.045, 0.0, -0.08), (0.155, 0.1, 0.18)),
+    (7, (-0.165, 0.5, -0.05), (-0.035, 0.95, 0.07)),
+    (8, (-0.155, 0.1, -0.05), (-0.045, 0.5, 0.06)),
+    (9, (-0.155, 0.0, -0.08), (-0.045, 0.1, 0.18)),
+    (10, (0.18, 0.85, -0.04), (0.25, 1.48, 0.04)),
+    (11, (-0.25, 0.85, -0.04), (-0.18, 1.48, 0.04)),
+]
+
+
+def get_strider_offset(joint):
+    """Where a joint rests from its parent."""
+    parent, place = STRIDER_JOINTS[joint][1], STRIDER_JOINTS[joint][2]
+    return place if parent is None else tuple(a - b for a, b in zip(place, STRIDER_JOINTS[parent][2]))
+
+
+def make_strider_leg(ankle, hip, thigh, shin):
+    """Degrees that the thigh, the shin and the foot turn about +X, each from its parent, for the ankle to stand at `ankle`
+    (y, z) below the hip joint at `hip`, with the knee ahead and the foot level. `thigh` and `shin`: the joints' bones at rest."""
+    def length(vector):
+        return math.sqrt(vector[0] * vector[0] + vector[1] * vector[1])
+
+    def angle(vector):
+        return math.atan2(vector[1], vector[0])
+
+    whole = (ankle[0] - hip[0], ankle[1] - hip[1])
+    upper, lower, reach = length(thigh), length(shin), length(whole)
+    bend = math.acos((upper * upper + reach * reach - lower * lower) / (2.0 * upper * reach))
+    # Angles grow from +Y over +Z: a knee ahead of the line down to the foot lies at a smaller one.
+    upper_angle = (angle(whole) % (2.0 * math.pi)) - bend
+    knee = (hip[0] + upper * math.cos(upper_angle), hip[1] + upper * math.sin(upper_angle))
+    thigh_turn = upper_angle - angle(thigh)
+    shin_turn = angle((ankle[0] - knee[0], ankle[1] - knee[1])) - angle(shin)
+    turns = (thigh_turn, shin_turn - thigh_turn, -shin_turn)
+    return [math.degrees((turn + math.pi) % (2.0 * math.pi) - math.pi) for turn in turns]
+
+
+def make_strider_gltf():
+    down, lift, speed = 0.6, 0.1, 0.9
+    buffer = bytearray()
+    buffer_views = []
+    accessors = []
+
+    def add(data, count, kind, component_type, bounds=None):
+        buffer.extend(b"\0" * (-len(buffer) % 4))
+        buffer_views.append({"buffer": 0, "byteOffset": len(buffer), "byteLength": len(data)})
+        buffer.extend(data)
+        accessor = {"bufferView": len(buffer_views) - 1, "componentType": component_type, "count": count, "type": kind}
+        if bounds:
+            accessor["min"], accessor["max"] = bounds
+        accessors.append(accessor)
+        return len(accessors) - 1
+
+    def add_floats(values, kind, bounds=None):
+        return add(b"".join(struct.pack("<f", value) for value in values), len(values) // {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "MAT4": 16}[kind], kind, 5126, bounds)
+
+    positions, normals, joints, indices = [], [], [], []
+    for joint, low, high in STRIDER_BOXES:
+        for axis in range(3):
+            for side in (low, high):
+                normal = [0.0, 0.0, 0.0]
+                normal[axis] = -1.0 if side is low else 1.0
+                first = len(positions)
+                for u, v in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    corner = [0.0, 0.0, 0.0]
+                    corner[axis] = side[axis]
+                    corner[(axis + 1) % 3] = (low, high)[u][(axis + 1) % 3]
+                    corner[(axis + 2) % 3] = (low, high)[v][(axis + 2) % 3]
+                    positions.append(tuple(corner))
+                    normals.append(tuple(normal))
+                    joints.append((joint, 0, 0, 0))
+                # Counter-clockwise seen from outside
+                order = (0, 1, 2, 0, 2, 3) if side is high else (0, 2, 1, 0, 3, 2)
+                indices.extend(first + corner for corner in order)
+    attributes = {
+        "POSITION": add_floats([value for position in positions for value in position], "VEC3",
+                               ([min(p[i] for p in positions) for i in range(3)], [max(p[i] for p in positions) for i in range(3)])),
+        "NORMAL": add_floats([value for normal in normals for value in normal], "VEC3"),
+        "JOINTS_0": add(b"".join(struct.pack("<4B", *joint) for joint in joints), len(joints), "VEC4", 5121),
+        "WEIGHTS_0": add_floats([1.0, 0.0, 0.0, 0.0] * len(positions), "VEC4"),
+    }
+    index_accessor = add(struct.pack(f"<{len(indices)}H", *indices), len(indices), "SCALAR", 5123)
+    inverse_bind = []
+    for _, _, place in STRIDER_JOINTS:
+        inverse_bind.extend([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -place[0], -place[1], -place[2], 1])
+    inverse_bind_accessor = add_floats(inverse_bind, "MAT4")
+
+    # Walk: each foot is down for 0.6 of the second and swings for the rest, the hips rise over the leg that stands.
+    times = [key / 30.0 for key in range(31)]
+    hips = []
+    turns = {joint: [] for joint in (4, 5, 6, 7, 8, 9, 10, 11)}
+    for time in times:
+        height = 0.94 + 0.01 * math.cos(4.0 * math.pi * (time - 0.4))
+        hips.extend((0.0, height, 0.0))
+        for thigh, lands in ((4, 0.1), (7, 0.6)):
+            through = (time - lands) % 1.0
+            ahead, up = 1.0 - 2.0 * through / down, 0.0
+            if through > down:
+                swing = (through - down) / (1.0 - down)
+                ahead, up = 2.0 * swing - 1.0, lift * math.sin(swing * math.pi)
+            ankle = (0.08 + up, speed * down * 0.5 * ahead)
+            degrees = make_strider_leg(ankle, (height + get_strider_offset(thigh)[1], 0.0), get_strider_offset(thigh + 1)[1:], get_strider_offset(thigh + 2)[1:])
+            for joint, turn in zip(range(thigh, thigh + 3), degrees):
+                turns[joint].extend(quaternion_about((1.0, 0.0, 0.0), turn))
+            # The arm swings with the other side's leg.
+            turns[10 if thigh == 4 else 11].extend(quaternion_about((1.0, 0.0, 0.0), 20.0 * math.cos(2.0 * math.pi * (time - lands))))
+    time_accessor = add_floats(times, "SCALAR", ([0.0], [1.0]))
+    samplers = [{"input": time_accessor, "output": add_floats(hips, "VEC3"), "interpolation": "LINEAR"}]
+    channels = [{"sampler": 0, "target": {"node": 1, "path": "translation"}}]
+    for joint, values in turns.items():
+        channels.append({"sampler": len(samplers), "target": {"node": joint, "path": "rotation"}})
+        samplers.append({"input": time_accessor, "output": add_floats(values, "VEC4"), "interpolation": "LINEAR"})
+
+    nodes = []
+    for joint, (name, _, _) in enumerate(STRIDER_JOINTS):
+        node = {"name": name, "translation": list(get_strider_offset(joint))}
+        children = [child for child, other in enumerate(STRIDER_JOINTS) if other[1] == joint]
+        if children:
+            node["children"] = children
+        nodes.append(node)
+    nodes.append({"name": "Strider", "mesh": 0, "skin": 0})
+    document = {
+        "asset": {"version": "2.0", "generator": "Strata FeatureTest GenerateAssets.py"},
+        "scene": 0,
+        "scenes": [{"name": "Strider", "nodes": [len(nodes) - 1, 0]}],
+        "nodes": nodes,
+        "meshes": [{"name": "Strider", "primitives": [{"attributes": attributes, "indices": index_accessor, "material": 0}]}],
+        "materials": [{
+            "name": "StriderMaterial",
+            "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.42, 0.55, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.7},
+        }],
+        "skins": [{"name": "StriderSkin", "joints": list(range(len(STRIDER_JOINTS))), "skeleton": 0, "inverseBindMatrices": inverse_bind_accessor}],
+        "animations": [{"name": "Walk", "samplers": samplers, "channels": channels}],
+        "accessors": accessors,
+        "bufferViews": buffer_views,
+        "buffers": [{"byteLength": len(buffer), "uri": "data:application/octet-stream;base64," + base64.b64encode(bytes(buffer)).decode("ascii")}],
+    }
+    return (json.dumps(document, indent="\t") + "\n").encode("utf-8")
+
+
+def make_strider_clips():
+    return make_clip_file([
+        {"Key": "StrideLeft", "Name": "StrideLeft", "Origin": "Draft", "DraftOf": "Walk", "Draft": {"Turn": 90.0, "Stride": 0.65, "HipTurn": 20.0}},
+        {"Key": "StrideRight", "Name": "StrideRight", "Origin": "Mirror", "MirrorOf": "StrideLeft"},
+    ])
+
+
 def make_warm_cube():
     """A 17^3 lookup over display-encoded colors: each channel bent by c (1 - c), red up, green barely, blue down (the ends
     stay where they are, so black and white do not move)."""
@@ -740,6 +929,7 @@ def main():
     write_bytes("Textures/Bumps_normal.png", make_bumps_normal_png())
     write_bytes("Textures/Roughness.png", make_roughness_png())
     write_bytes("Textures/Packed_mask.png", make_packed_mask_png())
+    write_bytes("Textures/Splat.png", make_splat_png())
     write_bytes("Textures/Sky.hdr", make_sky_hdr())
     write_bytes("Lighting/Feature/Probe.hdr", make_probe_hdr())
     write_bytes("Lighting/Feature/RoomLight.hdr", make_room_light_hdr())
@@ -750,6 +940,8 @@ def main():
     write_bytes("Models/Arm.gltf.stkeys", make_arm_clips())
     write_bytes("Models/Walker.gltf", make_walker_gltf())
     write_bytes("Models/Walker.gltf.stkeys", make_walker_clips())
+    write_bytes("Models/Strider.gltf", make_strider_gltf())
+    write_bytes("Models/Strider.gltf.stkeys", make_strider_clips())
     write_bytes("Lighting/Feature/Warm.cube", make_warm_cube())
 
 

@@ -15,7 +15,9 @@
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,6 +28,7 @@ namespace Strata
 	class AssetImporter;
 	class EditorAssetManager;
 	class EditorContext;
+	class Skeleton;
 
 	// The asset the editor inspects (EditorContext::GetInspectedAsset: clicked in the Content Browser, or selection.set
 	// {asset}), in a panel tabbed with the Inspector that comes to the front when an asset is inspected:
@@ -99,7 +102,7 @@ namespace Strata
 			bool HasSkeleton = false;
 			AssetHandle Animated = UUID::Null(); // The model, when it has bones or clips (BlenderActions::FindModel)
 			std::string Unavailable;             // Why it cannot be edited in Blender (BlenderBridge::DescribeUnavailable)
-			bool Mirrored = false;               // A clip that follows another one
+			bool Follows = false;                // A clip made from another one
 		};
 		const ClipsView& GetClips(const EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
 		// Whether a model's file holds only animations: it has no size, no preview and nothing to add to a scene.
@@ -113,6 +116,8 @@ namespace Strata
 		const ModelSizeView& GetModelSize(EditorContext& context, EditorAssetManager& assets, AssetHandle handle);
 		// The row under Scale in a model's import settings: its size at the edited Scale (what Apply would make of it).
 		void DrawImportedSize(EditorContext& context, EditorAssetManager& assets, const AssetMetadata& metadata);
+		// What an empty Left Foot or Right Foot stands for: the joint found by its name, or that none was. Empty: not known.
+		const std::string& GetFootHint(const EditorAssetManager& assets, AssetHandle model, bool left);
 		// The Parts list of a glTF model's import settings: its file's nodes with a check box each, which edits the draft's
 		// Exclude Nodes.
 		void DrawModelParts(EditorPanelContext& panelContext, EditorAssetManager& assets, const AssetMetadata& metadata);
@@ -156,6 +161,8 @@ namespace Strata
 			std::string Text;
 		};
 		ImportedSizeText m_ImportedSize;
+		std::weak_ptr<const Skeleton> m_FeetOf;       // m_FootHints are read off
+		std::array<std::string, 2> m_FootHints;
 		// The Parts list: the nodes asset.modelNodes read from the model's file (again when its content stamp moves), what the
 		// draft's node lists make of them (again when they change) and the rows shown (nodes without anything to draw under
 		// them are not listed; a collapsed node hides what is under it). Shared with the command's completion.

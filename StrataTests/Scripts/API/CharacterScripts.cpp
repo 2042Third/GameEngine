@@ -166,6 +166,25 @@ ST_SCRIPT_CLASS(StrafeLines)
 {
 }
 
+// The lines animgraph.useClip gives for a state of the Third-Person sample's robot, whose script is on the entity above it
+// (Editor.ClipMovement compares them with these).
+class StarterLines : public Script
+{
+public:
+	void OnUpdate(float) override
+	{
+// At the end of OnUpdate in a script on "Player". The key is an example.
+if (Strata::Input::IsKeyPressed(Strata::Key::K))
+	Strata::Scene::FindEntityByName("Robot").GetAnimator().SetBool("Sitting", true);
+if (Strata::Input::IsKeyReleased(Strata::Key::K))
+	Strata::Scene::FindEntityByName("Robot").GetAnimator().SetBool("Sitting", false);
+	}
+};
+
+ST_SCRIPT_CLASS(StarterLines)
+{
+}
+
 // Walks its entity's character controller toward -Z while W is down and jumps when Space is pressed (Editor.Input's
 // input.sequence tests): input read in OnUpdate, as games read it.
 class KeyboardWalker : public Script

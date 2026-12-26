@@ -4,7 +4,8 @@
 // Game, and when that fails say so and leave only when pressed again. Restart goes back to the save of this level where there
 // is one ("Back to Last Save": starting it as it was made would let the next save replace the player's progress), else it
 // starts the level as it was made. Pause again, or the UI's Cancel (Esc or the gamepad's B), closes the settings, then
-// resumes with the cursor locked for mouse look. The main menu's demo cannot be paused (any input ends it).
+// resumes with the cursor locked for mouse look. The menu also opens when the player leaves the game for another program
+// (Alt+Tab), and waits for them there. The main menu's demo cannot be paused (any input ends it).
 
 #include "FirstPerson.h"
 #include "SaveGame.h"
@@ -47,8 +48,16 @@ public:
 	void OnUpdate(float) override
 	{
 		TimeScale = Time::GetTimeScale();
+		const bool left = FirstPerson::FollowFocus();
 		if (FirstPerson::IsDemo())
 			return;
+		// The player switched to another program: the game waits for them.
+		if (left && !Paused)
+		{
+			Pause();
+			TimeScale = Time::GetTimeScale();
+			return;
+		}
 		// Esc is both Pause and Cancel: one press is one step back.
 		const bool back = Input::IsActionPressed(FirstPerson::c_PauseAction) || (Paused && UI::IsActionPressed(UIAction::Cancel));
 		if (!back)

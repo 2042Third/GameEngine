@@ -25,6 +25,7 @@
 namespace Strata
 {
 
+	class AnimationClip;
 	class AnimationController;
 
 	class Asset;
@@ -95,6 +96,7 @@ namespace Strata
 		{
 			std::string State;                // A state of the animator's controller; empty: Clip, or what it plays on start
 			AssetHandle Clip = UUID::Null();  // An animation clip, when no state is named
+			Ref<const AnimationClip> Unsaved; // With Clip: what is shown in its place, a clip made from it that is no asset yet
 			float Time = 0.0f;                // Seconds into the state or clip (loops follow the state or the component)
 			// Graph controllers: parameter values (each name once); the others keep their defaults. A request with values
 			// fails for an animator whose controller is no graph.

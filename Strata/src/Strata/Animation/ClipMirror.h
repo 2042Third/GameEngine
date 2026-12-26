@@ -46,9 +46,6 @@ namespace Strata
 
 		static std::vector<JointIndex> FindPartners(std::span<const std::string> names);
 	private:
-		// The baked times: at a step, the moment before it too. None when they are more than `limit`.
-		static std::vector<float> CollectTimes(const AnimationClip& clip, size_t limit);
-	private:
 		const Skeleton& m_Skeleton;
 		std::vector<JointIndex> m_Partners;
 		std::vector<glm::quat> m_Reference; // Per joint, its rotation in model space in the reference pose

@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -77,7 +78,16 @@ SettingsMenu* SettingsMenu::Find(Entity field)
 void SettingsMenu::OnUpdate(float)
 {
 	if (m_SavePending && Time::GetRealTime() - m_LastChange >= static_cast<double>(SaveDelaySeconds))
+	{
 		Save();
+		// The music plays on and is heard changing; the effects' volume needs a sound to be judged by.
+		if (m_PlaySample)
+		{
+			FirstPerson::PlayInterfaceSound(ToggleSound);
+			Samples++;
+		}
+		m_PlaySample = false;
+	}
 	if (m_CaptureAction.empty())
 		return;
 	if (const std::optional<std::string> binding = Input::PollBindingCapture())
@@ -208,10 +218,14 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		return;
 	}
 	FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
-	if (widget == VolumeSlider || widget == MouseSlider || widget == GamepadSlider)
+	if (widget == VolumeSlider || widget == MusicSlider || widget == EffectsSlider || widget == MouseSlider || widget == GamepadSlider)
 	{
 		if (widget == VolumeSlider)
 			settings.MasterVolume = value;
+		else if (widget == MusicSlider)
+			settings.MusicVolume = value;
+		else if (widget == EffectsSlider)
+			settings.EffectsVolume = value;
 		else if (widget == MouseSlider)
 			settings.MouseSensitivity = value;
 		else
@@ -219,6 +233,7 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		FirstPerson::ApplySettings();
 		ShowSliderValues();
 		m_SavePending = true;
+		m_PlaySample = widget == VolumeSlider || widget == EffectsSlider;
 		m_LastChange = Time::GetRealTime();
 		return;
 	}
@@ -265,6 +280,7 @@ void SettingsMenu::Close()
 	}
 	if (m_SavePending)
 		Save();
+	m_PlaySample = false;
 	if (Panel.IsValid())
 		Panel.SetActive(false);
 	if (HiddenPanel.IsValid())
@@ -281,6 +297,10 @@ void SettingsMenu::ShowValues()
 	const FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
 	if (VolumeSlider.IsValid())
 		VolumeSlider.GetUI().SetValue(settings.MasterVolume);
+	if (MusicSlider.IsValid())
+		MusicSlider.GetUI().SetValue(settings.MusicVolume);
+	if (EffectsSlider.IsValid())
+		EffectsSlider.GetUI().SetValue(settings.EffectsVolume);
 	if (MouseSlider.IsValid())
 		MouseSlider.GetUI().SetValue(settings.MouseSensitivity);
 	if (GamepadSlider.IsValid())
@@ -322,10 +342,13 @@ void SettingsMenu::ShowSliderValues()
 {
 	const FirstPerson::GameSettings& settings = FirstPerson::GetSettings();
 	char text[16];
-	if (VolumeValue.IsValid())
+	const std::pair<Entity, float> volumes[] = { { VolumeValue, settings.MasterVolume }, { MusicValue, settings.MusicVolume }, { EffectsValue, settings.EffectsVolume } };
+	for (const auto& [entity, volume] : volumes)
 	{
-		std::snprintf(text, sizeof(text), "%d%%", static_cast<int>(std::lround(settings.MasterVolume * 100.0f)));
-		VolumeValue.GetUI().SetText(text);
+		if (!entity.IsValid())
+			continue;
+		std::snprintf(text, sizeof(text), "%d%%", static_cast<int>(std::lround(volume * 100.0f)));
+		entity.GetUI().SetText(text);
 	}
 	if (MouseValue.IsValid())
 	{
@@ -415,9 +438,13 @@ ST_SCRIPT_CLASS(SettingsMenu)
 	ST_SCRIPT_FIELD(GraphicsHigh);
 	ST_SCRIPT_FIELD(GraphicsUltra);
 	ST_SCRIPT_FIELD(VolumeSlider);
+	ST_SCRIPT_FIELD(MusicSlider);
+	ST_SCRIPT_FIELD(EffectsSlider);
 	ST_SCRIPT_FIELD(MouseSlider);
 	ST_SCRIPT_FIELD(GamepadSlider);
 	ST_SCRIPT_FIELD(VolumeValue);
+	ST_SCRIPT_FIELD(MusicValue);
+	ST_SCRIPT_FIELD(EffectsValue);
 	ST_SCRIPT_FIELD(MouseValue);
 	ST_SCRIPT_FIELD(GamepadValue);
 	ST_SCRIPT_FIELD(InvertYToggle);
@@ -434,6 +461,7 @@ ST_SCRIPT_CLASS(SettingsMenu)
 	ST_SCRIPT_FIELD(Saves);
 	ST_SCRIPT_FIELD(GraphicsSaves);
 	ST_SCRIPT_FIELD(Rebinds);
+	ST_SCRIPT_FIELD(Samples);
 	ST_SCRIPT_FIELD(HiddenPanel);
 	ST_SCRIPT_FIELD(ReturnFocus);
 }

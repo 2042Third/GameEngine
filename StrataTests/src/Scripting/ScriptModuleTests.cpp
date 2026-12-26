@@ -102,14 +102,14 @@ TEST_SUITE("Scripting.Module")
 			"ComponentAPI", "PropertyProbe", "TransformAPI", "Spawned", "Spawner", "Listener", "Talker", "InputProbe", "TimeProbe", "SceneProbe",
 			"RemoveOnDestroy", "Fragile", "Readder", "Replicator", "MassSpawner", "PendingSpawner", "InvalidArguments", "PhysicsAPI", "PhysicsMisuse",
 			"OlderEnginePhysics", "PhysicsWithoutWorld", "PhysicsWithoutSystem", "PhysicsAtStart", "SpawnedBody", "LeavingBody", "ContactRecorder", "DestroySelfOnContact",
-			"DestroyOtherOnContact", "RemoveSelfOnContact", "ContactThrower", "ContactCounter", "AudioAPI", "AudioMisuse", "AudioUnavailable",
+			"DestroyOtherOnContact", "RemoveSelfOnContact", "ContactThrower", "ContactCounter", "AudioAPI", "AudioMisuse", "AudioUnavailable", "AudioWithoutGroups",
 			"GameFlow", "GameFlowMisuse", "HelperChecks", "KeyRepeatProbe", "LateContactProbe", "AssetHolder", "SubSceneStreamer", "StreamingMisuse",
 			"AnimatorAPI", "AnimatorMisuse", "AnimatorUnavailable", "CharacterAPI", "CharacterMisuse", "GamepadProbe", "CursorProbe", "WindowRequests",
 			"SaveRoundTrip", "SaveLoader", "PhysicsLayersAPI", "KeyboardWalker", "MotionChecks", "UIControlAPI", "UIMisuse", "UIUnavailable", "UIEventRecorder",
 			"UIFrameProbe", "WorldAPI", "WorldWithoutWorld", "ActionReader", "ActionAPIChecks", "BindingCapturer", "GraphicsProbe",
 			"InterpolationProbe", "AnimatorGraphAPI", "SaveDataChecks", "SaveAcrossRuns", "JointDriver", "JointBreakRecorder", "GrabDriver", "GrabLimits", "JointMisuse",
 			"EffectDriver", "EffectMisuse", "EffectUnavailable", "EffectValues", "EffectTeardown", "EffectShow", "EffectAdder",
-			"NavigationQueries", "NavigationNotReady", "NavigationAgentDriver", "NavigationAgentMisuse", "NavigationDoorDriver", "StrafeLines", "GameProbe"
+			"NavigationQueries", "NavigationNotReady", "NavigationAgentDriver", "NavigationAgentMisuse", "NavigationDoorDriver", "StrafeLines", "StarterLines", "GameProbe"
 		};
 		std::set<std::string> classes;
 		for (const ScriptClassInfo& info : engine.GetClasses())

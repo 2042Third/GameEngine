@@ -53,7 +53,7 @@ namespace
 
 	// A clip file around any list of clips, with the checksum a file written by hand or merged by a tool would carry. The format
 	// is written out here, apart from ModelClipFile's own code.
-	std::vector<uint8_t> Frame(const std::string& index, const std::vector<uint8_t>& keys = {})
+	std::vector<uint8_t> Frame(const std::string& index, const std::vector<uint8_t>& keys = {}, uint32_t version = 1)
 	{
 		std::vector<uint8_t> bytes = { 'S', 'T', 'K', 'Y' };
 		auto add = [&bytes](uint32_t value)
@@ -61,7 +61,7 @@ namespace
 			for (int shift = 0; shift < 32; shift += 8)
 				bytes.push_back(static_cast<uint8_t>(value >> shift));
 		};
-		add(1);
+		add(version);
 		add(static_cast<uint32_t>(index.size()));
 		add(Hash::CRC32C(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(index.data()), index.size())));
 		bytes.insert(bytes.end(), index.begin(), index.end());
@@ -87,6 +87,15 @@ namespace
 		Take(file, { MakeAction("Walking", "w1", 1), MakeAction("StrafeLeft", "s1", 2) });
 		REQUIRE(file.AddMirror("StrafeLeft", "StrafeRight", GetOwnClips()) == "StrafeRight");
 		REQUIRE(file.Rename("Idle", "Standing", GetOwnClips()));
+		return file;
+	}
+
+	// With a draft of its walk and what mirrors it.
+	ModelClipFile CreateFileWithDraft()
+	{
+		ModelClipFile file = CreateFile();
+		REQUIRE(file.AddDraft("Walking", "SideStep", { .Turn = 90.0f, .Stride = 0.7f, .HipTurn = 10.0f }, GetOwnClips()) == "SideStep");
+		REQUIRE(file.AddMirror("SideStep", "SideStepRight", GetOwnClips()) == "SideStepRight");
 		return file;
 	}
 
@@ -117,7 +126,7 @@ TEST_SUITE("Asset.ModelClipFile")
 
 		// A newer format is refused by name, not read wrongly.
 		std::vector<uint8_t> newer = bytes;
-		newer[4] = 2;
+		newer[4] = 3;
 		CHECK_FALSE(ModelClipFile::Deserialize(newer, &error));
 		CHECK(error.find("newer version") != std::string::npos);
 		CHECK(GetModelClipFilePath("Models/Robot.glb") == std::filesystem::path("Models/Robot.glb.stkeys"));
@@ -217,12 +226,16 @@ TEST_SUITE("Asset.ModelClipFile")
 		noOrigin.erase("Origin");
 		nlohmann::json longName = MakeEntry("A");
 		longName["Action"] = std::string(ModelClipFile::c_MaxNameLength + 1, 'x');
+		nlohmann::json draft = MakeEntry("A", "Draft");
+		draft["DraftOf"] = "Walking";
+		draft["Draft"] = { { "Turn", 90.0f }, { "Stride", 40.0f } };
 		const auto list = [](nlohmann::json clips) { return JsonUtils::Dump({ { "Clips", std::move(clips) } }); };
 		const std::vector<std::pair<std::string, std::string>> cases = {
 			{ "", unreadable }, { "{\"Clips\": [", unreadable }, { "[]", unreadable }, { "{}", unreadable }, { list(nlohmann::json::object()), unreadable },
 			{ list(tooMany), unreadable }, { list({ 3 }), unreadable }, { list(nlohmann::json::array({ noKey })), lacking }, { list(nlohmann::json::array({ noName })), lacking },
 			{ list(nlohmann::json::array({ noOrigin })), lacking }, { list(nlohmann::json::array({ MakeEntry("A", "Maya") })), lacking },
-			{ list(nlohmann::json::array({ MakeEntry("A", "Mirror") })), lacking }, { list(nlohmann::json::array({ longName })), "a clip in it has a name that is too long" },
+			{ list(nlohmann::json::array({ MakeEntry("A", "Mirror") })), lacking }, { list(nlohmann::json::array({ MakeEntry("A", "Draft") })), lacking },
+			{ list(nlohmann::json::array({ draft })), "the draft 'A' has settings out of range" }, { list(nlohmann::json::array({ longName })), "a clip in it has a name that is too long" },
 			{ list(nlohmann::json::array({ MakeEntry("A"), MakeEntry("B"), MakeEntry("A") })), "it holds the clip 'A' twice" } };
 		for (const auto& [index, message] : cases)
 		{
@@ -490,6 +503,48 @@ TEST_SUITE("Asset.ModelClipFile")
 		CHECK(file.Find("WalkMirrored")->MirrorOf.empty());
 	}
 
+	TEST_CASE("A draft follows its walk, takes other settings and can be mirrored, until Blender's keys replace it")
+	{
+		ModelClipFile file = CreateFileWithDraft();
+		// Older versions of Strata read a file without drafts, and say of one with them that it is newer.
+		CHECK(CreateFile().Serialize()[4] == 1);
+		const std::vector<uint8_t> bytes = file.Serialize();
+		CHECK(bytes[4] == 2);
+		CHECK(ModelClipFile::Deserialize(bytes) == file);
+		CHECK(file.Find("SideStep")->GetSource() == "Walking");
+		CHECK(file.Find("SideStepRight")->GetSource() == "SideStep");
+
+		std::string error;
+		CHECK(file.AddDraft("SideStep", "Again", {}, GetOwnClips(), &error).empty());
+		CHECK(error == "'SideStep' is itself made from another clip: draft from 'Walking' instead");
+		CHECK(file.AddDraft("StrafeRight", "Again", {}, GetOwnClips(), &error).empty());
+		CHECK(file.AddDraft("Gone", "Again", {}, GetOwnClips(), &error).empty());
+		CHECK(file.AddDraft("Walking", "Idle Again", { .Stride = 9.0f }, GetOwnClips(), &error).empty());
+		CHECK(file.AddDraft("Walking", "standing", {}, GetOwnClips(), &error).empty());
+		CHECK(error == "The model already has a clip named 'Standing'");
+
+		CHECK(file.SetDraft("SideStep", { .Turn = 90.0f, .Stride = 0.5f }));
+		CHECK(file.Find("SideStep")->Draft.Stride == 0.5f);
+		CHECK_FALSE(file.SetDraft("SideStep", { .Turn = 200.0f }, &error));
+		CHECK_FALSE(file.SetDraft("Walking", {}, &error));
+		CHECK(error == "The model has no draft 'Walking'");
+
+		// Its source is the model's own walk, which stays when Blender's version of it goes.
+		REQUIRE(file.Remove("Walking", GetOwnClips()));
+		CHECK_FALSE(file.Remove("SideStep", GetOwnClips(), &error));
+		CHECK(error == "'SideStepRight' is made from 'SideStep': remove it first");
+
+		CHECK(Take(file, { MakeAction("SideStep", "d1", 6, "SideStep") })[0].Result == Result::Changed);
+		const ModelClip& edited = *file.Find("SideStep");
+		CHECK(edited.Origin == ModelClipOrigin::Blender);
+		CHECK(edited.DraftOf.empty());
+		CHECK(edited.Draft == ClipDraftSettings());
+		CHECK(file.Find("SideStepRight")->GetSource() == "SideStep");
+		REQUIRE(file.Remove("SideStepRight", GetOwnClips()));
+		REQUIRE(file.Remove("SideStep", GetOwnClips()));
+		CHECK(file.Serialize()[4] == 1);
+	}
+
 	TEST_CASE("Names and fingerprints longer than the file takes are cut the same way every time")
 	{
 		ModelClipFile file;
@@ -524,7 +579,7 @@ TEST_SUITE("Asset.ModelClipFile.Sweep")
 {
 	TEST_CASE("Truncated, flipped and random clip files are refused, or load as valid ones")
 	{
-		const std::vector<uint8_t> bytes = CreateFile().Serialize();
+		const std::vector<uint8_t> bytes = CreateFileWithDraft().Serialize();
 		auto check = [](const std::vector<uint8_t>& data)
 		{
 			std::string error;
@@ -554,16 +609,16 @@ TEST_SUITE("Asset.ModelClipFile.Sweep")
 		const size_t indexSize = bytes[8] | bytes[9] << 8 | bytes[10] << 16;
 		const std::string index(bytes.begin() + 16, bytes.begin() + 16 + static_cast<ptrdiff_t>(indexSize));
 		const std::vector<uint8_t> keys(bytes.begin() + 16 + static_cast<ptrdiff_t>(indexSize), bytes.end());
-		REQUIRE(Frame(index, keys) == bytes);
+		REQUIRE(Frame(index, keys, bytes[4]) == bytes);
 		for (const size_t offset : Tests::SelectSweepOffsets(index.size(), {}, 0, 256))
 		{
 			for (const uint8_t flip : { uint8_t(0xFF), uint8_t(0x20), uint8_t(0x01) })
 			{
 				std::string flipped = index;
 				flipped[offset] = static_cast<char>(flipped[offset] ^ flip);
-				check(Frame(flipped, keys));
+				check(Frame(flipped, keys, bytes[4]));
 			}
-			check(Frame(index.substr(0, offset), keys));
+			check(Frame(index.substr(0, offset), keys, bytes[4]));
 		}
 		uint32_t state = 0x5EED;
 		for (uint32_t iteration = 0; iteration < Tests::SelectSweepIterations(200, 5000); iteration++)

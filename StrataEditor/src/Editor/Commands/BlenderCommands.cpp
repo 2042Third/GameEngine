@@ -238,14 +238,14 @@ namespace Strata
 			"Opens the person's Blender on a character, in Pose Mode on a clip and frame, to change its animation. The first time it makes "
 			"<model>.blend beside the model (its clips, leg controls); a file linked with blender.link is opened as it is. A Blender window that "
 			"already shows the file changes to the clip instead. From then on every save in that window reaches the project by itself "
-			"(preference section Blender, TakeEverySave). Needs Blender (blender.status) and a glTF model with bones. For a mirrored "
-			"clip, which follows another one, it fails unless detach is true. Without a person at the screen, pass open false: only "
+			"(preference section Blender, TakeEverySave). Needs Blender (blender.status) and a glTF model with bones. For a mirrored or "
+			"drafted clip, which follows another one, it fails unless detach is true. Without a person at the screen, pass open false: only "
 			"the file is made. Answers when Blender shows the clip, which can take a minute the first time. Returns { model, blend, made (the file is "
 			"new), opened (newWindow, openWindow or null), clip }.",
 			ObjectSchema({ { "asset", asset }, { "clip", StringSchema("The clip to show, by its name, key or handle (default: the asset when it is a clip)") },
 				{ "frame", NumberSchema("The frame to show, counted from the clip's first one") }, { "time", NumberSchema("The time to show in seconds, instead of frame") },
 				{ "open", BoolSchema("Open Blender's window (default true); false only makes the file") },
-				{ "detach", BoolSchema("Let a mirrored clip become one of its own, which no longer follows its source (default false)") } }, { "asset" }),
+				{ "detach", BoolSchema("Let a mirrored or drafted clip become one of its own, which no longer follows its source, from the first save in the window on; not with open false (default false)") } }, { "asset" }),
 			AfterModelImport([](EditorContext& context, const nlohmann::json& parameters)
 			{
 				CommandArguments arguments(parameters);
@@ -261,6 +261,8 @@ namespace Strata
 					arguments.SetError("frame and time need a clip");
 				request.Open = arguments.GetBool("open", true);
 				request.Detach = arguments.GetBool("detach", false);
+				if (request.Detach && !request.Open)
+					arguments.SetError("A clip becomes one of its own in Blender's window: detach does not go with open false");
 				if (!arguments.IsValid())
 					return arguments.Fail();
 				return AnswerWhenDone(context.GetBlenderBridge().Edit(context, std::move(request)));

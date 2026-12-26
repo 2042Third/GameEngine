@@ -83,10 +83,33 @@ namespace Strata
 		return Pose(context, character) || fail(m_Error);
 	}
 
+	bool ClipPlayback::PlayUnsaved(EditorContext& context, AssetHandle clip, Ref<const AnimationClip> made, std::string* outError)
+	{
+		const Entity shown = m_Unsaved && m_Clip == clip && m_Scene.lock() == context.GetEditScene() ? context.GetEditScene()->GetEntityByUUID(m_Entity) : Entity();
+		if (!shown && !Play(context, clip, {}, outError))
+			return false;
+		m_Unsaved = std::move(made);
+		m_Duration = m_Unsaved->GetDuration();
+		m_Time = m_Duration > 0.0f ? std::fmod(m_Time, m_Duration) : 0.0f;
+		m_Shown = false;
+		const Entity character = context.GetEditScene()->GetEntityByUUID(m_Entity);
+		if (Pose(context, character))
+			return true;
+		if (outError)
+			*outError = m_Error;
+		return false;
+	}
+
+	bool ClipPlayback::IsOurs(const AnimationPreview::Request& request) const
+	{
+		return request.Clip == m_Clip && request.Unsaved == m_Unsaved && request.Time == m_Time && request.State.empty();
+	}
+
 	bool ClipPlayback::Pose(EditorContext& context, Entity character)
 	{
 		AnimationPreview::Request request;
 		request.Clip = m_Clip;
+		request.Unsaved = m_Unsaved;
 		request.Time = m_Time;
 		std::string error;
 		if (context.GetAnimationPreview().Set(character, request, &error))
@@ -103,7 +126,7 @@ namespace Strata
 			const Entity character = context.GetEditScene()->GetEntityByUUID(m_Entity);
 			const auto requests = preview.GetRequests();
 			const AnimationPreview::Request* shown = character ? FindRequest(requests, character) : nullptr;
-			if (shown && shown->Clip == m_Clip && shown->Time == m_Time)
+			if (shown && IsOurs(*shown))
 			{
 				if (!m_Before || !preview.Set(character, *m_Before))
 					preview.Clear(character);
@@ -115,6 +138,7 @@ namespace Strata
 	void ClipPlayback::End(std::string error)
 	{
 		m_Clip = UUID::Null();
+		m_Unsaved.reset();
 		m_Entity = UUID::Null();
 		m_Scene.reset();
 		m_Before.reset();
@@ -139,10 +163,11 @@ namespace Strata
 		const auto requests = preview.GetRequests();
 		const AnimationPreview::Request* shown = FindRequest(requests, character);
 		// The clip timeline, the graph editor or animation.preview poses it now, or ended every preview.
-		if (!shown || shown->Clip != m_Clip || shown->Time != m_Time || !shown->State.empty())
+		if (!shown || !IsOurs(*shown))
 			return End("The character shows something else now");
 
-		const Ref<AnimationClip> clip = AssetManager::GetAssetType(m_Clip) == AssetType::AnimationClip ? AssetManager::GetAsset<AnimationClip>(m_Clip) : nullptr;
+		const Ref<const AnimationClip> clip = m_Unsaved ? m_Unsaved
+			: AssetManager::GetAssetType(m_Clip) == AssetType::AnimationClip ? AssetManager::GetAsset<AnimationClip>(m_Clip) : nullptr;
 		if (!clip && !AssetManager::IsHandleValid(m_Clip))
 			return Stop(context);
 		std::string error;

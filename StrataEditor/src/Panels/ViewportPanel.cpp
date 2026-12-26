@@ -346,6 +346,7 @@ namespace Strata
 		const ImVec2 displayScale = ImGui::GetIO().DisplayFramebufferScale;
 		const glm::vec2 pixelScale = ViewportImageArea::ChoosePixelScale(glm::vec2(viewportScale.x, viewportScale.y), glm::vec2(displayScale.x, displayScale.y));
 		const bool windowHovered = ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+		const bool beside = UI::IsBesideModal();
 
 		SceneViewList<SubView*> shown;
 		for (SubView& sub : m_SubViews)
@@ -365,6 +366,7 @@ namespace Strata
 			const ImVec2 min(rect->Min.x, rect->Min.y);
 			const ImVec2 max(rect->Min.x + rect->Size.x, rect->Min.y + rect->Size.y);
 			sub.Hovered = windowHovered && ImGui::IsMouseHoveringRect(min, max);
+			sub.LookedAt = beside && ImGui::IsMouseHoveringRect(min, max);
 			UI::ItemProbe::RecordRect(GetSlotId(c_ImageProbes, sub.Slot), min, max);
 			shown.Add(&sub);
 		}
@@ -552,7 +554,7 @@ namespace Strata
 			if (takesKeys && !claims.Keys && !StopClip(panelContext))
 				HandleShortcuts(panelContext, &sub);
 			if (!sub.Piloting)
-				UpdateCamera(context, sub, imagePress && !claims.Mouse);
+				UpdateCamera(context, sub, (imagePress && !claims.Mouse) || (sub.LookedAt && !IsOtherSubViewBusy(sub)));
 			else
 				EndCameraDrag(sub);
 			UpdateClickPick(context, sub, view, imagePress && !claims.Mouse);
@@ -693,6 +695,7 @@ namespace Strata
 	void ViewportPanel::ResetSubView(EditorContext& context, SubView& sub)
 	{
 		sub.Hovered = false;
+		sub.LookedAt = false;
 		sub.Piloting = false;
 		sub.Click.reset();
 		sub.MenuClick.reset();
@@ -1830,7 +1833,8 @@ namespace Strata
 		bool started = false;
 		if (sub.Drag == CameraDrag::None && hovered && !IsToolActive())
 		{
-			if (KeymapInput::IsPressed(c_Fly))
+			// Beside a dialog the view only turns, moves and zooms: flying takes keys, and the dialog has those.
+			if (!sub.LookedAt && KeymapInput::IsPressed(c_Fly))
 				sub.Drag = CameraDrag::Fly;
 			else if (KeymapInput::IsPressed(c_Pan))
 				sub.Drag = CameraDrag::Pan;
@@ -1840,7 +1844,7 @@ namespace Strata
 			else if (!(sub.OverToolHandle && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) && KeymapInput::IsPressed(c_Orbit))
 				sub.Drag = CameraDrag::Orbit;
 			started = sub.Drag != CameraDrag::None;
-			if (started)
+			if (started && !sub.LookedAt) // The focus would close the dialog
 				ImGui::SetWindowFocus();
 			// Orbit Around Selection: the drag turns around the selection's center as it was when the drag started.
 			sub.OrbitPivot.reset();
@@ -2035,16 +2039,22 @@ namespace Strata
 		const std::optional<AssetMetadata> metadata = clip.IsValid() && context.GetAssetManager() ? context.GetAssetManager()->GetMetadata(clip) : std::nullopt;
 		if (!metadata || !panelContext.Shell)
 			return;
-		const std::string text = fmt::format("Playing {}", metadata->Name);
+		const Ref<const AnimationClip>& unsaved = context.GetClipPlayback().GetUnsaved();
+		const std::string name = unsaved ? unsaved->GetName() : metadata->Name;
+		const std::string text = fmt::format("Playing {}", name);
 		const ImGuiStyle& style = ImGui::GetStyle();
 		const ImVec2 padding = style.FramePadding;
-		const ImVec2 size(ImGui::CalcTextSize(text.c_str()).x + padding.x * 2.0f + style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Square, "Stop"),
-			ImGui::GetFrameHeight());
+		// A draft plays as long as the dialog that makes it is open.
+		const float stop = unsaved ? 0.0f : style.ItemSpacing.x + UI::GetToolbarButtonWidth(Icons::Square, "Stop");
+		const ImVec2 size(ImGui::CalcTextSize(text.c_str()).x + padding.x * 2.0f + stop, ImGui::GetFrameHeight());
 		const ImVec2 position(std::max(sub.Image.Min.x + (sub.Image.Size.x - size.x) * 0.5f, sub.Image.Min.x), top);
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		ImDrawList* drawList = ImGui::GetWindowDrawList();
 		drawList->AddRectFilled(position, ImVec2(position.x + size.x, position.y + size.y), ImGui::GetColorU32(colors.Overlay), style.FrameRounding);
 		drawList->AddText(ImVec2(position.x + padding.x, position.y + padding.y), ImGui::GetColorU32(colors.Text), text.c_str());
+		UI::ItemProbe::RecordRect("Viewport.PlayingClip", position, ImVec2(position.x + size.x, position.y + size.y), true, 0, name);
+		if (unsaved)
+			return;
 		ImGui::SetCursorScreenPos(ImVec2(position.x + size.x - UI::GetToolbarButtonWidth(Icons::Square, "Stop"), position.y));
 		if (UI::ToolbarButton("Viewport.StopClip", Icons::Square, "Stop",
 			KeymapInput::WithShortcut("The character stands as before again", KeymapActions::c_CancelOperation)))
@@ -2054,7 +2064,6 @@ namespace Strata
 		// Never a pick of what is behind it.
 		if (ImGui::IsItemHovered() || ImGui::IsItemActive())
 			sub.Click.reset();
-		UI::ItemProbe::Record("Viewport.PlayingClip", true, 0, metadata->Name);
 	}
 
 	bool ViewportPanel::StopClip(EditorPanelContext& panelContext)

@@ -77,6 +77,17 @@ namespace Strata
 		return motion;
 	}
 
+	bool ClipMotion::IsLoading(const EditorAssetManager& assets, AssetHandle clip)
+	{
+		const auto loads = [&assets](AssetHandle asset)
+		{
+			const AssetState state = assets.GetAssetState(asset);
+			return assets.IsHandleValid(asset) && state != AssetState::Ready && state != AssetState::Failed;
+		};
+		// Nobody asks for the skeleton of a clip that does not load.
+		return loads(clip) || (assets.GetAssetState(clip) != AssetState::Failed && loads(FindSkeleton(assets, clip)));
+	}
+
 	std::vector<std::string> ClipMotion::FindUnknownJoints(const AnimationClip& clip, const Skeleton& skeleton)
 	{
 		std::vector<std::string> unknown;

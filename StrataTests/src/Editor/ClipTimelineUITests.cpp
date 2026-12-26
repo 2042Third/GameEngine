@@ -21,6 +21,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 #include <nlohmann/json.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <cmath>
 #include <optional>
@@ -211,6 +212,30 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		const UI::ItemProbe::Item swoosh = timeline.Probe("ClipTimeline.Item.2.0");
 		CHECK(swoosh.Min.x == doctest::Approx(timeline.Timeline().GetTimeX(0.3f)).epsilon(0.01));
 		CHECK(swoosh.Max.x == doctest::Approx(timeline.Timeline().GetTimeX(0.6f)).epsilon(0.01));
+	}
+
+	TEST_CASE("The phase before a measured track's first one is drawn faintly, until the track is somebody's own")
+	{
+		TimelineEditor timeline("ClipTimelineOver");
+		const AssetHandle strider = timeline.Editor.Context().GetAssetManager()->FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(strider.IsValid());
+		const nlohmann::json made = timeline.Editor.Run("clip.create", { { "path", "Animations/Over.stclip" }, { "source", UUIDToJson(DeriveSubAssetHandle(strider, "Animation/Walk")) } });
+		const AssetHandle setup = UUIDFromJson(made["asset"]).value();
+		timeline.Editor.Context().SetInspectedAsset(setup);
+		timeline.Editor.Layer->GetPanels().Focus(EditorPanels::c_ClipTimeline);
+		const nlohmann::json& events = made["setup"]["Tracks"][0]["Events"];
+		const size_t last = events.size() - 1;
+		REQUIRE(timeline.Editor.FramesUntil([&]() { return UI::ItemProbe::Find(fmt::format("ClipTimeline.Item.0.{}", last)).has_value() && timeline.Panel().GetSetup() == setup; }));
+		timeline.Editor.Frames(3);
+		const float first = events[0]["Start"].get<float>();
+		REQUIRE(first > 0.02f);
+		const UI::ItemProbe::Item rest = timeline.Probe("ClipTimeline.Item.0.Before");
+		CHECK(rest.Min.x == doctest::Approx(timeline.Timeline().GetTimeX(0.0f)).epsilon(0.01));
+		CHECK(rest.Max.x == doctest::Approx(timeline.Timeline().GetTimeX(first)).epsilon(0.01));
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Item.1.Before").has_value());
+		// A track of one's own is what it shows.
+		timeline.Editor.Run("clip.moveEvent", { { "clip", made["asset"] }, { "track", "Feet" }, { "event", 0 }, { "start", first + 0.01f } });
+		CHECK(timeline.Editor.FramesUntil([]() { return !UI::ItemProbe::Find("ClipTimeline.Item.0.Before").has_value(); }));
 	}
 
 	TEST_CASE("Dragging an event previews it without writing and commits one undo step when released")
@@ -727,6 +752,41 @@ TEST_SUITE("Editor.UI.ClipTimeline")
 		CHECK(timeline.GetHistorySize() == history + 6);
 		CHECK(timeline.Loaded().FindTrack("Whoosh") == nullptr);
 		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Details.Name").has_value());
+	}
+
+	TEST_CASE("A measured track says that it follows its clip, until one of its events is dragged")
+	{
+		TimelineEditor timeline("ClipTimelineMeasured");
+		const AssetHandle model = timeline.Editor.Context().GetAssetManager()->FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(model.IsValid());
+		const nlohmann::json created = timeline.Editor.Run("clip.create", { { "path", "Animations/Walk.stclip" }, { "source", UUIDToJson(DeriveSubAssetHandle(model, "Animation/Walk")) } });
+		const AssetHandle setup = UUIDFromJson(created["asset"]).value();
+		timeline.Editor.Context().SetInspectedAsset(setup);
+		timeline.Editor.Layer->GetPanels().Focus(EditorPanels::c_ClipTimeline);
+		REQUIRE(timeline.Editor.FramesUntil([]() { return UI::ItemProbe::Find("ClipTimeline.Item.1.0").has_value() && !UI::ItemProbe::Find("ClipTimeline.Item.2.0").has_value(); }));
+		timeline.Editor.Frames(2);
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Header.1"));
+		timeline.Editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("ClipTimeline.Details.Measured").has_value());
+
+		const float start = timeline.Loaded(setup).Tracks[1].Events[0].StartTime;
+		const ImVec2 from = timeline.Probe("ClipTimeline.Item.1.0").GetCenter();
+		const float distance = 3.0f * timeline.Timeline().GetFrameLength() * timeline.Timeline().GetPixelsPerSecond();
+		timeline.Drag(from, ImVec2(from.x + distance, from.y), false);
+		// What plays is the drag, not the clip's steps.
+		CHECK(timeline.Loaded(setup).Tracks[1].Events[0].StartTime > start);
+		CHECK_FALSE(timeline.Loaded(setup).Tracks[1].Measured);
+		timeline.Editor.Harness.SetMouseButton(ImGuiMouseButton_Left, false);
+		timeline.Editor.Frames(2);
+		CHECK_FALSE(timeline.Loaded(setup).Tracks[1].Measured);
+		CHECK(timeline.Loaded(setup).Tracks[0].Measured);
+		REQUIRE(timeline.Editor.Click("ClipTimeline.Header.1"));
+		timeline.Editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("ClipTimeline.Details.Measured").has_value());
+		timeline.Editor.Run("edit.undo");
+		timeline.Editor.Frames(2);
+		CHECK(timeline.Loaded(setup).Tracks[1].Measured);
+		CHECK(timeline.Loaded(setup).Tracks[1].Events[0].StartTime == start);
 	}
 
 	TEST_CASE("Shift and the wheel pan a zoomed timeline, and the view stays within the clip")

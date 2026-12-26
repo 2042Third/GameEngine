@@ -45,6 +45,9 @@ namespace Strata
 		AnimationEventType Type = AnimationEventType::ID;
 		AnimationEventTrackKind Kind = AnimationEventTrackKind::Immediate;
 		bool IsSyncTrack = false;
+		// What the clip's feet do, as they were measured (AnimationClip::MakeFeetTracks): it follows the clip when that is exported again
+		// (AnimationClipSetup::FollowClip) until somebody changes an event.
+		bool Measured = false;
 		std::vector<AnimationClipEvent> Events; // Sorted by start time (Create sorts them, keeping the order of equal starts)
 
 		bool operator==(const AnimationEventTrack&) const = default;

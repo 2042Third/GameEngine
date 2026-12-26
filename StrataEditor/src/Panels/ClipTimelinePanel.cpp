@@ -279,18 +279,22 @@ namespace Strata
 		// started from data that is no longer saved, so it ends here; committing or restoring it would overwrite that change.
 		if (m_Pending && m_Pending->Published.lock() != setup)
 			AbandonPending();
-		const AnimationClipSetupData& loaded = setup->GetData();
-		const Ref<AnimationClip> clip = AssetManager::GetAssetType(loaded.Clip) == AssetType::AnimationClip ? AssetManager::GetAsset<AnimationClip>(loaded.Clip) : nullptr;
+		const AssetHandle clipHandle = setup->GetClip();
+		const Ref<AnimationClip> clip = AssetManager::GetAssetType(clipHandle) == AssetType::AnimationClip ? AssetManager::GetAsset<AnimationClip>(clipHandle) : nullptr;
 		if (!clip)
 		{
 			StopPreview(context);
-			const bool failed = AssetManager::GetAssetType(loaded.Clip) != AssetType::AnimationClip || AssetManager::GetAssetState(loaded.Clip) == AssetState::Failed;
+			const bool failed = AssetManager::GetAssetType(clipHandle) != AssetType::AnimationClip || AssetManager::GetAssetState(clipHandle) == AssetState::Failed;
 			if (failed)
 				ImGui::TextColored(colors.Error, "%s  %s names an animation clip that does not load (clip.setOptions changes it)", Icons::TriangleAlert, metadata->Name.c_str());
 			else
 				ImGui::TextColored(colors.TextSecondary, "Loading the clip of %s...", metadata->Name.c_str());
 			return;
 		}
+		// What plays: measured tracks with the steps the clip has now.
+		const Ref<const AnimationClipSetup> bound = setup->GetBound(clip);
+		const Ref<const AnimationClipSetup> source = bound ? bound : Ref<const AnimationClipSetup>(setup);
+		const AnimationClipSetupData& loaded = source->GetData();
 		const float length = clip->GetDuration();
 		// Times count in the clip's own frames (the rate its keys were sampled at), or 30 a second when its keys do not tell.
 		if (m_FrameRateClip.lock() != clip)
@@ -301,7 +305,7 @@ namespace Strata
 		// Held for the frame: an edit made while drawing may end the drag.
 		const std::shared_ptr<const AnimationClipSetupData> pendingData = m_Pending ? m_Pending->Edited : nullptr;
 		const AnimationClipSetupData& shown = pendingData ? *pendingData : loaded;
-		UpdateView(setup, shown);
+		UpdateView(source, shown);
 
 		DrawToolbar(panelContext, metadata->Name, loaded, *clip);
 
@@ -321,7 +325,7 @@ namespace Strata
 		ImGui::EndChild();
 
 		HandleActions(panelContext, actions, shown, length);
-		UpdatePreview(context, loaded.Clip, clip);
+		UpdatePreview(context, clipHandle, clip);
 	}
 
 	void ClipTimelinePanel::UpdateView(const Ref<const AnimationClipSetup>& loaded, const AnimationClipSetupData& shown)
@@ -351,7 +355,9 @@ namespace Strata
 			for (size_t index = 0; index < track.Events.size(); index++)
 			{
 				const AnimationClipEvent& event = track.Events[index];
-				items.push_back({ event.StartTime, event.Duration, m_ViewLabels[trackIndex][index], GetEventColor(track, event) });
+				// The clip is in a measured track's last phase until the first one begins (AnimationClipSetup::Bind).
+				const bool goesOn = track.Measured && track.Type == AnimationEventType::Foot && index + 1 == track.Events.size();
+				items.push_back({ event.StartTime, event.Duration, m_ViewLabels[trackIndex][index], GetEventColor(track, event), goesOn ? track.Events.front().StartTime : 0.0f });
 			}
 			UI::TimelineTrack& view = m_ViewTracks[trackIndex];
 			view.Name = track.Name;
@@ -680,6 +686,13 @@ namespace Strata
 		const bool syncChanged = DrawPropertyWidget(c_Sync, sync, scene, options).Finished && std::get<bool>(sync) != track.IsSyncTrack;
 		UI::PropertyLabel("Events", "How many events the track holds");
 		ImGui::Text("%zu", track.Events.size());
+		if (track.Measured)
+		{
+			UI::PropertyLabel("Measured", "What the clip's feet do. When the clip is exported again the track follows it, as long as the clip carries its steps: clips "
+				"from Blender, and a model's own with Clip Steps in its import settings");
+			ImGui::TextWrapped("Follows the clip until you change an event");
+			UI::ItemProbe::Record("ClipTimeline.Details.Measured");
+		}
 		UI::EndPropertyTable();
 
 		if (renamed)
@@ -747,6 +760,7 @@ namespace Strata
 			return;
 		edited.StartTime = start;
 		edited.Duration = duration;
+		m_Pending->Edited->Tracks[event.Track].Measured = false; // It shows the drag, not what the clip has
 		m_PendingVersion++;
 		// The loaded setup follows the drag (previews, graphs), sorted as a saved one would be; nothing is written.
 		std::string error;

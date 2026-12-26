@@ -67,7 +67,7 @@ foreach(file
 		"Samples/Samples.json" "Samples/Showcase/Showcase.stproj" "Samples/ThirdPerson/ThirdPerson.stproj"
 		"Samples/OpenWorld/OpenWorld.stproj" "Samples/PhysicsPlayground/PhysicsPlayground.stproj" "Samples/Tetris/Tetris.stproj"
 		"Samples/FirstPerson/FirstPerson.stproj"
-		"Presets/VFX/Fire.stparticles" "Presets/VFX/Smoke.stparticles" "Presets/VFX/Sparks.stparticles" "Presets/VFX/Dust.stparticles"
+		"Presets/VFX/Fire.stparticles" "Presets/VFX/Campfire.stparticles" "Presets/VFX/Smoke.stparticles" "Presets/VFX/Sparks.stparticles" "Presets/VFX/Dust.stparticles"
 		"Presets/VFX/Flipbooks/Flame_mask.png" "Presets/VFX/Flipbooks/Flame_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_mask.png"
 		"Presets/VFX/Flipbooks/Smoke_mask.png.meta" "Presets/VFX/Flipbooks/Smoke_nor_gl.png" "Presets/VFX/Flipbooks/Smoke_nor_gl.png.meta"
 		"Blender/strata_prepare.py" "Blender/strata_export.py" "Blender/strata_session.py" "Blender/strata_blender.py"

@@ -182,9 +182,19 @@ its events.
 when its feet land and how much ground they cover. Such a clip keeps in step with the others and raises a `Footstep`
 event at each landing without a setup, and so does its mirror image. The clip's Asset tab says what was found, for
 example "Steps left, covering 0.96 m a second at the size of 'Robot'", or why a clip has no steps (it does not repeat,
-covers no ground, or never lifts a foot). A setup you make for it wins. The clips a model file itself brings, and those of
-a file that holds only animations, move a character just as well but bring no events: use **Set Up Events** and mark where
-the feet land.
+covers no ground, or never lifts a foot). A setup you make for it wins. The clips a model file itself brings do the same when
+**Clip Steps** is on in the model's import settings: it is for every model you import from now on, and off for those a
+project had before 0.11.0, whose game would suddenly hear footsteps. Clips of a file that holds only animations move a character
+just as well but bring no events.
+
+**Set Up Events** starts with what Strata measured: a `Feet` track, which is the sync track, and a `Footsteps` track. They follow the
+clip when you save it again in Blender, or export the model again while its **Clip Steps** are on, until you change one of their events:
+then the track is yours and stays as you made it (select a track to see which it is, under **Measured**). A foot that is
+still down when the clip starts over shows faintly at the beginning of the track.
+
+**A character whose bones have names that say nothing** (`Bone.012`) has no feet Strata could find; the empty fields say
+which ones it did. Write the names of the two foot
+bones into **Left Foot** and **Right Foot** in the model's import settings; its left is on your right when it faces you.
 
 The robot's walk and run each have a `Feet` sync track and a `Footsteps` track of `Footstep` moments, and its running
 jump a `Feet` track whose `LeftFootDown` is the landing.
@@ -237,7 +247,7 @@ the walk goes on with its feet where the jump left them. `Dance` plays while the
 
 ### Letting a character strafe
 
-Open the Asset tab of a clip that steps to the side (from Blender, or its mirror image) and press **Use for Movement**, or choose
+Open the Asset tab of a clip that steps to the side (a draft of the walk, one from Blender, or a mirror image) and press **Use for Movement**, or choose
 it in the clip's menu, with the character in the open scene. Strata puts the clip into the state of its graph that blends by speed: the blend goes by
 direction from then on, with Idle in the middle, walk and run ahead and the new clip on its side. Two parameters, `Side`
 and `Forward`, follow the character by themselves. It is one step to undo. Walking ahead looks as before, its pace now
@@ -246,11 +256,31 @@ where a direction has no clip, and the answer says which. The mirror image of th
 the other side; where another clip does, the answer offers it. A clip that goes the same way at about the same pace as one already
 there takes its place; one with another pace, a jog between walk and run, joins them. To the side and back a new clip takes the
 place of the one there whatever its pace. Clips from a file of their own work too when they move the character's joints.
-The whole way from a new clip in Blender to a robot that strafes is in [AnimateInBlender.md](AnimateInBlender.md).
+Strata drafts the clips from the character's walk (**New Animation...**, **Moving: step left**). The whole way to a robot that
+strafes is in [AnimateInBlender.md](AnimateInBlender.md).
 
 To look at it, select the character, open **Parameters** (its **Preview** is on), bring the **Scene** tab to the front and
 drag `Side` in the Preview column to -2 for a step to the left. With two keys the character goes between two clips; for
-steps that fit exactly, add clips that go diagonally in the same way.
+steps that fit exactly, add clips that go diagonally in the same way: **New Animation...** has **Moving: ahead and left** and
+**Moving: back and left**, and the other side.
+
+**Any other clip goes in with Use...**, beside Use for Movement in the clip's menu and Asset tab. It asks what the clip is for:
+
+- **A state it stays in** (a dance, sitting): plays while a switch, a Bool parameter, is on. A clip that ends in the pose it starts
+  in plays over and over; one that does not, such as sitting down, plays once, and the character stays in its last pose.
+- **Once** (a hit, a jump): plays through from whatever the character does and goes back.
+- **A gesture over what it does** (a wave, a nod): moves the upper body while the legs walk on.
+
+The question says which character and graph it is about. The answer has lines for the end of `OnUpdate` in your script, with a
+**Copy** button; the key K in them is an example. They name the script they are for: the Animator is mostly on the model, a child of
+what the script moves.
+
+```cpp
+if (Strata::Input::IsKeyPressed(Strata::Key::K))
+	Strata::Scene::FindEntityByName("Robot").GetAnimator().SetTrigger("Wave");
+```
+
+A state gets two, one that sets its switch and one that clears it when the key is let go. To see the clip without a script, set the parameter in the graph's **Preview**.
 
 A graph built in another way is not changed: the clips get a state of their own, **Moving**, which the next clips join, and
 you add the transitions to it.

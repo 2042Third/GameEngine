@@ -14,7 +14,9 @@ namespace FirstPerson
 
 	struct GameSettings
 	{
-		float MasterVolume = 0.8f;       // 0 to 1
+		float MasterVolume = 0.8f;       // 0 to 1, as the two below: of everything the game plays
+		float MusicVolume = 0.8f;        // Of the sources in the Music group (an Audio Source's Group)
+		float EffectsVolume = 1.0f;      // Of all other sounds
 		float MouseSensitivity = 1.0f;   // 0.25 to 3: times the player's degrees per pixel of mouse movement
 		float GamepadSensitivity = 1.0f; // 0.25 to 3: times the player's turn speed with the right stick fully over
 		bool InvertY = false;            // Mouse up and the stick pushed up look down
@@ -25,8 +27,12 @@ namespace FirstPerson
 	GameSettings& GetSettings();
 	// Writes the settings to their save file and applies them; false when the write failed (logged).
 	bool SaveSettings();
-	// Applies what takes effect outside the scripts that read the settings: the master volume.
+	// Applies what takes effect outside the scripts that read the settings: the volumes (silence while the player is away).
 	void ApplySettings();
+	// Every scene's menu (the main or the pause menu) calls this every update: as the player leaves the game for another
+	// program it falls silent, its music included, and as they come back it sounds as the settings say, which never change.
+	// True in the update they left in. Only leaving counts, so a game started behind other windows runs and is heard.
+	bool FollowFocus();
 
 	// A binding as a player reads it: "Key/E" -> "E", "Key/LeftShift" -> "Left Shift", "Key/D1" -> "1", "Mouse/Left" ->
 	// "Left Mouse", "Gamepad/X" -> "Pad X", "Gamepad/RightTrigger+" -> "Pad RT", "Gamepad/LeftThumb" -> "Pad LS".

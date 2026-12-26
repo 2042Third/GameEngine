@@ -9,6 +9,7 @@ kept beside it ([Clips kept beside a model](Importing.md#clips-kept-beside-a-mod
 or unpacked anywhere. **File > Preferences... > Blender** shows the one Strata found, or lets you choose.
 
 On this page: [Make the robot strafe](#make-the-robot-strafe) ·
+[From an empty clip](#from-an-empty-clip) ·
 [When the player's script never lets it strafe](#when-the-players-script-never-lets-it-strafe) ·
 [A new animation](#a-new-animation) · [Change an animation](#change-an-animation) ·
 [With your own Blender file](#with-your-own-blender-file) ·
@@ -23,27 +24,14 @@ With a new copy of the Third-Person sample. Its robot strafes already, with clip
 1. **Get the sample.** In the launcher, **Open Sample**, **Third-Person Adventure**, and a folder. In the Content Browser,
    open the folder `Scenes` and double-click **Course**.
 2. **Ask for a clip.** In the Hierarchy, right-click **Robot** (inside **Player**), then **Animation > New Animation...**.
-   As **What is it for?** choose **Moving: step left**. That fills in the name `StrafeLeft`, the pose it starts in, and a
-   mirrored clip `StrafeRight` for the other side. Press **Pose in Blender**.
-3. **Pose it.** Blender opens on the robot, in Pose Mode, on the new clip. Its first and last pose are the same already, so
-   it repeats. Drag a foot and the leg follows. A step to the left, in five poses (the robot's left is on your right when it
-   faces you):
-
-   | Frame | Left foot | Right foot |
-   | --- | --- | --- |
-   | 0 | as it is | as it is |
-   | 4 | lifted, halfway out to the left | on the ground, halfway out to the right |
-   | 8 | on the ground, all the way out: the leg nearly straight | on the ground, all the way out |
-   | 12 | on the ground, halfway back | lifted, halfway back |
-   | 16 | as it is | as it is |
-
-   Press **I** to key each pose. Dragged further than its leg reaches, a foot comes off it. The clip has 16 frames, two thirds of a
-   second: a slower step falls behind the robot, which walks 1.9 m a second while it aims. The character steps on the spot, as the
-   game moves it, so a foot on the ground glides back under the body as fast as the body goes on. For an even glide, turn the
-   Timeline into a Dope Sheet (Shift+F12 with the pointer over it), select the feet's keys and choose **Key > Interpolation Mode >
-   Linear**.
-4. **Ctrl+S.** Strata's dialog says that `StrafeLeft` is in the project. **Play StrafeLeft** plays it on the robot in the
-   Scene view, if you want to look first.
+   As **What is it for?** choose **Moving: step left**. That fills in the name `StrafeLeft` and a mirrored clip `StrafeRight` for the
+   other side, and the robot in the Scene view steps to its left: a draft Strata made from its walk. **Length of its steps** and
+   **Turn into the way it goes** change it while you look, and the view beside the dialog turns, moves and zooms as always.
+3. **Take it, or make it yours.** **Use the Draft** adds both clips as you see them; go on with step 5. **Pose in Blender** adds them too
+   and opens Blender on the draft, in Pose Mode, to go on from there. A draft has a key on every frame: change a pose, press **I**, then
+   **Spread This Change** in the **Strata** tab of the sidebar (**N**), which fades it over the frames beside it.
+4. **Ctrl+S** in Blender. From your first save on `StrafeLeft` is your own clip and no draft any more. **Play StrafeLeft** plays it on the
+   robot in the Scene view, if you want to look first.
 5. **Use it.** Press **Use for Movement** in the dialog (it is also in the robot's Asset tab, under **New, not used yet**, and in
    the clip's own menu). Strata reads off the feet which way the clip goes and puts both sides into the robot's animation
    graph, in place of the sample's. It says when each plays, and what is missing.
@@ -51,7 +39,11 @@ With a new copy of the Third-Person sample. Its robot strafes already, with clip
    the camera looks and strafes.
 
 Every later correction is posing and Ctrl+S, also while the game runs: the timing of the steps and the playing speed
-follow the new keys by themselves. A step back works the same way with **Moving: backward**.
+follow the new keys by themselves. A step back works the same way with **Moving: backward**, and
+one between two directions with **Moving: ahead and left** or **Moving: back and left**.
+
+A draft follows the walk it is made from, also when you change that one later. **Change the Draft...** in the clip's menu has
+the two sliders again, and **Edit in Blender** makes it your own at the first save.
 
 **If the feet slide**, the step covers less ground than the robot moves: Strata plays a clip at up to twice its own
 speed, and **Use for Movement** says how many metres a second that makes. There are three ways out:
@@ -64,6 +56,28 @@ speed, and **Use for Movement** says how many metres a second that makes. There 
 
 **To look at a direction without playing**, press **Show the Graph** in the answer (or **Edit Graph** in the graph's Asset tab),
 select the character, open the graph's **Parameters** and drag `Side` in the Preview column with the Scene tab in front.
+
+### From an empty clip
+
+To pose the step yourself, choose a pose such as **Idle** under **Starts as** in place of the draft, and press **Pose in Blender**.
+That is also the way for a character without a walk to draft from (when Strata only does not find its feet, the dialog
+leads to where you name them). Blender opens on the new clip, whose first and last pose are the
+same already, so it repeats. Drag a foot and the leg follows. A step to the left, in five poses (the robot's left is on your right when
+it faces you):
+
+| Frame | Left foot | Right foot |
+| --- | --- | --- |
+| 0 | as it is | as it is |
+| 4 | lifted, halfway out to the left | on the ground, halfway out to the right |
+| 8 | on the ground, all the way out: the leg nearly straight | on the ground, all the way out |
+| 12 | on the ground, halfway back | lifted, halfway back |
+| 16 | as it is | as it is |
+
+Press **I** to key each pose, and **Ctrl+S** at the end. Dragged further than its leg reaches, a foot comes off it. The clip has 16
+frames, two thirds of a second: a slower step falls behind the robot, which walks 1.9 m a second while it aims. The character steps on
+the spot, as the game moves it, so a foot on the ground glides back under the body as fast as the body goes on. For an even glide, turn
+the Timeline into a Dope Sheet (Shift+F12 with the pointer over it), select the feet's keys and choose **Key > Interpolation Mode >
+Linear**.
 
 ## When the player's script never lets it strafe
 
@@ -103,7 +117,8 @@ Settings > Input Actions**. How clips and directions work together is in
 
 Right-click the model in the Content Browser, or the character in the scene (**Animation**), and choose **New
 Animation...**. Give it a name, or say what it is for, which fills one in and offers the other side, mirrored, for a step to
-one side. Choose the pose it starts in and press **Pose in Blender**. Blender opens on the new clip in Pose Mode. Pose, press
+one side. A step to a side or back starts as a draft of the character's walk ([above](#make-the-robot-strafe)); for any other clip choose
+the pose it starts in and press **Pose in Blender**. Blender opens on the new clip in Pose Mode. Pose, press
 **I** to key, and **Ctrl+S**.
 
 The clip lasts a second, or two thirds of one for a step: move its last keys in the Dope Sheet to make it longer or shorter. The dialog then has a **Play**
@@ -113,7 +128,9 @@ button for it, and the model's Asset tab says **New, not used yet** until a scen
 **Play** moves the character in the scene with the clip (place the model in the scene first) and turns the Scene view to it
 when it is out of sight. The view says **Playing** and the clip's name: **Stop** there, or Escape in the view, ends it.
 
-A clip that is no step (a wave, a hit) goes into a graph by hand: choose it in a Clip node ([Animation.md](Animation.md)).
+A clip that is no step (a dance, a hit, a wave) goes in with **Use...**, in the same places as Use for Movement: say whether the character
+stays in it, does it once, or makes it a gesture while it walks on, and Strata puts it into the character's graph and shows the lines
+that start it from a script ([Animation.md](Animation.md#letting-a-character-strafe)).
 
 The first time, Strata makes `<model>.blend` beside the model. It is yours from then on: Strata opens and reads it, and
 never writes over it. Commit it to version control if others should go on with it. When you move the model in Strata, the

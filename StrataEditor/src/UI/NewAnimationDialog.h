@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Editor/ClipDrafts.h"
+
+#include <Strata/Animation/ClipDraft.h>
 #include <Strata/Asset/AssetTypes.h>
 #include <Strata/Core/Base.h>
 #include <Strata/Core/UUID.h>
@@ -18,6 +21,8 @@ namespace Strata
 	// New Animation...: what the clip is for (it need not say) fills in its name and whether a mirrored one comes with it, then Pose
 	// in Blender (blender.newClip). It stays open while the person poses, and shows the clip once a save brought it, with Use for
 	// Movement for one that steps (whose dialog takes its place) and with Play, which closes it: the character plays behind it.
+	// A step to a side or back starts as a draft of the model's walk (clip.derive), which the scene's character shows while its
+	// settings are chosen: Use the Draft takes it as it is, Pose in Blender goes on from it there.
 	class NewAnimationDialog
 	{
 	public:
@@ -55,7 +60,13 @@ namespace Strata
 		void FillIn();
 		// The mirrored clip's name goes with the clip's until the person types one.
 		void FollowName();
+		// Whether a draft of the walk could be where it starts, and whether it is; the walk is looked for while its clips load.
+		bool CanDraft() const;
+		bool IsDrafting() const;
+		void FindWalk(EditorPanelContext& context);
 		void DrawForm(EditorPanelContext& context, float width);
+		void DrawStart(EditorPanelContext& context, float width);
+		void Submit(EditorPanelContext& context, bool inBlender);
 		void DrawProgress(EditorPanelContext& context, float width);
 	private:
 		bool m_Open = false;
@@ -75,7 +86,44 @@ namespace Strata
 		bool m_Mirror = false;
 		std::string m_MirrorName;
 		std::string m_FilledMirrorName;
+		std::optional<ClipDrafts::Walk> m_Walk; // What a draft would be made from: none known yet, or none there
+		std::string m_WalkName;
+		std::string m_NoDraft; // Why none can be made of it for this character, the way it goes now
+		bool m_WantsDraft = true; // Where there is one: a start of the person's choice sets it
+		ClipDraftSettings m_Draft;
+		bool m_UsualStride = true; // The preview finds the stride that suits the character, until it did or the person sets one
+		ClipDraftPreview m_Preview;
+		bool m_Drafted = false; // What was submitted
+		bool m_InBlender = false;
 		Phase m_Phase = Phase::Form;
+		Ref<Answer> m_Answer;
+	};
+
+	// The settings of a drafted clip: the scene's character moves by them while they are chosen, and Change makes them the clip's
+	// (clip.derive).
+	class ClipDraftDialog
+	{
+	public:
+		void Open(AssetHandle clip);
+		void Draw(EditorPanelContext& context);
+		bool IsOpen() const { return m_Open || m_OpenRequested; }
+
+		static constexpr const char* c_Popup = "Clip Draft##ClipDraftDialog";
+	private:
+		struct Answer
+		{
+			bool Done = false;
+			std::string Error;
+		};
+
+		bool m_Open = false;
+		bool m_OpenRequested = false;
+		AssetHandle m_Clip = UUID::Null();
+		AssetHandle m_Source = UUID::Null(); // The clip it is made from
+		ClipDraftSettings m_Before;
+		ClipDraftSettings m_Settings;
+		ClipDraftPreview m_Preview;
+		std::string m_Error;
 		Ref<Answer> m_Answer;
 	};
 

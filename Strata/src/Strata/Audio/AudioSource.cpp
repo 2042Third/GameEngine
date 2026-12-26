@@ -87,6 +87,21 @@ namespace Strata
 			m_Voice->SetVolume(m_Settings.Volume);
 	}
 
+	void AudioSource::SetGroup(AudioGroup group)
+	{
+		if (static_cast<size_t>(group) >= c_AudioGroupCount)
+		{
+			ST_CORE_WARN("AudioSource::SetGroup: ignoring the unknown volume group {}", static_cast<uint32_t>(group));
+			return;
+		}
+		if (group == m_Settings.Group)
+			return;
+
+		m_Settings.Group = group;
+		if (m_Voice)
+			AudioEngine::AssignGroup(*m_Voice, group);
+	}
+
 	void AudioSource::SetPitch(float pitch)
 	{
 		if (!std::isfinite(pitch) || pitch <= 0.0f)
@@ -194,6 +209,7 @@ namespace Strata
 		SetMaxDistance(settings.MaxDistance);
 		SetRolloff(settings.Rolloff);
 		SetAttenuationModel(settings.AttenuationModel);
+		SetGroup(settings.Group);
 	}
 
 	void AudioSource::Seek(float seconds)

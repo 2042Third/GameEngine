@@ -775,7 +775,11 @@ namespace Strata::UI
 	namespace
 	{
 
-		bool BeginModalWindow(const char* name, std::string_view title, bool* open, ImGuiWindowFlags flags)
+		// The dialog that lets what is behind it be looked at, and the frame it said so.
+		ImGuiID s_ClearModal = 0;
+		int s_ClearModalFrame = -1;
+
+		bool BeginModalWindow(const char* name, std::string_view title, bool* open, ImGuiWindowFlags flags, const ModalAside* aside)
 		{
 			const ImGuiStyle& style = ImGui::GetStyle();
 			const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -790,15 +794,29 @@ namespace Strata::UI
 				if (inside.x != window->Pos.x || inside.y != window->Pos.y)
 					ImGui::SetNextWindowPos(inside);
 			}
+			else if (aside)
+			{
+				ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + style.WindowPadding.x * 2.0f, viewport->GetCenter().y), ImGuiCond_Appearing, ImVec2(0.0f, 0.5f));
+			}
 			else
 			{
 				ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
 			}
 			ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * 2.0f, style.WindowPadding.y * 2.0f));
+			ImVec4 dimmed = ImGui::GetStyleColorVec4(ImGuiCol_ModalWindowDimBg);
+			if (aside && aside->Clear)
+				dimmed.w = 0.0f;
+			ImGui::PushStyleColor(ImGuiCol_ModalWindowDimBg, dimmed);
 			const bool visible = ImGui::BeginPopupModal(name, nullptr, flags | ImGuiWindowFlags_NoTitleBar);
+			ImGui::PopStyleColor();
 			ImGui::PopStyleVar();
 			if (!visible)
 				return false;
+			if (aside && aside->Clear)
+			{
+				s_ClearModal = ImGui::GetCurrentWindow()->ID;
+				s_ClearModalFrame = ImGui::GetFrameCount();
+			}
 
 			const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
 			Heading(title, TextSize::Title);
@@ -819,9 +837,19 @@ namespace Strata::UI
 
 	}
 
-	bool BeginModal(const char* name, std::string_view title, bool* open)
+	bool BeginModal(const char* name, std::string_view title, bool* open, const ModalAside* aside)
 	{
-		return BeginModalWindow(name, title, open, ImGuiWindowFlags_AlwaysAutoResize);
+		return BeginModalWindow(name, title, open, ImGuiWindowFlags_AlwaysAutoResize, aside);
+	}
+
+	bool IsBesideModal()
+	{
+		const ImGuiContext& g = *ImGui::GetCurrentContext();
+		const ImGuiWindow* modal = ImGui::GetTopMostPopupModal();
+		// Dialogs are drawn after the panels: what it said is a frame old. Nor while one of its sliders is dragged or its list is open.
+		if (!modal || modal->ID != s_ClearModal || ImGui::GetFrameCount() - s_ClearModalFrame > 1 || g.OpenPopupStack.Size > 1 || g.ActiveId != 0)
+			return false;
+		return g.HoveredWindowBeforeClear && g.HoveredWindowBeforeClear->RootWindow == ImGui::GetCurrentWindow()->RootWindow;
 	}
 
 	bool BeginResizableModal(const char* name, std::string_view title, bool* open, const ImVec2& size, const ImVec2& minimumSize)
@@ -831,7 +859,7 @@ namespace Strata::UI
 		const ImVec2 minimum(std::min(minimumSize.x, work.x), std::min(minimumSize.y, work.y));
 		ImGui::SetNextWindowSize(ImVec2(std::clamp(size.x, minimum.x, work.x), std::clamp(size.y, minimum.y, work.y)), ImGuiCond_Appearing);
 		ImGui::SetNextWindowSizeConstraints(minimum, ImVec2(std::max(work.x, minimum.x), std::max(work.y, minimum.y)));
-		return BeginModalWindow(name, title, open, ImGuiWindowFlags_None);
+		return BeginModalWindow(name, title, open, ImGuiWindowFlags_None, nullptr);
 	}
 
 	void EndModal()
@@ -943,7 +971,7 @@ namespace Strata::UI
 		ImGui::SetNextItemWidth(width < 0.0f ? -FLT_MIN : width);
 		const bool changed = ImGui::InputTextWithHint("##Field", hint ? hint : "", &value);
 		ImGui::PopID();
-		ItemProbe::Record(id, true, 0, value);
+		ItemProbe::Record(id, (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) == 0, 0, value);
 		return changed;
 	}
 
@@ -1564,6 +1592,23 @@ namespace Strata::UI
 			const ImVec2 noteMin(swatchX, y);
 			drawList->AddText(ImGui::GetFont(), ImGui::GetFontSize(), noteMin, ToDrawColor(colors.TextSecondary), note.data(), note.data() + note.size(), wrapWidth);
 			ItemProbe::RecordRect(std::string(id) + ".Note", noteMin, ImVec2(noteMin.x + noteSize.x, noteMin.y + noteSize.y), true, 0, std::string(note));
+		}
+	}
+
+	void Checkerboard(ImDrawList* drawList, const ImVec2& min, const ImVec2& max, float cell, const ImVec4& light, const ImVec4& dark)
+	{
+		cell = std::max(cell, 2.0f);
+		drawList->AddRectFilled(min, max, ToColorU32(light));
+		const ImU32 darkColor = ToColorU32(dark);
+		int row = 0;
+		for (float y = min.y; y < max.y; y += cell, ++row)
+		{
+			int column = 0;
+			for (float x = min.x; x < max.x; x += cell, ++column)
+			{
+				if ((row + column) % 2 == 0)
+					drawList->AddRectFilled(ImVec2(x, y), ImVec2(std::min(x + cell, max.x), std::min(y + cell, max.y)), darkColor);
+			}
 		}
 	}
 

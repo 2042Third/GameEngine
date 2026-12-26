@@ -142,7 +142,7 @@ TEST_SUITE("Animation.ClipAnalysis")
 		const Ref<AnimationClip> still = AnimationClip::Create("Still", { Tests::MakeChannel("Foot.L", AnimationPath::Translation, AnimationInterpolation::Linear,
 			{ 0.0f }, { 0.2f, 0.1f, 0.0f }) });
 		CHECK(FindReason(*still, *skeleton) == "The clip is a single pose");
-		CHECK(FindReason(*Tests::CreateWaveClip(), *Tests::CreateArmSkeleton()) == "The model has no left and right joint named foot or ankle");
+		CHECK(FindReason(*Tests::CreateWaveClip(), *Tests::CreateArmSkeleton()) == "The model has no left and right joint named foot or ankle: its import settings Left Foot and Right Foot name them");
 		// Both feet end a little ahead of where they start.
 		const Ref<AnimationClip> open = AnimationClip::Create("Open", {
 			Tests::MakeChannel("Foot.L", AnimationPath::Translation, AnimationInterpolation::Linear, { 0.0f, 1.0f }, { 0.2f, 0.1f, 0.0f, 0.2f, 0.1f, 0.6f }),
@@ -169,6 +169,19 @@ TEST_SUITE("Animation.ClipAnalysis")
 		CHECK(find({ "foot_r", "foot_l", "Head" }) == "foot_l foot_r");
 		CHECK(find({ "ankle.R", "ankle.L", "Head" }) == "ankle.L ankle.R");
 		CHECK(find({ "Foot", "Hand.L", "Hand.R", "Head" }) == "none");
+	}
+
+	TEST_CASE("Feet that somebody named are taken whatever the joints are called")
+	{
+		const Ref<Skeleton> walker = Tests::CreateWalkerSkeleton();
+		const Ref<AnimationClip> clip = Tests::CreateGaitClip();
+		const std::string expected = ListPhases(Analyze(*clip, *walker));
+		// The names say one thing, the settings another: the feet named are the ones that count.
+		REQUIRE(walker->SetFeet(walker->FindJoint("Foot.R"), walker->FindJoint("Foot.L")));
+		const ClipAnalysis analysis(*walker);
+		CHECK(walker->GetJointName(analysis.GetLeftFoot()) == "Foot.R");
+		CHECK(walker->GetJointName(analysis.GetRightFoot()) == "Foot.L");
+		CHECK(ListPhases(Analyze(*clip, *walker)) != expected);
 	}
 
 	TEST_CASE("A clip with facts keeps them stored, raises its steps and has their sync track; one without is stored as before")
@@ -263,7 +276,7 @@ TEST_SUITE("Animation.ClipAnalysis")
 		{
 			std::string reason;
 			CHECK_FALSE(ClipAnalysis::Measure(*clip, *arm, &reason));
-			CHECK(reason == "The model has no left and right joint named foot or ankle");
+			CHECK(reason == "The model has no left and right joint named foot or ankle: its import settings Left Foot and Right Foot name them");
 		}
 		CHECK(ClipAnalysis::Measure(*clip, *skeleton) == facts);
 		// Skeletons that come and go (a model imported again) do not pile up: the first asked for goes first.

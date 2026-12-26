@@ -153,6 +153,8 @@ private:
 		// The size before the requests apply: the window's, the editor's game view, or zero for a headless game.
 		const glm::uvec2 size = Game::GetWindowSize();
 		Expect(size.x <= 16384 && size.y <= 16384, "Game::GetWindowSize");
+		// Whoever runs the test may be in another program: either answer is right in a window.
+		Expect(Game::IsFocused() || size != glm::uvec2(0), "Game::IsFocused: a game without a window is never left");
 	}
 
 	void CheckSaves()

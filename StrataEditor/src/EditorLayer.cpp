@@ -1264,6 +1264,7 @@ namespace Strata
 		m_NewScriptDialog.Draw(panelContext);
 		m_NewAnimationDialog.Draw(panelContext);
 		m_ClipNameDialog.Draw(panelContext);
+		m_ClipDraftDialog.Draw(panelContext);
 		m_UseForMovementDialog.Draw(panelContext);
 		m_StartLocomotionDialog.Draw(panelContext);
 		m_PreferencesDialog.Draw(panelContext, m_SettingsPages);
@@ -1310,6 +1311,9 @@ namespace Strata
 	{
 		// Whatever reaches the editor (window changes, input ImGui did not take) is activity.
 		m_LastInputTime = m_Host->GetTime();
+
+		if (event.GetEventType() == EventType::WindowLostFocus)
+			m_Context.GetGameWindow().OnFocusLost();
 
 		EventDispatcher dispatcher(event);
 		dispatcher.Dispatch<WindowCloseEvent>([this](WindowCloseEvent&)
@@ -1794,9 +1798,19 @@ namespace Strata
 		m_ClipNameDialog.Open(clip, mirror);
 	}
 
+	void EditorLayer::ShowClipDraftDialog(AssetHandle clip)
+	{
+		m_ClipDraftDialog.Open(clip);
+	}
+
 	void EditorLayer::ShowUseForMovement(std::vector<AssetHandle> clips)
 	{
 		m_UseForMovementDialog.Open(std::move(clips));
+	}
+
+	void EditorLayer::ShowUseClip(AssetHandle clip)
+	{
+		m_UseForMovementDialog.OpenUse(clip);
 	}
 
 	void EditorLayer::ShowStartLocomotion(AssetHandle model, AssetHandle controller)
