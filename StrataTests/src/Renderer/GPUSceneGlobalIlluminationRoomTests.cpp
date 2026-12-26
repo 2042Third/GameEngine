@@ -3102,6 +3102,51 @@ namespace
 	}
 }
 
+// Not among the GlobalIllumination suites, which trace for hours on a processor: the one case of the light CI's second driver runs
+// (StrataTests/SecondGPU.json).
+TEST_SUITE("GPU.SceneRenderer.GISmoke")
+{
+	TEST_CASE("A glowing closed box lights itself at Low")
+	{
+		// The box of "A glowing closed box converges to the series of bounces" at the smallest layout for three frames of a small image:
+		// every wall reads the light all of them give, which the voxelizer, the cascades and the field each have a part in.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr float c_Luminance = 100.0f;
+		constexpr float c_PreExposure = 1.0f / 256.0f;
+		constexpr glm::uvec2 c_Size(160, 90);
+		const std::vector<RoomPoint> points = {
+			{ "north wall", { 0.0f, 1.5f, -2.0f }, -c_North },
+			{ "west wall", { -2.0f, 1.2f, -1.0f }, c_East },
+			{ "floor", { 0.0f, 0.0f, -1.0f }, c_Up },
+			{ "ceiling", { 0.0f, 3.0f, -1.2f }, c_Down },
+		};
+		const SceneCamera camera = MakeCamera(glm::vec3(0.0f, 1.5f, 1.6f), glm::vec3(0.0f, 1.5f, -2.0f), 75.0f, c_Size);
+		SceneTestAssets assets;
+		Scene scene;
+		BuildGlowingBox(scene, assets, glm::vec3(-2.0f, 0.0f, -2.0f), glm::vec3(2.0f, 3.0f, 2.0f), 0.5f, c_Luminance);
+		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::Low));
+		renderer->SetViewportSize(c_Size.x, c_Size.y);
+		SceneRenderOptions options = GIViewOptions();
+		options.PreExposure = c_PreExposure;
+		for (uint32_t frame = 0; frame < 3; frame++)
+			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
+		REQUIRE(renderer->GetStats().GlobalIllumination);
+		REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
+		const std::vector<glm::vec3> values = ReadPoints(*renderer, camera, points);
+		for (size_t index = 0; index < points.size(); index++)
+		{
+			// ReadPoints takes the rooms' pre-exposure out.
+			const float value = Luminance(values[index]) * c_RoomPreExposure / c_PreExposure;
+			INFO(points[index].Name << ": " << value << " against " << c_Luminance);
+			CHECK(std::abs(value / c_Luminance - 1.0f) <= 0.1f);
+		}
+		renderer.reset();
+		CollectReleases();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
 TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationJoin")
 {
 	TEST_CASE("The white furnace keeps its light with GI")

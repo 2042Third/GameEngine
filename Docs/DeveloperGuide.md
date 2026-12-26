@@ -568,8 +568,9 @@ that what works on that card alone shows early.
   looked into, never to make the job green. The names are checked by the jobs that decide, without a device: CTest
   `StrataTools.SecondGPUList` (`Tools/SecondGPU.py names`) fails until a renamed case is renamed in the list.
 - **It is slow**: a CPU draws, so a case has five minutes and the suites, which take 22 to 31, have 44 altogether. The job
-  ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination does not
-  run there (up to ten seconds a frame).
+  ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination takes up to
+  ten seconds a frame there, so its suites do not run: `GPU.SceneRenderer.GISmoke` draws three frames of its smallest layout, and
+  the limit on a GI frame's time (250 ms, against a lost device) holds graphics cards alone.
 - **The runner** is `Tools/SecondGPU.py` (CTest `StrataTools.SecondGPU` checks it): a process per suite, several side by
   side; a case that crashes or hangs costs that case, and the suite goes on after it. It reads what
   `STRATA_TEST_TRACE=results` makes StrataTests print (`TestCrashReporter.cpp`); CTest `StrataTools.SecondGPUTrace`

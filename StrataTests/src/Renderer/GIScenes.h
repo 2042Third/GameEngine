@@ -174,7 +174,8 @@ namespace Strata::Tests
 	}
 
 	// The longest the GPU may spend on one frame's global illumination (GPU.RadianceCascades): GPU work that holds the GPU this
-	// long starves the desktop and every windowed program beside it, so a frame over it is a defect, whatever the scene.
+	// long starves the desktop and every windowed program beside it, so a frame over it is a defect, whatever the scene. Not where
+	// the processor draws (GraphicsDeviceType::Software): no desktop waits for it, and it traces for seconds.
 	constexpr float c_MaxGIFrameMilliseconds = 250.0f;
 
 	// Renders a frame of the GI's cases: opens a GPU profiler frame for it (tests call no Renderer::BeginFrame), renders, waits

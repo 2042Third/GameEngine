@@ -851,7 +851,7 @@ namespace Strata::Tests
 			return false;
 		if (rays && renderer.GetStats().GlobalIllumination)
 			CHECK(renderer.GetStats().GlobalIlluminationRays);
-		if (!profiler.IsEnabled())
+		if (!profiler.IsEnabled() || Renderer::GetGraphicsDevice().GetInfo().Type == GraphicsDeviceType::Software)
 			return true;
 		renderer.ResolveGPUStats(true);
 		const SceneRendererGPUStats& gpu = renderer.GetGPUStats();
