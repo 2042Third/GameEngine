@@ -203,7 +203,7 @@ TEST_SUITE("PerfGPU.Renderer")
 			{
 				showcase.Settle(gpu, preset, planes);
 				const Perf::FrameCostDifference difference = showcase.Measure(gpu);
-				MESSAGE(what, " with ", planes, planes == 1 ? " plane: " : " planes: ", difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU");
+				MESSAGE(what, " with ", planes, (planes == 1 ? std::string(" plane: ") : std::string(" planes: ")), difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU");
 				CHECK(showcase.With->GetStats().PlanarReflections == planes);
 				return difference;
 			};
