@@ -25,7 +25,8 @@ struct GIFieldConstants
 	float4 VoxelDimensions;      // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light
 	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when
 	                             // drawn points take the never-black floor (ApplyNeverBlack)
-	float4 FieldCenter;          // xyz: the camera the field follows, camera-relative (0, but in a mirrored view)
+	float4 FieldCenter;          // xyz: the camera the field follows, camera-relative (0, but in a mirrored view); w: 1 when its probes' rays
+	                             // were traced against the triangles
 #ifdef ST_GI_FIELD_NEAR_PROBES
 	float4 NearOrigin;           // The near probes: xyz their grid's minimum corner, camera-relative; w their spacing
 	float4 NearSize;             // xyz: the near probes per axis; w: 1 when they are used this frame
@@ -35,22 +36,22 @@ struct GIFieldConstants
 	                             // the height of their reach's center above FieldCenter (level 0's window's, below it)
 #endif
 };
-ConstantBuffer<GIFieldConstants> u_GIField : register(b3);
+ConstantBuffer<GIFieldConstants> u_GIField : ST_GI_REGISTER(b, 3, 7);
 
 #ifdef ST_GI_FIELD_AMBIENT_CUBE
-Texture3D<float4> u_GIFieldCubes : register(t35);
+Texture3D<float4> u_GIFieldCubes : ST_GI_REGISTER(t, 35, 95);
 #else
 Texture3D<float4> u_GIFieldHarmonics : register(t35);
 Texture3D<float4> u_GIFieldCubes : register(t55);
 #endif
-Texture3D<float4> u_GIFieldValidity : register(t37);
-Texture3D<float4> u_GIFieldVoxels0 : register(t38);
-Texture3D<float4> u_GIFieldVoxels1 : register(t39);
-Texture3D<float4> u_GIFieldVoxels2 : register(t40);
-Texture3D<uint> u_GIFieldDepth : register(t54); // Two halves a texel (PackHalf2x16): the mean and the variance
+Texture3D<float4> u_GIFieldValidity : ST_GI_REGISTER(t, 37, 96);
+Texture3D<float4> u_GIFieldVoxels0 : ST_GI_REGISTER(t, 38, 97);
+Texture3D<float4> u_GIFieldVoxels1 : ST_GI_REGISTER(t, 39, 98);
+Texture3D<float4> u_GIFieldVoxels2 : ST_GI_REGISTER(t, 40, 99);
+Texture3D<uint> u_GIFieldDepth : ST_GI_REGISTER(t, 54, 100); // Two halves a texel (PackHalf2x16): the mean and the variance
 // Each probe of cascade 0's bound for the never-black floor (FieldReduce.comp: GetFieldBound of its faces' largest luminance), a
 // texel a probe where the faces' textures hold it (toroidal, GetTexelProbe), written with its faces.
-Texture3D<float> u_GIFieldBound : register(t65);
+Texture3D<float> u_GIFieldBound : ST_GI_REGISTER(t, 65, 101);
 #ifdef ST_GI_FIELD_NEAR_PROBES
 Texture3D<float4> u_GINearHarmonics : register(t61);
 Texture3D<float4> u_GINearCubes : register(t62);

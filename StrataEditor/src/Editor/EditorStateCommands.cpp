@@ -360,9 +360,10 @@ namespace Strata
 				{ "colorLookup", stats.ColorLookup },
 				// Whether lens flares ran, and whether the directional light's disk was in front of the camera for their starburst.
 				{ "lensFlare", stats.LensFlare ? nlohmann::json { { "sunInFront", stats.LensFlareSun } } : nlohmann::json(nullptr) },
-				// Global illumination: the frame ran it (a GI view), its voxels were incomplete, nothing was left to voxelize.
+				// Global illumination: the frame ran it (a GI view), its voxels were incomplete, nothing was left to voxelize,
+				// and whether its rays were traced against the scene's triangles (the ...Traced levels) or marched through the voxels.
 				{ "globalIllumination", stats.GlobalIllumination ? nlohmann::json { { "ran", true }, { "pending", stats.GlobalIlluminationPending },
-					{ "settled", stats.GlobalIlluminationSettled } } : nlohmann::json(nullptr) },
+					{ "settled", stats.GlobalIlluminationSettled }, { "rays", stats.GlobalIlluminationRays } } : nlohmann::json(nullptr) },
 				{ "gpuMs", std::move(gpuMs) },
 				{ "gpuStatsFrame", gpu.HasTimes ? nlohmann::json(gpu.Frame) : nlohmann::json(nullptr) } };
 		}

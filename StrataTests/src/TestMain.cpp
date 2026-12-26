@@ -11,6 +11,7 @@
 #include "Perf/StressProject.h"
 #include "Perf/WorldFixture.h"
 #include "Reflection/ComponentSchema.h"
+#include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/RayTracingPicture.h"
 #include "Runtime/PerfLogReader.h"
@@ -1603,8 +1604,16 @@ int main(int argc, char** argv)
 	if (HasArgument(argc, argv, "--no-clip-distances"))
 		Strata::Tests::GPUContext::SetClipDistances(false);
 
+	// The global illumination suites with their rays traced against the scene's triangles.
+	if (HasArgument(argc, argv, "--gi-rays"))
+		Strata::Tests::SetGIRays(true);
+
 	doctest::Context context(argc, argv);
-	const int result = context.run();
+	int result = 0;
+	if (HasArgument(argc, argv, "--gi-rays") && !Strata::Tests::CanRunGIRays())
+		std::printf("skipped: no ray tracing\n");
+	else
+		result = context.run();
 
 	Strata::Tests::GPUContext::ShutdownShared();
 	Strata::Log::Shutdown();

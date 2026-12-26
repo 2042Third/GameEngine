@@ -467,7 +467,8 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`; the GI suites `GPU.SceneRenderer.GlobalIllumination*`,
   which trace reference images and take as long in Debug as the other `GPU*` suites together, run in
-  `StrataTests.GPU.GlobalIllumination` beside `StrataTests.GPU`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
+  `StrataTests.GPU.GlobalIllumination` beside `StrataTests.GPU`, and once more on rays in
+  `StrataTests.GPU.GlobalIlluminationRays`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
   LoaderFaults, Renderer, Network, Samples, VFX, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets,
   EditorUIPanels, EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration,
@@ -567,8 +568,9 @@ that what works on that card alone shows early.
   looked into, never to make the job green. The names are checked by the jobs that decide, without a device: CTest
   `StrataTools.SecondGPUList` (`Tools/SecondGPU.py names`) fails until a renamed case is renamed in the list.
 - **It is slow**: a CPU draws, so a case has five minutes and the suites, which take 22 to 31, have 44 altogether. The job
-  ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination does not
-  run there (up to ten seconds a frame).
+  ends in about 40 minutes, or in up to 95 when it finds no compiler cache to build from. Global illumination takes up to
+  ten seconds a frame there, so its suites do not run: `GPU.SceneRenderer.GISmoke` draws three frames of its smallest layout, and
+  the limit on a GI frame's time (250 ms, against a lost device) holds graphics cards alone.
 - **The runner** is `Tools/SecondGPU.py` (CTest `StrataTools.SecondGPU` checks it): a process per suite, several side by
   side; a case that crashes or hangs costs that case, and the suite goes on after it. It reads what
   `STRATA_TEST_TRACE=results` makes StrataTests print (`TestCrashReporter.cpp`); CTest `StrataTools.SecondGPUTrace`
@@ -7513,7 +7515,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `Reflections` (screen-space reflections a scene asks for) | Off | Checkerboard (TAA only) | Spatial | SpatialHigh |
 | `MotionBlurQuality` (samples, for scenes with motion blur) | Off | 8 | 12 | 16 |
 | `ReflectionProbeResolution` (reflection probes' cubes per face) | 128 | 128 | 256 | 256 |
-| `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it; "Global illumination") | Off | Off | High | High |
+| `GlobalIllumination` (experimental: the layout for scenes whose Post Process asks for it, `...Traced`: on rays, no preset's; "Global illumination") | Off | Off | High | High |
 | `EffectsDensity` (the share of particle effects' spawn rates; bursts keep their counts; "Effects density") | 0.5 | 1 | 1 | 1 |
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
@@ -9061,7 +9063,7 @@ probe-field levels and local lights follow.
 
 - **The scene's ask and the row:** `PostProcessComponent::GlobalIllumination` (off) and `GlobalIlluminationIntensity` (1,
   0-4; inactive reason "Global Illumination is off"), section "Global illumination"; the quality row
-  `Renderer.Quality.GlobalIllumination` (Off, Low, High, Ultra; Off at Low and Medium, High at High and Ultra: Ultra is no
+  `Renderer.Quality.GlobalIllumination` (Off, Low, High, Ultra, and LowTraced, HighTraced, UltraTraced: GI on rays, below; Off at Low and Medium, High at High and Ultra: Ultra is no
   preset's until it beats High in every look-dev shot; traits line `GPU.RadianceCascades`, the layout's `GetMemoryBytes`). GI runs where a scene asks at a row other than Off, or a GI view
   shows (at the row's layout; at Off the views show High's). Without that, nothing is made (no memory, no stage, the dummy
   SRVs), the forward passes draw with shaders that hold nothing of the field (the join, below) and the image is Strata
@@ -9459,7 +9461,7 @@ probe-field levels and local lights follow.
   2160, `GPU.RadianceCascades`' median read 4.59 ms with the free math against 4.55 and 4.28 ms precise at High, 7.87
   against 7.06 ms at Ultra, `GPU.Opaque` 1.14 and 2.04 ms in each (single frames, so within their runs' spread).
 - **Multi-bounce** (re-injection; `GlobalIlluminationSettings::BounceGain`, 1, within [0, 1]; the tests' one-bounce
-  cases set 0; High only, `GlobalIlluminationLayout::Bounces`: Low bounces once, because its field brightens the series to
+  cases set 0; High only, `GlobalIlluminationLayout::Bounces`: Low bounces once (LowTraced bounces on), because its field brightens the series to
   about 1.8 times High's, What it cannot do below): `VoxelInject`
   adds to each lit surface voxel its albedo, clamped below `c_GIMaxBounceAlbedo` (0.9) so the series converges in any
   room, times the field the frame before left at the voxel (`SampleIrradianceField` half a voxel off it along the normal
@@ -9874,14 +9876,14 @@ probe-field levels and local lights follow.
   radiance (`rgb / a`, levels' Radiance at t8-11) through the frame's pre-exposure and the curve `x / (1 + x)`, no darker
   than its albedo times 0.03 (where no light arrives); two-sided voxels in the theme's error color, nothing hit in the background color. The legend
   names the two-sided color and the note the levels ("levels 4, 10-80 cm, valid 4 of 4"); `viewport.capture` adds
-  `debugView.globalIllumination: {ran, pending, settled, voxelizedTriangles, queuedRegions, waitingProxies,
+  `debugView.globalIllumination: {ran, pending, settled, rays, voxelizedTriangles, queuedRegions, waitingProxies,
   movingProxies, memoryMiB, voxelLevels: [{voxelSize, dimensions, valid}], probeSpacing, probeGrid, cascades,
   directions, liveProbes, deadProbes}` (the probes' fields once a layout has cascades, the counts once the GPU's counters
   arrived) for the four GI views, `gi` and `open` also the `lighting` statistics (EV100, and `open`'s value median), and
   waits up to `c_MaxCaptureGIFrames` (`c_GIMaxSettleFrames` + 16) frames for it to settle (the capture renderer voxelizes
   without a budget, so only scenes past a frame's work items or triangle groups, or bouncing light, wait; `waitedFrames`
   counts them); every capture's result has
-  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled}`.
+  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays}`.
 - **Statistics** (`SceneRendererStats`): `GlobalIllumination`, `GlobalIlluminationPending`, `GlobalIlluminationSettled`,
   `GlobalIlluminationShaded` (the frame drew with the forward shaders that read the field),
   `GIVoxelizedTriangles`, `GIQueuedRegions`, `GIWaitingProxies`, `GIMovingProxies` (moving, or resting for less than
@@ -9894,7 +9896,7 @@ probe-field levels and local lights follow.
   `SceneRendererGPUStats`' `GITiles` and
   `GITileOverflow` (frames late). Tests and tools read a level's textures with `ReadGlobalIlluminationVoxels` (blocking).
 - **Tests:** `Renderer.GlobalIlluminationLayout`, `Renderer.VoxelClipmap` (a render scene with residency and assets a test
-  gives), `Renderer.Mesh` ("Closed meshes are found"), `GPU.SceneRenderer.GlobalIllumination` (voxels against the CPU's
+  gives), `Renderer.Mesh` ("Closed meshes are found"), `GPU.SceneRenderer.GlobalIlluminationVoxels` (voxels against the CPU's
   reference of the same test, `Tests::ReferenceVoxels` in `GIScenes`; scrolls, moves, jumps, budgets and two seeded random
   walks, one at 2,000 triangles a frame that moves the camera while regions are queued, against a renderer made for the
   camera alone, bit for bit; 20 km out; nothing made without GI) and `GPU.SceneRenderer.GPUDriven`'s "The
@@ -9940,7 +9942,7 @@ probe-field levels and local lights follow.
   2 m move in one frame, whose next frame matches a renderer settled there; the same frames give the same image; a panel in the dark
   sealed room; strafes through the yard and the sun room flicker at most half again as much as with one bounce; Low's gain
   1 gives one bounce's light), `GlobalIlluminationRoom`'s "A sealed room stays dark" with the gain 1 at High and Low,
-  `Renderer.GlobalIlluminationLayout`'s "High bounces on, Low once" and "Bounces settle by the scene's brightest albedo",
+  `Renderer.GlobalIlluminationLayout`'s "High bounces on, Low once but for its traced twin" and "Bounces settle by the scene's brightest albedo",
   `Renderer.VoxelClipmap`'s "The brightest albedo voxelized bounds the bounces", and `PerfGPU.Renderer`'s "Global
   illumination's bounces' cost at 3840x2160" (the gain 0 against 1 in one process). Moving objects:
   `GlobalIlluminationRoom`'s five cases of a box sliding a fifth of a voxel a frame over open ground and one in a closed
@@ -9994,7 +9996,7 @@ probe-field levels and local lights follow.
     ```sh
     python -I Tools/ReferencePictures.py --output pictures                       # every scene, about an hour in Debug
     python -I Tools/ReferencePictures.py --output pictures --scenes Yard --size 1920x1080 --paths 1024   # with a Release build
-    python -I Tools/ReferencePictures.py --output pictures --level Low           # the engine's GI at Low (High by default)
+    python -I Tools/ReferencePictures.py --output pictures --level HighTraced    # the engine's GI at another level (High by default)
     ```
 
     It runs the suite `ReferencePictures` of `StrataTests` (the build folder's first of Release, Dist and Debug that has the
@@ -10060,6 +10062,82 @@ probe-field levels and local lights follow.
   parents' weight in the near pass 10 (no help), the march's own rays straight and only the field's bent 12, the reverse
   16 (the sealed and paired rooms leak). None of its code is kept; the history's whole cycles (History), made for it,
   stay: this merge's rays turn with the same cycle.
+- **GI on rays** (experimental; the row's `LowTraced`, `HighTraced` and `UltraTraced`): the same probes, merge, history and
+  gather, but a probe's rays are traced against the scene's triangles (`GI/CascadeRays.comp`, `Include/GIRays.slang`, over
+  `Include/RayHit.slang`: "Ray tracing") instead of marched through the voxels. A card without ray queries draws a traced level as
+  its marched twin (`RendererQuality::GetMarchedGlobalIllumination`, to the byte and with its memory), and so does a frame
+  before the scene's structures are built or while what the rays need cannot be made (reported once, tried again after
+  `c_RayTracingPauseFrames`); `SceneRendererStats::GlobalIlluminationRays` says which it was, and the history and the bounces start
+  again when it changes. While the structures or a mesh, material or texture the rays meet are on their way
+  (`GlobalIlluminationWaitsForRays`) nothing says that the light is settled; `viewport.capture` and a project's picture count those
+  frames apart. Tests make each wait and failure with `SceneRenderer::SetRayTracingRefusal`. The march and its shaders are not
+  touched by it: change neither for the other's sake.
+  - **What a hit is:** the material's albedo and emission as drawn (textures, alpha masks), the sun and the three strongest lamps, with a
+    shadow ray each, and the previous frame's field for the further bounces, as re-injection reads it. Of the eight probes about
+    a hit one is drawn by its weight (`PickFieldLight`; up to three tries on visibility), by a hash of the ray's direction
+    alone, so a frame repeats to the bit and a scroll changes nothing: all eight at every hit cost 5.35 ms, one 3.5 (both in a
+    process's first seconds: Cost, below). Every traced level bounces on, LowTraced too: exact rays leave what the sun does not
+    reach to the second bounce (the sun room's floor was black; 437 nits against the triangle tracer's 408, Low's 12). The back
+    of a single-sided surface is dark. Skinned characters block and bounce (their posed triangles), and lamps light the bounce;
+    the voxels hold neither.
+  - **Intervals:** cascades 0 to 3 trace from 0, 1, 4 and 16 m (`c_RayIntervalEnds` in `R/GlobalIlluminationLayout.cpp`,
+    `ProbeCascadeLayout::RayStart` and `RayEnd`; the march's end at 0.5, 2 and 8). With exact hits the merge's parallax is what
+    is left of the error, and longer first rays shrink it. At 3840 x 2160 in the sun room, against the Cornell box's
+    path-traced median: ends of 0.5, 2, 8 cost 3.16 ms; 1, 3, 8 3.47; 1, 4, 16 3.5 (kept: median 0.94, mean |log2| 0.217 and
+    80.7% of points within 1.25 times, the march's 0.98, 0.432 and about 61%); 2, 8, 32 3.68.
+    A ray that meets something before its interval starts takes no part (alpha below zero) and leaves its place to its siblings:
+    lit there it would count twice, black it would darken corners. The parents' weights are traced too
+    (`GI/ProbeWeightsRays.comp`: one ray between a probe and each parent).
+  - **What still marches through the voxels:** the gather's and the field's visibility, and the probes' moves. So the thin-wall
+    room's inside still takes light through its walls (2.61 times the tracer's), and what a resting box's fat voxels do
+    to the probes beside it stays. Only where a drawn point lies in a gap its voxels close does the gather ask the probes' depth
+    moments, which hold what the rays met (`GatherProbesByRays` in `Include/GIFieldGrid.slang`; `GIFieldConstants::FieldCenter.w` says
+    that they do): the floor beside the Cornell box's sphere had a row of black teeth on it, and has faint edges now, with no black
+    pixel left at the box's contacts without the never-black floor either. It costs every gather shader about 0.05 ms at 3840 x 2160.
+  - **Lamps and characters** leave no voxel change, so `FollowGlobalIlluminationRayLight` watches the lights' change log and the
+    characters' palettes and transforms (a palette is relative to its entity: one moved in its pose keeps it) and gives the history a
+    region (short histories, Moving objects above) where a lamp's light reaches or a character stands or stood. One region a lamp,
+    however often it changes, and one more where it was while it moves. A lamp that moves, comes or goes is followed as a mover is. One
+    whose color changes shortens the histories by how far it lies from what they hold (`GetLampHistoryFrames`:
+    `c_GIHistoryLampFrames` over the change; under `c_GIHistoryLightJump` nothing, but the changes add up; once it stands still the rest
+    comes at full strength): a flame that flickers by 15% leaves a sunlit room steady (the blocks' second difference 0.28%, 6.2% with
+    a mover's histories), and a lamp that fades by a hundredth a frame is at most 7% of its light behind. While a lamp changes by a
+    hundredth or more the light is not settled: a capture beside a flickering lamp waits its limit and says so.
+  - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 2.0 ms at
+    HighTraced in the sun room and the yard (marched 5.1 and 5.2), 3.5 at UltraTraced (7.5) and 0.37 at LowTraced (1.2); the sun room with
+    eight moving boxes, a character and three lamps 2.4. That is what lasts: for the first 7 to 12 s after a process begins to trace a
+    level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
+    pipelines, it seems), so the perf cases wait until it has come to rest and say both. In the First Person kit and the Showcase
+    (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
+    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
+    anew every frame), `GPU.RayCharacters` 0.03 a character that moves.
+    Memory: 45.4 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
+    shader for both was not tried), and the copy of the frame before's validity; 6.2 MiB at LowTraced; the scene's structures besides.
+  - **Half the probes a frame** (measured in a process's first seconds, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
+    High (3.55 to 2.76 ms in the sun room, 3.77 to 2.87 in the yard) and 1.35 off Ultra, and lags where the owner would see it: a slowly turning sun's
+    mean error rises from 2.8 to 4.1% and from 6.9 to 10%, a panel switched off leaves twelve times the light allowed, a
+    stopped box's light is 15% off, and a still picture settles after 79 frames and moves by up to 2.2% afterwards (0.4%
+    allowed).
+  - **Tests:** the GI suites run a second time with `--gi-rays` (CTest `StrataTests.GPU.GlobalIlluminationRays`; "skipped: no ray
+    tracing" on a device without), which turns each level a case names through `GetTracerLevel` into its traced twin, but for the
+    voxels' own cases (`GPU.SceneRenderer.GlobalIlluminationVoxels`) and the CPU's frame time, which no ray changes. A case that reads the
+    voxels' light names the march (`MarchedRoomSpecification`): rays leave the voxels dark but in the `voxels` view.
+    `GPU.SceneRenderer.GlobalIlluminationRays` holds what only rays give (lamps, characters, waits and failures, the twin on other
+    cards). Where exact hits behave otherwise, better or worse, a case states both limits, `PerTracer(march, rays)`, with the reason
+    and the measured value beside it: never loosen the march's for the rays.
+  - **What the traced levels still miss** of the march's limits, for which the default waits (rays against the limit): a slowly
+    turning sun (mean 2.8 and 6.9% behind at 0.05 and 0.2 degrees a frame against 2.7 and 3.6, a block's largest step at Ultra 6.4%
+    against 6.3: a patch with a sharp edge crosses a probe's few rays at once, where voxels blur it; now and then one probe's
+    history starts over and a block steps by more), a dragged sun (a block steps by 77% against 50; 129% without the turn held), the
+    sun moved at once (0.69 of the way off in its frame against 0.5), the first frames after a cut (probes that see a sun's patch by few
+    rays hold up to 2.4 times its light against 1.5), a moving prop (tints 2.25 times as strongly as at rest against 1.25, the resting one too faintly; 4.8% a
+    frame as it stops against 3.5; in the closed room 12% while it waits against 3), the glowing box's settled light (0.26% a frame
+    against 0.14), the thin-wall room (2.61 times the tracer's against 2.5), the Cornell box's far corners at High (0.40 of their
+    neighbours against 0.52), the ground deep under a car from 4 m (4.4 and 3.4 times the tracer's against 1.25; from 6 m it keeps 0.17
+    and 0.30 of that against 0.5) and its change as the camera walks up (6.2 and 3.1 against 1.7 and 1.25). UltraTraced's near probes
+    gain little over HighTraced (0.97 of its blotches, 0.82 of its corners' error; the march 0.8 and 0.55). To look at with them: square
+    light and dark patches with straight edges on smooth walls near openings (the hut of the Showcase, the Cornell box's tall box), half a
+    meter wide: the probes' spacing, which UltraTraced does not show.
 - **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is left
   is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads 0.975
   at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing

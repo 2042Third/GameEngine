@@ -91,10 +91,15 @@ Texture3D<float4> u_Validity : register(t57);
 // them): a probe near one keeps a short history.
 struct GIHistoryRegion
 {
-	float4 Minimum;
+	float4 Minimum; // w: the share of a whole history that stays (a lamp that flickers), which only traced probes read
 	float4 Maximum;
 };
 StructuredBuffer<GIHistoryRegion> u_HistoryRegions : register(t61);
+#ifdef ST_GI_TRACED
+// The rays of the probes as GI/CascadeRays.comp traced and merged them, a tile of directions a probe (FieldReduceRays.comp and its near
+// twin march nothing).
+Texture3D<float4> u_Rays : register(t62);
+#endif
 
 #define ST_GI_REDUCE_GROUP 64u
 
@@ -150,7 +155,8 @@ groupshared float s_DrawnLuminance[6];
 // near) what is drawn eases over a few frames instead of showing one frame's directions alone; 1 where the history starts
 // (nothing to ease from) and while the bounces build up.
 groupshared float s_OutputWeight;
-// The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike).
+// The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike). Traced
+// probes: the least share of a whole history a region leaves it (GetRegionShare).
 groupshared uint s_RegionDistance;
 
 // The history's arithmetic is `precise` and written out (no dot, lerp or smoothstep, which `precise` does not reach into): the
@@ -167,6 +173,17 @@ float PreciseSmoothstep(float edge0, float edge1, float x)
 	precise float smoothed = t * t * (3.0 - 2.0 * t);
 	return smoothed;
 }
+
+#ifdef ST_GI_TRACED
+// The share of a whole history a region leaves a probe `distance` meters from it: the region's own (GIHistoryRegion::Minimum.w) within
+// ST_GI_HISTORY_MOVER_REACH.x of cascade 0's spacings, all of it from .y on.
+float GetRegionShare(float distance, float share)
+{
+	precise float far = PreciseSmoothstep(ST_GI_HISTORY_MOVER_REACH.x * u_GI.FieldOrigin.w, ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w, distance);
+	precise float left = far + (1.0 - far) * share;
+	return left;
+}
+#endif
 
 // The weight this frame's light takes in a probe's history (1: it starts again), and the history's state updated, per face of
 // the probe (decided on the faces' luminance). `frames` the frames the history accumulated (0: none to go on from; at most
@@ -392,6 +409,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			GIHistoryRegion box = u_HistoryRegions[region];
 			float3 outside = max(max(box.Minimum.xyz - position, position - box.Maximum.xyz), float3(0.0, 0.0, 0.0));
 			precise float distance = sqrt((outside.x * outside.x + outside.y * outside.y) + outside.z * outside.z);
+#ifdef ST_GI_TRACED
+			distance = GetRegionShare(distance, box.Minimum.w);
+#endif
 			nearest = min(nearest, distance);
 		}
 		InterlockedMin(s_RegionDistance, asuint(nearest));
@@ -401,12 +421,25 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	{
 		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
 		float3 origin = GetPassProbePosition(probe, spacing) + move;
+#ifndef ST_GI_TRACED
 		bool hasParents = u_Pass.ParentGrid.w > 0u;
+#endif
 		[loop]
 		for (uint direction = index; direction < a * a; direction += ST_GI_REDUCE_GROUP)
 		{
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
+#ifdef ST_GI_TRACED
+			// GI/CascadeRays.comp traced the ray and merged it: its light with the share of the sky, or minus the distance to what it met.
+			float4 traced = u_Rays.Load(int4(int2(probe.xy * a + texel), int(probe.z), 0));
+			if (direction < ST_GI_FIELD_DIRECTIONS)
+			{
+				s_Directions[direction] = d;
+				float met = traced.a < 0.0 ? min(-traced.a, missDistance) : missDistance;
+				s_Distances[direction] = float2(met, met * met);
+			}
+			precise float4 light = max(traced, float4(0.0, 0.0, 0.0, 0.0));
+#else
 			// The ray over the interval and its overlap: its hits are the probe's visibility (the depth moments). With parents it
 			// marches without the cells (Include/GIMarch.slang's MarchRay).
 			bool left;
@@ -423,6 +456,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			float parentWeight;
 			float4 rest = ray.a > 0.0 && hasParents ? MergeParents(probe, texel, a, parentWeight) : float4(0.0, 0.0, 0.0, 0.0);
 			precise float4 light = float4(ray.rgb + ray.a * rest.rgb, ray.a * rest.a);
+#endif
 			float solidAngle = GetTileSolidAngle(texel, a, u_GI.SolidAngleNorms.x);
 			precise float4 value = light * solidAngle;
 			if (direction < ST_GI_FIELD_DIRECTIONS)
@@ -590,7 +624,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 				}
 				precise float ratio = spread / ST_GI_HISTORY_MOVER_NOISE;
 				precise float needed = clamp(ratio * ratio, ST_GI_HISTORY_MOVER_FRAMES, longest);
-#ifdef ST_GI_NEAR_PASS
+#ifdef ST_GI_TRACED
+				precise float near = min(asfloat(s_RegionDistance), 1.0);
+#elif defined(ST_GI_NEAR_PASS)
 				// A mover's reach is in cascade 0's spacings for the near probes too (the same meters).
 				precise float near = PreciseSmoothstep(ST_GI_HISTORY_MOVER_REACH.x * u_GI.FieldOrigin.w, ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w,
 					asfloat(s_RegionDistance));

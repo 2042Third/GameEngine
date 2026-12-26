@@ -90,6 +90,40 @@ namespace Strata
 		// Movers that ended their rest (their voxels fade over to the static layer, whose light differs from the movers'
 		// layer's) while fades run and c_GIHistoryMoverRestFrames frames after: StillFrames counts the frames without a fade.
 		std::vector<MoverBox> HandedOverBounds;
+		// What else changes the light rays meet (rays only: the voxels hold neither): the skinned meshes that changed their pose or
+		// their place c_GIHistoryMoverRestFrames frames ago or less, and the reach of the lights that changed.
+		struct RayCharacter
+		{
+			uint32_t Proxy = 0;
+			uint64_t PaletteVersion = 0;
+			glm::mat4 Transform { 1.0f }; // The palette is relative to it: a character moved in its pose keeps its version
+			MoverBox Box;
+		};
+		std::vector<RayCharacter> Characters;
+		std::vector<RayCharacter> PreviousCharacters;
+		// Where those that moved or went were: for the frame after a step, for c_GIHistoryMoverRestFrames more after a leap or once
+		// one is gone (Box.StillFrames counts them), for no region of theirs holds the place any more.
+		std::vector<RayCharacter> LeftCharacters;
+		// A light that changed, once however often it does (FollowGlobalIlluminationRayLight): its reach now and before it moved
+		// or went, and its color as the probes' histories hold it.
+		struct RayLamp
+		{
+			uint32_t Record = 0;
+			MoverBox Box;             // StillFrames: since the light last changed
+			MoverBox Left;            // Its reach before it moved or went, while LeftHolds
+			bool LeftHolds = false;
+			uint32_t FollowFrames = 0; // The frames the histories in its reach are still as short as beside a mover
+			glm::vec3 Held { 0.0f };
+			float HistoryFrames = 0.0f; // This frame's: what the histories in its reach keep at most; 0: as long as any
+			bool Done = false;
+		};
+		std::vector<RayLamp> Lamps;       // By ascending record
+		std::vector<RenderData::LightRecord> LampRecords; // As of LampVersion
+		std::vector<uint32_t> LampChanges;                // Scratch
+		uint64_t LampScene = 0;                           // RenderScene::GetId of the records (0: none)
+		uint64_t LampVersion = 0;
+		bool RaysChanged = false;                         // A light, a character or what the hits read changed since the frame before
+		bool RaysWaited = false;                          // The latest traced frame's meshes, materials or textures were not all there
 		nvrhi::BindingLayoutHandle MoverLayout;
 		nvrhi::ComputePipelineHandle MoverPipeline;
 		std::vector<nvrhi::BindingSetHandle> MoverSets;
@@ -106,6 +140,7 @@ namespace Strata
 			nvrhi::TextureHandle Atlas;
 		};
 		std::vector<Cascade> Cascades;
+		nvrhi::TextureHandle PreviousValidity; // RGBA8: cascade 0's validity of the frame before, for the light of the rays' hits (null without them)
 		nvrhi::TextureHandle Field;
 		nvrhi::TextureHandle FieldDepth; // R32_UINT, two halves: each cascade-0 probe's tile of depth moments (FieldReduce.comp)
 		nvrhi::TextureHandle FieldIrradiance; // RGBA16F: each cascade-0 probe's irradiance as nine harmonics (what scene passes read)
@@ -179,6 +214,7 @@ namespace Strata
 			nvrhi::BindingLayoutHandle Layout;
 			nvrhi::ComputePipelineHandle Pipeline;
 			std::vector<nvrhi::BindingSetHandle> Sets; // Per level (inject) or per cascade
+			bool Traces = false;                       // Its pipeline has the scene's, the textures' and the ray tracing scene's sets first
 		};
 		Pass Inject;
 		Pass Downsample;
@@ -192,6 +228,25 @@ namespace Strata
 		Pass NearWeights;
 		Pass NearMarch;
 		Pass NearReduce;
+		// The rays against the scene's triangles (GlobalIlluminationLayout::Rays; GI/CascadeRays.comp), a set per cascade, and the reduces
+		// that add up what they brought.
+		Pass Trace;
+		Pass TracedReduce;
+		Pass NearTrace;
+		Pass TracedWeights;
+		Pass NearTracedWeights;
+		Pass NearTracedReduce;
+		std::array<Pass*, 10> GetLightPasses()
+		{
+			return { &Inject, &Downsample, &Validity, &Weights, &March, &Reduce, &NearValidity, &NearWeights, &NearMarch, &NearReduce };
+		}
+		std::array<Pass*, 6> GetRayPasses() { return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights }; }
+		bool RaysBound = false;                      // The rays' pipelines and binding sets were made
+		bool RaysFailed = false;                     // They could not be (reported once): the march stands in
+		uint32_t RaysPause = 0;                      // The frames until they are tried again
+		bool PlannedRays = false;                    // This frame's rays are traced if its ray tracing scene comes about (Prepare)
+		bool RayFrame = false;                       // The latest frame that recorded its light traced them
+		bool VoxelsShown = false;                    // The voxels view shows this frame: they are lit also where rays are traced
 		const nvrhi::ITexture* BoundEnvironment = nullptr;
 		bool LightBound = false;
 		bool LightCleared = false;                   // The light's textures were cleared (their first frame)

@@ -112,14 +112,18 @@ namespace Strata
 
 	// What a machine affords of global illumination (the quality row Renderer.Quality.GlobalIllumination; experimental): Off, or
 	// the world-space radiance cascades' layout for scenes whose Post Process asks for them (GlobalIllumination::ComputeLayout):
-	// Ultra is High's with the near probes (GlobalIlluminationLayout::NearProbes). The values never change meaning (the section
-	// stores their names).
+	// Ultra is High's with the near probes (GlobalIlluminationLayout::NearProbes). LowTraced, HighTraced and UltraTraced are the same
+	// layouts with their rays traced against the scene's triangles by the graphics card (GlobalIlluminationLayout::Rays); a device
+	// without ray queries draws them as Low, High and Ultra. The values never change meaning (the section stores their names).
 	enum class GlobalIlluminationLevel : uint8_t
 	{
 		Off = 0,
 		Low = 1,
 		High = 2,
-		Ultra = 3
+		Ultra = 3,
+		LowTraced = 4,
+		HighTraced = 5,
+		UltraTraced = 6
 	};
 
 	// The march of a screen-space reflection ray (Effects/ScreenSpaceReflections.comp, ScreenSpaceReflectionsSpatial.comp):
@@ -239,8 +243,11 @@ namespace Strata
 		std::optional<AntiAliasingChoice> AntiAliasingChoiceFromString(std::string_view name);
 		const char* SceneEffectChoiceToString(SceneEffectChoice choice); // "Scene", "Off"
 		std::optional<SceneEffectChoice> SceneEffectChoiceFromString(std::string_view name);
-		const char* GlobalIlluminationLevelToString(GlobalIlluminationLevel level); // "Off", "Low", "High"
+		const char* GlobalIlluminationLevelToString(GlobalIlluminationLevel level); // "Off", "Low" ... "UltraTraced"
 		std::optional<GlobalIlluminationLevel> GlobalIlluminationLevelFromString(std::string_view name);
+		// Whether a level's rays are traced by the graphics card, and the level that marches the same layout (a marched one itself).
+		bool IsTracedGlobalIllumination(GlobalIlluminationLevel level);
+		GlobalIlluminationLevel GetMarchedGlobalIllumination(GlobalIlluminationLevel level);
 		const char* LocalShadowFilterToString(LocalShadowFilter filter); // "Fixed", "LightSize"
 		std::optional<LocalShadowFilter> LocalShadowFilterFromString(std::string_view name);
 		const char* AmbientOcclusionLevelToString(AmbientOcclusionLevel level); // "Low" ... "Ultra"

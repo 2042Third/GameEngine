@@ -3068,7 +3068,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		const AssetHandle parts = harness.Context.GetAssetManager()->AddMemoryAsset(Tests::CreateCubeOfParts(1.0f, c_Parts, BuiltinAssets::DefaultMaterial), metadata);
 		Tests::AddVoxelizerBacklog(*harness.Context.GetEditScene(), parts, c_Parts, glm::vec3(0.0f, 1.0f, 1.0f));
 		harness.Run("camera.set", { { "position", { 2, 1.5, 4 } }, { "target", { 0, 0, 0 } } });
-		const nlohmann::json parameters = { { "width", 128 }, { "height", 72 }, { "overlays", false }, { "quality", "high" } };
+		nlohmann::json parameters = { { "width", 128 }, { "height", 72 }, { "overlays", false }, { "quality", "high" } };
 		nlohmann::json without;
 		harness.Capture(parameters, &without);
 		CHECK_FALSE(harness.Context.GetViewport().GetCaptureRenderer()->GetStats().GlobalIllumination);
@@ -3086,6 +3086,22 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(stats.GlobalIlluminationSettled);
 		CHECK(stats.GIQueuedRegions == 0);
 		CHECK(with["Image"]["Data"] != without["Image"]["Data"]);
+		CHECK(with["renderStats"]["globalIllumination"]["rays"] == false);
+
+		// At a traced level it waits for the scene's structures too, never showing the march that stands in for the rays; a graphics
+		// card without ray tracing marches, and has nothing to wait for.
+		harness.Run("project.setSettings", { { "section", "Renderer.Quality" }, { "value", { { "Preset", "Custom" }, { "GlobalIllumination", "HighTraced" } } } });
+		parameters.erase("quality");
+		nlohmann::json traced;
+		harness.Capture(parameters, &traced);
+		CHECK(traced["globalIlluminationSettled"] == true);
+		CHECK(traced["renderStats"]["quality"]["GlobalIllumination"] == "HighTraced");
+		CHECK(traced["renderStats"]["globalIllumination"]["rays"] == gpu.GetDevice().GetInfo().SupportsRayQuery);
+		// Its view describes the rays too.
+		parameters["debugView"] = "gi";
+		harness.Capture(parameters, &traced);
+		CHECK(traced["debugView"]["globalIllumination"]["settled"] == true);
+		CHECK(traced["debugView"]["globalIllumination"]["rays"] == gpu.GetDevice().GetInfo().SupportsRayQuery);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -3154,6 +3170,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gi["ran"] == true);
 		CHECK(gi["pending"] == false);
 		CHECK(gi["settled"] == true);
+		CHECK(gi["rays"] == false);
 		CHECK(gi["memoryMiB"].get<double>() > 0.0);
 		REQUIRE(gi["voxelLevels"].size() == 4);
 		CHECK(gi["voxelLevels"][0]["voxelSize"].get<float>() == doctest::Approx(0.1f));

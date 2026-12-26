@@ -28,7 +28,7 @@ import time
 c_ExitUsage = 2
 c_Suite = 'ReferencePictures'
 c_Scenes = ['CornellBox', 'SunRoom', 'Yard', 'Ruin', 'PuzzleRoom']
-c_Levels = ['Low', 'High', 'Ultra']
+c_Levels = ['Low', 'High', 'Ultra', 'LowTraced', 'HighTraced', 'UltraTraced']
 c_Configurations = ['Release', 'Dist', 'Debug']
 c_RepositoryDirectory = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

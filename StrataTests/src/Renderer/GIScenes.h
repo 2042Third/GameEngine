@@ -161,14 +161,31 @@ namespace Strata::Tests
 	// Include/Voxelize.slang's triangle-box test (Akenine-Moller's, touching included), on the CPU.
 	bool TriangleBoxOverlap(const glm::vec3& center, const glm::vec3& halfSize, const glm::vec3& a, const glm::vec3& b, const glm::vec3& c);
 
+	// Which tracer the GI's cases ask for: the march through the voxels, or (the run's --gi-rays) rays against the scene's triangles.
+	// Every case that names a level of the march gets the traced level of the same layout then (GetTracerLevel), so the same cases hold
+	// both; where the physics differs a case states a limit for each (PerTracer). On a device without ray queries the run would march
+	// again and is skipped (CanRunGIRays: false there, but true where the driver offers ray queries and the device lacks them, so
+	// that the cases fail; without a graphics card the cases say so).
+	void SetGIRays(bool enabled);
+	bool CanRunGIRays();
+	bool IsGIRaysRun();
+	GlobalIlluminationLevel GetTracerLevel(GlobalIlluminationLevel level);
+	template<typename T>
+	T PerTracer(T march, T rays)
+	{
+		return IsGIRaysRun() ? rays : march;
+	}
+
 	// The longest the GPU may spend on one frame's global illumination (GPU.RadianceCascades): GPU work that holds the GPU this
-	// long starves the desktop and every windowed program beside it, so a frame over it is a defect, whatever the scene.
+	// long starves the desktop and every windowed program beside it, so a frame over it is a defect, whatever the scene. Not where
+	// the processor draws (GraphicsDeviceType::Software): no desktop waits for it, and it traces for seconds.
 	constexpr float c_MaxGIFrameMilliseconds = 250.0f;
 
 	// Renders a frame of the GI's cases: opens a GPU profiler frame for it (tests call no Renderer::BeginFrame), renders, waits
 	// for the GPU and checks that the frame's GPU.RadianceCascades took at most c_MaxGIFrameMilliseconds of the GPU, other
-	// programs' work beside it not counted (Renderer/ProcessGPUTime.h). Render's result.
-	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options);
+	// programs' work beside it not counted (Renderer/ProcessGPUTime.h). Render's result. A renderer at a traced level first
+	// renders the frames until its rays trace (`waitForRays`): the frame asked for is then the first of its rays'.
+	bool RenderGIFrame(SceneRenderer& renderer, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options, bool waitForRays = true);
 
 	// Camera-relative positions of the pixels of the renderer's last image, from its reversed-Z depth (no jitter: no temporal
 	// anti-aliasing); the sky (depth 0) gets no position.

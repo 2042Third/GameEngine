@@ -89,6 +89,7 @@ namespace Strata
 		m_TemporalFrames = 0;
 		m_ExposureFrames = 0;
 		m_GIFrames = 0;
+		m_RaySceneFrames = 0;
 		m_ReflectionFrames = 0;
 		m_Rendered = false;
 		m_Readback.reset();
@@ -170,8 +171,10 @@ namespace Strata
 				|| stats.LocalShadowViewsPending > 0 || stats.ReflectionProbesPending > 0 || renderer->CountTexturesBelowWanted() > 0;
 			const bool waiting = incomplete && ++m_Frames < c_MaxFrames;
 			const bool exposureWaiting = !stats.PreExposureSettled && ++m_ExposureFrames < c_MaxExposureFrames;
-			const bool giWaiting = !stats.GlobalIlluminationSettled && ++m_GIFrames < c_MaxGIFrames;
-			if (waiting || exposureWaiting || giWaiting)
+			// A traced level settles after all its rays meet is there.
+			const bool raysWaiting = stats.GlobalIlluminationWaitsForRays && ++m_RaySceneFrames < c_MaxRaySceneFrames;
+			const bool giWaiting = !stats.GlobalIlluminationSettled && !raysWaiting && ++m_GIFrames < c_MaxGIFrames;
+			if (waiting || exposureWaiting || raysWaiting || giWaiting)
 			{
 				renderer->GetSceneRenderer().ResetHistory();
 				return;
@@ -209,6 +212,7 @@ namespace Strata
 		m_TemporalFrames = 0;
 		m_ExposureFrames = 0;
 		m_GIFrames = 0;
+		m_RaySceneFrames = 0;
 		m_ReflectionFrames = 0;
 		m_Rendered = false;
 		m_Requested = m_RequestedAgain;

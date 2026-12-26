@@ -19,7 +19,7 @@
 			]
 		},
 		{
-			"Reason": "Global illumination traces for up to ten seconds a frame on a CPU: its suites take hours, its scenes' limit of 250 ms a frame fails, and what waits for it to settle outlasts the time a case has.",
+			"Reason": "Global illumination traces for up to ten seconds a frame on a CPU: its suites take hours, and what waits for it to settle outlasts the time a case has. GPU.SceneRenderer.GISmoke runs: its smallest layout for three frames.",
 			"Suites": [
 				"GPU.SceneRenderer.GlobalIllumination*"
 			],
