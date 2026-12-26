@@ -924,9 +924,9 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(MemoryBytes(lowGI, { 3840, 2160 }, "GlobalIllumination") == 40563320);
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "GlobalIllumination") == 0);
 		// Planar reflections, for a scene with as many planes as show: the targets on the surfaces, and per plane a view of half the
-		// size (Ultra: of all of it) with its cascades and local shadows.
-		CHECK(MemoryMiB(high, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (1920ull * 1080 * 32 + 6ull * 2048 * 2048 * 4)) >> 20);
-		CHECK(MemoryMiB(ultra, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (3840ull * 2160 * 32 + 6ull * 2048 * 2048 * 4)) >> 20);
+		// size (Ultra: of all of it), the two pictures' levels rough surfaces read (from half its size on), its cascades and local shadows.
+		CHECK(MemoryMiB(high, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (1920ull * 1080 * 32 + 1920ull * 1080 * 16 / 3 + 6ull * 2048 * 2048 * 4)) >> 20);
+		CHECK(MemoryMiB(ultra, { 3840, 2160 }, "PlanarReflections") == (3840ull * 2160 * 12 + 2 * (3840ull * 2160 * 32 + 3840ull * 2160 * 16 / 3 + 6ull * 2048 * 2048 * 4)) >> 20);
 		RendererQualitySettings withoutPlanes = high;
 		withoutPlanes.PlanarReflections = PlanarReflectionsLevel::Off;
 		CHECK(MemoryBytes(withoutPlanes, { 3840, 2160 }, "PlanarReflections") == 0);

@@ -1589,7 +1589,7 @@
 		},
 		{
 			"Category": "Rendering",
-			"Description": "A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a polished wall, still water, a wet floor). It mirrors on its +Y side (the green axis); lay it on the surface. Each one in view draws the scene once more; the graphics quality says how many show at once (Planar reflections)",
+			"Description": "A flat mirror: the smooth, opaque surfaces in its rectangle reflect the whole scene, also what is off the screen (a polished wall, a wet floor, still water with an opaque material). It mirrors on its +Y side (the green axis). Each one in view draws the scene once more; the graphics quality says how many show at once (Planar reflections). Nothing shows? Put it on the surface's face, not in its middle; the material must be opaque and smoother than Max Roughness",
 			"DisplayName": "Planar Reflection",
 			"Extra": false,
 			"Flags": 0,
@@ -1644,7 +1644,7 @@
 					"Name": "MaxRoughness",
 					"Section": "Surface",
 					"Speed": 0.0,
-					"Tooltip": "Surfaces rougher than this do not take the reflection: they would blur it away",
+					"Tooltip": "Surfaces rougher than this do not take the reflection: they would blur it away. It fades out over the last 30% below",
 					"Type": "Float"
 				},
 				{
@@ -1670,7 +1670,7 @@
 					"Name": "Resolution",
 					"Section": "Cost",
 					"Speed": 0.009999999776482582,
-					"Tooltip": "Multiplies the reflection's resolution, half the view's each way (all of it at Ultra): 2 is sharp and costs most, 0.5 is enough for rough floors. The image itself is never drawn at another resolution",
+					"Tooltip": "Multiplies the reflection's resolution, half the view's each way (all of it at Ultra): below Ultra a mirror you stand in front of is soft, and 2 makes it sharp and costs most; 0.5 is enough for rough floors. The image itself is never drawn at another resolution",
 					"Type": "Float"
 				},
 				{
