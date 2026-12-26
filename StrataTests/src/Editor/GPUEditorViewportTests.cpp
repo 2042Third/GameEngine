@@ -517,6 +517,9 @@ TEST_SUITE("GPU.Editor.Viewport")
 		INFO(result["renderStats"].dump(1));
 		CHECK(result["renderStats"]["areaLights"] == 1);
 		CHECK(result["renderStats"]["areaLightShading"] == true);
+		// And the mirrors: none without one in view.
+		CHECK(result["renderStats"]["planarReflections"] == 0);
+		CHECK(result["renderStats"]["planarReflectionsFading"] == 0);
 		harness.Run("component.set", { { "entity", panel["id"] }, { "component", "RectLight" }, { "values", { { "Intensity", 0.0 } } } });
 		harness.CaptureLoaded({ { "width", 64 }, { "height", 48 } }, &result);
 		CHECK(result["renderStats"]["areaLights"] == 0);

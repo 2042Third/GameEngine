@@ -199,8 +199,8 @@ namespace Strata
 		// slots and a scratch cube: 17 MiB at 128, 68 MiB at 256, allocated only by renderers that show a probe. Captures are
 		// 1024x512 from 256-texel faces, so 256 needs no new bake.
 		uint32_t ReflectionProbeResolution = 128;
-		// Planar reflections, for scenes with planes: each plane drawn is one more view of the scene (about 180 MB and 0.35 ms at High at
-		// 3840x2160 in the Showcase; DG "Planar reflections").
+		// Planar reflections, for scenes with planes: each plane drawn is one more view of the scene (at High at 3840x2160 in the Showcase about
+		// 280 MB and 1 ms for the first and 180 MB and 0.7 ms for the second; DG "Planar reflections").
 		PlanarReflectionsLevel PlanarReflections = PlanarReflectionsLevel::One;
 		// The world-space global illumination's layout for scenes whose Post Process asks for it (experimental; Off at Low and
 		// Medium: none runs). 25 MiB at Low and 156 MiB at High per view that runs it, at any resolution

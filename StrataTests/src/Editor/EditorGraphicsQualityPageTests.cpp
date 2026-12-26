@@ -187,6 +187,11 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK(TextOf(PageKey("Cell.MaxShadowedLocalLights.Low")) == "4");
 		CHECK(TextOf(PageKey("Cell.MaxShadowedLocalLights.Ultra")) == "256");
 		CHECK(TextOf(PageKey("Cell.LocalShadowViewsPerFrame.High")) == "24");
+		// How many planes, and that all but Ultra draw them at half the size, which their looks show.
+		CHECK(TextOf(PageKey("Cell.PlanarReflections.Low")) == "1, half size");
+		CHECK(TextOf(PageKey("Cell.PlanarReflections.Medium")) == "1, half size");
+		CHECK(TextOf(PageKey("Cell.PlanarReflections.High")) == "2, half size");
+		CHECK(TextOf(PageKey("Cell.PlanarReflections.Ultra")) == "2, full size");
 	}
 
 	TEST_CASE("At 150% long titles and values wrap within their columns instead of running under the next one")
@@ -257,17 +262,17 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		// blur's: 24.2 and 96.9 MiB), the reflection probes' cubes (17.0 MiB at 128 per face, 68.0 at 256) and, at High and Ultra,
 		// global illumination's layout (233.3 MiB at every size with the sub-voxel cells a renderer keeps by default; the Ultra
 		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB). Planar reflections add their planes' views and
-		// the targets on the surfaces: 67.5, 119.6, 247.4 and 342.3 MiB at 1920 x 1080 from Low to Ultra, 186.2, 238.2, 413.5 and
-		// 793.2 at 3840 x 2160. Whole MiB, rounded down.
-		CHECK(TextOf(PageKey("Memory1080.Low")) == "133 MiB");
-		CHECK(TextOf(PageKey("Memory1080.Medium")) == "381 MiB");
-		CHECK(TextOf(PageKey("Memory1080.High")) == "1.08 GiB");
-		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.51 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Medium")) == "632 MiB");
-		CHECK(TextOf(PageKey("Memory2160.High")) == "2.46 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "3.22 GiB");
+		// the targets on the surfaces: 70.1, 122.3, 252.7 and 363.4 MiB at 1920 x 1080 from Low to Ultra, 196.7, 248.7, 434.6 and
+		// 877.6 at 3840 x 2160. Whole MiB, rounded down.
+		CHECK(TextOf(PageKey("Memory1080.Low")) == "136 MiB");
+		CHECK(TextOf(PageKey("Memory1080.Medium")) == "384 MiB");
+		CHECK(TextOf(PageKey("Memory1080.High")) == "1.09 GiB");
+		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.53 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Medium")) == "643 MiB");
+		CHECK(TextOf(PageKey("Memory2160.High")) == "2.48 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "3.3 GiB");
 		// Custom's column under High shows where a switch to Custom starts: High's values.
-		CHECK(TextOf(PageKey("Memory2160.Custom")) == "2.46 GiB");
+		CHECK(TextOf(PageKey("Memory2160.Custom")) == "2.48 GiB");
 		CHECK(ColorOf(PageKey("Memory2160.High")) == AccentMuted());
 		// The harness renders nothing on a GPU.
 		CHECK(TextOf(PageKey("GPU")) == "GPU times appear while the Scene view renders");
@@ -568,6 +573,30 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(TextOf("Inspector.DirectionalLight.ShadowQuality") == "No shadow maps: Cast Shadows is off");
 		REQUIRE(editor.Click("Inspector.DirectionalLight.ShadowQuality.Open"));
 		CHECK(editor.FramesUntil([]() { return IsDrawn(PageKey("Row.ShadowResolution")); }));
+	}
+
+	TEST_CASE("Add Component finds a component by its name, and by its description where no name has the word")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "AddComponentSearch");
+		editor.Run("entity.create", { { "name", "Floor" } });
+		editor.Context().Select(editor.Context().GetEditScene()->FindEntityByName("Floor").GetUUID());
+		editor.Frames(2);
+		REQUIRE(editor.Click("Inspector.AddComponent"));
+		editor.Frames(2);
+		CHECK(IsDrawn("Inspector.AddComponent.PlanarReflection"));
+		CHECK(IsDrawn("Inspector.AddComponent.Camera"));
+		// The filter has the keyboard. No component is called a mirror, and one says that it makes them.
+		editor.Harness.TypeText("mirror");
+		editor.Frames(2);
+		CHECK(IsDrawn("Inspector.AddComponent.PlanarReflection"));
+		CHECK_FALSE(IsDrawn("Inspector.AddComponent.Camera"));
+		// Names go first: "camera" is in many descriptions.
+		REQUIRE(editor.ReplaceText("Inspector.AddComponent.Search", "Camera"));
+		editor.Frames(2);
+		CHECK(IsDrawn("Inspector.AddComponent.Camera"));
+		CHECK_FALSE(IsDrawn("Inspector.AddComponent.PlanarReflection"));
 	}
 
 	TEST_CASE("With nothing selected the Inspector links to Graphics Quality")

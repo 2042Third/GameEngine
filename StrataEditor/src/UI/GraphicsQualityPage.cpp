@@ -62,10 +62,10 @@ namespace Strata
 		constexpr const char* c_Caption = "Every renderer of the project follows this: the editor's views (unless a view chooses its own quality), "
 			"captures and the exported game. Players can change it in the game's options (Graphics). Medium has Strata 0.6.0's costs. Nothing "
 			"here lowers the rendering resolution.";
-		constexpr const char* c_MemoryCaption = "Shadow maps, atlas, the sky's reflection map and the screen-space reflections' and motion blur's "
-			"targets of one view. Each renderer holds its own: the editor's Scene and Game views and its captures, the exported game one. Shadow "
-			"maps exist only while a light casts shadows, the sky's map only with a sky (two under the atmosphere), the reflections' and motion "
-			"blur's targets only while a scene uses them.";
+		constexpr const char* c_MemoryCaption = "Shadow maps, atlas, the sky's reflection map, the screen-space reflections' and motion blur's "
+			"targets and the planar reflections' views, of one view. Each renderer holds its own: the editor's Scene and Game views and its captures, "
+			"the exported game one. Shadow maps exist only while a light casts shadows, the sky's map only with a sky (two under the atmosphere), "
+			"the planar reflections' only in a scene with a Planar Reflection, the others' only while a scene uses them.";
 		constexpr const char* c_ChoicesCaption = "The presets leave these alone: the game's look keeps them, and players may turn them off.";
 
 		void Caption(std::string_view text, const ImVec4& color, float width)
@@ -121,6 +121,15 @@ namespace Strata
 						return fmt::format("Auto ({} / {})", below, above);
 					if (*resolution == ShadowMapResolution::AutoFine)
 						return fmt::format("Auto fine ({} / {})", below, above);
+				}
+			}
+			if (engineModel && field.Name == "PlanarReflections")
+			{
+				const std::optional<PlanarReflectionsLevel> level = RendererQuality::PlanarReflectionsLevelFromString(text);
+				if (level && *level != PlanarReflectionsLevel::Off)
+				{
+					return fmt::format("{}, {} size", RendererQuality::GetPlanarReflectionCount(*level),
+						RendererQuality::GetPlanarReflectionScale(*level) < 1.0f ? "half" : "full");
 				}
 			}
 			return text;
@@ -204,6 +213,11 @@ namespace Strata
 			row.Field = &field;
 			row.Traits = traits;
 			row.Property = UI::MakeFieldProperty(field);
+			if (field.Name == "PlanarReflections")
+			{
+				for (auto& option : row.Property.EnumValues)
+					option.DisplayName = FormatValue(field, option.Name, data.EngineModel);
+			}
 			(traits->FollowsPreset ? data.Rows : data.Choices).push_back(std::move(row));
 		}
 	}

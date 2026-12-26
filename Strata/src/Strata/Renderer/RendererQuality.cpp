@@ -159,7 +159,8 @@ namespace Strata
 		{
 			// For a scene with as many planes as the row draws (SceneRendererPlanarReflections.cpp): the pictures' and their motion's
 			// targets on the surfaces, viewport-sized (RGBA16F and two halves), and per plane a view of its own (GetReflectionQuality): its
-			// targets, about 32 bytes a pixel, its cascades and its local shadows' atlas.
+			// targets, about 32 bytes a pixel, the levels rough surfaces read (two RGBA16F from half its size on: 16 bytes of a quarter of the
+			// pixels, and a third more), its cascades and its local shadows' atlas.
 			const uint32_t planes = RendererQuality::GetPlanarReflectionCount(settings.PlanarReflections);
 			if (planes == 0)
 				return 0;
@@ -167,7 +168,8 @@ namespace Strata
 			const auto scaled = [scale](uint32_t size) { return static_cast<uint64_t>(std::max(1.0f, std::ceil(static_cast<float>(size) * scale))); };
 			const uint64_t cascade = settings.ShadowResolution == ShadowMapResolution::Size1024 ? 1024 : 2048;
 			const uint64_t atlas = std::min(settings.LocalShadowAtlasSize, 2048u);
-			const uint64_t view = scaled(output.x) * scaled(output.y) * 32 + (settings.ShadowCascades * cascade * cascade + atlas * atlas) * 4;
+			const uint64_t pixels = scaled(output.x) * scaled(output.y);
+			const uint64_t view = pixels * 32 + pixels * 16 / 3 + (settings.ShadowCascades * cascade * cascade + atlas * atlas) * 4;
 			return static_cast<uint64_t>(output.x) * output.y * (8 + 4) + planes * view;
 		}
 
@@ -941,9 +943,10 @@ namespace Strata
 				"view that shows a probe (17 MiB at 128, 68 MiB at 256 for 16 probes) and more GPU time when a probe's picture is prepared.",
 				{ "128", "256" }, std::to_string(high.ReflectionProbeResolution)));
 			section.Fields.push_back(EnumField("PlanarReflections", "Planar reflections", "How many flat mirrors, still waters and polished "
-				"floors show their whole reflection at once, in scenes that have them (Planar Reflection): One or Two of the most important in "
-				"view, drawn at half the view's size each way; TwoFull at its whole size, the sharpest. Each draws the scene once more, for GPU time "
-				"and about 180 MB of GPU memory at 3840x2160 (400 MB at TwoFull). Off shows those surfaces with the other reflections they have.",
+				"floors show their whole reflection at once, in scenes that have them (Planar Reflection): one or two, the most important in "
+				"view, drawn at half the view's size each way or at its full size, the sharpest. Each draws the scene once more: at 3840x2160 and half "
+				"size the first takes about 280 MB of GPU memory and 1 ms on a large graphics card, a second about 180 MB and 0.7 ms more. Off shows "
+				"those surfaces with the other reflections they have. In the editor the active view shows them.",
 				EnumOptions(c_PlanarReflectionsNames), PlanarReflectionsLevelToString(high.PlanarReflections)));
 			section.Fields.push_back(EnumField("GlobalIllumination", "Global illumination", "Experimental. Bounce light and sky occlusion "
 				"traced in the world around the camera, for scenes that turn it on: sunlit floors light the walls and colored surfaces tint "

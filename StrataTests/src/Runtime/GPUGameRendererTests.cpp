@@ -14,10 +14,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <functional>
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 using namespace Strata;
@@ -540,6 +542,54 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 		REQUIRE(renderer.Render(scene, target.Framebuffer, size));
 		CHECK(renderer.GetQuality().Preset == RendererQualityPreset::Medium);
 		CHECK(renderer.GetSceneRenderer().GetShadowMapSize() == 2048);
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A game shows the mirrors its scene has, as many as the player's options say")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!gpu.GetDevice().GetInfo().SupportsClipDistance)
+		{
+			MESSAGE("skipped: the device has no clip distances");
+			return;
+		}
+		SceneTestAssets assets;
+		const glm::uvec2 size(320, 180);
+		WindowTarget target(gpu.GetNvrhiDevice(), size);
+		Ref<Scene> scene = CreateRef<Scene>("Level");
+		AddNeutralPostProcess(*scene);
+		AddMesh(*scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f, 1.0f, -1.0f), "Cube");
+		scene->CreateEntity("Puddle").AddComponent<PlanarReflectionComponent>().Size = glm::vec2(6.0f);
+		Entity camera = scene->CreateEntity("Camera");
+		camera.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 1.5f, 4.0f);
+		camera.AddComponent<CameraComponent>();
+		SettingsRegistry registry;
+		REQUIRE(registry.Register(RendererQuality::MakeSection()));
+		ProjectSettingsValues values;
+		std::string error;
+		REQUIRE_MESSAGE(values.Set(RendererQuality::c_SectionId, { { "Preset", "Medium" } }, registry, &error), error);
+		GameGraphicsService graphics(&values, nullptr, &registry);
+		EngineServices::ScopedProvider<IGameGraphics> provider(graphics);
+		GameRenderer renderer;
+		// A program's renderer prepares a mirror's view beside its frames.
+		const auto renderUntil = [&](uint32_t mirrors)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+			do
+			{
+				REQUIRE(renderer.Render(scene, target.Framebuffer, size));
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			} while (renderer.GetStats().PlanarReflections != mirrors && std::chrono::steady_clock::now() < deadline);
+			return renderer.GetStats().PlanarReflections;
+		};
+		CHECK(renderUntil(1) == 1);
+		REQUIRE(graphics.SetOption("PlanarReflections", "Off"));
+		REQUIRE(renderer.Render(scene, target.Framebuffer, size));
+		CHECK(renderer.GetStats().PlanarReflections == 0);
+		REQUIRE(graphics.SetOption("PlanarReflections", "One"));
+		CHECK(renderUntil(1) == 1);
 		gpu.GetDevice().WaitForIdle();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

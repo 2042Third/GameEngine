@@ -318,6 +318,8 @@ namespace Strata
 				{ "localShadowCasters", stats.LocalShadowCasters },
 				{ "reflectionProbes", stats.ReflectionProbes },
 				{ "reflectionProbesPending", stats.ReflectionProbesPending },
+				{ "planarReflections", stats.PlanarReflections },
+				{ "planarReflectionsFading", stats.PlanarReflectionsFading },
 				{ "roomLights", stats.RoomLights },
 				{ "rooms", stats.Rooms },
 				{ "culledProxies", stats.CulledInstances },
@@ -1034,7 +1036,9 @@ namespace Strata
 			"rect lights in view, which ask for a shadow), localShadowLights (those given one: Graphics Quality's MaxShadowedLocalLights and the atlas "
 			"decide), localShadowFading (those fading the shadow they lost out), localShadowViewsDrawn (their shadow views drawn: none while nothing reaching them changed), localShadowViewsPending, "
 			"localShadowCasters, reflectionProbes (reflection probes the view shaded with), reflectionProbesPending (in view, their capture "
-			"still loading or waiting to be converted), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
+			"still loading or waiting to be converted), planarReflections (mirrors the view drew, Planar Reflection components: 0 with one in view says "
+			"that it is behind its mirror, too small, too far or still preparing, or that Graphics Quality's PlanarReflections draws none), "
+			"planarReflectionsFading (of them, those that come or go), roomLights (of reflectionProbes, the rooms whose walls each take their own light, from a baked "
 			"RoomLight), rooms (the rooms, reflection probes with Room on, tested for every pixel to keep the haze and "
 			"fog out: at most 32, 0 in clear air), culledProxies, "
 			"sizeCulledProxies (in view but below a pixel), instancesPerLod, lights, areaLights (of lights, the rect lights), areaLightShading (the forward passes used "
