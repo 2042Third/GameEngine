@@ -54,10 +54,13 @@
 		{ "Name": "EditorClips", "Suites": [ "Editor.Clip*" ], "Exclude": [ "Editor.ClipMovement*" ] },
 		{ "Name": "EditorClipMovement", "Suites": [ "Editor.ClipMovement*" ] },
 		{ "Name": "EditorCommands", "Suites": [ "Editor.Commands", "Editor.Input*", "Editor.Prefab*", "Editor.ProjectSettings", "Editor.Import*", "Editor.Viewport" ] },
+		{ "Name": "EditorBlender", "Suites": [ "Editor.Blender*" ] },
+		{ "Name": "EditorLighting", "Suites": [ "Editor.ProbeBake", "Editor.BakedProbeFiles", "Editor.Lighting", "Editor.Room*" ] },
 		{
 			"Name": "Editor",
 			"Suites": [ "Editor*" ],
-			"Exclude": [ "Editor.UI*", "Editor.Theme*", "Editor.Keymap*", "Editor.Shaping*", "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*",
+			"Exclude": [ "Editor.Blender*", "Editor.ProbeBake", "Editor.BakedProbeFiles", "Editor.Lighting", "Editor.Room*",
+				"Editor.UI*", "Editor.Theme*", "Editor.Keymap*", "Editor.Shaping*", "Editor.Recovery*", "Editor.Replay*", "Editor.DataSafety*", "Editor.Launcher*",
 				"Editor.Export*", "Editor.Scripts*", "Editor.ScriptWorkflow*", "Editor.Automation*", "Editor.FeatureTest", "Editor.ProjectMigration", "Editor.Validation",
 				"Editor.World*", "Editor.Saves", "Editor.Animation*", "Editor.Clip*", "Editor.GameFlow", "Editor.Commands", "Editor.Input*", "Editor.Prefab*",
 				"Editor.ProjectSettings", "Editor.Import*", "Editor.Viewport" ]
