@@ -11,7 +11,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <functional>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -50,34 +50,6 @@ namespace
 		} while (!renderer.GetStats().EnvironmentLighting && std::chrono::steady_clock::now() < deadline);
 		REQUIRE(renderer.GetStats().EnvironmentLighting);
 		REQUIRE(renderer.Render(scene, camera, nullptr, options));
-	}
-
-	// The light a white surface as rough as `roughness` sends from `point` toward `eye`, by its microfacets (GGX with Smith's
-	// shadowing): of 4096 directions they turn the view to, the share that `lit` holds, of those `seen` holds.
-	float IntegrateRough(const glm::vec3& point, const glm::vec3& eye, float roughness, const std::function<bool(const glm::vec3&)>& seen,
-		const std::function<bool(const glm::vec3&)>& lit)
-	{
-		constexpr int c_Steps = 64;
-		const float alpha = roughness * roughness;
-		const glm::vec3 toEye = glm::normalize(eye - point);
-		double all = 0.0;
-		double part = 0.0;
-		for (int index = 0; index < c_Steps * c_Steps; index++)
-		{
-			const float share = (static_cast<float>(index % c_Steps) + 0.5f) / static_cast<float>(c_Steps);
-			const float turn = glm::two_pi<float>() * (static_cast<float>(index / c_Steps) + 0.5f) / static_cast<float>(c_Steps);
-			const float tilt = alpha * std::sqrt(share / (1.0f - share));
-			const glm::vec3 facet = glm::normalize(glm::vec3(tilt * std::cos(turn), 1.0f, tilt * std::sin(turn)));
-			const float facing = glm::dot(toEye, facet);
-			const glm::vec3 ray = 2.0f * facing * facet - toEye;
-			if (facing <= 0.0f || ray.y <= 0.0f || !seen(ray))
-				continue;
-			const float shown = 2.0f * ray.y / (ray.y + std::sqrt(alpha * alpha + (1.0f - alpha * alpha) * ray.y * ray.y));
-			const double weight = static_cast<double>(facing) / facet.y * shown;
-			all += weight;
-			part += lit(ray) ? weight : 0.0;
-		}
-		return all > 0.0 ? static_cast<float>(part / all) : 0.0f;
 	}
 
 }
@@ -205,6 +177,8 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 			TestSkinningPoses poses;
 			Scene scene;
 			FillMirrorScene(assets, scene, poses, origin, rotation);
+			// Without its lamp the scene has room for a sharper shadow of the rect light, which would change its highlight below.
+			scene.FindEntityByName("Panel").GetComponent<RectLightComponent>().CastShadows = false;
 			Entity mirror = AddMirror(scene, origin, rotation, glm::vec2(5.0f));
 			mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
 			Entity surface = AddMirrorSurface(assets, scene, origin, rotation, glm::vec2(5.0f));
@@ -229,26 +203,48 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 			REQUIRE(reflection.State == PlanarState::Drawn);
 			const ReadbackImage shown = ReadColor(renderer.GetHDRTexture());
 			const ReadbackImage direct = RenderDirect(specification, scene, reflection, options);
-			// The mirror's highlights of the lights, which no picture holds.
+			// What the surface shows beside the picture: its highlights of the sun and of the rect light, which no picture holds, but none of
+			// the lamp's, which the mirror shows itself (it has no bulb here). The stain on the surface is lit by the lamp as ever.
 			specification.MaxPlanarReflections = 0;
-			SceneRenderer plain(specification);
-			plain.SetViewportSize(c_Size, c_Size);
-			REQUIRE(plain.Render(scene, camera, nullptr, options));
-			const ReadbackImage highlights = ReadColor(plain.GetHDRTexture());
-			int codes = 0;
+			const auto drawPlain = [&]()
+			{
+				SceneRenderer plain(specification);
+				plain.SetViewportSize(c_Size, c_Size);
+				REQUIRE(plain.Render(scene, camera, nullptr, options));
+				return ReadColor(plain.GetHDRTexture());
+			};
+			const ReadbackImage stained = drawPlain();
+			scene.FindEntityByName("Stain").SetActive(false);
+			const ReadbackImage unstained = drawPlain();
+			scene.DestroyEntity(scene.FindEntityByName("Lamp"));
+			const ReadbackImage highlights = drawPlain();
+			uint32_t stains = 0;
+			uint32_t others = 0;
 			int brightest = 0;
+			glm::uvec2 worst(0);
 			for (const glm::uvec2& pixel : pixels)
 			{
 				const glm::vec4 seen = ReadHalfTexel(shown, pixel.x, pixel.y);
-				const glm::vec4 expected = ReadHalfTexel(direct, c_Size - 1 - pixel.x, pixel.y) + ReadHalfTexel(highlights, pixel.x, pixel.y);
+				const bool isStain = ReadHalfTexel(stained, pixel.x, pixel.y) != ReadHalfTexel(unstained, pixel.x, pixel.y);
+				stains += isStain ? 1u : 0u;
+				const glm::vec4 expected = ReadHalfTexel(direct, c_Size - 1 - pixel.x, pixel.y) + ReadHalfTexel(isStain ? stained : highlights, pixel.x, pixel.y);
+				int difference = 0;
 				for (int channel = 0; channel < 3; channel++)
 				{
-					codes = std::max(codes, std::abs(GetCode(seen[channel]) - GetCode(expected[channel])));
+					difference = std::max(difference, std::abs(GetCode(seen[channel]) - GetCode(expected[channel])));
 					brightest = std::max(brightest, GetCode(expected[channel]));
 				}
+				others += difference > 1 ? 1u : 0u;
+				worst = difference > 1 ? pixel : worst;
 			}
-			CHECK(codes <= 1);
+			CAPTURE(worst.x);
+			CAPTURE(worst.y);
+			// But for a pixel where the arm goes into the mirror: there the mirrored camera looks through under the arm, which the mirror
+			// leaves out (Include/PlanarPicture.slang).
+			CHECK(others <= 1);
 			CHECK(brightest > 100);
+			CHECK(stains > 10);
+			CHECK(stains < pixels.size() / 20);
 			scene.UnregisterService<ISkinningPoses>(poses);
 		};
 		for (const GPUDrivenMode mode : { GPUDrivenMode::Auto, GPUDrivenMode::Off })
@@ -259,6 +255,71 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		}
 		for (const RendererQualityPreset preset : { RendererQualityPreset::Low, RendererQualityPreset::High, RendererQualityPreset::Ultra })
 			check(glm::vec3(0.0f), rotations[0], GPUDrivenMode::Auto, preset, preset != RendererQualityPreset::Low);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A lamp in a mirror is its bulb, without a second, blown-out highlight over it, and a rough floor keeps the highlight")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene).AmbientOcclusion = false;
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
+		// A bulb that shines with its light inside.
+		const glm::vec3 place(0.3f, 1.0f, -1.0f);
+		Entity bulb = AddMesh(scene, BuiltinAssets::SphereMesh, assets.AddMaterial(UnlitColor(glm::vec4(2.0f, 1.8f, 1.5f, 1.0f))), place, "Bulb");
+		bulb.GetComponent<TransformComponent>().Scale = glm::vec3(0.3f);
+		bulb.GetComponent<MeshRendererComponent>().CastShadows = false;
+		AddPointLight(scene, place, glm::vec3(1.0f, 0.9f, 0.75f), 5.0f, 10.0f);
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(6.0f));
+		mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+		Entity floor = AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(6.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.8f, 3.0f), glm::vec3(0.0f, 0.0f, 0.4f));
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		const auto render = [&](uint32_t planes, float roughness, SceneRenderer& renderer)
+		{
+			MaterialProperties properties = PerfectMirror();
+			properties.Roughness = roughness;
+			floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
+			floor.MarkModified<MeshRendererComponent>();
+			renderer.SetViewportSize(c_Size, c_Size);
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+			CHECK(renderer.GetStats().PlanarReflections == planes);
+			return ReadColor(renderer.GetHDRTexture());
+		};
+		SceneRenderer renderer(MirrorSpecification());
+		SceneRenderer plain(MirrorSpecification(0));
+		const ReadbackImage shown = render(1, 0.0f, renderer);
+		const ReadbackImage highlight = render(0, 0.0f, plain);
+		const ReadbackImage direct = RenderDirect(MirrorSpecification(), scene, FindReflection(renderer, mirror), options);
+		const std::vector<glm::uvec2> pixels = FindPixels(renderer, floor);
+		CHECK(pixels.size() > 4000);
+		const auto getBrightest = [&pixels](const ReadbackImage& image)
+		{
+			float brightest = 0.0f;
+			for (const glm::uvec2& pixel : pixels)
+				brightest = std::max(brightest, ReadHalfTexel(image, pixel.x, pixel.y).x);
+			return brightest;
+		};
+		float largest = 0.0f;
+		for (const glm::uvec2& pixel : pixels)
+			largest = std::max(largest, std::abs(ReadHalfTexel(shown, pixel.x, pixel.y).x - ReadHalfTexel(direct, c_Size - 1 - pixel.x, pixel.y).x));
+		CHECK(largest < 0.02f);
+		CHECK(getBrightest(shown) == doctest::Approx(2.0f).epsilon(0.01));
+		CHECK(getBrightest(highlight) > 20.0f); // What a mirror without a picture has in its place
+
+		// A blurred picture of a bulb is no highlight: from a roughness of 0.15 the light draws it as without a plane.
+		const ReadbackImage rough = render(1, 0.3f, renderer);
+		const ReadbackImage roughHighlight = render(0, 0.3f, plain);
+		float least = std::numeric_limits<float>::max();
+		for (const glm::uvec2& pixel : pixels)
+			least = std::min(least, ReadHalfTexel(rough, pixel.x, pixel.y).x - ReadHalfTexel(roughHighlight, pixel.x, pixel.y).x);
+		CHECK(least > -0.01f);
+		CHECK(getBrightest(roughHighlight) > 0.5f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -376,6 +437,13 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		image = render();
 		CHECK(weightAt(image, 0.0f, 0.0f) > 0.99f);
 		plane.BlendDistance = 0.0f;
+		// Toward its greatest distance the whole of it fades.
+		plane.MaxDistance = 8.0f / 0.9f;
+		image = render();
+		CHECK(FindReflection(renderer, mirror).Fade == doctest::Approx(0.5f).epsilon(0.01));
+		CHECK(weightAt(image, 0.0f, 0.0f) == doctest::Approx(FindReflection(renderer, mirror).Fade).epsilon(0.01));
+		CHECK(weightAt(image, 1.9f, 2.9f) == doctest::Approx(FindReflection(renderer, mirror).Fade).epsilon(0.01));
+		plane.MaxDistance = std::numeric_limits<float>::infinity();
 
 		// Off the plane: whole up to three quarters of Thickness, none from it.
 		plane.Thickness = 0.1f;
@@ -430,109 +498,6 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("A rough surface blurs the reflection as its microfacets do: drawn out toward the eye, and sharp where things touch it")
-	{
-		GPUContext gpu;
-		REQUIRE(gpu.IsValid());
-		if (SkipWithoutClipDistances(gpu))
-			return;
-		SceneTestAssets assets;
-		Scene scene;
-		AddNeutralPostProcess(scene);
-		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
-		// A white wall 6 m away over a black floor, whole and cut by an edge: the reflection of the one against that of the other is the
-		// share of the light that comes from beyond the edge.
-		constexpr float c_WallZ = 6.0f;
-		constexpr float c_Reach = 60.0f;
-		Entity wall = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(glm::vec4(1.0f))), glm::vec3(0.0f), "Wall");
-		const auto cut = [&wall](const glm::vec2& least)
-		{
-			TransformComponent& transform = wall.GetComponent<TransformComponent>();
-			transform.Scale = glm::vec3(c_Reach - least.x, c_Reach - least.y, 0.001f);
-			transform.Translation = glm::vec3(0.5f * (c_Reach + least.x), 0.5f * (c_Reach + least.y), c_WallZ);
-			wall.MarkModified<TransformComponent>();
-		};
-		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(40.0f));
-		mirror.GetComponent<PlanarReflectionComponent>().MaxRoughness = 1.0f;
-		Entity floor = AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(40.0f));
-		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, -3.0f), glm::vec3(0.0f, 0.0f, 2.5f));
-		SceneRenderOptions options;
-		options.PreExposure = 1.0f;
-		const glm::mat4 toWorld = glm::inverse(camera.Projection * camera.View);
-		for (const float scale : { 1.0f, 0.5f })
-		{
-			SceneRendererSpecification specification = MirrorSpecification();
-			specification.PlanarReflectionScale = scale;
-			SceneRenderer renderer(specification);
-			renderer.SetViewportSize(c_Size, c_Size);
-			for (const float roughness : { 0.1f, 0.2f, 0.35f })
-			{
-				MaterialProperties properties = PerfectMirror();
-				properties.Roughness = roughness;
-				floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(properties);
-				floor.MarkModified<MeshRendererComponent>();
-				const auto render = [&](const glm::vec2& least)
-				{
-					cut(least);
-					REQUIRE(renderer.Render(scene, camera, nullptr, options));
-					REQUIRE(FindReflection(renderer, mirror).State == PlanarState::Drawn);
-					return ReadColor(renderer.GetHDRTexture());
-				};
-				const ReadbackImage whole = render(glm::vec2(-c_Reach, 0.0f));
-				// Across the view and along it, high on the wall and at its foot.
-				for (const glm::vec2 least : { glm::vec2(-c_Reach, 2.0f), glm::vec2(-c_Reach, 0.3f), glm::vec2(0.2f, 0.0f) })
-				{
-					const ReadbackImage image = render(least);
-					double squares = 0.0;
-					double sharpSquares = 0.0; // Of a reflection without blur
-					float largest = 0.0f;
-					uint32_t count = 0;
-					uint32_t between = 0;
-					for (uint32_t y = 0; y < c_Size; y += 3)
-					{
-						for (uint32_t x = 1; x < c_Size; x += 8)
-						{
-							const glm::vec2 ndc((static_cast<float>(x) + 0.5f) / c_Size * 2.0f - 1.0f, 1.0f - (static_cast<float>(y) + 0.5f) / c_Size * 2.0f);
-							const glm::vec4 through = toWorld * glm::vec4(ndc, 0.5f, 1.0f);
-							const glm::vec3 view = glm::vec3(through) / through.w - camera.Position;
-							const glm::vec3 point = camera.Position - view * (camera.Position.y / view.y);
-							if (view.y >= 0.0f || point.z > c_WallZ - 0.1f)
-								continue; // The wall itself, and what lies past it
-							const auto beyond = [&](const glm::vec3& ray, const glm::vec2& edge)
-							{
-								const glm::vec3 hit = point + ray * ((c_WallZ - point.z) / ray.z);
-								return ray.z > 0.0f && hit.x > edge.x && hit.y > edge.y && hit.x < c_Reach && hit.y < c_Reach;
-							};
-							const float expected = IntegrateRough(point, camera.Position, roughness, [&](const glm::vec3& ray) { return beyond(ray, glm::vec2(-c_Reach, 0.0f)); },
-								[&](const glm::vec3& ray) { return beyond(ray, least); });
-							const float full = ReadHalfTexel(whole, x, y).x;
-							REQUIRE(full > 0.1f);
-							const float difference = std::abs(ReadHalfTexel(image, x, y).x / full - expected);
-							squares += difference * difference;
-							const glm::vec3 mirrored = glm::normalize(view * glm::vec3(1.0f, -1.0f, 1.0f));
-							const float sharp = (beyond(mirrored, least) ? 1.0f : 0.0f) - expected;
-							sharpSquares += sharp * sharp;
-							largest = std::max(largest, difference);
-							between += expected > 0.05f && expected < 0.95f ? 1u : 0u;
-							count++;
-						}
-					}
-					REQUIRE(count > 300);
-					const double error = std::sqrt(squares / count);
-					const double sharpError = std::sqrt(sharpSquares / count);
-					MESSAGE("roughness ", roughness, " at scale ", scale, ", the wall from (", least.x, ", ", least.y, "): error ", error, ", at most ", largest, ", without blur ",
-						sharpError, "; ", between, " of ", count, " points between");
-					// Eight reads for the whole lobe: the rougher, the coarser.
-					CHECK(error < (roughness > 0.3f ? 0.08 : 0.05));
-					CHECK(largest < (roughness > 0.3f ? 0.5f : 0.25f));
-					if (between > 100)
-						CHECK(error < 0.5 * sharpError);
-				}
-			}
-		}
-		CHECK(gpu.GetNewErrorCount() == 0);
-	}
-
 	TEST_CASE("A thing is as dark at its foot in the mirror as beside it: the mirror's surface occludes though its view leaves it out")
 	{
 		GPUContext gpu;
@@ -554,7 +519,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		constexpr uint32_t c_Large = 480;
 		SceneRenderOptions options;
 		options.PreExposure = 1.0f;
-		for (const float eyeHeight : { 1.2f, 3.5f })
+		for (const float eyeHeight : { 1.2f, 3.5f, 6.0f })
 		{
 			for (const RendererQualityPreset preset : { RendererQualityPreset::Medium, RendererQualityPreset::Ultra }) // Without and with the depth's levels
 			{
@@ -586,7 +551,8 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 					const float direct = valueAt(height);
 					const float mirrored = valueAt(-height);
 					MESSAGE("eye ", eyeHeight, " occlusion quality ", static_cast<int>(specification.Quality.AmbientOcclusionQuality), ", ", height, " m up: ", direct, ", in the mirror ", mirrored);
-					CHECK(mirrored == doctest::Approx(direct).epsilon(0.1));
+					// At the foot the mirrored view knows the floor by a closed form alone; above it nothing darkens either.
+					CHECK(mirrored == doctest::Approx(direct).epsilon(height > 0.65f ? 0.02 : 0.1));
 				}
 			}
 		}
@@ -732,111 +698,6 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		CHECK(countMatches(0.0f) > 0.99f);
 		plane.Distortion = 0.5f;
 		CHECK(countMatches(sign * 0.5f) > 0.99f);
-		CHECK(gpu.GetNewErrorCount() == 0);
-	}
-
-	TEST_CASE("The plane owns the pixels it shows whole, and elsewhere what it leaves goes to screen-space reflections, then to the probes and the sky")
-	{
-		GPUContext gpu;
-		REQUIRE(gpu.IsValid());
-		if (SkipWithoutClipDistances(gpu))
-			return;
-		SceneTestAssets assets;
-		Scene scene;
-		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
-		postProcess.ScreenSpaceReflectionsMaxRoughness = 1.0f;
-		postProcess.ScreenSpaceReflectionsIntensity = 1.0f;
-		SkyLightComponent& sky = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
-		sky.Source = SkyLightSource::Procedural;
-		sky.ZenithColor = glm::vec3(0.1f, 0.2f, 0.4f);
-		sky.HorizonColor = glm::vec3(0.1f, 0.2f, 0.4f);
-		Entity wall = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(glm::vec4(0.9f, 0.5f, 0.1f, 1.0f))), glm::vec3(0.0f, 1.0f, -3.5f), "Wall");
-		wall.GetComponent<TransformComponent>().Scale = glm::vec3(8.0f, 2.0f, 1.0f);
-		Entity mirror = AddMirror(scene, glm::vec3(-1.5f, 0.0f, 0.0f), c_Flat, glm::vec2(3.0f, 6.0f)); // The left half of the floor
-		mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 1.0f;
-		AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(6.0f));
-		const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.0f, 5.0f), glm::vec3(0.0f, 0.0f, -0.5f));
-		for (const ReflectionsQuality quality : { ReflectionsQuality::Checkerboard, ReflectionsQuality::Spatial })
-		{
-			CAPTURE(static_cast<int>(quality));
-			const bool temporal = quality == ReflectionsQuality::Checkerboard; // It traces only where the TAA keeps a history
-			postProcess.AntiAliasing = temporal;
-			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
-			const auto render = [&](bool planes, bool screen)
-			{
-				SceneRendererSpecification specification = MirrorSpecification(planes ? 1 : 0);
-				specification.TemporalAntiAliasing = temporal;
-				specification.Quality.Reflections = quality;
-				postProcess.ScreenSpaceReflections = screen;
-				SceneRenderer renderer(specification);
-				renderer.SetViewportSize(c_Size, c_Size);
-				SceneRenderOptions options;
-				options.PreExposure = 1.0f;
-				for (int frame = 0; frame < 4; frame++)
-					REQUIRE(renderer.Render(scene, camera, nullptr, options));
-				CHECK(renderer.GetStats().ScreenSpaceReflections == screen);
-				CHECK(renderer.GetStats().PlanarReflections == (planes ? 1u : 0u));
-				return ReadColor(renderer.GetHDRTexture());
-			};
-			const ReadbackImage both = render(true, true);
-			const ReadbackImage planeOnly = render(true, false);
-			const ReadbackImage screenOnly = render(false, true);
-			const ReadbackImage neither = render(false, false);
-			const auto alike = [](const glm::vec4& a, const glm::vec4& b, float tolerance) { return glm::all(glm::lessThan(glm::abs(glm::vec3(a - b)), glm::vec3(tolerance))); };
-			uint32_t owned = 0;
-			uint32_t outside = 0;
-			uint32_t traced = 0;
-			float worstBlend = 0.0f;
-			for (float z = -2.4f; z < 2.4f; z += 0.1f)
-			{
-				for (float x = -2.9f; x < 2.9f; x += 0.1f)
-				{
-					CAPTURE(x);
-					CAPTURE(z);
-					const std::optional<glm::uvec2> found = FindPixel(camera, glm::vec3(x, 0.0f, z), c_Size, c_Size);
-					if (!found)
-						continue;
-					const glm::uvec2 pixel = *found;
-					const auto at = [&pixel](const ReadbackImage& image) { return ReadHalfTexel(image, pixel.x, pixel.y); };
-					if (x > 0.1f)
-					{
-						// Beyond the rectangle nothing knows of it.
-						CHECK(alike(at(both), at(screenOnly), 0.0f + 1e-6f));
-						outside++;
-						traced += alike(at(screenOnly), at(neither), 0.01f) ? 0 : 1;
-					}
-					else if (x > -1.9f && x < -1.1f && std::abs(z) < 1.9f)
-					{
-						CHECK(alike(at(both), at(planeOnly), 1e-6f)); // Whole: no other reflection shows
-						owned++;
-					}
-					else if (x < -0.05f)
-					{
-						// Between: the plane's share and the rest of what the pixel had without it.
-						const glm::vec4 mixed = at(both);
-						glm::vec4 low = at(planeOnly);
-						glm::vec4 high = low;
-						for (int neighbor = 0; neighbor < 9; neighbor++) // The trace shows the wall's edge a pixel elsewhere than the plane
-						{
-							const glm::uvec2 other(glm::clamp(glm::ivec2(pixel) + glm::ivec2(neighbor % 3 - 1, neighbor / 3 - 1), glm::ivec2(0), glm::ivec2(c_Size - 1)));
-							for (const ReadbackImage* image : { &planeOnly, &screenOnly })
-							{
-								const glm::vec4 value = ReadHalfTexel(*image, other.x, other.y);
-								low = glm::min(low, value);
-								high = glm::max(high, value);
-							}
-						}
-						for (int channel = 0; channel < 3; channel++)
-							worstBlend = std::max({ worstBlend, low[channel] - mixed[channel], mixed[channel] - high[channel] });
-					}
-				}
-			}
-			CHECK(owned > 200);
-			CHECK(outside > 1000);
-			CHECK(traced > 200); // The trace does find the wall
-			MESSAGE("the blend leaves what the two show by at most ", worstBlend);
-			CHECK(worstBlend < 0.03f);
-		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

@@ -323,6 +323,45 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Views")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A picture has motion vectors only where the frame before showed the same plane of the same things")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		Corridor corridor;
+		Scene& scene = *corridor.Contents;
+		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+		postProcess.AntiAliasing = true;
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+		SceneRendererSpecification specification = MirrorSpecification(1);
+		specification.TemporalAntiAliasing = true;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		const auto hasMotion = [&](Entity mirror)
+		{
+			REQUIRE(renderer.Render(scene, corridor.Camera));
+			const PlanarReflection reflection = FindReflection(renderer, mirror);
+			REQUIRE(reflection.State == PlanarState::Drawn);
+			CHECK(renderer.GetStats().PlanarViews == 1);
+			return reflection.Motion != nullptr;
+		};
+		corridor.Left.GetComponent<PlanarReflectionComponent>().Priority = 1;
+		CHECK_FALSE(hasMotion(corridor.Left)); // The first frame
+		CHECK(hasMotion(corridor.Left));
+		CHECK(hasMotion(corridor.Left));
+		// The view goes to the other plane, whose frame before nobody drew.
+		corridor.Right.GetComponent<PlanarReflectionComponent>().Priority = 2;
+		CHECK_FALSE(hasMotion(corridor.Right));
+		CHECK(hasMotion(corridor.Right));
+		// So many things appear that the instances' buffers grow, and what they held comes over later in the frame.
+		for (int index = 0; index < 5000; index++)
+			AddMesh(scene, BuiltinAssets::CubeMesh, AssetHandle(), glm::vec3(0.0f, 0.5f, -20.0f - static_cast<float>(index)), "Late");
+		CHECK_FALSE(hasMotion(corridor.Right));
+		CHECK(hasMotion(corridor.Right));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The picture's size follows the scale and the component's Resolution, its fade the distance, and its depth gives back the world")
 	{
 		GPUContext gpu;

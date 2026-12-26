@@ -121,7 +121,8 @@ namespace Strata
 			// w its angular radius (0: no disk); rgb its illuminance at the ground in lux, through the atmosphere.
 			glm::vec4 SunDiskDirection;
 			glm::vec4 SunDiskColor;
-			// x: 1 when the frame has reflections of its own (SRV 18: its planar ones, the traced screen-space ones, or both); y: 1 when the forward pass joins global
+			// x: above 0 when the frame has reflections of its own (SRV 18): 1 the traced screen-space ones, 2 planar ones too or alone, whose
+			// planes SRV 23 holds; y: 1 when the forward pass joins global
 			// illumination's field into the diffuse indirect light (the scene asked, the field is used: b3 and SRV 35), z: the
 			// scene's GI intensity (0 to 4); w: the alpha^2 the directional light's disk adds to its highlight's lobe
 			// (GetSunLobeAlpha2; 0 without a directional light).
@@ -648,8 +649,9 @@ namespace Strata
 			// the last level a parameter it optimizes the pipeline within seconds, and the walk of the First Person sample costs 0.85
 			// to 0.95 ms at 3840x2160 and High instead of 1.18 (RTX 5090, driver 621.01, 2026-12-24).
 			uint32_t LastDepthLevel;
+			float MostVisibility; // The most a pixel writes before the denoiser: 1, or above it where the denoiser holds the mean to 1
 		};
-		static_assert(sizeof(AOParameters) == 36);
+		static_assert(sizeof(AOParameters) == 40);
 		// Ambient occlusion's radius on screen, as fractions of the viewport's height: a far surface keeps at least 0.3% (6.5
 		// pixels at 2160 rows: distant creases keep a line), a near one at most 12% (259 pixels at 2160 rows; 0.6.0 capped it at
 		// 256 pixels at every size), so its cost and look do not depend on the resolution.
@@ -722,7 +724,7 @@ namespace Strata
 			glm::vec4 Limits; // PlanarReflectionComponent's x: BlendDistance, y: Thickness, z: MaxRoughness, w: Distortion
 			glm::vec4 Size;   // xy: the picture's texels, zw: 1 / size
 			glm::vec4 Shown;  // x: PlanarReflection::Fade, y: 1 when the picture has motion vectors that say where it was a frame ago,
-			                  // z: the blurred picture's levels (0: none)
+			                  // z: the levels of the blurred picture (0: none)
 			// Of a picture with motion vectors: a position by the plane (relative to this frame's camera) to the clip space of the
 			// previous frame's view, by where the plane was then, and that frame's camera seen from the plane as it is.
 			glm::mat4 PreviousViewProjection;
@@ -735,6 +737,12 @@ namespace Strata
 			PlanarSurfaceData Planes[c_MaxPlanarSurfaces];
 		};
 		static_assert(sizeof(PlanarSurfaceBuffer) == 16 + c_MaxPlanarSurfaces * sizeof(PlanarSurfaceData));
+		constexpr float c_NoReflectedMotion = 1000.0f; // Include/PlanarMotion.slang's ST_NO_REFLECTED_MOTION
+		// Effects/PlanarPicture.comp's push constants.
+		struct PlanarPictureParameters
+		{
+			uint32_t Plane; // Of PlanarSurfaceBuffer::Planes
+		};
 
 		// Overlay/Grid.frag
 		struct GridParameters

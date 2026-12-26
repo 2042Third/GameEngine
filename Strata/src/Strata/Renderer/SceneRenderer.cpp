@@ -426,6 +426,7 @@ namespace Strata
 			// The motion history's instances and joint matrices (SceneRenderOptions::MotionVectors): the previous frame's.
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(20),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(21),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(23), // The planes the frame shows (RenderData::PlanarSurfaceBuffer, Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(27),          // The atmosphere's sky-view table (Include/Atmosphere.slang)
 			nvrhi::BindingLayoutItem::Texture_SRV(28),          // The sun's screen-space shadow mask (Scene/Forward.frag)
 			nvrhi::BindingLayoutItem::Texture_SRV(29),          // Aerial perspective's volume (Include/AerialPerspective.slang)
@@ -1207,6 +1208,8 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(19, sceneColor),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(20, previousInstances),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(21, previousPalette),
+				// Read only in frames that show planes, which is when SRV 18 changes too.
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(23, m_PlanarFrame ? m_PlanarSurfaceBuffer : m_LightBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(27, skyView),
 				nvrhi::BindingSetItem::Texture_SRV(28, boundMask),
 				nvrhi::BindingSetItem::Texture_SRV(29, aerialVolume, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D),
@@ -3715,7 +3718,7 @@ namespace Strata
 				frame.PreviousViewProjection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * frame.PreviousViewProjection;
 		}
 		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
-		frame.ReflectionParams = glm::vec4(m_ReflectionFrame || m_PlanarFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
+		frame.ReflectionParams = glm::vec4(m_PlanarFrame ? 2.0f : m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);
 		frame.CameraForward = glm::vec4(glm::length(forward) > 1e-6f ? glm::normalize(forward) : glm::vec3(0.0f, 0.0f, -1.0f), camera.Orthographic ? 1.0f : 0.0f);
@@ -3884,7 +3887,7 @@ namespace Strata
 			degraded = true;
 		GatherDraws(renderScene, camera, !m_GPUDrivenFrame);
 		// Glass reads a copy of the frame before its transparent surfaces; without one it would show black behind it.
-		if ((m_GlassBatchCount > 0 || m_Lent.Mirrored) && !EnsureSceneColorResources())
+		if (m_GlassBatchCount > 0 && !EnsureSceneColorResources())
 			degraded = true;
 		GatherShadowDraws(renderScene, camera, frame, !m_GPUDrivenFrame);
 		GatherLocalShadowDraws(renderScene, !m_GPUDrivenFrame);
@@ -4414,12 +4417,6 @@ namespace Strata
 			m_Stats.RequestsByVisibility = assetStats.Requested;
 			m_Stats.PrefetchRequests = assetStats.Prefetched;
 			m_Stats.GetAssetCalls = assetStats.GetAssetCalls;
-			if (m_Lent.Mirrored && m_SceneColorTexture)
-			{
-				commandList->beginMarker("BlurredPicture");
-				CopySceneColor(commandList); // Again where glass read it: with everything that was drawn since
-				commandList->endMarker();
-			}
 			gpuTimer.End();
 			commandList->endMarker();
 			commandList->close();

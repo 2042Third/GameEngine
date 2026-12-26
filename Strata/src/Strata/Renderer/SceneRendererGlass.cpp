@@ -106,7 +106,7 @@ namespace Strata
 		if (!texture || sets.size() != levels)
 		{
 			// What was made goes with this scope (no command list used it yet): the next frame that draws glass tries again.
-			m_Errors.Report(fmt::format("failed to create the scene-color copy for a {}x{} viewport; glass shows black behind it, and rough surfaces a mirror's picture sharp", m_ViewportSize.x,
+			m_Errors.Report(fmt::format("failed to create the scene-color copy for a {}x{} viewport; glass shows black behind it", m_ViewportSize.x,
 				m_ViewportSize.y));
 			return false;
 		}

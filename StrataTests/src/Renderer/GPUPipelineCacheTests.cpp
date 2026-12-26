@@ -6,6 +6,7 @@
 #include "Strata/Core/JobSystem.h"
 #include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
+#include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
 #include <atomic>
@@ -166,6 +167,86 @@ TEST_SUITE("GPU.Renderer.PipelineCache")
 				other.renderState.depthStencilState.setDepthFunc(function);
 				leaving.PrepareGraphicsPipeline(other, depth32);
 				CHECK(cache.GetGraphicsPipeline(other, depth32));
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A prepared compute pipeline is compiled once, on a worker")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_Workers = 2;
+		ScopedJobSystem jobs(c_Workers, 1);
+		PipelineCache cache(gpu.GetNvrhiDevice());
+		// One small pass, whose layouts hold a different number of textures it does not read: each another pipeline.
+		const auto getPass = [&cache](uint32_t unused)
+		{
+			nvrhi::BindingLayoutDesc layout;
+			layout.visibility = nvrhi::ShaderType::Compute;
+			layout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0), nvrhi::BindingLayoutItem::Texture_SRV(2), nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::MotionBlurParameters)) };
+			for (uint32_t texture = 0; texture < unused; texture++)
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(60 + texture));
+			nvrhi::ComputePipelineDesc desc;
+			desc.CS = Renderer::GetShaderLibrary().Get("PostProcess/MotionBlurNeighbors.comp");
+			REQUIRE(desc.CS);
+			desc.bindingLayouts = { cache.GetBindingLayout(layout) };
+			REQUIRE(desc.bindingLayouts[0]);
+			return desc;
+		};
+		const nvrhi::ComputePipelineDesc desc = getPass(0);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (!cache.PrepareComputePipeline(desc) && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		REQUIRE(cache.PrepareComputePipeline(desc));
+		CHECK(cache.GetPrepareRequestCount() >= 2);
+		const nvrhi::ComputePipelineHandle pipeline = cache.GetComputePipeline(desc);
+		CHECK(pipeline);
+		CHECK(cache.GetComputePipeline(desc) == pipeline);
+		CHECK(cache.GetCreatedCounts().ComputePipelines == 1);
+
+		// While every worker is busy nothing compiles, and the caller goes on.
+		const nvrhi::ComputePipelineDesc other = getPass(1);
+		std::atomic<uint32_t> busy = 0;
+		std::atomic<bool> finish = false;
+		std::vector<JobHandle> blockers;
+		for (uint32_t worker = 0; worker < c_Workers; worker++)
+		{
+			blockers.push_back(JobSystem::Submit([&busy, &finish]()
+			{
+				busy++;
+				finish.wait(false);
+			}));
+		}
+		while (busy < c_Workers && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const bool occupied = busy == c_Workers;
+		CHECK(occupied);
+		if (occupied)
+		{
+			CHECK_FALSE(cache.PrepareComputePipeline(other));
+			CHECK_FALSE(cache.PrepareComputePipeline(other));
+			// One asked for while it is on its way is not made twice.
+			CHECK(cache.GetComputePipeline(other));
+			CHECK(cache.GetCreatedCounts().ComputePipelines == 2);
+			CHECK(cache.PrepareComputePipeline(other));
+
+			// A cache that goes takes what waits for a worker with it.
+			PipelineCache leaving(gpu.GetNvrhiDevice());
+			CHECK_FALSE(leaving.PrepareComputePipeline(desc));
+		}
+		finish = true;
+		finish.notify_all();
+		JobSystem::WaitAll(blockers);
+
+		// And one that goes while a worker compiles waits for it; the main thread makes others meanwhile.
+		{
+			PipelineCache leaving(gpu.GetNvrhiDevice());
+			for (uint32_t unused = 2; unused < 6; unused++)
+			{
+				leaving.PrepareComputePipeline(getPass(unused));
+				CHECK(cache.GetComputePipeline(getPass(unused)));
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);

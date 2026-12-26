@@ -10,6 +10,7 @@
 #include "Strata/Renderer/ShaderLibrary.h"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +18,7 @@
 // Planar reflections on surfaces (DeveloperGuide "Planar reflections"): in a frame that shows a plane the prepass writes the surface
 // target, and a compute pass lays the planes' pictures on the surfaces that take them (Effects/PlanarSurfaces.comp), at full
 // resolution, in a target of its own that the forward pass reads as it reads screen-space reflections (SRV 18). Those join it where
-// a plane's weight leaves them room (Effects/PlanarSurfacesMerge.comp). SceneRendererPlanarReflections.cpp draws the pictures.
+// the planes leave them room (Effects/PlanarSurfacesMerge.comp). SceneRendererPlanarReflections.cpp draws the pictures.
 
 namespace Strata
 {
@@ -29,6 +30,9 @@ namespace Strata
 		constexpr nvrhi::Format c_PlanarSurfaceFormat = nvrhi::Format::RGBA16_FLOAT;
 		constexpr nvrhi::Format c_PlanarMotionFormat = nvrhi::Format::R32_UINT; // Two halves
 		constexpr uint32_t c_GroupSize = 8;
+		// PlanarReflection::Blurred and Nearness, whose alpha is the share of a texel that belongs to the mirror.
+		constexpr nvrhi::Format c_PictureLevelFormat = nvrhi::Format::RGBA16_FLOAT;
+		constexpr uint32_t c_MaxPictureLevels = 8; // The last 256 of the picture's texels wide
 
 		static_assert(RenderData::c_MaxPlanarSurfaces == SceneRendererSpecification::c_MaxPlanarReflections);
 
@@ -50,9 +54,10 @@ namespace Strata
 			};
 			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
 				layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(28 + slot));
-			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
+			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
 				layout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(40 + slot));
 			layout.addItem(nvrhi::BindingLayoutItem::Sampler(8));
+			layout.addItem(nvrhi::BindingLayoutItem::Sampler(9));
 			layout.addItem(nvrhi::BindingLayoutItem::Texture_UAV(0));
 			nvrhi::BindingLayoutDesc movingLayout = layout;
 			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
@@ -62,14 +67,43 @@ namespace Strata
 			nvrhi::BindingLayoutDesc mergeLayout;
 			mergeLayout.visibility = nvrhi::ShaderType::Compute;
 			mergeLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
 				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
 				nvrhi::BindingLayoutItem::Sampler(8),
 				nvrhi::BindingLayoutItem::Texture_UAV(0)
+			};
+			nvrhi::BindingLayoutDesc pictureLayout;
+			pictureLayout.visibility = nvrhi::ShaderType::Compute;
+			pictureLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_SRV(32),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(1),
+				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::PlanarPictureParameters))
+			};
+			nvrhi::BindingLayoutDesc levelLayout;
+			levelLayout.visibility = nvrhi::ShaderType::Compute;
+			levelLayout.bindings = {
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_SRV(32),
+				nvrhi::BindingLayoutItem::Sampler(8),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(1)
 			};
 			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 			m_PlanarSurfaceShaders = { shaders.Get("Effects/PlanarSurfaces.comp"), shaders.Get("Effects/PlanarSurfacesMotion.comp") };
 			m_PlanarMergeShader = shaders.Get("Effects/PlanarSurfacesMerge.comp");
 			m_PlanarTemporalShader = shaders.Get("PostProcess/TAAPlanar.comp");
+			m_PlanarPictureShaders = { shaders.Get("Effects/PlanarPicture.comp"), shaders.Get("Effects/PlanarPictureDownsample.comp") };
+			m_PlanarPictureLayouts = { pipelines.GetBindingLayout(pictureLayout), pipelines.GetBindingLayout(levelLayout) };
 			m_PlanarSurfaceLayouts = { pipelines.GetBindingLayout(layout), pipelines.GetBindingLayout(movingLayout) };
 			m_PlanarMergeLayout = pipelines.GetBindingLayout(mergeLayout);
 			// The resolve's own (SceneRenderer::Initialize), and what tells it of the reflections.
@@ -78,7 +112,8 @@ namespace Strata
 				temporalLayout.addItem(nvrhi::BindingLayoutItem::Texture_SRV(slot));
 			m_PlanarTemporalLayout = pipelines.GetBindingLayout(temporalLayout);
 			ST_CORE_VERIFY(m_PlanarSurfaceShaders[0] && m_PlanarSurfaceShaders[1] && m_PlanarMergeShader && m_PlanarTemporalShader && m_PlanarSurfaceLayouts[0]
-				&& m_PlanarSurfaceLayouts[1] && m_PlanarMergeLayout && m_PlanarTemporalLayout,
+				&& m_PlanarSurfaceLayouts[1] && m_PlanarMergeLayout && m_PlanarTemporalLayout && m_PlanarPictureShaders[0] && m_PlanarPictureShaders[1]
+				&& m_PlanarPictureLayouts[0] && m_PlanarPictureLayouts[1],
 				"SceneRenderer: the planar reflections' shaders are missing");
 		}
 		const bool moving = m_TemporalFrame;
@@ -120,10 +155,9 @@ namespace Strata
 		if (!m_PlanarSurfacePipelines[moving ? 1 : 0])
 		{
 			bool ready = pipelines.PrepareComputePipeline(GetPlanarSurfaceDesc(moving));
-			// The mirrored views' own: what blurs their pictures, and the occlusion by the mirror's surface.
-			CreateSceneColorLayout();
-			ready = pipelines.PrepareComputePipeline(GetSceneColorDesc()) && ready;
-			ready = pipelines.PrepareComputePipeline(GetClippedDenoiseDesc()) && ready;
+			ready = pipelines.PrepareComputePipeline(GetPlanarPictureDesc(false)) && ready;
+			ready = pipelines.PrepareComputePipeline(GetPlanarPictureDesc(true)) && ready;
+			ready = pipelines.PrepareComputePipeline(GetClippedDenoiseDesc()) && ready; // The mirrored views' own: the occlusion by the mirror's surface
 			ready = pipelines.PrepareComputePipeline(GetPlanarMergeDesc()) && ready;
 			ready = (!moving || pipelines.PrepareComputePipeline(GetPlanarTemporalDesc())) && ready;
 			if (!ready)
@@ -132,8 +166,8 @@ namespace Strata
 		}
 		if (m_PlanarSurfaceForms != (m_MotionFrame ? SurfaceForms::Moving : SurfaceForms::Still))
 		{
-			if (m_RenderCount <= m_PlanarSceneRender)
-				return false; // Nothing is known of what a scene needs before a frame of it
+			if (m_RenderCount <= *m_PlanarFormRenders[m_MotionFrame ? 1 : 0])
+				return false;
 			bool ready = true;
 			for (const auto& [key, pipeline] : m_ScenePipelines)
 				ready = PrepareSurfaceTwin(key) && ready;
@@ -170,15 +204,22 @@ namespace Strata
 		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarMergeShader).addBindingLayout(m_PlanarMergeLayout);
 	}
 
+	nvrhi::ComputePipelineDesc SceneRenderer::GetPlanarPictureDesc(bool downsample) const
+	{
+		const size_t form = downsample ? 1 : 0;
+		return nvrhi::ComputePipelineDesc().setComputeShader(m_PlanarPictureShaders[form]).addBindingLayout(m_PlanarPictureLayouts[form]);
+	}
+
 	void SceneRenderer::CreatePlanarSurfacePipelines(bool moving)
 	{
 		PipelineCache& pipelines = Renderer::GetPipelines();
 		nvrhi::ComputePipelineHandle& pipeline = m_PlanarSurfacePipelines[moving ? 1 : 0];
 		pipeline = pipelines.GetComputePipeline(GetPlanarSurfaceDesc(moving));
 		m_PlanarMergePipeline = pipelines.GetComputePipeline(GetPlanarMergeDesc());
+		m_PlanarPicturePipelines = { pipelines.GetComputePipeline(GetPlanarPictureDesc(false)), pipelines.GetComputePipeline(GetPlanarPictureDesc(true)) };
 		if (moving)
 			m_PlanarTemporalPipeline = pipelines.GetComputePipeline(GetPlanarTemporalDesc());
-		ST_CORE_VERIFY(pipeline && m_PlanarMergePipeline && (!moving || m_PlanarTemporalPipeline), "SceneRenderer: failed to create the planar reflections' pipelines");
+		ST_CORE_VERIFY(pipeline && m_PlanarMergePipeline && m_PlanarPicturePipelines[0] && m_PlanarPicturePipelines[1] && (!moving || m_PlanarTemporalPipeline), "SceneRenderer: failed to create the planar reflections' pipelines");
 	}
 
 	RenderData::PlanarSurfaceData SceneRenderer::GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component,
@@ -213,7 +254,7 @@ namespace Strata
 		data.Limits = glm::vec4(finiteIn(component.BlendDistance, 0.0f, reach, 0.0f), finiteIn(component.Thickness, 0.0001f, 1.0e6f, 0.05f),
 			finiteIn(component.MaxRoughness, c_Smoothest, 1.0f, 0.5f), finiteIn(component.Distortion, 0.0f, 10.0f, 1.0f));
 		data.Size = glm::vec4(glm::vec2(reflection.Size), 1.0f / glm::vec2(reflection.Size));
-		data.Shown = glm::vec4(reflection.Fade, reflection.Motion ? 1.0f : 0.0f, reflection.Blurred ? static_cast<float>(reflection.Blurred->getDesc().mipLevels) : 0.0f, 0.0f);
+		data.Shown = glm::vec4(reflection.Fade, reflection.Motion ? 1.0f : 0.0f, static_cast<float>(reflection.BlurredLevels), 0.0f);
 		// The previous frame as the plane had it: its view of what moved with the plane since.
 		const auto stand = [](const PlanarReflectionOrder::Plane& at)
 		{
@@ -227,6 +268,103 @@ namespace Strata
 			* glm::translate(glm::dmat4(1.0), -previousOrigin) * moved * glm::translate(glm::dmat4(1.0), origin));
 		data.PreviousCamera = glm::vec4(glm::vec3(glm::dvec3(glm::inverse(moved) * glm::dvec4(previousOrigin, 1.0)) - origin), 0.0f);
 		return data;
+	}
+
+	bool SceneRenderer::EnsurePictureLevels(PlanarView& planarView, const PlanarReflection& reflection)
+	{
+		const uint32_t width = std::max(1u, (reflection.Size.x + 1) / 2);
+		const uint32_t height = std::max(1u, (reflection.Size.y + 1) / 2);
+		const bool fits = planarView.Blurred && planarView.Blurred->getDesc().width == width && planarView.Blurred->getDesc().height == height;
+		const std::array<nvrhi::ITexture*, 4> read = { reflection.Color, reflection.Depth, m_DepthTexture, m_NormalTexture };
+		if (fits && !planarView.LevelSets.empty() && planarView.LevelsBound == read)
+			return true;
+		std::vector<nvrhi::ResourceHandle> released(planarView.LevelSets.begin(), planarView.LevelSets.end());
+		planarView.LevelSets.clear();
+		if (!fits)
+		{
+			released.insert(released.end(), { planarView.Blurred.Get(), planarView.Nearness.Get() });
+			nvrhi::TextureDesc desc;
+			desc.width = width;
+			desc.height = height;
+			desc.mipLevels = 1;
+			while (desc.mipLevels < c_MaxPictureLevels && std::min(width, height) >> desc.mipLevels > 0)
+				desc.mipLevels++;
+			desc.format = c_PictureLevelFormat;
+			desc.isUAV = true;
+			desc.debugName = m_Specification.DebugName + ".PlanarPicture";
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			planarView.Blurred = m_Device->createTexture(desc);
+			desc.debugName = m_Specification.DebugName + ".PlanarNearness";
+			planarView.Nearness = m_Device->createTexture(desc);
+		}
+		Renderer::ReleaseDeferred(std::move(released));
+		if (planarView.Blurred && planarView.Nearness)
+		{
+			const auto level = [](uint32_t index) { return nvrhi::TextureSubresourceSet(index, 1, 0, 1); };
+			for (uint32_t index = 0; index < planarView.Blurred->getDesc().mipLevels; index++)
+			{
+				nvrhi::BindingSetDesc set;
+				if (index == 0)
+				{
+					set.bindings = {
+						nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+						nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+						nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+						nvrhi::BindingSetItem::StructuredBuffer_SRV(27, m_PlanarSurfaceBuffer),
+						nvrhi::BindingSetItem::Texture_SRV(28, reflection.Color),
+						nvrhi::BindingSetItem::Texture_SRV(32, reflection.Depth),
+						nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::PlanarPictureParameters))
+					};
+				}
+				else
+				{
+					set.bindings = {
+						nvrhi::BindingSetItem::Texture_SRV(28, planarView.Blurred, nvrhi::Format::UNKNOWN, level(index - 1)),
+						nvrhi::BindingSetItem::Texture_SRV(32, planarView.Nearness, nvrhi::Format::UNKNOWN, level(index - 1)),
+						nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler)
+					};
+				}
+				set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, planarView.Blurred, nvrhi::Format::UNKNOWN, level(index)));
+				set.addItem(nvrhi::BindingSetItem::Texture_UAV(1, planarView.Nearness, nvrhi::Format::UNKNOWN, level(index)));
+				nvrhi::BindingSetHandle created = m_Device->createBindingSet(set, m_PlanarPictureLayouts[index == 0 ? 0 : 1]);
+				if (!created)
+					break;
+				planarView.LevelSets.push_back(std::move(created));
+			}
+			if (planarView.LevelSets.size() == planarView.Blurred->getDesc().mipLevels)
+			{
+				planarView.LevelsBound = read;
+				return true;
+			}
+		}
+		// What was made is of no use, and in no command list yet: the next frame tries again.
+		planarView.Blurred = nullptr;
+		planarView.Nearness = nullptr;
+		planarView.LevelSets.clear();
+		m_Errors.Report(fmt::format("failed to create the blurred levels of a {}x{} planar reflection; rough surfaces show it sharp", reflection.Size.x, reflection.Size.y));
+		return false;
+	}
+
+	void SceneRenderer::BlurPlanarPicture(nvrhi::ICommandList* commandList, uint32_t plane)
+	{
+		const PlanarPicture& picture = m_PlanarPictures[plane];
+		if (!picture.Blurred)
+			return;
+		const PlanarView& view = m_PlanarViews[picture.View];
+		const nvrhi::TextureDesc& desc = picture.Blurred->getDesc();
+		const RenderData::PlanarPictureParameters parameters { plane };
+		const auto levels = static_cast<uint32_t>(m_PlanarSurfaces.Planes[plane].Shown.z);
+		for (uint32_t level = 0; level < levels; level++)
+		{
+			nvrhi::ComputeState state;
+			state.pipeline = m_PlanarPicturePipelines[level == 0 ? 0 : 1];
+			state.bindings = { view.LevelSets[level] };
+			commandList->setComputeState(state);
+			if (level == 0)
+				commandList->setPushConstants(&parameters, sizeof(parameters));
+			commandList->dispatch((std::max(1u, desc.width >> level) + c_GroupSize - 1) / c_GroupSize, (std::max(1u, desc.height >> level) + c_GroupSize - 1) / c_GroupSize, 1);
+		}
 	}
 
 	bool SceneRenderer::ComposePlanarSurfaces(nvrhi::ICommandList* commandList)
@@ -245,6 +383,7 @@ namespace Strata
 			textures[3 + plane] = plane < count ? m_PlanarPictures[plane].Color : Renderer::GetBlackTexture();
 			textures[3 + RenderData::c_MaxPlanarSurfaces + plane] = plane < count ? m_PlanarPictures[plane].Depth : Renderer::GetBlackTexture();
 			textures[3 + 3 * RenderData::c_MaxPlanarSurfaces + plane] = plane < count && m_PlanarPictures[plane].Blurred ? m_PlanarPictures[plane].Blurred : Renderer::GetBlackTexture();
+			textures[3 + 4 * RenderData::c_MaxPlanarSurfaces + plane] = plane < count && m_PlanarPictures[plane].Blurred ? m_PlanarPictures[plane].Nearness : Renderer::GetBlackTexture();
 			if (m_TemporalFrame)
 				textures[3 + 2 * RenderData::c_MaxPlanarSurfaces + plane] = plane < count && m_PlanarPictures[plane].Motion ? m_PlanarPictures[plane].Motion : Renderer::GetBlackTexture();
 		}
@@ -262,9 +401,10 @@ namespace Strata
 			};
 			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
 				set.addItem(nvrhi::BindingSetItem::Texture_SRV(28 + slot, textures[3 + slot]));
-			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces; slot++)
+			for (uint32_t slot = 0; slot < RenderData::c_MaxPlanarSurfaces * 2; slot++)
 				set.addItem(nvrhi::BindingSetItem::Texture_SRV(40 + slot, textures[3 + 3 * RenderData::c_MaxPlanarSurfaces + slot]));
 			set.addItem(nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler));
+			set.addItem(nvrhi::BindingSetItem::Sampler(9, m_MaterialSamplers[static_cast<size_t>(TextureFilter::Linear) * 3 + static_cast<size_t>(TextureWrap::Clamp)]));
 			set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, m_PlanarSurfaceTexture));
 			if (m_TemporalFrame)
 			{
@@ -275,10 +415,20 @@ namespace Strata
 			}
 			nvrhi::BindingSetHandle created = m_Device->createBindingSet(set, m_PlanarSurfaceLayouts[form]);
 			if (!created)
+			{
+				// The frame shows no plane: nothing older than it, and highlights whole.
+				m_PlanarSurfaces.Counts.x = 0;
+				commandList->writeBuffer(m_PlanarSurfaceBuffer, &m_PlanarSurfaces, sizeof(m_PlanarSurfaces.Counts));
+				commandList->clearTextureFloat(m_PlanarSurfaceTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+				if (m_TemporalFrame)
+					commandList->clearTextureUInt(m_PlanarMotionTexture, nvrhi::AllSubresources, glm::packHalf2x16(glm::vec2(RenderData::c_NoReflectedMotion)));
 				return false;
+			}
 			m_PlanarSurfaceSet = std::move(created);
 			m_PlanarSetBound = textures;
 		}
+		for (uint32_t plane = 0; plane < count; plane++)
+			BlurPlanarPicture(commandList, plane);
 		nvrhi::ComputeState state;
 		state.pipeline = m_PlanarSurfacePipelines[form];
 		state.bindings = { m_PlanarSurfaceSet };
@@ -293,7 +443,12 @@ namespace Strata
 		{
 			nvrhi::BindingSetDesc set;
 			set.bindings = {
-				nvrhi::BindingSetItem::Texture_SRV(22, m_ScreenReflectionTexture),
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+				nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
+				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(27, m_PlanarSurfaceBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(28, m_ScreenReflectionTexture),
 				nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 				nvrhi::BindingSetItem::Texture_UAV(0, m_PlanarSurfaceTexture)
 			};
@@ -341,6 +496,12 @@ namespace Strata
 		release(m_PlanarMergeSet);
 		for (nvrhi::BindingSetHandle& set : m_PlanarTemporalSets)
 			release(set);
+		for (PlanarView& view : m_PlanarViews)
+		{
+			for (nvrhi::BindingSetHandle& set : view.LevelSets)
+				release(set);
+			view.LevelSets.clear();
+		}
 		m_PlanarSetBound = {};
 		m_PlanarMergeBound = nullptr;
 		m_PlanarSurfaceForms = SurfaceForms::None;

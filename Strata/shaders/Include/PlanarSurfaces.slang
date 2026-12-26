@@ -6,8 +6,9 @@
 // RenderData::PlanarSurfaceBuffer (SceneRenderData.h); keep them in sync.
 //
 // Who owns a pixel: the plane's weight (GetPlaneWeight) is the share of the pixel's specular indirect light that is the plane's.
-// 1: the plane alone, nothing else traces or shades a reflection there. Below 1 the rest is what the pixel had without a plane:
-// the light a ray or a screen-space trace finds, then the probes' and the sky's.
+// 1: the plane alone, nothing else traces or shades a reflection there. Below 1 the rest is what the pixel had without a plane, with
+// one exception: what the plane leaves only because the surface is rough goes to the probes and the sky, whose light is as blurred. A
+// screen-space trace, whose reflections are sharper than the plane's there, gets what GetPlaneClaim leaves.
 
 #include "Include/Scene.slang"
 
@@ -55,10 +56,8 @@ float GetEdgeDistance(PlanarSurfaceData plane, float3 position)
 	return min((1.0 - abs(along)) / length(plane.RowX.xyz), (1.0 - abs(across)) / length(plane.RowZ.xyz));
 }
 
-// The share of the surface's specular indirect light that is the plane's: 1 well inside the rectangle on a smooth surface that lies in
-// it, falling to 0 toward its edges (BlendDistance), its Thickness, a tilt of the surface (its triangles' normal, not its normal map's) and
-// MaxRoughness, times what of the plane shows.
-float GetPlaneWeight(PlanarSurfaceData plane, float3 position, float3 geometricNormal, float roughness)
+// How much of a surface's place and tilt is the plane's, whatever its roughness.
+float GetPlaneCover(PlanarSurfaceData plane, float3 position, float3 geometricNormal)
 {
 	float edge = GetEdgeDistance(plane, position);
 	float blend = plane.Limits.x;
@@ -66,8 +65,24 @@ float GetPlaneWeight(PlanarSurfaceData plane, float3 position, float3 geometricN
 	float height = abs(dot(plane.Plane, float4(position, 1.0))) / plane.Limits.y;
 	float close = clamp((1.0 - height) / (1.0 - c_ThicknessFadeStart), 0.0, 1.0);
 	float facing = smoothstep(c_NoTiltCosine, c_FullTiltCosine, dot(geometricNormal, plane.Plane.xyz));
+	return inside * close * facing * plane.Shown.x;
+}
+
+// The share of the surface's specular indirect light that is the plane's: 1 well inside the rectangle on a smooth surface that lies in
+// it, falling to 0 toward its edges (BlendDistance), its Thickness, a tilt of the surface (its triangles' normal, not its normal map's) and
+// MaxRoughness, times what of the plane shows.
+float GetPlaneWeight(PlanarSurfaceData plane, float3 position, float3 geometricNormal, float roughness)
+{
 	float polish = clamp((plane.Limits.z - roughness) / max(c_RoughnessFade * plane.Limits.z, 1.0e-4), 0.0, 1.0);
-	return inside * close * facing * polish * plane.Shown.x;
+	return polish > 0.0 ? GetPlaneCover(plane, position, geometricNormal) * polish : 0.0;
+}
+
+// The share of the surface's specular indirect light no screen-space trace gets: the plane's, and what it leaves to the probes since the
+// surface is rough. Past MaxRoughness it falls to 0 over as much again.
+float GetPlaneClaim(PlanarSurfaceData plane, float3 position, float3 geometricNormal, float roughness)
+{
+	float polish = clamp(1.0 + (plane.Limits.z - roughness) / max(c_RoughnessFade * plane.Limits.z, 1.0e-4), 0.0, 1.0);
+	return polish > 0.0 ? GetPlaneCover(plane, position, geometricNormal) * polish : 0.0;
 }
 
 float3 WithoutRounding(float3 tilt)
@@ -98,11 +113,16 @@ float3 GetBehindMirror(PlanarSurfaceData plane, float3 position)
 	return position - plane.Plane.xyz * (2.0 * dot(plane.Plane, float4(position, 1.0)));
 }
 
-// Where the plane's picture shows a camera-relative position, kept on its texels.
-float2 GetMirrorUV(PlanarSurfaceData plane, float3 position)
+// Where the plane's picture shows a camera-relative position, also beyond its edges, and kept on its texels.
+float2 GetPictureUV(PlanarSurfaceData plane, float3 position)
 {
 	float4 clip = mul(plane.ViewProjection, float4(position, 1.0));
-	return clamp(NDCToUV(clip.xy / max(clip.w, 1.0e-6)), 0.5 * plane.Size.zw, 1.0 - 0.5 * plane.Size.zw);
+	return NDCToUV(clip.xy / max(clip.w, 1.0e-6));
+}
+
+float2 GetMirrorUV(PlanarSurfaceData plane, float3 position)
+{
+	return clamp(GetPictureUV(plane, position), 0.5 * plane.Size.zw, 1.0 - 0.5 * plane.Size.zw);
 }
 
 // The camera-relative position of what the plane's picture shows at a UV by its depth there (above 0).

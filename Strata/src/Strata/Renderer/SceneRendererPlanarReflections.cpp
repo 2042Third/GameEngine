@@ -134,6 +134,8 @@ namespace Strata
 
 	bool SceneRenderer::PrepareMirroredPipeline(const PipelineKey& key)
 	{
+		if (key.Velocity && !m_MotionFrame)
+			return true; // Of frames with motion vectors: this one's mirrored views draw without, and may have no targets for them
 		PipelineKey mirrored = GetMirroredKey(key);
 		SceneRenderer& renderer = *m_PlanarViews.front().Renderer;
 		const bool ready = renderer.PrepareScenePipeline(mirrored);
@@ -191,19 +193,20 @@ namespace Strata
 		// The mirrored views draw what this view draws with the clipped forms of its pipelines: those its earlier frames used, and
 		// from then on each new one as this view meets it (GetScenePipeline). The pipelines are every renderer's, so the first view
 		// has them compiled for all.
+		bool& pipelinesReady = m_PlanarPipelinesReady[m_MotionFrame ? 1 : 0];
 		const bool newDecals = decals && !m_PlanarDecals;
 		m_PlanarDecals = m_PlanarDecals || decals;
-		if ((!m_PlanarPipelinesReady || newDecals) && !m_PlanarViews.empty())
+		if ((!pipelinesReady || newDecals) && !m_PlanarViews.empty())
 		{
-			bool ready = m_RenderCount > m_PlanarSceneRender; // Nothing is known of what a scene needs before a frame of it
+			bool ready = m_RenderCount > *m_PlanarFormRenders[m_MotionFrame ? 1 : 0];
 			for (const auto& [key, pipeline] : m_ScenePipelines)
 			{
 				if (IsMirroredPass(key.PassType))
 					ready = PrepareMirroredPipeline(key) && ready;
 			}
-			m_PlanarPipelinesReady = m_PlanarPipelinesReady || ready; // The first decal of a scene does not take its mirrors away
+			pipelinesReady = pipelinesReady || ready; // The first decal of a scene does not take its mirrors away
 		}
-		return m_PlanarPipelinesReady || atOnce;
+		return pipelinesReady || atOnce;
 	}
 
 	bool SceneRenderer::CanDrawPlanarView(const PlanarView& view) const
@@ -215,7 +218,7 @@ namespace Strata
 	{
 		if (kept == 0)
 		{
-			m_PlanarPipelinesReady = false;
+			m_PlanarPipelinesReady = {};
 			m_PlanarDecals = false;
 			m_PlanarSceneId = 0;
 			if (m_PlanarSurfaceTexture || m_PlanarSurfaceBuffer)
@@ -230,7 +233,11 @@ namespace Strata
 			nvrhi::EventQueryHandle done = m_Device->createEventQuery();
 			if (done)
 				m_Device->setEventQuery(done, nvrhi::CommandQueue::Graphics);
-			m_RetiredPlanarViews.push_back({ std::move(m_PlanarViews.back().Renderer), std::move(done) });
+			PlanarView& view = m_PlanarViews.back();
+			std::vector<nvrhi::ResourceHandle> released(view.LevelSets.begin(), view.LevelSets.end());
+			released.insert(released.end(), { view.Blurred.Get(), view.Nearness.Get() });
+			Renderer::ReleaseDeferred(std::move(released));
+			m_RetiredPlanarViews.push_back({ std::move(view.Renderer), std::move(done) });
 			m_PlanarViews.pop_back();
 		}
 	}
@@ -365,7 +372,17 @@ namespace Strata
 		reflection.Jitter = lent.Jitter;
 		reflection.Color = renderer.GetHDRTexture();
 		reflection.Depth = renderer.GetDepthTexture();
-		reflection.Blurred = renderer.m_SceneColorTexture;
+		if (EnsurePictureLevels(planarView, reflection))
+		{
+			reflection.Blurred = planarView.Blurred;
+			reflection.Nearness = planarView.Nearness;
+			// As many as the widest lobe reads that takes the plane's reflection (Effects/PlanarSurfaces.comp's GetSpread, of the sky).
+			const float roughness = std::isfinite(component.MaxRoughness) ? std::clamp(component.MaxRoughness, 0.0f, 1.0f) : 1.0f;
+			const float texels = 2.0f * roughness * roughness * 0.5f * std::abs(camera.Projection[1][1]) * static_cast<float>(reflection.Size.y);
+			constexpr float c_WidestTap = 2.0f;
+			const float levels = std::ceil(std::log2(std::max(c_WidestTap * texels, 2.0f)));
+			reflection.BlurredLevels = std::min(static_cast<uint32_t>(levels), planarView.Blurred->getDesc().mipLevels);
+		}
 		reflection.Motion = renderer.GetStats().MotionHistory ? renderer.m_VelocityTexture.Get() : nullptr;
 		reflection.PreviousPlane = planarView.Plane;
 		planarView.Plane = reflection.Plane;
@@ -479,8 +496,8 @@ namespace Strata
 		{
 			if (m_PlanarSceneId == 0 || renderScene.GetCloneSource() != m_PlanarSceneId)
 			{
-				m_PlanarSceneRender = m_RenderCount;
-				m_PlanarPipelinesReady = false;
+				m_PlanarFormRenders = {};
+				m_PlanarPipelinesReady = {};
 				m_PlanarSurfaceForms = SurfaceForms::None;
 				for (PlanarView& view : m_PlanarViews)
 				{
@@ -490,6 +507,8 @@ namespace Strata
 			}
 			m_PlanarSceneId = renderScene.GetId();
 		}
+		if (std::optional<uint64_t>& first = m_PlanarFormRenders[m_MotionFrame ? 1 : 0]; !first)
+			first = m_RenderCount;
 		// The renderers and their pipelines are made while no plane shows yet. A plane without an area needs none.
 		const auto drawable = static_cast<uint32_t>(std::count_if(m_PlanarReflections.begin(), m_PlanarReflections.end(),
 			[](const PlanarReflection& reflection) { return reflection.State != PlanarReflectionOrder::State::NoArea; }));
@@ -571,7 +590,8 @@ namespace Strata
 			{
 				const uint32_t shown = m_PlanarSurfaces.Counts.x++;
 				m_PlanarSurfaces.Planes[shown] = GetPlanarSurfaceData(reflection, component, camera);
-				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth, reflection.Motion, reflection.Blurred };
+				m_PlanarPictures[shown] = { reflection.Color, reflection.Depth, reflection.Motion, reflection.Blurred, reflection.Nearness,
+					static_cast<size_t>(planarView - m_PlanarViews.data()) };
 			}
 		}
 		// The most important last: it lies over the others where two planes meet.

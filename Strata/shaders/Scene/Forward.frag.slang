@@ -28,6 +28,9 @@
 #define ST_REFLECTION_PROBE_SAMPLING
 #include "Include/ReflectionProbes.slang"
 #include "Include/IndirectLight.slang"
+#ifndef ST_FORWARD_TRANSPARENT
+#include "Include/PlanarSurfaces.slang"
+#endif
 #ifdef ST_DECALS
 #include "Include/Decals.slang"
 #endif
@@ -110,6 +113,8 @@ Texture2D<float4> u_ScreenShadows : register(t28);
 // plus one) and of soft point and spot lights (Effects/LocalScreenShadows.frag; LocalShadowData::Penumbra.w): red the square
 // root of the light's visibility at the pixel.
 Texture2DArray<float4> u_AreaShadowMasks : register(t59);
+// The planes the frame shows on its surfaces, where it shows some (ReflectionParams.x above 1).
+StructuredBuffer<PlanarSurfaceBuffer> u_PlanarSurfaces : register(t23);
 #endif
 
 // The frame's lighting debug view (ST_LIGHTING_VIEW_*, SceneRenderOptions::LightingView): the same for every pixel.
@@ -202,6 +207,23 @@ float3 SampleSpecularLight(float3 relativePosition, float3 normal, float3 reflec
 	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(reflected), roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
 	return probes.Radiance + sky * (1.0 - probes.Weight);
 }
+
+#ifndef ST_FORWARD_TRANSPARENT
+// The share of a point or spot light's highlight that a plane shows already: a mirror has the lamp's bulb or flame itself in its picture,
+// over which the highlight would lie as a second, blown-out one. The rougher the surface, the more its highlight is what a blurred picture
+// of a small lamp cannot give: from the smoothest a highlight is drawn for it comes back, whole at c_RoughHighlight.
+float GetMirroredHighlight(float3 position, float3 geometricNormal, float roughness)
+{
+	static const float c_RoughHighlight = 0.15;
+	if (u_Frame.ReflectionParams.x <= 1.0 || roughness >= c_RoughHighlight)
+		return 0.0;
+	float left = 1.0;
+	uint count = min(u_PlanarSurfaces[0].PlaneCounts.x, ST_MAX_PLANAR_SURFACES);
+	for (uint index = 0u; index < count; index++)
+		left *= 1.0 - GetPlaneWeight(u_PlanarSurfaces[0].Planes[index], position, geometricNormal, roughness);
+	return (1.0 - left) * (1.0 - smoothstep(c_MinRoughness, c_RoughHighlight, roughness));
+}
+#endif
 
 // The indirect light's inputs at the pixel (Include/IndirectLight.slang), filled once.
 IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, float NoV, float3 geometricNormal, float2 fragCoord,
@@ -341,6 +363,10 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	// The lights reaching this pixel's cluster.
 	if (u_Frame.LightCounts.x > 0u)
 	{
+		SurfaceData lampSurface = surface;
+#ifndef ST_FORWARD_TRANSPARENT
+		lampSurface.SpecularEnergy *= 1.0 - GetMirroredHighlight(surface.Position, normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0), surface.Roughness);
+#endif
 		uint clusterBase = GetClusterIndex(st_FragCoord.xy, viewDepth) * GetClusterStride();
 		uint clusterLights = min(u_ClusterLights[clusterBase], u_Frame.ClusterGrid.w);
 		for (uint index = 0u; index < clusterLights; index++)
@@ -425,7 +451,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 			}
 			// The highlight takes the bulb's or flame's angular size (SpotAngles.w: its radius; 0, a point, skips it).
 			float sourceAlpha2 = GetSourceLobeAlpha2(light.SpotAngles.w, distanceSquared);
-			color += LightSurface(surface, coat, diffuseWeight, lightDirection, light.Color.rgb * attenuation, sourceAlpha2);
+			color += LightSurface(lampSurface, coat, diffuseWeight, lightDirection, light.Color.rgb * attenuation, sourceAlpha2);
 		}
 	}
 	uint lightingView = GetLightingView();

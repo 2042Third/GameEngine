@@ -233,7 +233,10 @@ float GetReflectionFollow(float share, float3 surfaceHistory, float3 reflectedHi
 	float3 compressed = CompressColor(current, exposure);
 	float surfaceError = share * (length(CompressColor(surfaceHistory, exposure) - compressed) + c_Noise);
 	float reflectedError = (1.0 - share) * (length(CompressColor(reflectedHistory, exposure) - compressed) + c_Noise);
-	return surfaceError / max(surfaceError + reflectedError, 1e-6);
+	// Squared, so that a pixel which is nearly all surface, or nearly all reflection, keeps the sharp history of that one.
+	surfaceError *= surfaceError;
+	reflectedError *= reflectedError;
+	return surfaceError / max(surfaceError + reflectedError, 1e-9);
 }
 #endif
 
@@ -284,7 +287,9 @@ void st_Main()
 		float2 reflectedMotion = UnpackHalf2x16(u_ReflectedMotion.Load(int3(pixel, 0)).r);
 		float2 reflectedUV = uv - reflectedMotion;
 		float share = 0.0;
-		if (HasReflectedMotion(reflectedMotion) && all((reflectedUV >= float2(0.0))) && all((reflectedUV <= float2(1.0))))
+		// Along the edge of a thing before the mirror the pixel goes with the thing, whose soft edge the history holds.
+		bool edge = any(nearestPixel != pixel) && !HasReflectedMotion(UnpackHalf2x16(u_ReflectedMotion.Load(int3(nearestPixel, 0)).r));
+		if (!edge && HasReflectedMotion(reflectedMotion) && all((reflectedUV >= float2(0.0))) && all((reflectedUV <= float2(1.0))))
 			share = GetReflectedShare(pixel, uv, depth, current, u_Exposure[ST_EXPOSURE_MULTIPLIER] * u_Temporal.InversePreExposure);
 		if (held || share > 0.0)
 #else

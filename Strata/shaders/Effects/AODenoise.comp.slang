@@ -225,7 +225,7 @@ void st_Main()
 	}
 	float result = weightSum > 0.0 ? sum / weightSum : 1.0;
 #ifdef ST_CLIP_PLANE
-	result *= GetPlaneVisibility(pixel, u_Depth.Load(int3(pixel, 0)).r, s_NormalDepth[TileIndex(center.x, center.y)].xyz);
+	result = min(result, 1.0) * GetPlaneVisibility(pixel, u_Depth.Load(int3(pixel, 0)).r, s_NormalDepth[TileIndex(center.x, center.y)].xyz);
 #endif
 	o_Output[pixel] = float4(result);
 }

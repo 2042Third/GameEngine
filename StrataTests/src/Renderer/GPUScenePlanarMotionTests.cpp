@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <tuple>
 #include <vector>
 
 // Temporal anti-aliasing of what mirrors show: a reflected image moves otherwise than the surface it is on, and must stay as sharp as
@@ -221,75 +222,387 @@ namespace
 		return errors;
 	}
 
-	double ReportSmear(const std::string& what, const Smear& smear, float scale)
+	SmearErrors ReportSmear(const std::string& what, const Smear& smear, float scale)
 	{
 		const SmearErrors errors = MeasureSmear(smear, scale);
-		const double ratio = errors.Mirrored / std::max(errors.Direct, 1.0e-6);
 		MESSAGE(what, " at scale ", scale, ": error in ", errors.Pixels, " mirrored pixels ", errors.Mirrored, " (one frame without TAA ", errors.MirroredSingle, "), directly ",
-			errors.Direct, ": ratio ", ratio);
+			errors.Direct, ": ratio ", errors.Mirrored / std::max(errors.Direct, 1.0e-6));
 		CHECK(errors.Pixels > 10000);
-		return ratio;
+		return errors;
+	}
+
+	void Place(Entity entity, const glm::vec3& position, const glm::quat& rotation)
+	{
+		if (!entity)
+			return;
+		entity.GetComponent<TransformComponent>().Translation = position;
+		entity.GetComponent<TransformComponent>().Rotation = rotation;
+		entity.MarkModified<TransformComponent>();
+	}
+
+	// The ways a mirror's image moves: the camera past a wall mirror (Strafe) or over a puddle, the mirror itself, the things before it.
+	const glm::quat c_Puddle = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+
+	SceneCamera Stand(float)
+	{
+		return LookAt(glm::vec3(0.0f, 1.5f, 3.0f), glm::vec3(0.0f, 1.5f, 0.0f));
+	}
+
+	SceneCamera Strafe(float seconds)
+	{
+		return LookAt(glm::vec3(-0.6f + 2.0f * seconds, 1.5f, 3.0f), glm::vec3(-0.6f + 2.0f * seconds, 1.5f, 0.0f));
+	}
+
+	SceneCamera StrafeOverPuddle(float seconds)
+	{
+		return LookAt(glm::vec3(-0.6f + 2.0f * seconds, 1.6f, -3.0f), glm::vec3(-0.6f + 2.0f * seconds, 0.0f, 0.0f));
+	}
+
+	SceneCamera StandOverPuddle(float)
+	{
+		return StrafeOverPuddle(0.3f);
+	}
+
+	SceneCamera WalkTowardPuddle(float seconds)
+	{
+		return LookAt(glm::vec3(0.0f, 1.6f, -3.0f + 2.0f * seconds), glm::vec3(0.0f, 0.0f, 2.0f * seconds));
+	}
+
+	void SwingMirror(Scene&, Entity mirror, Entity surface, float seconds)
+	{
+		const glm::quat rotation = glm::angleAxis(0.3f * (seconds - 0.3f), glm::vec3(0.0f, 1.0f, 0.0f)) * c_FacesFront;
+		Place(mirror, glm::vec3(0.0f, 0.0f, 0.5f * seconds), rotation);
+		Place(surface, glm::vec3(0.0f, 0.0f, 0.5f * seconds), rotation);
+	}
+
+	void MoveThings(Scene& scene, Entity, Entity, float seconds)
+	{
+		for (int index = 0; index < 5; index++)
+		{
+			Entity entity = scene.FindEntityByName("Box " + std::to_string(index));
+			REQUIRE(entity);
+			Place(entity, glm::vec3(-3.0f + 1.5f * static_cast<float>(index) + 1.5f * seconds, entity.GetComponent<TransformComponent>().Translation.y, 4.0f),
+				entity.GetComponent<TransformComponent>().Rotation);
+		}
+	}
+
+	// A sequence of frames of one scene that anti-aliasing resolves, and which pixels of its last frame count.
+	struct Passage
+	{
+		std::function<void(Scene&, SceneTestAssets&)> Fill;
+		std::function<SceneCamera(float)> Camera; // By the seconds since the start
+		uint32_t Planes = 1;
+		std::function<std::vector<glm::uvec2>(const SceneRenderer&)> Pick; // From a frame without anti-aliasing
+	};
+
+	// The error of the pixels in the last frame against the scene drawn finer, without anti-aliasing.
+	double MeasurePassage(const Passage& passage, const std::vector<glm::uvec2>* pixels = nullptr, std::vector<glm::uvec2>* picked = nullptr)
+	{
+		SceneTestAssets assets;
+		Scene scene;
+		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+		postProcess.AntiAliasing = true;
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+		passage.Fill(scene, assets);
+		SceneRendererSpecification specification = MirrorSpecification(passage.Planes);
+		SceneRendererSpecification temporal = specification;
+		temporal.TemporalAntiAliasing = true;
+		SceneRenderer renderer(temporal);
+		renderer.SetViewportSize(c_Size, c_Size);
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		for (uint32_t frame = 0; frame < c_MovingFrames; frame++)
+			REQUIRE(renderer.Render(scene, passage.Camera(static_cast<float>(frame) * c_FrameSeconds), nullptr, options));
+		REQUIRE(renderer.GetStats().TemporalFrames == c_MovingFrames);
+		CHECK(renderer.GetStats().PlanarReflections == passage.Planes);
+		const SceneCamera last = passage.Camera(static_cast<float>(c_MovingFrames - 1) * c_FrameSeconds);
+		postProcess.AntiAliasing = false;
+		std::vector<glm::uvec2> own;
+		if (!pixels)
+		{
+			SceneRenderer one(specification);
+			one.SetViewportSize(c_Size, c_Size);
+			REQUIRE(one.Render(scene, last, nullptr, options));
+			own = passage.Pick(one);
+			std::erase_if(own, [](const glm::uvec2& pixel) { return glm::any(glm::lessThan(pixel, glm::uvec2(16))) || glm::any(glm::greaterThanEqual(pixel, glm::uvec2(c_Size - 16))); });
+			if (picked)
+				*picked = own;
+			pixels = &own;
+		}
+		SceneRenderer large(specification);
+		large.SetViewportSize(c_Size * c_Finer, c_Size * c_Finer);
+		REQUIRE(large.Render(scene, last, nullptr, options));
+		return GetError(ReadColor(renderer.GetResolvedHDRTexture()), ReadColor(large.GetHDRTexture()), *pixels);
+	}
+
+	Entity AddUnlitBox(Scene& scene, SceneTestAssets& assets, const glm::vec4& color, const glm::vec3& at, const glm::vec3& size, const std::string& name)
+	{
+		Entity entity = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(color)), at, name);
+		entity.GetComponent<TransformComponent>().Scale = size;
+		return entity;
 	}
 
 }
 
 TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Motion")
 {
-	TEST_CASE("What a mirror shows stays as sharp in motion as the same things seen directly")
+	// What a mirror shows may be 1.25 times as far from the finer picture, moving, as the same things seen directly.
+	constexpr double c_Limit = 1.25;
+
+	TEST_CASE("What a mirror shows at the frame's size stays as sharp in motion as the same things seen directly")
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		if (SkipWithoutClipDistances(gpu))
 			return;
-		const auto strafe = [](float seconds) { return LookAt(glm::vec3(-0.6f + 2.0f * seconds, 1.5f, 3.0f), glm::vec3(-0.6f + 2.0f * seconds, 1.5f, 0.0f)); };
-		const auto stand = [](float) { return LookAt(glm::vec3(0.0f, 1.5f, 3.0f), glm::vec3(0.0f, 1.5f, 0.0f)); };
-		const auto overPuddle = [](float seconds) { return LookAt(glm::vec3(-0.6f + 2.0f * seconds, 1.6f, -3.0f), glm::vec3(-0.6f + 2.0f * seconds, 0.0f, 0.0f)); };
-		const auto place = [](Entity entity, const glm::vec3& position, const glm::quat& rotation)
+		const auto measure = [](const char* what, const Smear& smear)
 		{
-			if (!entity)
-				return;
-			entity.GetComponent<TransformComponent>().Translation = position;
-			entity.GetComponent<TransformComponent>().Rotation = rotation;
-			entity.MarkModified<TransformComponent>();
+			const SmearErrors errors = ReportSmear(what, smear, 1.0f);
+			return errors.Mirrored / errors.Direct;
 		};
-		const auto swing = [&place](Scene&, Entity mirror, Entity surface, float seconds)
+		CHECK(measure("standing", { .Camera = Stand }) <= c_Limit);
+		CHECK(measure("strafing past a mirror", { .Camera = Strafe }) <= c_Limit);
+		CHECK(measure("strafing past a puddle", { .Camera = StrafeOverPuddle, .Rotation = c_Puddle }) <= c_Limit);
+		CHECK(measure("a mirror that moves and turns", { .Camera = Stand, .Move = SwingMirror }) <= c_Limit);
+		CHECK(measure("things that move before a mirror", { .Camera = Stand, .Move = MoveThings }) <= c_Limit);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What a rippled puddle shows at the frame's size stays about as sharp in motion as at rest")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		// What ripples bend is drawn from between the picture's texels: softer than what it shows already at rest.
+		const SmearErrors rest = ReportSmear("standing before a rippled puddle", { .Camera = StandOverPuddle, .Rotation = c_Puddle, .Ripples = true }, 1.0f);
+		CHECK(rest.Mirrored <= 1.9 * rest.Direct);
+		const SmearErrors strafing = ReportSmear("strafing past a rippled puddle", { .Camera = StrafeOverPuddle, .Rotation = c_Puddle, .Ripples = true }, 1.0f);
+		CHECK(strafing.Mirrored <= c_Limit * strafing.Direct);
+		// Toward them their own size changes too.
+		const SmearErrors walking = ReportSmear("walking toward a rippled puddle", { .Camera = WalkTowardPuddle, .Rotation = c_Puddle, .Ripples = true }, 1.0f);
+		CHECK(walking.Mirrored <= 1.35 * walking.Direct);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A picture of half the frame's size, softer than what it shows, stays as sharp in motion as it is at rest")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		// Low, Medium and High draw this size. What the picture lacks no resolve gives back; motion must take no more than it takes of the
+		// same things seen directly.
+		constexpr double c_MoreInMotion = 1.1;
+		const auto isAsSharp = [](const SmearErrors& moving, const SmearErrors& rest) { return moving.Mirrored <= c_MoreInMotion * std::hypot(rest.Mirrored, moving.Direct); };
+		const SmearErrors wall = ReportSmear("standing", { .Camera = Stand }, 0.5f);
+		CHECK(wall.Mirrored <= 3.0 * wall.Direct);
+		CHECK(wall.Mirrored < wall.MirroredSingle);
+		for (const auto& [what, smear] : { std::pair("strafing past a mirror", Smear { .Camera = Strafe }),
+				 std::pair("a mirror that moves and turns", Smear { .Camera = Stand, .Move = SwingMirror }),
+				 std::pair("things that move before a mirror", Smear { .Camera = Stand, .Move = MoveThings }) })
+			CHECK(isAsSharp(ReportSmear(what, smear, 0.5f), wall));
+		const SmearErrors puddle = ReportSmear("standing before a puddle", { .Camera = StandOverPuddle, .Rotation = c_Puddle }, 0.5f);
+		CHECK(isAsSharp(ReportSmear("strafing past a puddle", { .Camera = StrafeOverPuddle, .Rotation = c_Puddle }, 0.5f), puddle));
+		const SmearErrors ripples = ReportSmear("standing before a rippled puddle", { .Camera = StandOverPuddle, .Rotation = c_Puddle, .Ripples = true }, 0.5f);
+		CHECK(isAsSharp(ReportSmear("strafing past a rippled puddle", { .Camera = StrafeOverPuddle, .Rotation = c_Puddle, .Ripples = true }, 0.5f), ripples));
+		CHECK(isAsSharp(ReportSmear("walking toward a rippled puddle", { .Camera = WalkTowardPuddle, .Rotation = c_Puddle, .Ripples = true }, 0.5f), ripples));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What stands before a mirror keeps its smooth edges as the camera moves")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		// Slats before a wall mirror in an even room; and the same picture without a mirror: their twins stand behind where it was.
+		constexpr int c_Slats = 9;
+		const auto fill = [](bool mirrored)
 		{
-			const glm::quat rotation = glm::angleAxis(0.3f * (seconds - 0.3f), glm::vec3(0.0f, 1.0f, 0.0f)) * c_FacesFront;
-			place(mirror, glm::vec3(0.0f, 0.0f, 0.5f * seconds), rotation);
-			place(surface, glm::vec3(0.0f, 0.0f, 0.5f * seconds), rotation);
-		};
-		const auto walk = [](Scene& scene, Entity, Entity, float seconds)
-		{
-			for (int index = 0; index < 5; index++)
+			return [mirrored](Scene& scene, SceneTestAssets& assets)
 			{
-				Entity entity = scene.FindEntityByName("Box " + std::to_string(index));
-				REQUIRE(entity);
-				entity.GetComponent<TransformComponent>().Translation.x = -3.0f + 1.5f * static_cast<float>(index) + 1.5f * seconds;
-				entity.GetComponent<TransformComponent>().Translation.z = 4.0f;
-				entity.MarkModified<TransformComponent>();
-			}
+				const glm::vec4 room(0.1f, 0.12f, 0.16f, 1.0f);
+				for (const float side : { 1.0f, -1.0f })
+				{
+					if (mirrored && side < 0.0f)
+						continue;
+					AddUnlitBox(scene, assets, room, glm::vec3(0.0f, 0.0f, side * 9.5f), glm::vec3(60.0f, 60.0f, 1.0f), "Back");
+					for (int slat = 0; slat < c_Slats; slat++)
+					{
+						Entity entity = AddUnlitBox(scene, assets, glm::vec4(0.9f, 0.85f, 0.7f, 1.0f), glm::vec3(-2.0f + 0.5f * static_cast<float>(slat), 1.5f, side * 1.2f),
+							glm::vec3(0.07f, 3.4f, 0.04f), side > 0.0f ? "Slat" : "Twin");
+						entity.GetComponent<TransformComponent>().Rotation = glm::angleAxis(0.12f, glm::vec3(0.0f, 0.0f, 1.0f));
+					}
+				}
+				if (!mirrored)
+					return;
+				AddMirror(scene, glm::vec3(0.0f), c_FacesFront, glm::vec2(20.0f)).GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+				AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_FacesFront, glm::vec2(20.0f));
+			};
 		};
-		const auto puddle = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-		const auto stillOverPuddle = [&overPuddle](float) { return overPuddle(0.3f); };
-		const auto toward = [](float seconds) { return LookAt(glm::vec3(0.0f, 1.6f, -3.0f + 2.0f * seconds), glm::vec3(0.0f, 0.0f, 2.0f * seconds)); };
-		constexpr double c_Limit = 1.25;
-		// At the frame's size a flat mirror is as sharp as what it shows, at rest and in motion.
-		CHECK(ReportSmear("standing", { .Camera = stand }, 1.0f) <= c_Limit);
-		CHECK(ReportSmear("strafing past a mirror", { .Camera = strafe }, 1.0f) <= c_Limit);
-		CHECK(ReportSmear("strafing past a puddle", { .Camera = overPuddle, .Rotation = puddle }, 1.0f) <= c_Limit);
-		CHECK(ReportSmear("a mirror that moves and turns", { .Camera = stand, .Move = swing }, 1.0f) <= c_Limit);
-		CHECK(ReportSmear("things that move before a mirror", { .Camera = stand, .Move = walk }, 1.0f) <= c_Limit);
-		// What ripples bend is drawn from between the picture's texels, and a picture of half the size holds less: softer than what it
-		// shows already at rest. Motion adds no more to that than it does to what is seen directly.
-		const double ripples = std::max(1.0, ReportSmear("standing before a rippled puddle", { .Camera = stillOverPuddle, .Rotation = puddle, .Ripples = true }, 1.0f));
-		CHECK(ripples <= 2.0);
-		CHECK(ReportSmear("strafing past a rippled puddle", { .Camera = overPuddle, .Rotation = puddle, .Ripples = true }, 1.0f) <= c_Limit * ripples);
-		CHECK(ReportSmear("walking toward a rippled puddle", { .Camera = toward, .Rotation = puddle, .Ripples = true }, 1.0f) <= c_Limit * ripples);
-		const double half = std::max(1.0, ReportSmear("standing", { .Camera = stand }, 0.5f));
-		CHECK(half <= 3.0);
-		CHECK(ReportSmear("strafing past a mirror", { .Camera = strafe }, 0.5f) <= c_Limit * half);
-		CHECK(ReportSmear("strafing past a rippled puddle", { .Camera = overPuddle, .Rotation = puddle, .Ripples = true }, 0.5f) <= c_Limit * half);
-		CHECK(ReportSmear("a mirror that moves and turns", { .Camera = stand, .Move = swing }, 0.5f) <= c_Limit * half);
+		// The pixels where a slat ends before the mirror.
+		const auto pick = [](const SceneRenderer& renderer)
+		{
+			ReadbackImage depths;
+			REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depths));
+			const SceneCamera camera = Strafe(static_cast<float>(c_MovingFrames - 1) * c_FrameSeconds);
+			const auto isNear = [&](uint32_t x, uint32_t y)
+			{
+				const float depth = ReadFloatTexel(depths, { x, y });
+				return depth > 0.0f && GetWorldPosition(camera, { x, y }, glm::uvec2(c_Size), depth).z > 0.5f;
+			};
+			std::vector<glm::uvec2> pixels;
+			for (uint32_t y = 1; y + 1 < c_Size; y++)
+			{
+				for (uint32_t x = 1; x + 1 < c_Size; x++)
+				{
+					if (isNear(x, y) != isNear(x - 1, y) || isNear(x, y) != isNear(x + 1, y))
+						pixels.push_back({ x, y });
+				}
+			}
+			return pixels;
+		};
+		std::vector<glm::uvec2> edges;
+		const double mirrored = MeasurePassage({ fill(true), Strafe, 1, pick }, nullptr, &edges);
+		CHECK(edges.size() > 1000);
+		const double direct = MeasurePassage({ fill(false), Strafe, 0, pick }, &edges);
+		MESSAGE("error in ", edges.size(), " pixels along the slats before the mirror ", mirrored, ", before their twins ", direct, ": ratio ", mirrored / direct);
+		CHECK(mirrored <= 1.05 * direct); // 1.13 where the pixels along the edges follow the reflection
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A polished floor of a dark material keeps its own detail and its reflection sharp as the camera moves")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		// Not a metal: looked down on it reflects a twentieth of the light and shows its own picture, at a grazing angle it is a mirror.
+		const auto allPixels = [](const SceneRenderer&)
+		{
+			std::vector<glm::uvec2> pixels;
+			for (uint32_t y = 0; y < c_Size; y++)
+			{
+				for (uint32_t x = 0; x < c_Size; x++)
+					pixels.push_back({ x, y });
+			}
+			return pixels;
+		};
+		const auto fill = [](bool plane)
+		{
+			return [plane](Scene& scene, SceneTestAssets& assets)
+			{
+				const AssetHandle picture = AddPicture(assets);
+				scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(1.0f);
+				MaterialProperties properties = UnlitColor(glm::vec4(1.0f));
+				properties.BaseColorMap = picture;
+				properties.UVTiling = glm::vec2(8.0f);
+				AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(properties), glm::vec3(0.0f, 0.0f, 9.5f), "Wall").GetComponent<TransformComponent>().Scale =
+					glm::vec3(40.0f, 40.0f, 1.0f);
+				MaterialProperties floor;
+				floor.BaseColorMap = picture;
+				floor.UVTiling = glm::vec2(8.0f);
+				floor.Metallic = 0.0f;
+				floor.Roughness = 0.05f;
+				Entity surface = AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Puddle, glm::vec2(16.0f));
+				surface.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(floor);
+				if (plane)
+					AddMirror(scene, glm::vec3(0.0f), c_Puddle, glm::vec2(16.0f)).GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+			};
+		};
+		const auto fromAbove = [](float seconds)
+		{
+			const glm::vec3 eye(-0.6f + 2.0f * seconds, 2.4f, -1.5f);
+			return LookAt(eye, glm::vec3(eye.x, 0.0f, 0.0f));
+		};
+		const auto grazing = [](float seconds)
+		{
+			const glm::vec3 eye(-0.6f + 2.0f * seconds, 0.5f, -5.0f);
+			return LookAt(eye, glm::vec3(eye.x, -0.6f, 0.0f));
+		};
+		for (const auto& [what, camera, limit] : { std::tuple("from above", std::function<SceneCamera(float)>(fromAbove), 1.8), std::tuple("at a grazing angle", std::function<SceneCamera(float)>(grazing), 1.55) })
+		{
+			// One history holds two images that move apart, so the fainter one softens: from above the twentieth of the light that is
+			// reflected. The error of a resolve that follows the reflection alone is nine times the plain floor's there, and one that weighs
+			// the two evenly by their share 2.3 times.
+			const auto still = [&camera](float) { return camera(static_cast<float>(c_MovingFrames - 1) * c_FrameSeconds); };
+			const double with = MeasurePassage({ fill(true), camera, 1, allPixels });
+			const double withAtRest = MeasurePassage({ fill(true), still, 1, allPixels });
+			const double without = MeasurePassage({ fill(false), camera, 0, allPixels });
+			const double withoutAtRest = MeasurePassage({ fill(false), still, 0, allPixels });
+			MESSAGE("the floor ", std::string(what), ": error with a plane ", with, " (at rest ", withAtRest, "), without ", without, " (at rest ", withoutAtRest, ")");
+			CHECK(with <= limit * without);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Two mirrors of a view each move with their own image")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		// A floor and a wall mirror in a corner: the camera's strafing turns their images differently.
+		const auto fill = [](bool floor, bool wall)
+		{
+			return [floor, wall](Scene& scene, SceneTestAssets& assets)
+			{
+				MaterialProperties properties = UnlitColor(glm::vec4(1.0f));
+				properties.BaseColorMap = AddPicture(assets);
+				const AssetHandle picture = assets.AddMaterial(properties);
+				for (int index = 0; index < 6; index++)
+				{
+					Entity entity = AddMesh(scene, BuiltinAssets::CubeMesh, picture, glm::vec3(-2.5f + static_cast<float>(index), 1.0f + 0.5f * static_cast<float>(index % 3), 1.0f +
+						0.7f * static_cast<float>(index % 2)), "Box");
+					entity.GetComponent<TransformComponent>().Rotation = glm::angleAxis(0.4f * static_cast<float>(index), glm::normalize(glm::vec3(0.3f, 1.0f, 0.1f)));
+					entity.GetComponent<TransformComponent>().Scale = glm::vec3(0.6f);
+				}
+				const auto add = [&](bool planar, const glm::vec3& at, const glm::quat& rotation)
+				{
+					AddMirrorSurface(assets, scene, at, rotation, glm::vec2(6.0f, 4.0f));
+					if (planar)
+						AddMirror(scene, at, rotation, glm::vec2(6.0f, 4.0f)).GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+				};
+				add(floor, glm::vec3(0.0f, 0.0f, 0.0f), c_Puddle);
+				add(wall, glm::vec3(0.0f, 2.0f, -2.0f), c_FacesFront);
+			};
+		};
+		const auto camera = [](float seconds)
+		{
+			const glm::vec3 eye(-0.6f + 2.0f * seconds, 2.2f, 5.0f);
+			return LookAt(eye, glm::vec3(eye.x, 0.9f, -1.0f));
+		};
+		// By the plane a pixel lies in.
+		const auto pick = [&camera](bool floor)
+		{
+			return [floor, &camera](const SceneRenderer& renderer)
+			{
+				ReadbackImage depths;
+				REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depths));
+				std::vector<glm::uvec2> pixels;
+				for (uint32_t y = 0; y < c_Size; y++)
+				{
+					for (uint32_t x = 0; x < c_Size; x++)
+					{
+						const float depth = ReadFloatTexel(depths, { x, y });
+						const glm::vec3 position = GetWorldPosition(camera(static_cast<float>(c_MovingFrames - 1) * c_FrameSeconds), { x, y }, glm::uvec2(c_Size), depth);
+						if (depth > 0.0f && std::abs(floor ? position.y : position.z + 2.0f) < 0.005f)
+							pixels.push_back({ x, y });
+					}
+				}
+				return pixels;
+			};
+		};
+		for (const bool floor : { true, false })
+		{
+			std::vector<glm::uvec2> pixels;
+			const double alone = MeasurePassage({ fill(floor, !floor), camera, 1, pick(floor) }, nullptr, &pixels);
+			const double both = MeasurePassage({ fill(true, true), camera, 2, pick(floor) }, &pixels);
+			MESSAGE(std::string(floor ? "the floor" : "the wall"), " in ", pixels.size(), " pixels: error of the only mirror ", alone, ", of one of two ", both);
+			CHECK(pixels.size() > 3000);
+			CHECK(both <= 1.1 * alone);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

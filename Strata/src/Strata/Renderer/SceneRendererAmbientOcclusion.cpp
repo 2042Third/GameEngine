@@ -213,6 +213,8 @@ namespace Strata
 		parameters.ThinOccluderDecay = 1.0f - std::pow(0.9f, 6.0f / static_cast<float>(samples.StepsPerSide));
 		parameters.DepthTexelFraction = RenderData::c_AODepthTexelFraction;
 		parameters.LastDepthLevel = RenderData::c_AODepthLevels - 1;
+		constexpr float c_ClippedVisibility = 4.0f; // More than any slice finds
+		parameters.MostVisibility = m_ClipPlane ? c_ClippedVisibility : 1.0f;
 		m_Stats.AmbientOcclusionSamples = samples.Slices * samples.StepsPerSide * 2;
 
 		nvrhi::ComputeState state;

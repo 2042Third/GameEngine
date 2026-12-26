@@ -306,6 +306,7 @@ namespace Strata
 		m_ReflectionColorTexture = std::move(color);
 		m_ReflectionColorCopySet = std::move(colorCopySet);
 		m_SpatialReflectionSet = std::move(traceSet);
+		m_TracedPlanarSurfaces = GetTracedPlanarSurfaces();
 		m_ReflectionResolveSet = std::move(resolveSet);
 		m_SpatialReflectionResources = true;
 		m_ReflectionColorRender = 0; // The new copy holds nothing yet
@@ -328,7 +329,6 @@ namespace Strata
 			nvrhi::BindingSetItem::Texture_UAV(0, traced),
 			nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
 		};
-		m_TracedPlanarSurfaces = GetTracedPlanarSurfaces();
 		return m_Device->createBindingSet(desc, m_SpatialReflectionLayout);
 	}
 
@@ -354,7 +354,10 @@ namespace Strata
 			nvrhi::BindingSetHandle traceSet = CreateSpatialReflectionSet(m_ReflectionColorTexture, m_TracedReflectionTexture);
 			planes = traceSet != nullptr;
 			if (traceSet)
+			{
 				m_SpatialReflectionSet = std::move(traceSet);
+				m_TracedPlanarSurfaces = GetTracedPlanarSurfaces();
+			}
 		}
 		parameters.Planes = planes && m_PlanarFrame ? 1u : 0u;
 		nvrhi::ComputeState state;
@@ -394,6 +397,8 @@ namespace Strata
 		// Planar reflections read the surface target too; a frame that shows them makes both again.
 		release(m_PlanarSurfaceSet);
 		m_PlanarSetBound = {};
+		release(m_PlanarMergeSet);
+		m_PlanarMergeBound = nullptr;
 		for (nvrhi::BindingSetHandle& set : m_PlanarTemporalSets)
 			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ScreenReflectionSets)

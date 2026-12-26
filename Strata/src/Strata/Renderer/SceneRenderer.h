@@ -704,9 +704,12 @@ namespace Strata
 		glm::uvec2 Size = glm::uvec2(0);
 		nvrhi::ITexture* Color = nullptr;
 		nvrhi::ITexture* Depth = nullptr;
-		// The picture at half its size and less, a level each, what rough surfaces read (null when there is no memory for it: they then
-		// show the picture sharp).
+		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), BlurredLevels levels of each
+		// from half the picture's size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is.
+		// They are written as the frame shows the plane.
 		nvrhi::ITexture* Blurred = nullptr;
+		nvrhi::ITexture* Nearness = nullptr;
+		uint32_t BlurredLevels = 0;
 		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
 		// velocity target); null otherwise. PreviousPlane is where the plane was then.
 		nvrhi::ITexture* Motion = nullptr;
@@ -1994,6 +1997,7 @@ namespace Strata
 		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc(bool moving) const;
 		nvrhi::ComputePipelineDesc GetPlanarTemporalDesc() const;
 		nvrhi::ComputePipelineDesc GetPlanarMergeDesc() const;
+		nvrhi::ComputePipelineDesc GetPlanarPictureDesc(bool downsample) const;
 		void CreatePlanarSurfacePipelines(bool moving);
 		// The binding set of the resolve that follows the reflected images, reading the history's texture `index`.
 		nvrhi::IBindingSet* GetPlanarTemporalSet(uint32_t index);
@@ -2001,6 +2005,8 @@ namespace Strata
 		RenderData::PlanarSurfaceData GetPlanarSurfaceData(const PlanarReflection& reflection, const PlanarReflectionComponent& component, const SceneCamera& camera) const;
 		// Lays the frame's planes (m_PlanarSurfaces) on the surfaces that take them, and what the screen-space trace found below them.
 		bool ComposePlanarSurfaces(nvrhi::ICommandList* commandList);
+		// Writes the levels rough surfaces read of a picture (PlanarReflection::Blurred), the frame's `plane`-th.
+		void BlurPlanarPicture(nvrhi::ICommandList* commandList, uint32_t plane);
 		bool MergeScreenReflections(nvrhi::ICommandList* commandList);
 		void ReleasePlanarSurfaces(std::vector<nvrhi::ResourceHandle>& released);
 		// What the scene binding sets bind at SRV 18: the reflections' target once made, else a black texture.
@@ -2508,6 +2514,11 @@ namespace Strata
 			uint64_t MadeRender = 0;  // And after the frame that made its targets for its first picture, which the next frame draws
 			float Weight = 1.0f;      // The part of the plane's Fade that goes by time
 			PlanarReflectionOrder::Plane Plane; // Where the plane was in that frame
+			// PlanarReflection::Blurred and Nearness, and the binding set that writes each of their levels, with what the first reads.
+			nvrhi::TextureHandle Blurred;
+			nvrhi::TextureHandle Nearness;
+			std::vector<nvrhi::BindingSetHandle> LevelSets;
+			std::array<nvrhi::ITexture*, 4> LevelsBound = {};
 		};
 		// One whose planes have gone, until the GPU has finished with it: destroying a renderer waits for the device otherwise.
 		struct RetiredPlanarView
@@ -2526,7 +2537,7 @@ namespace Strata
 		// What the view a mirrored view belongs to lends it for a frame.
 		struct LentView
 		{
-			// The frame is a mirrored view's: its picture is blurred for rough surfaces, and its GPU time is the planar reflections'.
+			// The frame is a mirrored view's: its GPU time is the planar reflections'.
 			bool Mirrored = false;
 			std::optional<LentField> Field;
 			// The computed sky of its previous frame (EnvironmentMaps): never written by the borrower (BorrowEnvironment).
@@ -2566,6 +2577,8 @@ namespace Strata
 		// One plane's view at the frame's camera; fills the reflection's camera, size and textures. False when its renderer drew nothing.
 		bool RenderPlanarView(PlanarView& planarView, Scene& scene, const SceneCamera& camera, const SceneRenderOptions& options,
 			const PlanarReflectionComponent& component, const LentView& lent, PlanarReflection& reflection);
+		// Has the targets made that hold a drawn picture's blurred levels, and what writes them. False, reported, without them.
+		bool EnsurePictureLevels(PlanarView& planarView, const PlanarReflection& reflection);
 		// Has renderers for `count` planes made (one a frame) and their pipelines compiled; true once planes can be drawn.
 		// `decals`: the scene has some.
 		bool EnsurePlanarViews(uint32_t count, bool decals);
@@ -3496,8 +3509,10 @@ namespace Strata
 		std::vector<PlanarView> m_PlanarViews;
 		std::vector<RetiredPlanarView> m_RetiredPlanarViews;
 		uint64_t m_PlanarSceneId = 0;     // RenderScene::GetId of the scene whose planes the views are for (0: none)
-		uint64_t m_PlanarSceneRender = 0; // m_RenderCount before its first frame with planes
-		bool m_PlanarPipelinesReady = false;
+		// By whether a frame has motion vectors, as its pipelines are others then: m_RenderCount before that scene's first such frame with
+		// planes (nothing is known of what it draws with before), and whether the mirrored views have theirs.
+		std::array<std::optional<uint64_t>, 2> m_PlanarFormRenders;
+		std::array<bool, 2> m_PlanarPipelinesReady = {};
 		bool m_PlanarDecals = false; // The mirrored views' pipelines are prepared in the forms with decals too
 		bool m_PlanarReflectionsReady = true; // Every view's renderer has drawn a frame
 		uint32_t m_PlanarPendingAssets = 0; // What the frame's mirrored views still load
@@ -3513,6 +3528,8 @@ namespace Strata
 			nvrhi::ITexture* Depth = nullptr;
 			nvrhi::ITexture* Motion = nullptr; // Null in a frame without motion vectors
 			nvrhi::ITexture* Blurred = nullptr; // PlanarReflection::Blurred
+			nvrhi::ITexture* Nearness = nullptr;
+			size_t View = 0; // Of m_PlanarViews
 		};
 		// The prepass's pipelines compiled in both forms, with the surface target and without: for frames with motion vectors or for
 		// those without.
@@ -3522,7 +3539,7 @@ namespace Strata
 			Still,
 			Moving
 		};
-		static constexpr size_t c_PlanarSetTextures = 4 + 4 * RenderData::c_MaxPlanarSurfaces;
+		static constexpr size_t c_PlanarSetTextures = 4 + 5 * RenderData::c_MaxPlanarSurfaces;
 		bool m_PlanarFrame = false;
 		RenderData::PlanarSurfaceBuffer m_PlanarSurfaces;
 		std::array<PlanarPicture, RenderData::c_MaxPlanarSurfaces> m_PlanarPictures;
@@ -3535,6 +3552,10 @@ namespace Strata
 		std::array<nvrhi::ShaderHandle, 2> m_PlanarSurfaceShaders;
 		nvrhi::ShaderHandle m_PlanarMergeShader;
 		nvrhi::ShaderHandle m_PlanarTemporalShader;
+		// The levels of a picture that rough surfaces read: from the picture, and [1] from the level above.
+		std::array<nvrhi::ShaderHandle, 2> m_PlanarPictureShaders;
+		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarPictureLayouts;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_PlanarPicturePipelines;
 		std::array<nvrhi::BindingLayoutHandle, 2> m_PlanarSurfaceLayouts;
 		nvrhi::BindingLayoutHandle m_PlanarMergeLayout;
 		nvrhi::BindingLayoutHandle m_PlanarTemporalLayout;
