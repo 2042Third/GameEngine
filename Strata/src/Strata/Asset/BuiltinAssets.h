@@ -40,6 +40,8 @@ namespace Strata
 		// its texture.
 		static constexpr AssetHandle BlockoutMaterial = UUID(0x11);
 		static constexpr AssetHandle BlockoutGridTexture = UUID(0x12);
+		// A perfect mirror (polished silver): what the editor offers for a surface too rough to show its planar reflection.
+		static constexpr AssetHandle MirrorMaterial = UUID(0x13);
 
 		static bool IsBuiltin(AssetHandle handle) { return IsBuiltinAssetHandle(handle); }
 		static std::span<const BuiltinAssetInfo> GetAll();

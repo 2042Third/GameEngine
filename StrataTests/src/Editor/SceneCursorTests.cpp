@@ -22,6 +22,7 @@
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
@@ -38,6 +39,7 @@
 #include <initializer_list>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -925,6 +927,70 @@ TEST_SUITE("Editor.UI.Shaping")
 		CHECK(fromView.GetUUID() != fromHierarchy.GetUUID());
 		CHECK(Near(fromView.GetComponent<TransformComponent>().Translation, cursor + glm::vec3(0.0f, 0.5f, 0.0f), 1e-3f));
 		CHECK(context.GetUndoStack().GetHistory().size() == 2);
+	}
+
+	TEST_CASE("Create > Planar Reflection lies on the face under the mouse, or on the selected mesh, and is selected")
+	{
+		CursorRig rig;
+		EditorContext& context = rig.GetContext();
+		HarnessEditor& editor = rig.GetEditor();
+		const glm::vec3 room = rig.GetTarget() + glm::vec3(40.0f, 0.0f, 0.0f);
+		const auto box = [&editor, &room](const char* name, const glm::vec3& low, const glm::vec3& high)
+		{
+			const glm::vec3 center = room + 0.5f * (low + high);
+			const glm::vec3 size = high - low;
+			return editor.Run("entity.create", { { "name", name }, { "components", {
+				{ "Transform", { { "Translation", { center.x, center.y, center.z } }, { "Scale", { size.x, size.y, size.z } } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } })["id"];
+		};
+		const nlohmann::json floor = box("Floor", { -3.0f, -0.2f, -3.0f }, { 3.0f, 0.0f, 3.0f });
+		const nlohmann::json wall = box("North", { -3.0f, 0.0f, -3.2f }, { 3.0f, 3.0f, -3.0f });
+		const glm::vec3 eye = room + glm::vec3(0.0f, 2.0f, 8.0f);
+		const glm::vec3 look = room + glm::vec3(0.0f, 1.0f, -3.0f);
+		editor.Run("camera.set", { { "position", { eye.x, eye.y, eye.z } }, { "target", { look.x, look.y, look.z } } });
+		const auto create = [&](const glm::vec3& point)
+		{
+			editor.Frames(2);
+			const size_t before = context.GetUndoStack().GetPosition();
+			rig.MoveMouse(rig.ToScreen(point));
+			// Shift+A, as in Blender: a right click over a selected entity opens the entity's menu.
+			editor.Harness.SetKey(ImGuiMod_Shift, true);
+			editor.Harness.SetKey(ImGuiKey_A, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_A, false);
+			editor.Harness.SetKey(ImGuiMod_Shift, false);
+			editor.Frames(2);
+			rig.ClickMenuItem("Create.Planar Reflection");
+			editor.Frames(2);
+			CHECK(context.GetUndoStack().GetPosition() == before + 1);
+			const Entity plane = context.GetPrimarySelection();
+			REQUIRE(plane);
+			REQUIRE(plane.HasComponent<PlanarReflectionComponent>());
+			PlanarReflectionOrder::Plane shape;
+			REQUIRE(PlanarReflectionOrder::MakePlane(plane.GetScene()->GetWorldTransform(plane), plane.GetComponent<PlanarReflectionComponent>().Size, shape));
+			REQUIRE(plane.GetParent());
+			return std::make_pair(UUIDToJson(plane.GetParent().GetUUID()), shape);
+		};
+
+		// Nothing selected: the floor under the mouse, whole.
+		editor.Run("selection.set", { { "entities", nlohmann::json::array() } });
+		const auto [onFloor, floorPlane] = create(room + glm::vec3(1.0f, 0.0f, 0.0f));
+		CHECK(onFloor == floor);
+		CHECK(floorPlane.Normal.y > 0.999f);
+		CHECK(glm::length(floorPlane.HalfX) == doctest::Approx(3.0f));
+		CHECK(glm::length(floorPlane.HalfZ) == doctest::Approx(3.0f));
+		CHECK(glm::vec3(floorPlane.Center).y == doctest::Approx(room.y));
+		// The wall selected: its large face toward the camera, wherever the mouse is.
+		editor.Run("selection.set", { { "entities", { wall } } });
+		const auto [onWall, wallPlane] = create(room + glm::vec3(1.0f, 0.0f, 0.0f));
+		CHECK(onWall == wall);
+		CHECK(wallPlane.Normal.z > 0.999f);
+		CHECK(glm::vec3(wallPlane.Center).z == doctest::Approx(room.z - 3.0f));
+		// The floor selected and the mouse on its near edge, which is narrow: that face.
+		editor.Run("selection.set", { { "entities", { floor } } });
+		const auto [onEdge, edgePlane] = create(room + glm::vec3(0.2f, -0.1f, 3.0f));
+		CHECK(onEdge == floor);
+		CHECK(edgePlane.Normal.z > 0.999f);
 	}
 
 	TEST_CASE("The view's right click makes a Room Probe a meter off the wall under the mouse; playing disables it")

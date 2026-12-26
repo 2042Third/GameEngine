@@ -58,7 +58,8 @@ namespace Strata
 		// chosen action is handed to it instead of running immediately (callers that are iterating the scene). A top-level
 		// entity rests on `at` (the surface under the mouse: the Scene view's Shift+A), else on the 3D cursor while it shows,
 		// else on the surface under the view's pivot. At the top level, Room Probe (after the lights) adds a reflection probe a
-		// meter off that surface, fitted to the room and baked until settled (lighting.addRoomProbe, through `runner`).
+		// meter off that surface, fitted to the room and baked until settled (lighting.addRoomProbe, through `runner`). Planar
+		// Reflection goes onto the parent's mesh, else the selected one, else the surface, as large as its flat face.
 		// With a `filter` that has a text, only the items it matches, in one list without submenus.
 		static void DrawCreateMenu(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
 			const MenuSchedule& schedule = {}, const std::optional<EditorPlacement::Surface>& at = std::nullopt, UI::MenuFilter* filter = nullptr);

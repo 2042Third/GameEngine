@@ -216,6 +216,12 @@ namespace Strata
 			// DecalComponent::c_MinSize).
 			if (const DecalComponent* decal = entity.TryGetComponent<DecalComponent>(); decal && IsFinite(decal->Size))
 				bounds.Expand(AABB(-decal->GetBoxSize() * 0.5f, decal->GetBoxSize() * 0.5f));
+			// A planar reflection's rectangle, which has no height.
+			if (const PlanarReflectionComponent* plane = entity.TryGetComponent<PlanarReflectionComponent>(); plane && std::isfinite(plane->Size.x) && std::isfinite(plane->Size.y))
+			{
+				const glm::vec2 extent = glm::max(plane->Size, glm::vec2(0.0f)) * 0.5f;
+				bounds.Expand(AABB(glm::vec3(-extent.x, 0.0f, -extent.y), glm::vec3(extent.x, 0.0f, extent.y)));
+			}
 			return bounds;
 		}
 
@@ -287,7 +293,7 @@ namespace Strata
 					if (outPending)
 						*outPending = pending;
 					return fail(pending ? fmt::format("The size of '{}' is not known yet: its mesh is still loading", entity.GetName())
-						: fmt::format("'{}' has no size to resize: it draws no mesh and has no box, sphere or capsule collider", entity.GetName()));
+						: fmt::format("'{}' has no size to resize: it draws no mesh and has no box, sphere or capsule collider, decal or planar reflection", entity.GetName()));
 				}
 				layout.m_Members.push_back(std::move(member));
 			}

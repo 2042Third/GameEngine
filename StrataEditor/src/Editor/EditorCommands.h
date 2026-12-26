@@ -229,6 +229,8 @@ namespace Strata
 	// physics.connect, physics.jointState, physics.breakJoint and physics.repairJoint (Commands/PhysicsCommands.cpp)
 	void RegisterPhysicsCommands(EditorCommandRegistry& registry);
 	void RegisterLightingCommands(EditorCommandRegistry& registry); // lighting.* (EditorLightingCommands.cpp)
+	// lighting.addPlanarReflection and lighting.fitPlanarReflection (Commands/PlanarReflectionCommands.cpp)
+	void RegisterPlanarReflectionCommands(EditorCommandRegistry& registry);
 	void RegisterAudioCommands(EditorCommandRegistry& registry); // audio.* (Commands/AudioCommands.cpp)
 	void RegisterVFXCommands(EditorCommandRegistry& registry); // vfx.* (EditorVFXCommands.cpp)
 	void RegisterUICommands(EditorCommandRegistry& registry);      // ui.create, ui.layout, ui.hitTest (EditorUICommands.cpp)
