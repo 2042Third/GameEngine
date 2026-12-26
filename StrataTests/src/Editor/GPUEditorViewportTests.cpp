@@ -3097,6 +3097,11 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(traced["globalIlluminationSettled"] == true);
 		CHECK(traced["renderStats"]["quality"]["GlobalIllumination"] == "HighTraced");
 		CHECK(traced["renderStats"]["globalIllumination"]["rays"] == gpu.GetDevice().GetInfo().SupportsRayQuery);
+		// Its view describes the rays too.
+		parameters["debugView"] = "gi";
+		harness.Capture(parameters, &traced);
+		CHECK(traced["debugView"]["globalIllumination"]["settled"] == true);
+		CHECK(traced["debugView"]["globalIllumination"]["rays"] == gpu.GetDevice().GetInfo().SupportsRayQuery);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

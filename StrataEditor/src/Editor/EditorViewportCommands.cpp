@@ -87,7 +87,8 @@ namespace Strata
 		// and the bounces and the field's history settle up to c_GIMaxSettleFrames frames after the last of them.
 		constexpr uint32_t c_MaxCaptureGIFrames = RenderData::c_GIMaxSettleFrames + 16;
 		// A path-traced capture: the samples it takes by default (grain still shows, the light is right), the most, the GPU time a
-		// frame may spend on them, the frames it waits for the meshes and textures rays meet, and the frames without progress
+		// frame may spend on them, the frames it waits for the meshes and textures rays meet (a capture whose global illumination
+		// traces rays waits as long for them), and the frames without progress
 		// (the scene changes and the picture starts again) or the time after which it takes the picture as it is.
 		constexpr uint32_t c_DefaultCapturePathSamples = 256;
 		constexpr int64_t c_MaxCapturePathSamples = PathTracingOptions::c_DefaultMaxSamples;
@@ -488,7 +489,7 @@ namespace Strata
 			std::optional<LightingViewStats> LightingStats;
 			uint32_t ExposureFrames = 0; // Renders repeated while the pre-exposure settled
 			uint32_t GIFrames = 0;        // Renders repeated while global illumination settled
-			uint32_t RaySceneFrames = 0;  // Renders repeated while what rays meet was loading (the path-traced view)
+			uint32_t RaySceneFrames = 0;  // Renders repeated while what rays meet was loading (the path-traced view, traced global illumination)
 			uint32_t PathFrames = 0;      // Renders repeated while its samples were taken
 			uint32_t PathStalls = 0;      // Those of them that had no more than the frame before: nothing was added, or it started again
 			uint32_t PathSamples = 0;     // The latest frame's
@@ -925,13 +926,15 @@ namespace Strata
 			const bool lightingPending = progress.LocalShadowViewsPending + probesPending > 0 && progress.LightingFrames < c_MaxCaptureLightingFrames;
 			// Until its pre-exposure settled the frame's brightest and darkest values may have clamped or lost bits.
 			const bool exposurePending = !stats.PreExposureSettled && progress.ExposureFrames < c_MaxCaptureExposureFrames;
-			// Global illumination's voxels: until nothing is left to voxelize.
-			const bool giPending = !stats.GlobalIlluminationSettled && progress.GIFrames < c_MaxCaptureGIFrames;
+			// Global illumination: until nothing is left to voxelize and its light stands. A traced level first waits for all its rays
+			// meet, as long as the path-traced view does, and settles after that.
+			const bool giRaysPending = request.WaitForAssets && stats.GlobalIlluminationWaitsForRays && progress.RaySceneFrames < c_MaxCaptureRaySceneFrames;
+			const bool giPending = !stats.GlobalIlluminationSettled && !giRaysPending && progress.GIFrames < c_MaxCaptureGIFrames;
 			// The path-traced view: until rays meet all the scene has, then until its samples are taken. A scene that keeps changing
 			// (a running game) never gets them.
 			const RaySceneStats& rays = stats.RayScene;
-			const bool raysPending = pathTraced && request.WaitForAssets && progress.RaySceneFrames < c_MaxCaptureRaySceneFrames
-				&& (!stats.PathTracing.Shown || rays.MeshesWaiting + rays.MaterialsWaiting + rays.TexturesWaiting > 0);
+			const bool raysPending = giRaysPending || (pathTraced && request.WaitForAssets && progress.RaySceneFrames < c_MaxCaptureRaySceneFrames
+				&& (!stats.PathTracing.Shown || rays.MeshesWaiting + rays.MaterialsWaiting + rays.TexturesWaiting > 0));
 			const bool contentPending = textPending || assetsPending || mipsPending || posesPending || instancesPending || motionPending || lightingPending
 				|| exposurePending || giPending || raysPending;
 			if (pathTraced && !contentPending)
