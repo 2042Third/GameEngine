@@ -144,10 +144,20 @@ namespace Strata
 
 		if (!UI::BeginPropertyTable("Material"))
 			return;
+		std::string_view section;
 		for (const PropertyInfo& property : Material::GetPropertyInfos())
 		{
 			if (property.IsHidden() || property.IsTransient())
 				continue;
+			if (property.Section != section)
+			{
+				section = property.Section;
+				UI::EndPropertyTable();
+				if (!section.empty())
+					UI::PropertyGroupHeading(section, fmt::format("{}.Section.{}", probeKey, section));
+				if (!UI::BeginPropertyTable("Material.Section"))
+					return;
+			}
 			PropertyValue value = property.GetValue(&loaded->GetProperties());
 			const std::string probe = fmt::format("{}.{}", probeKey, property.Name);
 			const std::string inactiveReason = property.GetInactiveReason(&loaded->GetProperties());

@@ -147,7 +147,7 @@ namespace Strata
 		Judge(scene, entity, other || !m_JudgedState, edited, now);
 		m_Status.Surface = PlanarReflectionFit::Describe(m_Status.SurfaceReport);
 		m_Status.Hint = PlanarReflectionFit::DescribeEdge(m_Status.SurfaceReport);
-		const bool single = m_Status.SurfaceReport.SingleMaterial;
+		const bool single = m_Status.SurfaceReport.SingleMaterial && !m_Status.SurfaceReport.Rippling; // Water stays water
 		m_Status.OfferMirror = single && m_Status.SurfaceReport.Problem == PlanarReflectionFit::SurfaceProblem::TooRough;
 
 		if (const ViewportRenderer* renderer = PlanarReflectionStatus::FindShownRenderer(context))

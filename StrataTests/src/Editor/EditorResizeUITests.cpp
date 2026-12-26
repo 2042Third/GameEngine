@@ -21,6 +21,7 @@
 #include <Strata/Math/Math.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
@@ -432,6 +433,24 @@ TEST_SUITE("Editor.UI.Shaping")
 			REQUIRE(rig.GetContext().Undo());
 			CHECK(Near(measure(), size));
 		}
+
+		// A surface's own mirror stretches with it, during the drag as after it.
+		const nlohmann::json lake = editor.Run("entity.create", { { "name", "Lake" }, { "components", shapes[1] } })["id"];
+		const nlohmann::json mirror = editor.Run("entity.create", { { "name", "Mirror" }, { "parent", lake }, { "components", { { "PlanarReflection", { { "Size", { 1.0, 1.0 } } } } } } })["id"];
+		editor.Run("selection.set", { { "entities", { lake } } });
+		editor.Frames(2);
+		Scene& scene = *rig.GetContext().GetActiveScene();
+		const auto isWhole = [&]()
+		{
+			return Near(glm::vec3(scene.GetWorldTransform(scene.GetEntityByUUID(*UUIDFromJson(mirror)))[0]), glm::vec3(scene.GetWorldTransform(scene.GetEntityByUUID(*UUIDFromJson(lake)))[0]));
+		};
+		REQUIRE(rig.GetTool().GetHandles().size() == 4);
+		rig.PressAndDrag(0, BoxResize::Side::Max, rig.GetScreenAxis(0, BoxResize::Side::Max) * 90.0f);
+		CHECK(glm::length(glm::vec3(scene.GetWorldTransform(scene.GetEntityByUUID(*UUIDFromJson(lake)))[0])) > 1.1f);
+		CHECK(isWhole());
+		rig.Release();
+		editor.Frames(1);
+		CHECK(isWhole());
 	}
 
 	TEST_CASE("Ctrl inverts snapping: the face lands on the grid's absolute positions")
@@ -1092,6 +1111,16 @@ TEST_SUITE("Editor.UI.Shaping")
 		REQUIRE(rig.GetContext().Undo());
 		rig.Frames(1);
 		CHECK(Near(dimensions.GetSizes(), glm::vec3(2.0f, 1.0f, 0.5f)));
+
+		// The mirror of its surface is resized with it.
+		Scene& scene = *rig.GetContext().GetActiveScene();
+		scene.GetEntityByUUID(beam).AddComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		Entity mirror = scene.CreateChildEntity(scene.GetEntityByUUID(beam), "Mirror");
+		mirror.AddComponent<PlanarReflectionComponent>().Size = glm::vec2(1.0f);
+		rig.Frames(3);
+		REQUIRE(dimensions.GetProblem().empty());
+		rig.TypeSize("X", "6");
+		CHECK(glm::length(glm::vec3(scene.GetWorldTransform(mirror)[0])) == doctest::Approx(6.0f));
 	}
 
 	TEST_CASE("An entity whose own mesh is still loading is no group: its Dimensions wait for the mesh, not its children's size")

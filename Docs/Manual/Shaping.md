@@ -64,7 +64,9 @@ at an angle moves with the box.
 
 By default the children of a resized entity keep their place, rotation and size in the world: a lamp hanging from a
 beam does not stretch when the beam grows. A child turned freely relative to its parent keeps its place exactly and its
-shape as closely as a transform can. Through commands (below) children can follow their parent instead.
+shape as closely as a transform can. A Planar Reflection laid on its parent is the exception: it is the mirror of that
+surface, so it grows and shrinks with it (a lake keeps its reflection). Through commands (below) all children can follow
+their parent instead.
 
 ## Dimensions in the Inspector
 

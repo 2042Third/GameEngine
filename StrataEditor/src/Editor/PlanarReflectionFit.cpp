@@ -6,6 +6,7 @@
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Renderer/Material.h>
 #include <Strata/Renderer/MaterialData.h>
+#include <Strata/Renderer/MaterialRipples.h>
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -507,6 +508,7 @@ namespace Strata
 			bool RoughnessMapped = false;
 			float Metallic = 0.0f;
 			float Reflectance = 0.0f;
+			bool Rippling = false;
 		};
 
 		// The mean of a map's channel times the factor: the factor alone where there is no such map. Null while the map loads.
@@ -545,6 +547,7 @@ namespace Strata
 			look.Metallic = std::clamp(metallic.value_or(properties.Metallic), 0.0f, 1.0f);
 			const float albedo = glm::dot(glm::vec3(properties.BaseColor), glm::vec3(0.2126f, 0.7152f, 0.0722f));
 			look.Reflectance = std::clamp(glm::mix(MaterialGPU::GetDielectricF0(properties), albedo, look.Metallic), 0.0f, 1.0f);
+			look.Rippling = MaterialRipples::HasRipples(properties);
 			return look;
 		}
 
@@ -990,6 +993,7 @@ namespace Strata
 				found.RoughnessMapped = look.RoughnessMapped;
 				found.Metallic = look.Metallic;
 				found.Reflectance = look.Reflectance;
+				found.Rippling = look.Rippling;
 				found.SingleMaterial = GetMaterials(*renderer, *mesh).size() == 1;
 				if (found.TiltDegrees > c_WholeTiltDegrees)
 				{
@@ -1097,7 +1101,7 @@ namespace Strata
 		{
 			constexpr float c_Faint = 0.08f; // Twice what glass, water and paint reflect head-on
 			const float reflectance = GetReflectance(report, cosine);
-			if (report.Problem != SurfaceProblem::None || !report.Surface.IsValid() || report.Metallic >= 0.5f || reflectance >= c_Faint)
+			if (report.Problem != SurfaceProblem::None || !report.Surface.IsValid() || report.Rippling || report.Metallic >= 0.5f || reflectance >= c_Faint)
 				return {};
 			return fmt::format("'{}' is not metallic, so from here it reflects only {:.0f}% of the light: more at a low angle, as floors and water do. A mirror needs Metallic 1",
 				report.Name, 100.0f * reflectance);

@@ -283,11 +283,12 @@ namespace Strata
 			}, CommandOrigin { CommandSource::UI });
 		}
 
-		// How far above the surface under it a new lake lies: a puddle's depth, so that the ground does not show through in patches.
+		// How far above the surface under it a new lake lies, as lighting.addWater lays one on its parent: a puddle's depth, so that the ground
+		// does not show through in patches.
 		constexpr float c_WaterDepth = 0.05f;
 
-		// A rippling lake with its own mirror (lighting.addWater), selected once it is there: under the parent at its origin, or level at
-		// the place a preset would rest on.
+		// A rippling lake with its own mirror (lighting.addWater), selected once it is there: on the parent's top (at its origin
+		// where it draws nothing), or level at the place a preset would rest on.
 		void CreateWater(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, UUID parent,
 			const std::optional<EditorPlacement::Surface>& at)
 		{
@@ -683,8 +684,8 @@ namespace Strata
 				const bool canAddWater = context.HasProject() && !context.IsPlaying();
 				const char* water = !context.HasProject() ? "Open a project to add water: its material is an asset of the project"
 					: context.IsPlaying() ? "Stop playing to add water: its reflection is fitted to the edited scene"
-					: "A lake of 20 x 20 m with ripples and a true mirror image. Scale it to any size; Ripples, in its material, says how "
-					  "windy it is. The ripples move once the game plays";
+					: "A lake of 20 x 20 m with ripples and a true mirror image. Scale it to any size; Ripples, at the end of its material, "
+					  "says how windy it is. The ripples move once the game plays; from below the water does not show";
 				if (items.Item(Icons::Waves, "Water", "lake pond pool puddle river sea ocean ripples", water, canAddWater))
 					run([&context, &commands, &runner, parent, at]() { CreateWater(context, commands, runner, parent, at); });
 			}
