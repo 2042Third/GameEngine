@@ -1376,6 +1376,8 @@ namespace Strata
 		// The active planar reflections of the scene of the latest frame, drawn or not and why (empty where the specification asks for
 		// none).
 		std::span<const PlanarReflection> GetPlanarReflections() const { return m_PlanarReflections; }
+		// Whether a lighting view shows the scene's planar reflections. The views of values do not look at them.
+		static bool ShowsPlanarReflections(SceneLightingView view);
 		// Whether what the scene's planes need is made: one that comes into view is drawn in its first frame. True without planes.
 		bool ArePlanarReflectionsReady() const { return m_PlanarReflectionsReady; }
 		// The renderer that drew a plane's view in the latest frame, for its statistics (null: the plane was not drawn). It renders for

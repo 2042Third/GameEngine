@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include "Editor/EditorContext.h"
+#include "Editor/PlanarReflectionFit.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "Editor/SampleSceneTestUtils.h"
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
@@ -7,15 +10,23 @@
 #include "Renderer/GPUTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 
+#include <Strata/Asset/AssetManager.h>
+#include <Strata/Asset/BuiltinAssets.h>
+#include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Components.h>
+#include <Strata/Scene/Scene.h>
+
+#include <glm/glm.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -25,7 +36,7 @@ namespace
 {
 
 	// The showcase at 4K seen as its fourth shot sees it, low over the ground toward the bus, by a renderer without planes and by one that
-	// shows `planes` of them on the apron. Of one plane the apron's puddles are one mirror; two lie side by side.
+	// shows `planes` of them on the apron. Of one plane the apron's puddles are one mirror; more lie side by side on the same ground.
 	struct ShowcaseMirrors
 	{
 		SampleMeshes Sample { "Showcase", false };
@@ -47,7 +58,7 @@ namespace
 		}
 
 		// Until what the views stream in has arrived, too.
-		void Settle(GPUContext& gpu, RendererQualityPreset preset, uint32_t planes)
+		void Settle(GPUContext& gpu, const RendererQualitySettings& quality, uint32_t planes)
 		{
 			With.reset(); // Before the next: at 4K a renderer holds gigabytes
 			Without.reset();
@@ -56,10 +67,13 @@ namespace
 				Sample.GetScene().DestroyEntity(mirror);
 			Mirrors.clear();
 			for (uint32_t plane = 0; plane < planes; plane++)
-				Mirrors.push_back(planes == 1 ? AddMirror() : AddMirror(plane == 0 ? -7.5f : 7.5f, 15.0f));
+			{
+				const float width = 30.0f / static_cast<float>(planes);
+				Mirrors.push_back(AddMirror(-15.0f + (static_cast<float>(plane) + 0.5f) * width, width));
+			}
 			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
 			specification.CacheShadowCascades = true; // As the game draws: a mirrored view keeps its cascades as the view does
-			specification.Quality = RendererQuality::GetPreset(preset);
+			specification.Quality = quality;
 			Without = CreateScope<SceneRenderer>(specification);
 			specification.MaxPlanarReflections = planes;
 			With = CreateScope<SceneRenderer>(specification);
@@ -105,7 +119,7 @@ TEST_SUITE("PerfGPU.Renderer")
 		{
 			Perf::ScopedApplicationJobSystem jobs;
 			ShowcaseMirrors showcase;
-			showcase.Settle(gpu, RendererQualityPreset::High, 1);
+			showcase.Settle(gpu, RendererQuality::GetPreset(RendererQualityPreset::High), 1);
 			Scene& scene = showcase.Sample.GetScene();
 			const SceneCamera& camera = showcase.Camera;
 			SceneRenderer& with = *showcase.With;
@@ -199,17 +213,21 @@ TEST_SUITE("PerfGPU.Renderer")
 		{
 			Perf::ScopedApplicationJobSystem jobs;
 			ShowcaseMirrors showcase;
-			const auto measure = [&](const std::string& what, RendererQualityPreset preset, uint32_t planes)
+			const auto measure = [&](const std::string& what, const RendererQualitySettings& quality, uint32_t planes)
 			{
-				showcase.Settle(gpu, preset, planes);
+				showcase.Settle(gpu, quality, planes);
 				const Perf::FrameCostDifference difference = showcase.Measure(gpu);
-				MESSAGE(what, " with ", planes, (planes == 1 ? std::string(" plane: ") : std::string(" planes: ")), difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU");
+				MESSAGE(what, " with ", planes, (planes == 1 ? std::string(" plane: ") : std::string(" planes: ")), difference.CPUMs, " ms on the main thread, ", difference.GPUMs, " ms on the GPU; the process holds ",
+					static_cast<double>(gpu.GetDevice().GetMemoryBudget().Usage) / (1024.0 * 1024.0), " MB of the device's memory");
 				CHECK(showcase.With->GetStats().PlanarReflections == planes);
-				return difference;
 			};
-			measure("Medium", RendererQualityPreset::Medium, 1);
-			measure("High", RendererQualityPreset::High, 2);
-			measure("Ultra", RendererQualityPreset::Ultra, 1);
+			measure("Medium", RendererQuality::GetPreset(RendererQualityPreset::Medium), 1);
+			// As many as Custom draws at half the view's size, the rest as High.
+			RendererQualitySettings many = RendererQuality::GetPreset(RendererQualityPreset::High);
+			many.PlanarReflections = PlanarReflectionsLevel::Four;
+			for (uint32_t planes = 1; planes <= SceneRendererSpecification::c_MaxPlanarReflections; planes++)
+				measure("High", many, planes);
+			measure("Ultra", RendererQuality::GetPreset(RendererQualityPreset::Ultra), 1);
 			// The ends of the row have entries: the least a weak card pays, and the most there is.
 			for (const auto& [name, preset, planes] : { std::tuple("Low", RendererQualityPreset::Low, 1u), std::tuple("Ultra", RendererQualityPreset::Ultra, 2u) })
 			{
@@ -217,7 +235,7 @@ TEST_SUITE("PerfGPU.Renderer")
 				std::vector<std::string> keys = { key };
 				if (Perf::MeasuresGPU())
 					keys.push_back(key + "WholeGPU");
-				showcase.Settle(gpu, preset, planes);
+				showcase.Settle(gpu, RendererQuality::GetPreset(preset), planes);
 				Perf::CheckBudgetsConfirmed(keys, [&, name = name, planes = planes]
 				{
 					const Perf::FrameCostDifference difference = showcase.Measure(gpu);
@@ -234,5 +252,88 @@ TEST_SUITE("PerfGPU.Renderer")
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("Perf.Editor")
+{
+	// Statistics: the medians of 9 fits and of 9 judgements, and the longest update of the Inspector's texts in ten seconds of frames.
+	TEST_CASE("Fit to Surface on a floor of a million triangles, and what the Inspector says of its plane")
+	{
+		EditorContext context { EditorContextSpecification { false } };
+		Scene& scene = *context.GetEditScene();
+		constexpr uint32_t c_Cells = 708; // 1,002,528 triangles
+		std::vector<glm::vec3> positions;
+		std::vector<uint32_t> indices;
+		for (uint32_t z = 0; z <= c_Cells; z++)
+		{
+			for (uint32_t x = 0; x <= c_Cells; x++)
+				positions.emplace_back(static_cast<float>(x) / 32.0f, 0.0f, static_cast<float>(z) / 32.0f);
+		}
+		for (uint32_t z = 0; z < c_Cells; z++)
+		{
+			for (uint32_t x = 0; x < c_Cells; x++)
+			{
+				const uint32_t corner = z * (c_Cells + 1) + x;
+				const uint32_t below = corner + c_Cells + 1;
+				indices.insert(indices.end(), { corner, below, below + 1, corner, below + 1, corner + 1 });
+			}
+		}
+		std::vector<MeshVertexAttributes> attributes(positions.size());
+		Submesh submesh;
+		submesh.LODs.push_back({ 0, static_cast<uint32_t>(indices.size()), 0.0f });
+		submesh.VertexCount = static_cast<uint32_t>(positions.size());
+		for (const glm::vec3& position : positions)
+			submesh.Bounds.Expand(position);
+		const Ref<Mesh> mesh = Mesh::Create(std::move(positions), std::move(attributes), std::move(indices), { submesh });
+		REQUIRE(mesh);
+		Entity floor = scene.CreateEntity("Dense floor");
+		MeshRendererComponent& drawn = floor.AddComponent<MeshRendererComponent>();
+		drawn.Mesh = AssetManager::GetActive()->AddMemoryAsset(mesh, {});
+		drawn.Material = BuiltinAssets::MirrorMaterial;
+		Entity plane = scene.CreateEntity("Planar Reflection");
+		plane.AddComponent<PlanarReflectionComponent>();
+		scene.SetParent(plane, floor, false);
+		scene.UpdateWorldTransforms();
+
+		const std::string key = "Perf.Editor.PlanarReflection1MTriangles";
+		Perf::CheckBudgetsConfirmed({ key + "Fit", key + "Judge", key + "InspectorMaxFrame" }, [&]
+		{
+			PlanarReflectionFit::Result result;
+			const Perf::Measurement fit = Perf::Measure("Fit to Surface", 1, 9, [&]
+			{
+				result = PlanarReflectionFit::FitToSurface(scene, floor, floor, {}, plane.GetComponent<PlanarReflectionComponent>());
+			});
+			REQUIRE(result.Face);
+			CHECK(result.Face->Size.x == doctest::Approx(static_cast<float>(c_Cells) / 32.0f));
+			PlanarReflectionFit::Apply(plane, *result.Face);
+			PlanarReflectionFit::SurfaceReport report;
+			const Perf::Measurement judge = Perf::Measure("Judge the surface", 1, 9, [&] { report = PlanarReflectionFit::JudgeSurface(scene, plane); });
+			CHECK(report.Problem == PlanarReflectionFit::SurfaceProblem::None);
+
+			// While something else moves in every frame the plane may have to be judged again and again: frames of a 60th of a second, the longest
+			// after the first. Judging takes at most 2% of the time (c_JudgingShare).
+			PlanarReflectionWatch watch;
+			Entity moving = scene.CreateEntity("Moving");
+			double longest = 0.0;
+			double sum = 0.0;
+			constexpr int c_Frames = 600;
+			for (int frame = 0; frame <= c_Frames; frame++)
+			{
+				moving.GetComponent<TransformComponent>().Translation.x += 0.01f;
+				moving.MarkModified<TransformComponent>();
+				scene.UpdateWorldTransforms();
+				const auto start = std::chrono::steady_clock::now();
+				watch.Update(context, plane, static_cast<double>(frame) / 60.0);
+				const double elapsed = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+				longest = frame > 0 ? std::max(longest, elapsed) : 0.0;
+				sum += frame > 0 ? elapsed : 0.0;
+			}
+			scene.DestroyEntity(moving);
+			MESSAGE("A floor of ", 2 * c_Cells * c_Cells, " triangles: Fit to Surface ", fit.MedianMs, " ms, judging ", judge.MedianMs, " ms; in ten seconds of a moving scene judged ",
+				watch.GetJudgedCount(), " times, the longest frame ", longest, " ms, ", sum / c_Frames, " ms a frame");
+			CHECK(sum / c_Frames < 0.05 * 1000.0 / 60.0);
+			return Perf::MetricValues { { key + "Fit", fit.MedianMs }, { key + "Judge", judge.MedianMs }, { key + "InspectorMaxFrame", longest } };
+		});
 	}
 }

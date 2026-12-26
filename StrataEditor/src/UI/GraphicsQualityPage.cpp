@@ -188,6 +188,7 @@ namespace Strata
 		std::string GPULine;
 		double GPULineTime = -std::numeric_limits<double>::infinity();
 		std::vector<std::pair<std::string, float>> StageTimes; // Of the stages the rows name, as the GPU line shows them
+		std::string ShowField; // The row to scroll to when it is drawn next
 	};
 
 	GraphicsQualityPage::GraphicsQualityPage(const SettingsSection& section)
@@ -217,6 +218,13 @@ namespace Strata
 			{
 				for (auto& option : row.Property.EnumValues)
 					option.DisplayName = FormatValue(field, option.Name, data.EngineModel);
+				// By the count a person looks for. The section keeps the order its values were added in.
+				std::stable_sort(row.Property.EnumValues.begin(), row.Property.EnumValues.end(), [](const auto& a, const auto& b)
+				{
+					const auto getCount = [](const std::string& name)
+						{ return RendererQuality::GetPlanarReflectionCount(RendererQuality::PlanarReflectionsLevelFromString(name).value_or(PlanarReflectionsLevel::Off)); };
+					return getCount(a.Name) < getCount(b.Name);
+				});
 			}
 			(traits->FollowsPreset ? data.Rows : data.Choices).push_back(std::move(row));
 		}
@@ -325,6 +333,11 @@ namespace Strata
 	bool GraphicsQualityPage::HasIntroduction() const
 	{
 		return m_Data->EngineModel;
+	}
+
+	void GraphicsQualityPage::ShowField(std::string_view field)
+	{
+		m_Data->ShowField = field;
 	}
 
 	void GraphicsQualityPage::Draw(EditorPanelContext& context, float width)
@@ -483,6 +496,11 @@ namespace Strata
 			ImGui::PushID(static_cast<int>(index));
 			ImGui::TableNextRow();
 			ImGui::TableSetColumnIndex(0);
+			if (name == data.ShowField)
+			{
+				ImGui::SetScrollHereY(0.5f);
+				data.ShowField.clear();
+			}
 			ImGui::AlignTextToFramePadding();
 			// Titles and values longer than their column (at 150%, in a narrow panel) wrap within it instead of running under
 			// the next column, where they were cut off.

@@ -127,14 +127,17 @@ namespace Strata
 	};
 
 	// What a machine affords of planar reflections (PlanarReflectionComponent; a scene without a plane costs nothing): how many of a
-	// scene's planes a view draws at once and the size of their pictures. One and Two draw them at half the view's size each way,
-	// TwoFull at its whole size. The values never change meaning (the section stores their names).
+	// scene's planes a view draws at once and the size of their pictures. TwoFull draws them at the view's whole size, the others at
+	// half of it each way. Three and Four are no preset's: a hall of mirrors chooses them for all its players (Custom). The values never
+	// change meaning (the section stores their names).
 	enum class PlanarReflectionsLevel : uint8_t
 	{
 		Off = 0,
 		One = 1,
 		Two = 2,
-		TwoFull = 3
+		TwoFull = 3,
+		Three = 4,
+		Four = 5
 	};
 
 	// The march of a screen-space reflection ray (Effects/ScreenSpaceReflections.comp, ScreenSpaceReflectionsSpatial.comp):
@@ -270,9 +273,9 @@ namespace Strata
 		AmbientOcclusionSamples GetAmbientOcclusionSamples(AmbientOcclusionLevel level);
 		const char* ReflectionsQualityToString(ReflectionsQuality quality); // "Off", "Checkerboard", "Spatial", "SpatialHigh"
 		std::optional<ReflectionsQuality> ReflectionsQualityFromString(std::string_view name);
-		const char* PlanarReflectionsLevelToString(PlanarReflectionsLevel level); // "Off", "One", "Two", "TwoFull"
+		const char* PlanarReflectionsLevelToString(PlanarReflectionsLevel level); // "Off", "One", "Two", "TwoFull", "Three", "Four"
 		std::optional<PlanarReflectionsLevel> PlanarReflectionsLevelFromString(std::string_view name);
-		uint32_t GetPlanarReflectionCount(PlanarReflectionsLevel level); // Planes drawn at once: 0, 1, 2, 2
+		uint32_t GetPlanarReflectionCount(PlanarReflectionsLevel level); // Planes drawn at once: 0, 1, 2, 2, 3, 4
 		float GetPlanarReflectionScale(PlanarReflectionsLevel level);    // Their pictures' size, of the view's each way: 0.5, TwoFull 1
 		// The march of a mode: Checkerboard 24 + 6, Spatial 32 + 6, SpatialHigh 48 + 8 (Off: Checkerboard's, unused).
 		ScreenReflectionSteps GetScreenReflectionSteps(ReflectionsQuality quality);

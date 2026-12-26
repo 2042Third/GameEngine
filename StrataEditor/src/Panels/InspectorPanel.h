@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/PlanarReflectionStatus.h"
 #include "Editor/PropertyEdit.h"
 #include "UI/EditorPanelRegistry.h"
 #include "UI/MaterialEditor.h"
@@ -174,6 +175,8 @@ namespace Strata
 		void DrawNavMeshSurfaceBake(EditorPanelContext& panelContext, Entity entity);
 		// A Nav Door's Fit button, what agents do at it now or what keeps it from working, and Bake where that is all it takes.
 		void DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity);
+		// A Planar Reflection's Fit to Surface, whether the view draws it and what it costs, and what keeps its surface from showing it.
+		void DrawPlanarReflectionStatus(EditorPanelContext& panelContext, Entity entity);
 		// While the game plays: a NavAgent's status, and for one that does not move, why and what to do.
 		void DrawNavAgentStatus(Entity entity);
 		// The values new components of the type have (what axis labels reset to), computed once per type.
@@ -254,6 +257,7 @@ namespace Strata
 			}
 		};
 		ReflectionsLine m_ReflectionsLine;
+		PlanarReflectionWatch m_PlanarReflection;
 		// The Nav Doors that changed since the inspected surface's bake, counted again at Next or for another mesh or surface.
 		struct ChangedDoors
 		{

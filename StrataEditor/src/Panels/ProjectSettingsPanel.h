@@ -21,7 +21,7 @@ namespace Strata
 
 		void OnImGuiRender(EditorPanelContext& context) override;
 		// Shows a page from the next frame on (SettingsBrowser::Select).
-		void Select(std::string page) { m_Browser.Select(std::move(page)); }
+		void Select(std::string page, std::string field = {}) { m_Browser.Select(std::move(page), std::move(field)); }
 	private:
 		const EditorSettingsPageRegistry& m_Pages;
 		SettingsBrowser m_Browser { SettingsWindowKind::Project };

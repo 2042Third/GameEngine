@@ -125,6 +125,14 @@ namespace Strata
 		RegisterBuiltinAsset(BuiltinAssets::DefaultMaterial, []() -> Ref<Asset> { return Material::Create(); });
 		RegisterBuiltinAsset(BuiltinAssets::BlockoutGridTexture, []() -> Ref<Asset> { return BlockoutMaterial::CreateGridTexture(); });
 		RegisterBuiltinAsset(BuiltinAssets::BlockoutMaterial, []() -> Ref<Asset> { return Material::Create(BlockoutMaterial::GetProperties()); });
+		RegisterBuiltinAsset(BuiltinAssets::MirrorMaterial, []() -> Ref<Asset>
+		{
+			MaterialProperties mirror;
+			mirror.BaseColor = glm::vec4(0.95f, 0.95f, 0.95f, 1.0f); // Silver's reflectance, without its slight tint
+			mirror.Metallic = 1.0f;
+			mirror.Roughness = 0.0f;
+			return Material::Create(mirror);
+		});
 		RegisterBuiltinAsset(BuiltinAssets::CubeMesh, []() -> Ref<Asset> { return MeshFactory::CreateCube(1.0f, BuiltinAssets::DefaultMaterial); });
 		RegisterBuiltinAsset(BuiltinAssets::SphereMesh, []() -> Ref<Asset> { return MeshFactory::CreateSphere(0.5f, 48, 24, BuiltinAssets::DefaultMaterial); });
 		RegisterBuiltinAsset(BuiltinAssets::PlaneMesh, []() -> Ref<Asset> { return MeshFactory::CreatePlane(1.0f, 1, BuiltinAssets::DefaultMaterial); });

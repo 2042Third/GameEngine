@@ -24,7 +24,8 @@ namespace Strata
 			{ BuiltinAssets::WedgeMesh, AssetType::Mesh, "Wedge" },
 			{ BuiltinAssets::DefaultMaterial, AssetType::Material, "DefaultMaterial" },
 			{ BuiltinAssets::BlockoutMaterial, AssetType::Material, "BlockoutMaterial" },
-			{ BuiltinAssets::BlockoutGridTexture, AssetType::Texture, "BlockoutGrid" }
+			{ BuiltinAssets::BlockoutGridTexture, AssetType::Texture, "BlockoutGrid" },
+			{ BuiltinAssets::MirrorMaterial, AssetType::Material, "Mirror" }
 		};
 
 		struct FactoryStorage

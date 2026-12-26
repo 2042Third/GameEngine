@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <span>
 #include <vector>
 
 namespace Strata
@@ -106,6 +107,18 @@ namespace Strata
 		bool Missing = false;      // It never will have triangles (SceneRayHit::MeshMissing)
 	};
 
+	// A surface near one of several points of a plane, turned to the plane's side (SceneQuery::FindFronts).
+	struct SceneFront
+	{
+		uint32_t Point = 0;                       // The point it was found at (its index)
+		uint32_t Submesh = 0;                     // Of the entity's mesh, where OnTriangle
+		Entity FrontEntity;                       // The mesh renderer's
+		float Height = 0.0f;                      // Meters from the point along the normal (negative: behind it)
+		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f); // Of the triangle, in the world, unit length
+		bool OnTriangle = false;                  // As SceneRayHit's: false: its bounds, the mesh not loaded (Height is where the line enters them)
+		bool MeshMissing = false;
+	};
+
 	namespace SceneQuery
 	{
 
@@ -120,6 +133,12 @@ namespace Strata
 		// Every entity the ray meets within maxDistance of its origin, nearest first: one hit per entity, its nearest surface
 		// (CastNearest's hit is this list's first). Hits at one distance keep the render scene's proxy order.
 		std::vector<SceneRayHit> CastAll(Scene& scene, const Ray& ray, float maxDistance = std::numeric_limits<float>::max(),
+			const SceneQueryFilter& filter = {});
+
+		// At each point, of every entity whose surface a line through it along `normal` meets within `reach` meters either way, facing
+		// the way the normal does: the place nearest the point. For looking at one flat surface in many places: a mesh is walked once
+		// for all the points, where CastAll walks it once a ray. Ordered by point, then by distance from it.
+		std::vector<SceneFront> FindFronts(Scene& scene, std::span<const glm::vec3> points, const glm::vec3& normal, float reach,
 			const SceneQueryFilter& filter = {});
 
 		// The entities with a drawn surface inside a rectangle of a view, also those behind others (box selection with Select

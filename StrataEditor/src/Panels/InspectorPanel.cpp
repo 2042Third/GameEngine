@@ -9,6 +9,7 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/EditorWorld.h"
 #include "Editor/LocomotionStart.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProbeBake.h"
 #include "Editor/PropertyEdit.h"
@@ -833,6 +834,9 @@ namespace Strata
 			}
 			else
 			{
+				// Whether it shows and why not comes first: its values explain nothing to who sees no mirror.
+				if (info.TypeId == entt::type_id<PlanarReflectionComponent>().hash() && entities.size() == 1)
+					DrawPlanarReflectionStatus(panelContext, entities.front());
 				// What the generic rows cannot show (a UIRect's anchor presets and margins), above them; they leave out what
 				// the drawer showed in its own way.
 				UI::ComponentDrawResult drawn;
@@ -2091,6 +2095,60 @@ namespace Strata
 			ImGui::TextDisabled("%s", report.Text.c_str());
 		ImGui::PopTextWrapPos();
 		UI::ItemProbe::Record("Inspector.NavDoor.Status", true, 0, report.Text);
+	}
+
+	void InspectorPanel::DrawPlanarReflectionStatus(EditorPanelContext& panelContext, Entity entity)
+	{
+		EditorContext& context = panelContext.Context;
+		const PlanarReflectionWatch::Status& status = m_PlanarReflection.Update(context, entity, ImGui::GetTime());
+		const bool playing = context.IsPlaying();
+		UI::ButtonStyle style;
+		style.Enabled = !playing;
+		ImGui::PushTextWrapPos(0.0f);
+		if (!status.Surface.empty())
+		{
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", status.Surface.c_str());
+			UI::ItemProbe::Record("Inspector.PlanarReflection.Surface", true, 0, status.Surface);
+		}
+		if (!status.State.empty())
+		{
+			ImGui::TextUnformatted(status.State.c_str());
+			UI::ItemProbe::Record("Inspector.PlanarReflection.State", true, 0, status.State);
+		}
+		if (!status.Hint.empty())
+		{
+			ImGui::TextDisabled("%s", status.Hint.c_str());
+			UI::ItemProbe::Record("Inspector.PlanarReflection.Hint", true, 0, status.Hint);
+		}
+		if (!status.Cost.empty())
+		{
+			ImGui::TextColored(UI::GetThemeColors().Warning, "%s", status.Cost.c_str());
+			UI::ItemProbe::Record("Inspector.PlanarReflection.Cost", true, 0, status.Cost);
+		}
+		ImGui::PopTextWrapPos();
+		if (UI::ToolbarButton("Inspector.PlanarReflection.Fit", Icons::ScanBox, "Fit to Surface", playing ? "Stop playing to fit it: this changes the edited scene"
+			: "Lay it on the surface it stands at and make it as large as that surface's flat face. A mirror under its surface moves and scales with it: "
+			  "fit again when the surface's shape changed, or when it stands elsewhere", style))
+		{
+			RunEditorCommandDeferred(panelContext.Runner, context, panelContext.Commands, "lighting.fitPlanarReflection", { { "entity", UUIDToJson(entity.GetUUID()) } });
+		}
+		// A material that mirrors, one click away, where it can take the surface's place whole. The report may be older than the scene.
+		const Entity surface = status.OfferMirror ? entity.GetScene()->GetEntityByUUID(status.SurfaceReport.Surface) : Entity();
+		if (surface && surface.HasComponent<MeshRendererComponent>())
+		{
+			if (UI::ToolbarButton("Inspector.PlanarReflection.UseMirror", Icons::MirrorRectangular, "Use Mirror Material", playing ? "Stop playing to change the material"
+				: "Give the surface the built-in Mirror material, a perfect mirror. Its own material stays in the project", style))
+			{
+				RunEditorCommand(context, panelContext.Commands, "component.set", { { "entity", UUIDToJson(surface.GetUUID()) }, { "component", "MeshRenderer" },
+					{ "values", { { "Material", UUIDToJson(BuiltinAssets::MirrorMaterial) } } } });
+			}
+		}
+		if (status.OfferQuality && UI::LinkButton("Inspector.PlanarReflection.Quality", "Graphics Quality", Icons::ExternalLink, "How many planar "
+			"reflections are drawn is the project's Planar Reflections row: choose it in Project Settings") && panelContext.Shell)
+		{
+			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId), "PlanarReflections");
+		}
+		ImGui::Spacing();
 	}
 
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)

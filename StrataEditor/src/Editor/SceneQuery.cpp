@@ -10,9 +10,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
+#include <span>
 #include <tuple>
 #include <utility>
 
@@ -544,6 +548,131 @@ namespace Strata
 			return !SceneQuery::CastNearest(scene, ray, reach, filter);
 		}
 
+		// A plane's own axes: positions relative to its first point as (along U, along V, height along Normal), which is exact far from
+		// the world's origin.
+		struct PlaneFrame
+		{
+			glm::dvec3 Origin = glm::dvec3(0.0);
+			glm::mat3 FromWorld = glm::mat3(1.0f); // Rows U, V, Normal: a right-handed frame
+
+			PlaneFrame(const glm::vec3& origin, const glm::vec3& normal)
+				: Origin(origin)
+			{
+				const glm::vec3 helper = std::abs(normal.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f);
+				const glm::vec3 u = glm::normalize(glm::cross(helper, normal));
+				FromWorld = glm::transpose(glm::mat3(u, glm::cross(normal, u), normal));
+			}
+
+			glm::vec3 ToFrame(const glm::vec3& position) const { return FromWorld * glm::vec3(glm::dvec3(position) - Origin); }
+		};
+
+		// Which of at most 64 points lie in a range along an axis, by cells between the first and the last: a triangle of a dense mesh, which
+		// nearly always has none, is told so without a look at each.
+		class PointsAlong
+		{
+		public:
+			PointsAlong(std::span<const glm::vec3> points, int axis, float low, float high)
+				: m_Low(low), m_CellsPerMeter(static_cast<float>(c_Cells) / std::max(high - low, 1.0e-6f))
+			{
+				for (size_t index = 0; index < points.size(); index++)
+					m_UpTo[GetCell(points[index][axis]) + 1] |= uint64_t(1) << index;
+				for (size_t cell = 1; cell < m_UpTo.size(); cell++)
+					m_UpTo[cell] |= m_UpTo[cell - 1];
+			}
+
+			// The points of the cells the range reaches: all that lie in it, and perhaps others beside it.
+			uint64_t Find(float from, float to) const { return m_UpTo[GetCell(to) + 1] & ~m_UpTo[GetCell(from)]; }
+		private:
+			size_t GetCell(float value) const
+			{
+				return static_cast<size_t>(std::clamp((value - m_Low) * m_CellsPerMeter, 0.0f, static_cast<float>(c_Cells - 1)));
+			}
+		private:
+			static constexpr size_t c_Cells = 256;
+
+			float m_Low;
+			float m_CellsPerMeter;
+			std::array<uint64_t, c_Cells + 1> m_UpTo = {}; // The points in the cells before each
+		};
+
+		// The fronts of one mesh at the points (in the frame; at most 64), one at most each: written into `best`, which is as long as the points.
+		void FindMeshFronts(const Mesh& mesh, const glm::mat4& world, const PlaneFrame& frame, std::span<const glm::vec3> points, float reach,
+			std::span<std::optional<SceneFront>> best)
+		{
+			glm::vec2 low(std::numeric_limits<float>::max());
+			glm::vec2 high(std::numeric_limits<float>::lowest());
+			for (const glm::vec3& point : points)
+			{
+				low = glm::min(low, glm::vec2(point));
+				high = glm::max(high, glm::vec2(point));
+			}
+			const PointsAlong alongU(points, 0, low.x, high.x);
+			const PointsAlong alongV(points, 1, low.y, high.y);
+			const glm::mat3 linear = frame.FromWorld * glm::mat3(world);
+			const glm::vec3 offset = frame.ToFrame(glm::vec3(world[3]));
+			// The renderer turns a mirrored entity's triangles around.
+			const float side = glm::determinant(linear) < 0.0f ? -1.0f : 1.0f;
+			const std::vector<glm::vec3>& positions = mesh.GetPositions();
+			const std::vector<uint32_t>& indices = mesh.GetIndices();
+			const std::vector<Submesh>& submeshes = mesh.GetSubmeshes();
+			// A vertex belongs to six triangles of a dense surface: each is brought into the frame once.
+			std::vector<glm::vec3> placed(positions.size());
+			std::transform(positions.begin(), positions.end(), placed.begin(), [&](const glm::vec3& position) { return linear * position + offset; });
+			for (size_t index = 0; index < submeshes.size(); index++)
+			{
+				const Submesh& submesh = submeshes[index];
+				if (submesh.LODs.empty())
+					continue;
+				const MeshLOD& lod = submesh.LODs.front();
+				if (static_cast<uint64_t>(lod.IndexOffset) + lod.IndexCount > indices.size())
+					continue;
+				for (uint32_t first = lod.IndexOffset; first + 2 < lod.IndexOffset + lod.IndexCount; first += 3)
+				{
+					const uint64_t vertexA = static_cast<uint64_t>(submesh.BaseVertex) + indices[first];
+					const uint64_t vertexB = static_cast<uint64_t>(submesh.BaseVertex) + indices[first + 1];
+					const uint64_t vertexC = static_cast<uint64_t>(submesh.BaseVertex) + indices[first + 2];
+					if (vertexA >= positions.size() || vertexB >= positions.size() || vertexC >= positions.size())
+						continue;
+					const glm::vec3& a = placed[vertexA];
+					const glm::vec3& b = placed[vertexB];
+					const glm::vec3& c = placed[vertexC];
+					const glm::vec3 least = glm::min(a, glm::min(b, c));
+					const glm::vec3 most = glm::max(a, glm::max(b, c));
+					// Written so that a corner that is no number leaves the triangle out.
+					if (!(least.z <= reach && most.z >= -reach && least.x <= high.x && least.y <= high.y && most.x >= low.x && most.y >= low.y))
+						continue;
+					uint64_t candidates = alongU.Find(least.x, most.x) & alongV.Find(least.y, most.y);
+					if (candidates == 0)
+						continue;
+					const glm::vec3 normal = glm::cross(b - a, c - a) * side;
+					if (!(normal.z > 0.0f)) // Its back, seen from its edge, or no area
+						continue;
+					const float area = normal.z * side; // Twice the triangle's as seen along the normal, by its winding
+					constexpr float c_EdgeTolerance = 1.0e-5f; // A point on the side of two triangles belongs to both
+					for (; candidates != 0; candidates &= candidates - 1)
+					{
+						const size_t at = static_cast<size_t>(std::countr_zero(candidates));
+						const glm::vec2 point(points[at]);
+						if (point.x < least.x || point.x > most.x || point.y < least.y || point.y > most.y)
+							continue;
+						const float shareB = ((point.x - a.x) * (c.y - a.y) - (point.y - a.y) * (c.x - a.x)) / area;
+						const float shareC = ((b.x - a.x) * (point.y - a.y) - (b.y - a.y) * (point.x - a.x)) / area;
+						if (shareB < -c_EdgeTolerance || shareC < -c_EdgeTolerance || shareB + shareC > 1.0f + c_EdgeTolerance)
+							continue;
+						const float height = a.z + (b.z - a.z) * shareB + (c.z - a.z) * shareC - points[at].z;
+						if (std::abs(height) > reach || (best[at] && std::abs(best[at]->Height) <= std::abs(height)))
+							continue;
+						SceneFront front;
+						front.Submesh = static_cast<uint32_t>(index);
+						front.Height = height;
+						front.Normal = glm::normalize(glm::transpose(frame.FromWorld) * normal);
+						front.OnTriangle = true;
+						best[at] = front;
+					}
+				}
+			}
+		}
+
 		glm::vec3 ToWorldPoint(const glm::vec3& relative, const glm::vec3& cameraPosition)
 		{
 			return glm::vec3(glm::dvec3(relative) + glm::dvec3(cameraPosition));
@@ -672,6 +801,79 @@ namespace Strata
 			}
 			std::stable_sort(hits.begin(), hits.end(), [](const SceneRayHit& a, const SceneRayHit& b) { return a.Distance < b.Distance; });
 			return hits;
+		}
+
+		std::vector<SceneFront> FindFronts(Scene& scene, std::span<const glm::vec3> points, const glm::vec3& normal, float reach, const SceneQueryFilter& filter)
+		{
+			std::vector<SceneFront> fronts;
+			const float length = glm::length(normal);
+			const auto isFinite = [](const glm::vec3& point) { return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z); };
+			if (points.empty() || !(reach > 0.0f) || !std::isfinite(reach) || !std::isfinite(length) || !(length > 0.0f) || !std::all_of(points.begin(), points.end(), isFinite))
+				return fronts;
+			const glm::vec3 up = normal / length;
+			AssetManagerBase* assets = nullptr;
+			RenderScene& renderScene = SyncRenderScene(scene, assets);
+			QueryScratch& scratch = t_ListScratch;
+			scratch.Proxies.clear();
+			const PlaneFrame frame(points.front(), up);
+			std::vector<glm::vec3> places;
+			places.reserve(points.size());
+			for (const glm::vec3& point : points)
+			{
+				QueryRay(renderScene, Ray(point + up * reach, -up), 2.0f * reach, scratch.Proxies);
+				places.push_back(frame.ToFrame(point));
+			}
+			std::sort(scratch.Proxies.begin(), scratch.Proxies.end());
+			scratch.Proxies.erase(std::unique(scratch.Proxies.begin(), scratch.Proxies.end()), scratch.Proxies.end());
+			MeshCacheScope meshes(scratch.Meshes, assets, renderScene);
+			std::vector<std::optional<SceneFront>> best;
+			for (const uint32_t proxy : scratch.Proxies)
+			{
+				const Entity entity = GetCandidate(scene, renderScene, proxy, filter);
+				if (!entity || renderScene.GetMeshSlot(proxy) == RenderScene::c_InvalidIndex)
+					continue;
+				best.assign(points.size(), std::nullopt);
+				if (const Mesh* mesh = meshes.Cache.Get(proxy))
+				{
+					constexpr size_t c_PointsPerWalk = 64;
+					for (size_t first = 0; first < places.size(); first += c_PointsPerWalk)
+					{
+						const size_t count = std::min(places.size() - first, c_PointsPerWalk);
+						FindMeshFronts(*mesh, renderScene.GetWorldTransform(proxy), frame, std::span(places).subspan(first, count), reach, std::span(best).subspan(first, count));
+						for (size_t index = first; index < first + count; index++)
+						{
+							if (best[index])
+								best[index]->Point = static_cast<uint32_t>(index);
+						}
+					}
+				}
+				else
+				{
+					for (size_t index = 0; index < points.size(); index++)
+					{
+						const Ray ray(points[index] + up * reach, -up);
+						const std::optional<float> entry = IntersectRayAABB(ray, renderScene.GetWorldBounds(proxy));
+						if (!entry || *entry > 2.0f * reach)
+							continue;
+						SceneFront front;
+						front.Point = static_cast<uint32_t>(index);
+						front.Height = reach - *entry;
+						front.Normal = GetBoxNormal(renderScene.GetWorldBounds(proxy), ray.GetPoint(*entry));
+						front.MeshMissing = meshes.Cache.IsMissing(proxy);
+						best[index] = front;
+					}
+				}
+				for (std::optional<SceneFront>& front : best)
+				{
+					if (!front)
+						continue;
+					front->FrontEntity = entity;
+					fronts.push_back(*front);
+				}
+			}
+			std::stable_sort(fronts.begin(), fronts.end(), [](const SceneFront& a, const SceneFront& b)
+				{ return a.Point != b.Point ? a.Point < b.Point : std::abs(a.Height) < std::abs(b.Height); });
+			return fronts;
 		}
 
 		std::vector<SceneSurface> CollectSurfaces(Scene& scene, const glm::vec3& center, float radius, const SceneQueryFilter& filter)

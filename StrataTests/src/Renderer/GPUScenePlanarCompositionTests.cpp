@@ -336,6 +336,110 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Four mirrors in a view show each what it shows alone, with temporal anti-aliasing too, and three leave the least important out")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		for (const bool temporal : { false, true })
+		{
+			CAPTURE(temporal);
+			SceneTestAssets assets;
+			Scene scene;
+			PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+			postProcess.AntiAliasing = temporal;
+			postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+			scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
+			AddBoxes(scene, assets);
+			// Side by side on a wall behind the boxes, each turned its own way: four planes, four pictures.
+			constexpr size_t c_Mirrors = 4;
+			std::vector<Entity> mirrors;
+			std::vector<Entity> surfaces;
+			for (size_t index = 0; index < c_Mirrors; index++)
+			{
+				const float side = static_cast<float>(index) - 1.5f;
+				const glm::vec3 position(1.3f * side, 1.3f, -1.6f);
+				const glm::quat rotation = glm::angleAxis(-0.12f * side, glm::vec3(0.0f, 1.0f, 0.0f)) * c_FacesFront;
+				mirrors.push_back(AddMirror(scene, position, rotation, glm::vec2(1.2f, 2.4f)));
+				mirrors.back().GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+				surfaces.push_back(AddMirrorSurface(assets, scene, position, rotation, glm::vec2(1.2f, 2.4f)));
+			}
+			const SceneCamera camera = LookAt(glm::vec3(0.2f, 1.6f, 4.6f), glm::vec3(0.0f, 1.2f, -1.6f));
+			const auto render = [&](PlanarReflectionsLevel level)
+			{
+				SceneRendererSpecification specification = MirrorSpecification(SceneRendererSpecification::c_MaxPlanarReflections);
+				specification.TemporalAntiAliasing = temporal;
+				specification.Quality.PlanarReflections = level;
+				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
+				renderer->SetViewportSize(2 * c_Size, 2 * c_Size);
+				SceneRenderOptions options;
+				options.PreExposure = 1.0f;
+				for (int frame = 0; frame < (temporal ? 4 : 1); frame++)
+					REQUIRE(renderer->Render(scene, camera, nullptr, options));
+				CHECK(renderer->GetStats().TemporalAntiAliasing == temporal);
+				return renderer;
+			};
+			const auto showOnly = [&](size_t shown)
+			{
+				for (size_t index = 0; index < c_Mirrors; index++)
+					mirrors[index].SetActive(shown == c_Mirrors || index == shown);
+			};
+
+			Scope<SceneRenderer> renderer = render(PlanarReflectionsLevel::Four);
+			CHECK(renderer->GetStats().PlanarReflections == c_Mirrors);
+			const ReadbackImage all = ReadColor(renderer->GetHDRTexture());
+			std::vector<std::vector<glm::uvec2>> pixels;
+			for (const Entity surface : surfaces)
+			{
+				// Temporal anti-aliasing blends a pixel with those beside it: those along the edges show the neighbors too.
+				const std::vector<glm::uvec2> whole = FindPixels(*renderer, surface);
+				std::vector<bool> covered(static_cast<size_t>(4) * c_Size * c_Size, false);
+				for (const glm::uvec2& pixel : whole)
+					covered[static_cast<size_t>(pixel.y) * 2 * c_Size + pixel.x] = true;
+				std::vector<glm::uvec2>& inner = pixels.emplace_back();
+				constexpr uint32_t c_Margin = 3;
+				for (const glm::uvec2& pixel : whole)
+				{
+					if (pixel.x < c_Margin || pixel.y < c_Margin || pixel.x + c_Margin >= 2 * c_Size || pixel.y + c_Margin >= 2 * c_Size)
+						continue;
+					bool inside = true;
+					for (const glm::ivec2 step : { glm::ivec2(-1, 0), glm::ivec2(1, 0), glm::ivec2(0, -1), glm::ivec2(0, 1) })
+					{
+						const glm::uvec2 beside(glm::ivec2(pixel) + step * static_cast<int>(c_Margin));
+						inside = inside && covered[static_cast<size_t>(beside.y) * 2 * c_Size + beside.x];
+					}
+					if (inside)
+						inner.push_back(pixel);
+				}
+				CHECK(inner.size() > 1000);
+			}
+			renderer.reset();
+
+			std::vector<ReadbackImage> alone;
+			for (size_t index = 0; index < c_Mirrors; index++)
+			{
+				CAPTURE(index);
+				showOnly(index);
+				renderer = render(PlanarReflectionsLevel::One);
+				CHECK(renderer->GetStats().PlanarReflections == 1);
+				alone.push_back(ReadColor(renderer->GetHDRTexture()));
+				CHECK(CompareAt(pixels[index], all, alone[index]) <= 1);
+				// Another mirror's picture would be another one.
+				CHECK(CompareAt(pixels[(index + 1) % c_Mirrors], all, alone[index]) > 50);
+			}
+
+			showOnly(c_Mirrors);
+			mirrors[2].GetComponent<PlanarReflectionComponent>().Priority = -1;
+			renderer = render(PlanarReflectionsLevel::Three);
+			CHECK(renderer->GetStats().PlanarReflections == 3);
+			for (size_t index = 0; index < c_Mirrors; index++)
+				CHECK(FindReflection(*renderer, mirrors[index]).State == (index == 2 ? PlanarState::OverLimit : PlanarState::Drawn));
+			CHECK(CompareAt(pixels[3], ReadColor(renderer->GetHDRTexture()), alone[3]) <= 1);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A renderer that lives through changes of its planes, reflections, anti-aliasing and size shows what a new one does")
 	{
 		GPUContext gpu;

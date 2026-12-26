@@ -226,7 +226,7 @@ namespace Strata
 		void RunCommand(std::string_view name, const nlohmann::json& parameters) override;
 		void PlayClip(AssetHandle clip) override;
 		void ShowPreferencesDialog(const std::string& section) override;
-		void ShowProjectSettings(const std::string& page) override;
+		void ShowProjectSettings(const std::string& page, const std::string& field = {}) override;
 		void DismissLauncher() override;
 		void RenameEntity(UUID entity) override;
 		void ShowPanel(std::string_view panel) override;

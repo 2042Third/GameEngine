@@ -105,6 +105,8 @@ namespace FirstPerson
 		s_Settings.MouseSensitivity = ReadRange(save, "MouseSensitivity", defaults.MouseSensitivity, 0.25f, 3.0f);
 		s_Settings.GamepadSensitivity = ReadRange(save, "GamepadSensitivity", defaults.GamepadSensitivity, 0.25f, 3.0f);
 		s_Settings.InvertY = save.GetInt("InvertY").value_or(0) != 0;
+		s_Settings.MirrorsOffFrom = save.GetString("MirrorsOffFrom", "");
+		s_Settings.MirrorsBefore = save.GetString("MirrorsBefore", "");
 		return s_Settings;
 	}
 
@@ -118,6 +120,8 @@ namespace FirstPerson
 		save.SetFloat("MouseSensitivity", settings.MouseSensitivity);
 		save.SetFloat("GamepadSensitivity", settings.GamepadSensitivity);
 		save.SetInt("InvertY", settings.InvertY ? 1 : 0);
+		save.SetString("MirrorsOffFrom", settings.MirrorsOffFrom);
+		save.SetString("MirrorsBefore", settings.MirrorsBefore);
 		ApplySettings();
 		if (!save.Write(c_SettingsFile))
 		{

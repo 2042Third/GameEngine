@@ -203,6 +203,9 @@ namespace Strata
 		const float disabledCosine = std::cos(c_DisabledDegrees * c_Pi / 180.0f);
 		for (int axis = 0; axis < 3; axis++)
 		{
+			// A flat box (a plane, a planar reflection) has nothing to resize across it.
+			if (!(layout.GetSize(0, axis) > 0.0f))
+				continue;
 			for (const BoxResize::Side side : { BoxResize::Side::Min, BoxResize::Side::Max })
 			{
 				Handle handle;

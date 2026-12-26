@@ -668,6 +668,35 @@ TEST_SUITE("Renderer.DebugDraw")
 		debugDraw.Clear();
 		DrawSceneGizmos(debugDraw, scene, settings);
 		CHECK(debugDraw.GetLineCount() == 4 + 5);
+		// One the view does not draw is faint, its arrow too.
+		settings.FaintPlanes = listed;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		const uint32_t faint = DebugDraw::PackColor(glm::vec4(glm::vec3(settings.PlaneColor), SceneGizmoSettings::c_FaintPlaneAlpha));
+		REQUIRE(debugDraw.GetLineCount() == 4 + 5);
+		for (const DebugLineVertex& vertex : debugDraw.GetLines(DebugDrawDepth::Tested))
+			CHECK(vertex.Color == faint);
+		settings.FaintPlanes = {};
+		// So are all where the view draws none.
+		settings.AllPlanesFaint = true;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		for (const DebugLineVertex& vertex : debugDraw.GetLines(DebugDrawDepth::Tested))
+			CHECK(vertex.Color == faint);
+		settings.AllPlanesFaint = false;
+		// In a view the lines lie a little before the plane, whose surface would break them up: under a hundredth of the distance.
+		SceneGizmoView before;
+		before.ViewProjection = Math::PerspectiveReverseZ(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 5000.0f);
+		settings.View = before;
+		debugDraw.Clear();
+		DrawSceneGizmos(debugDraw, scene, settings);
+		REQUIRE(debugDraw.GetLineCount() == 4 + 5);
+		for (size_t index = 0; index < 8; index++)
+		{
+			const float height = debugDraw.GetLines(DebugDrawDepth::Tested)[index].Position.z + 6.0f;
+			CHECK(height > 0.005f);
+			CHECK(height < 0.06f);
+		}
 		// Out of a view: nothing. Planes off: nothing.
 		SceneGizmoView view;
 		view.ViewProjection = Math::PerspectiveReverseZ(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 5000.0f) * glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 20.0f));

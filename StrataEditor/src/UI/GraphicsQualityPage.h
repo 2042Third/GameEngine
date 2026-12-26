@@ -43,6 +43,7 @@ namespace Strata
 
 		bool HasIntroduction() const override; // The engine's section: shorter than its description, which tools read
 		void Draw(EditorPanelContext& context, float width) override;
+		void ShowField(std::string_view field) override; // A row of the table
 	private:
 		// Reads the section again when the project's settings version changed, and formats what the page shows then.
 		void Refresh(const EditorContext& context);

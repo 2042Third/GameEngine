@@ -1512,6 +1512,72 @@ TEST_SUITE("Editor.UI.Inspector")
 		CHECK(editor.Get(id).GetComponent<PlanarReflectionComponent>().Size == glm::vec2(3.0f, PlanarReflectionComponent().Size.y));
 	}
 
+	TEST_CASE("A Planar Reflection's section fits it to its surface, says why the surface shows nothing and gives it a mirror's material")
+	{
+		AuthoringEditor editor;
+		const UUID floor = editor.Create("Shiny Floor", { { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } },
+			{ "Transform", { { "Translation", { 500, -0.5, 0 } }, { "Scale", { 8, 1, 6 } } } } } } });
+		const UUID id = editor.Create("Mirror", { { "components", { { "PlanarReflection", { { "Size", { 3, 5 } } } }, { "Transform", { { "Translation", { 501, 0.3, 0 } } } } } } });
+		editor.Context().Select(id);
+		editor.Frames(2);
+		const auto surfaceText = [&]() -> std::string
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("Inspector.PlanarReflection.Surface");
+			return item ? item->Text : std::string();
+		};
+		CHECK(surfaceText().find("the nearest surface, 'Shiny Floor', is 0.30 m behind it") != std::string::npos);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.UseMirror"));
+		// Without a GPU nothing draws the scene: nothing is said of the view.
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.State"));
+
+		const size_t steps = editor.UndoPosition();
+		REQUIRE(editor.Click("Inspector.PlanarReflection.Fit"));
+		CHECK(editor.UndoPosition() == steps + 1);
+		CHECK(editor.Get(id).GetComponent<TransformComponent>().Translation == glm::vec3(500.0f, 0.0f, 0.0f));
+		CHECK(editor.Get(id).GetComponent<PlanarReflectionComponent>().Size == glm::vec2(8.0f, 6.0f));
+		REQUIRE(editor.FramesUntil([&]() { return surfaceText().find("'Shiny Floor' is too rough to mirror") == 0; }));
+		// What keeps it from showing comes first, over the values it may name.
+		CHECK(UI::ItemProbe::Find("Inspector.PlanarReflection.Surface")->Max.y <= UI::ItemProbe::Find("Inspector.PlanarReflection.Size.X")->Min.y);
+
+		// The material offered is the surface's in the scene shown, also after the running copy it was judged in is gone.
+		editor.Run("play.start", { { "build", false } });
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const std::optional<UI::ItemProbe::Item> offer = UI::ItemProbe::Find("Inspector.PlanarReflection.UseMirror");
+			return offer && !offer->Enabled;
+		}));
+		editor.Run("play.stop");
+		editor.Frames(2);
+		REQUIRE(editor.Click("Inspector.PlanarReflection.UseMirror"));
+		CHECK(editor.UndoPosition() == steps + 2);
+		CHECK(editor.Get(floor).GetComponent<MeshRendererComponent>().Material == BuiltinAssets::MirrorMaterial);
+		REQUIRE(editor.FramesUntil([&]() { return surfaceText().empty(); }));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.UseMirror"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.Hint"));
+		// The floor is made longer than its mirror: said plainly, the mirror works.
+		editor.Run("component.set", { { "entity", UUIDToJson(floor) }, { "component", "Transform" }, { "values", { { "Scale", { 12, 1, 6 } } } } });
+		editor.Run("component.set", { { "entity", UUIDToJson(id) }, { "component", "PlanarReflection" }, { "values", { { "Size", { 4, 6 } } } } });
+		REQUIRE(editor.FramesUntil([]()
+		{
+			const std::optional<UI::ItemProbe::Item> hint = UI::ItemProbe::Find("Inspector.PlanarReflection.Hint");
+			return hint && hint->Text.find("The surface goes on beyond it") == 0;
+		}));
+		CHECK(surfaceText().empty());
+
+		// Inactive, it says only that; playing, its buttons are off.
+		editor.Get(id).SetActive(false);
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			const std::optional<UI::ItemProbe::Item> state = UI::ItemProbe::Find("Inspector.PlanarReflection.State");
+			return state && state->Text == "Not drawn: the entity is inactive";
+		}));
+		editor.Run("play.start", { { "build", false } });
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("Inspector.PlanarReflection.Fit"));
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.PlanarReflection.Fit")->Enabled);
+		editor.Run("play.stop");
+	}
+
 	TEST_CASE("Dragging the yaw of several entities past 90 degrees turns them past 90 degrees")
 	{
 		AuthoringEditor editor;

@@ -1342,11 +1342,14 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(game->GetOutputTexture()->getDesc().height == 720);
 		viewport.SetGameViewSize(frame.RenderSize);
 
-		// editor.perf reports the Game view's frame beside the viewport's, as viewport.capture and the viewport describe theirs.
+		// editor.perf reports the Game view's frame beside the viewport's: what viewport.capture says of its own, and the planar reflections.
 		game->GetSceneRenderer().ResolveGPUStats(true); // The GPU-driven path's counts are known once the GPU culled the frame
 		nlohmann::json perf = harness.Run("editor.perf");
 		CHECK(perf["renderStats"].is_null()); // The viewport panel rendered nothing
 		REQUIRE(perf["gameRenderStats"].is_object());
+		CHECK(perf["gameRenderStats"] == CommandUtils::DescribeRenderStats(*game));
+		CHECK(perf["gameRenderStats"]["planes"] == nlohmann::json::array());
+		perf["gameRenderStats"].erase("planes");
 		CHECK(perf["gameRenderStats"] == CommandUtils::DescribeRenderStats(game->GetStats(), game->GetGPUStats()));
 		CHECK(perf["gameRenderStats"].contains("gpuMs"));
 

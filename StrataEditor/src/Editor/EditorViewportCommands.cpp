@@ -1932,7 +1932,7 @@ namespace Strata
 			"needs a GPU with ray tracing, and debugView.pathTracing says {samples, requestedSamples, maxBounces, waitingMeshes, waitingTextures, "
 			"notShown: what this scene has that the view leaves out, e.g. \"clear coat, 4 decals\"; compare "
 			"only what it does not name (viewport.comparePathTraced does, in numbers)}; pause a running game first, as every change starts it again. renderStats is what the "
-			"captured frame drew, as editor.perf's renderStats (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
+			"captured frame drew, as editor.perf's renderStats without its planes (draws, instances, shadow casters, triangles, proxies, lights, timings), with gpuMs: "
 			"the GPU's milliseconds per stage of the captured frame (empty, with gpuStatsFrame null, where the GPU writes no timestamps). quality "
 			"draws the picture at a preset (default: the view's); renderStats.quality says what it drew with. "
 			"Needs a GPU (fails in editors started with --no-gpu). live: true renders nothing: it reads back what the Scene view (camera "

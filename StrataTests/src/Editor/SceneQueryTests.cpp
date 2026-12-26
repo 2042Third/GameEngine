@@ -19,10 +19,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <limits>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -160,6 +162,76 @@ TEST_SUITE("Editor.SceneQuery")
 		CHECK(hits[1].Point.y == doctest::Approx(1.0f));
 		CHECK(hits[2].HitEntity.GetName() == "Ground");
 		CHECK(hits[2].Point.y == doctest::Approx(0.0f).epsilon(1e-4));
+	}
+
+	TEST_CASE("FindFronts tells of every point what faces the plane's way near it, as rays along the normal do")
+	{
+		QueryHarness harness("SceneQueryFronts");
+		Scene& scene = harness.GetScene();
+		Entity turned = harness.CreateCube("Turned", glm::vec3(1.0f, 0.5f, -2.0f));
+		TransformComponent& transform = turned.GetComponent<TransformComponent>();
+		transform.Rotation = glm::angleAxis(0.3f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.4f)));
+		transform.Scale = glm::vec3(-3.0f, 1.0f, 2.0f); // Mirrored: its triangles wind the other way
+		turned.MarkModified<TransformComponent>();
+		harness.CreateCube("Straight", glm::vec3(-1.2f, 0.3f, -2.2f));
+
+		// A grid of places over both, along a slanted normal: nearest hits of rays from either side, of what faces them.
+		const glm::vec3 normal = glm::normalize(glm::vec3(0.1f, 1.0f, -0.2f));
+		constexpr float c_Reach = 2.0f;
+		std::vector<glm::vec3> points;
+		for (int row = 0; row < 8; row++) // More than the 64 a mesh is walked for at once
+		{
+			for (int column = 0; column < 9; column++)
+				points.push_back(glm::vec3(-2.03f + 0.61f * static_cast<float>(column), 0.8f, -3.51f + 0.53f * static_cast<float>(row)));
+		}
+		const std::vector<SceneFront> fronts = SceneQuery::FindFronts(scene, points, normal * 3.0f, c_Reach); // Any length
+		CHECK(fronts.size() > points.size());
+		size_t next = 0;
+		for (size_t point = 0; point < points.size(); point++)
+		{
+			CAPTURE(point);
+			// Each entity's front nearest the point, by rays: CastAll gives one hit of an entity, so from further and further in.
+			std::vector<std::pair<std::string, float>> expected;
+			for (const SceneRayHit& hit : SceneQuery::CastAll(scene, Ray(points[point] + normal * c_Reach, -normal), 2.0f * c_Reach))
+			{
+				if (glm::dot(hit.Normal, normal) > 0.0f)
+					expected.emplace_back(hit.HitEntity.GetName(), c_Reach - hit.Distance);
+			}
+			std::stable_sort(expected.begin(), expected.end(), [](const auto& a, const auto& b) { return std::abs(a.second) < std::abs(b.second); });
+			for (const auto& [name, height] : expected)
+			{
+				CAPTURE(name);
+				REQUIRE(next < fronts.size());
+				CHECK(fronts[next].Point == point);
+				CHECK(fronts[next].FrontEntity.GetName() == name);
+				CHECK(fronts[next].Height == doctest::Approx(height).epsilon(1e-3));
+				CHECK(fronts[next].OnTriangle);
+				CHECK(glm::length(fronts[next].Normal) == doctest::Approx(1.0f));
+				CHECK(glm::dot(fronts[next].Normal, normal) > 0.0f);
+				next++;
+			}
+		}
+		CHECK(next == fronts.size());
+
+		// The filter, an inactive one, a mesh that is not there, and arguments without an answer.
+		const std::vector<glm::vec3> one = { glm::vec3(-1.2f, 0.8f, -2.2f) };
+		const glm::vec3 up(0.0f, 1.0f, 0.0f);
+		REQUIRE(SceneQuery::FindFronts(scene, one, up, 0.1f).size() == 1);
+		CHECK(SceneQuery::FindFronts(scene, one, up, 0.1f, ExcludeNamed({ "Straight" })).empty());
+		CHECK(SceneQuery::FindFronts(scene, one, -up, 0.1f).empty());
+		CHECK(SceneQuery::FindFronts(scene, one, glm::vec3(0.0f), 0.1f).empty());
+		CHECK(SceneQuery::FindFronts(scene, one, up, 0.0f).empty());
+		CHECK(SceneQuery::FindFronts(scene, {}, up, 1.0f).empty());
+		Entity lost = scene.CreateEntity("Lost");
+		lost.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 40.0f, 0.0f);
+		lost.AddComponent<MeshRendererComponent>().Mesh = UUID(0x4242);
+		const std::vector<glm::vec3> above = { glm::vec3(0.0f, 40.0f, 0.0f) };
+		const std::vector<SceneFront> missing = SceneQuery::FindFronts(scene, above, up, 1.0f);
+		for (const SceneFront& front : missing)
+		{
+			CHECK_FALSE(front.OnTriangle);
+			CHECK(front.MeshMissing);
+		}
 	}
 
 	TEST_CASE("SceneRaycast::Cast leaves out what its predicate excludes, as placement skips hidden entities")

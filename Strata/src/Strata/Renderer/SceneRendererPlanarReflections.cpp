@@ -23,36 +23,6 @@
 namespace Strata
 {
 
-	namespace
-	{
-
-		// The lighting views a mirror shows with the image: those of light, and the lit image under its luminance. A picture of anything
-		// else would lie as light over values.
-		bool ShowsPlanarReflections(SceneLightingView view)
-		{
-			switch (view)
-			{
-				case SceneLightingView::None:
-				case SceneLightingView::Lighting:
-				case SceneLightingView::Indirect:
-				case SceneLightingView::Luminance:
-				case SceneLightingView::Specular:
-				case SceneLightingView::Diffuse:
-					return true;
-				case SceneLightingView::AmbientOcclusion:
-				case SceneLightingView::Albedo:
-				case SceneLightingView::Voxels:
-				case SceneLightingView::GlobalIllumination:
-				case SceneLightingView::OpenShare:
-				case SceneLightingView::Probes:
-				case SceneLightingView::Clusters:
-					return false;
-			}
-			return false;
-		}
-
-	}
-
 	uint32_t SceneRendererSpecification::GetPlanarReflectionLimit() const
 	{
 		return std::min({ MaxPlanarReflections, c_MaxPlanarReflections, RendererQuality::GetPlanarReflectionCount(Quality.PlanarReflections) });
@@ -438,6 +408,31 @@ namespace Strata
 			scratch.Candidates.push_back(candidate);
 		}
 		return any;
+	}
+
+	// The lighting views a mirror shows with the image: those of light, and the lit image under its luminance. A picture of anything
+	// else would lie as light over values.
+	bool SceneRenderer::ShowsPlanarReflections(SceneLightingView view)
+	{
+		switch (view)
+		{
+			case SceneLightingView::None:
+			case SceneLightingView::Lighting:
+			case SceneLightingView::Indirect:
+			case SceneLightingView::Luminance:
+			case SceneLightingView::Specular:
+			case SceneLightingView::Diffuse:
+				return true;
+			case SceneLightingView::AmbientOcclusion:
+			case SceneLightingView::Albedo:
+			case SceneLightingView::Voxels:
+			case SceneLightingView::GlobalIllumination:
+			case SceneLightingView::OpenShare:
+			case SceneLightingView::Probes:
+			case SceneLightingView::Clusters:
+				return false;
+		}
+		return false;
 	}
 
 	void SceneRenderer::RenderPlanarReflections(Scene& scene, const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options,

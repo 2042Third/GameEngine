@@ -466,9 +466,10 @@ namespace Strata
 		return kind == SettingsWindowKind::Project ? "ProjectSettings" : "Preferences";
 	}
 
-	void SettingsBrowser::Select(std::string id)
+	void SettingsBrowser::Select(std::string id, std::string field)
 	{
 		m_Selected = std::move(id);
+		m_ShowField = std::move(field);
 	}
 
 	void SettingsBrowser::BuildEntries(const SettingsRegistry& registry)
@@ -588,6 +589,9 @@ namespace Strata
 			else
 				m_Page = pages.CreatePage(context.Context, *entry->Section, m_Kind);
 		}
+		if (m_Page && !m_ShowField.empty())
+			m_Page->ShowField(m_ShowField);
+		m_ShowField.clear();
 
 		const float width = ImGui::GetContentRegionAvail().x;
 		UI::Heading(entry->Title);
