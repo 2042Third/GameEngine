@@ -4,6 +4,7 @@
 	{"command": "vfx.addPreset", "parameters": {"preset": "Smoke", "translation": [12, 0, 0]}},
 	{"command": "vfx.addPreset", "parameters": {"preset": "Sparks", "translation": [24, 0, 0]}},
 	{"command": "vfx.addPreset", "parameters": {"preset": "Dust", "translation": [36, 0, 0]}},
+	{"command": "vfx.addPreset", "parameters": {"preset": "Campfire", "translation": [60, 0, 0]}},
 	{"command": "entity.find", "parameters": {"name": "Fire"}, "bind": {"fire": "/entities/0"}},
 	{"command": "component.set", "parameters": {"entity": {"$ref": "fire"}, "component": "ParticleSystem", "values": {"Seed": 1}}},
 	{"command": "entity.find", "parameters": {"name": "Smoke"}, "bind": {"smoke": "/entities/0"}},
@@ -12,5 +13,7 @@
 	{"command": "component.set", "parameters": {"entity": {"$ref": "sparks"}, "component": "ParticleSystem", "values": {"Seed": 3}}},
 	{"command": "entity.find", "parameters": {"name": "Dust"}, "bind": {"dust": "/entities/0"}},
 	{"command": "component.set", "parameters": {"entity": {"$ref": "dust"}, "component": "ParticleSystem", "values": {"Seed": 4}}},
+	{"command": "entity.find", "parameters": {"name": "Campfire"}, "bind": {"campfire": "/entities/0"}},
+	{"command": "component.set", "parameters": {"entity": {"$ref": "campfire"}, "component": "ParticleSystem", "values": {"Seed": 5}}},
 	{"command": "scene.save"}
 ]

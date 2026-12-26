@@ -27,6 +27,7 @@
 #include <Strata/Core/Timestep.h>
 #include <Strata/Input/InputActionSet.h>
 #include <Strata/Project/Project.h>
+#include <Strata/Scene/AudioGroup.h>
 #include <Strata/Scene/Scene.h>
 #include <Strata/Scene/SceneLoader.h>
 #include <Strata/Scripting/ScriptEngine.h>
@@ -35,6 +36,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <atomic>
 #include <chrono>
@@ -405,7 +407,7 @@ namespace Strata
 		//////////////////////////////////////////////////////////////////////////
 
 		// Runs a copy of the edited scene, with scripts, physics and audio. Changes made while playing are discarded by Stop,
-		// which also restores the engine-wide master volume a game may have changed (AudioSystem::SetMasterVolume).
+		// which also restores the engine-wide volumes a game may have changed (AudioSystem::SetMasterVolume, SetGroupVolume).
 		// The running game's requests are honored after each update (Update): a quit (Scene::RequestQuit) stops play mode and
 		// logs the exit code; a scene load (Scene::RequestSceneLoad) replaces the running scene with that scene asset, or restarts
 		// the running one for the null handle (a fresh copy of the edited scene when that is what runs). Stop returns to the edited
@@ -1031,6 +1033,7 @@ namespace Strata
 		uint64_t m_SceneMetadataVersion = UINT64_MAX; // The asset manager's metadata version FollowSceneMoves looked at last
 		SceneState m_SceneState = SceneState::Edit;
 		float m_MasterVolumeBeforePlay = 1.0f;
+		std::array<float, c_AudioGroupCount> m_GroupVolumesBeforePlay = {};
 		bool m_GameInputActive = false;
 		SimulatedInput m_SimulatedInput;
 		// The game's shell (see GetGameWindow): the services and, declared after them so that they end first, their providers.

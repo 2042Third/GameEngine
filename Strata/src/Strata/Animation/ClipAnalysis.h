@@ -31,10 +31,12 @@ namespace Strata
 	public:
 		explicit ClipAnalysis(const Skeleton& skeleton);
 
-		// The feet: the joints named "foot" (else "ankle") with a left and a right one; the shortest such name.
+		// The feet: those somebody named (Skeleton::GetFeet), else the joints named "foot" (else "ankle") with a left and a right one; the shortest such name.
 		bool HasFeet() const { return m_Feet[0] != c_NoJoint; }
 		JointIndex GetLeftFoot() const { return m_Feet[0]; }
 		JointIndex GetRightFoot() const { return m_Feet[1]; }
+		// About how long the legs are, by the figure's size.
+		float GetLegLength() const { return m_LegLength; }
 
 		// Nothing, with the reason in one sentence, for a clip without steps, and once `isCancelled` returns true.
 		std::optional<ClipFacts> Analyze(const AnimationClip& clip, std::string* outReason = nullptr, const std::function<bool()>& isCancelled = {}) const;

@@ -20,6 +20,7 @@ namespace Strata::UI
 		float Duration = 0.0f;
 		std::string_view Label; // Drawn in spans and shown as the tooltip
 		ImVec4 Color;           // A theme token: what the item means (a foot phase, a transition rule)
+		float Before = 0.0f;    // A span that began before the beginning, as the end of what repeats: how far it reaches, drawn faintly
 	};
 
 	// A track as the timeline draws it: a header (icon, name, the flag button) and a lane with its items.

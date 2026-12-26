@@ -235,6 +235,13 @@ extern "C"
 		StrataScriptWindowMode_Borderless = 2  /* A window covering the display at the desktop's resolution */
 	} StrataScriptWindowMode;
 
+	/* The volume groups of sounds (AudioSetGroupVolume, AudioPlayOneShotInGroup); the engine's AudioGroup values. */
+	typedef enum StrataScriptAudioGroup
+	{
+		StrataScriptAudioGroup_Effects = 0, /* Whatever is not music */
+		StrataScriptAudioGroup_Music = 1
+	} StrataScriptAudioGroup;
+
 	/*
 	 * The game UI's actions (UIIsActionPressed, UIIsActionDown); the engine's UIAction values. They are the input actions of
 	 * the project's map UI (UI/Submit, UI/Cancel, UI/Up...), whose bindings the project and the players may change.
@@ -1011,6 +1018,22 @@ extern "C"
 		int32_t (*NavFindPathAndDoor)(StrataScriptContext* context, const float from[3], const float to[3], uint32_t areaMask, float* outPoints, uint32_t capacity,
 			uint32_t* outCount, StrataScriptEntityID* outDoor);
 		StrataScriptEntityID (*NavAgentGetDoor)(StrataScriptContext* context, StrataScriptEntityID entity);
+
+		/*
+		 * Volume groups (added after NavAgentGetDoor, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use). `group` is a
+		 * StrataScriptAudioGroup; others are reported. AudioSetGroupVolume and AudioGetGroupVolume: the engine-wide volume of
+		 * every sound of the group, besides the master volume and with its rules (1: unchanged; negative values count as 0).
+		 * AudioPlayOneShotInGroup: AudioPlayOneShot (`position` null) or AudioPlayOneShotAt in a group; theirs is Effects.
+		 */
+		void (*AudioSetGroupVolume)(StrataScriptContext* context, uint32_t group, float volume);
+		float (*AudioGetGroupVolume)(StrataScriptContext* context, uint32_t group);
+		bool (*AudioPlayOneShotInGroup)(StrataScriptContext* context, StrataScriptAssetHandle clip, const float position[3], float volume, float pitch, uint32_t group);
+
+		/*
+		 * The game's window (added after AudioPlayOneShotInGroup, ABI version 1: check ST_SCRIPT_HAS_MEMBER before use).
+		 * IsGameFocused: whether the window the game runs in has the system's focus; true for a game without a window.
+		 */
+		bool (*IsGameFocused)(StrataScriptContext* context);
 
 		/* New functions are appended here (see the compatibility rules above). */
 	} StrataScriptHostAPI;

@@ -2,6 +2,7 @@
 
 #include "Strata/Asset/AssetTypes.h"
 #include "Strata/Core/UUID.h"
+#include "Strata/Scene/AudioGroup.h"
 
 namespace Strata
 {
@@ -12,6 +13,7 @@ namespace Strata
 	{
 		AssetHandle Clip = UUID::Null();
 		float Volume = 1.0f;
+		AudioGroup Group = AudioGroup::Effects; // The volume group whose slider it follows
 		float Pitch = 1.0f;
 		bool Loop = false;
 		bool PlayOnStart = true;

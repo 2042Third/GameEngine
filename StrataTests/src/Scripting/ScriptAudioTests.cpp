@@ -39,14 +39,16 @@ namespace
 		return speaker;
 	}
 
-	// Restores the engine-wide master volume a test changed.
+	// Restores the engine-wide volumes a test changed.
 	struct ScopedMasterVolume
 	{
 		float Previous = AudioEngine::GetMasterVolume();
+		float PreviousMusic = AudioEngine::GetGroupVolume(AudioGroup::Music);
 
 		~ScopedMasterVolume()
 		{
 			AudioEngine::SetMasterVolume(Previous);
+			AudioEngine::SetGroupVolume(AudioGroup::Music, PreviousMusic);
 		}
 	};
 
@@ -104,7 +106,7 @@ namespace
 
 TEST_SUITE("Scripting.Audio")
 {
-	TEST_CASE("Scripts play sources and one-shots and set the master volume")
+	TEST_CASE("Scripts play sources and one-shots and set the volumes of the game and its groups")
 	{
 		ScopedAudioEngine audioEngine;
 		REQUIRE(audioEngine.Initialized);
@@ -119,14 +121,19 @@ TEST_SUITE("Scripting.Audio")
 
 		const ScriptSystem& system = GetScriptSystem(scene);
 		CHECK(GetField<bool>(system, speaker, "AudioAPI", "Done"));
-		CheckScriptChecks(system, speaker, "AudioAPI", 13);
+		CheckScriptChecks(system, speaker, "AudioAPI", 18);
 		CHECK_FALSE(engine->IsFaulted());
 
-		// The engine plays what the script asked for: the looping source and three one-shots, at the restored volume.
+		// The engine plays what the script asked for: the looping source and five one-shots, at the restored volume.
 		AudioSystem* audio = scene.GetSystem<AudioSystem>();
 		REQUIRE(audio != nullptr);
 		CHECK(audio->IsPlaying(speaker));
-		CHECK(audio->GetStats().OneShotCount == 3);
+		CHECK(audio->GetStats().OneShotCount == 5);
+		const std::vector<AudioVoiceInfo> voices = audio->GetVoices();
+		CHECK(std::count_if(voices.begin(), voices.end(), [](const AudioVoiceInfo& voice) { return voice.Group == AudioGroup::Music; }) == 2);
+		CHECK(voices.back().Spatial);
+		CHECK(voices.back().Position == glm::vec3(1.0f, 2.0f, 3.0f));
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Music) == 0.75f);
 		CHECK(AudioEngine::GetMasterVolume() == 1.0f);
 		CHECK(MeasureRms() > 0.1f);
 		scene.OnRuntimeStop();
@@ -139,7 +146,16 @@ TEST_SUITE("Scripting.Audio")
 		ScopedMasterVolume masterVolume;
 		AudioProject project;
 		const AssetHandle clip = project.AddClip(2.0f);
-		RunAudioScript(clip, "AudioMisuse", 16);
+		RunAudioScript(clip, "AudioMisuse", 21);
+	}
+
+	TEST_CASE("On an engine without volume groups, sounds played in one are still heard")
+	{
+		ScopedAudioEngine audioEngine;
+		REQUIRE(audioEngine.Initialized);
+		ScopedMasterVolume masterVolume;
+		AudioProject project;
+		RunAudioScript(project.AddClip(2.0f), "AudioWithoutGroups", 3);
 	}
 
 	TEST_CASE("Audio functions play nothing without audio output, in scenes without audio and on older engines")
@@ -151,20 +167,20 @@ TEST_SUITE("Scripting.Audio")
 		SUBCASE("Without audio output")
 		{
 			REQUIRE_FALSE(AudioEngine::IsInitialized());
-			RunAudioScript(clip, "AudioUnavailable", 3, 0);
+			RunAudioScript(clip, "AudioUnavailable", 4, 0);
 		}
 		SUBCASE("In a scene without its audio system")
 		{
 			ScopedAudioEngine audioEngine;
 			REQUIRE(audioEngine.Initialized);
 			ScopedWithoutAudioSystem withoutAudio;
-			RunAudioScript(clip, "AudioUnavailable", 3, 1);
+			RunAudioScript(clip, "AudioUnavailable", 4, 1);
 		}
 		SUBCASE("On an engine without the audio functions")
 		{
 			ScopedAudioEngine audioEngine;
 			REQUIRE(audioEngine.Initialized);
-			RunAudioScript(clip, "AudioUnavailable", 3, 2);
+			RunAudioScript(clip, "AudioUnavailable", 4, 2);
 		}
 	}
 }

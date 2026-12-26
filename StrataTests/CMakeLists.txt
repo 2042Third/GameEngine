@@ -528,6 +528,18 @@ else()
 endif()
 set_tests_properties(StrataTools.VFXTextures StrataTools.VFXPresetTextures PROPERTIES LABELS "tools" TIMEOUT 300)
 
+# The First Person kit's music (Tools/GenerateMusic.py): the committed loop is what the script writes, without a click where
+# it starts again, a silent stretch or an empty side.
+if(Python3_Interpreter_FOUND)
+	add_test(NAME StrataTools.Music
+		COMMAND "${Python3_EXECUTABLE}" -I "${PROJECT_SOURCE_DIR}/Tools/GenerateMusic.py" check
+			--committed "${PROJECT_SOURCE_DIR}/Samples/FirstPerson/Assets/Sounds/Music/Room.wav")
+else()
+	add_test(NAME StrataTools.Music
+		COMMAND "${CMAKE_COMMAND}" "-DTEST_NAME=StrataTools.Music" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tools/PythonMissing.cmake")
+endif()
+set_tests_properties(StrataTools.Music PROPERTIES LABELS "tools" TIMEOUT 300)
+
 # Games contain no tooling: the runtime's linker map names no object or library of Dear ImGui, ImGuizmo, the asset
 # pipeline, the network or zstd's compressor (Architecture/CheckNoTooling.cmake; the configure checks what it links).
 if(TARGET StrataRuntime)

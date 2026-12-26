@@ -2,6 +2,7 @@
 	"Handle": "F7A000000000A17E",
 	"ImportSettings": {
 		"BaseColorFactorsAreSRGB": false,
+		"ClipSteps": false,
 		"ExcludeNodes": "",
 		"GenerateLODs": true,
 		"ImportCameras": true,
@@ -10,8 +11,10 @@
 		"IncludeNodes": "",
 		"KeepPartNumbers": true,
 		"LODCount": 3,
+		"LeftFoot": "",
 		"MaxTextureSize": 0,
 		"OptimizeMeshes": true,
+		"RightFoot": "",
 		"Scale": 1.0,
 		"TextureCompression": "Auto",
 		"TextureQuality": "High"

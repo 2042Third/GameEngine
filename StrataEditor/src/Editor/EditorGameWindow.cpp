@@ -82,11 +82,14 @@ namespace Strata
 		state.Width = static_cast<uint32_t>(std::max(size.x, 0.0f));
 		state.Height = static_cast<uint32_t>(std::max(size.y, 0.0f));
 		state.ContentScale = m_ContentScale;
+		state.Focused = m_SimulatedFocus.value_or(!m_FocusLost && Input::IsWindowFocused());
 		return state;
 	}
 
 	void EditorGameWindow::Clear()
 	{
+		m_SimulatedFocus.reset();
+		m_FocusLost = false;
 		if (!HasRequests())
 			return;
 		m_Mode.reset();

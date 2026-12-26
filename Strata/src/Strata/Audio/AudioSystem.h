@@ -4,6 +4,7 @@
 #include "Strata/Audio/AudioComponents.h"
 #include "Strata/Core/Base.h"
 #include "Strata/Core/Timestep.h"
+#include "Strata/Scene/AudioGroup.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/SceneServices.h"
@@ -49,7 +50,8 @@ namespace Strata
 	{
 		UUID Entity = UUID::Null();   // The source's entity; null for one-shots
 		AssetHandle Clip = UUID::Null();
-		float Volume = 1.0f;
+		float Volume = 1.0f;          // Its own, without its group's and the master volume
+		AudioGroup Group = AudioGroup::Effects;
 		float Pitch = 1.0f;
 		bool Playing = false;         // Heard now, or about to be (its clip loads, the scene is paused)
 		bool Paused = false;          // Paused by the game or with the scene
@@ -145,12 +147,15 @@ namespace Strata
 		// without spatialization (UI, stingers), PlayOneShotAt at a world position. A clip that is still loading plays once
 		// it is ready, unless that takes longer than c_MaxOneShotClipWait. Returns false for an unknown or unusable clip,
 		// invalid parameters (volume >= 0 and pitch > 0, finite), without audio output or while the scene is not running.
-		bool PlayOneShot(AssetHandle clip, float volume = 1.0f, float pitch = 1.0f);
-		bool PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f);
+		bool PlayOneShot(AssetHandle clip, float volume = 1.0f, float pitch = 1.0f, AudioGroup group = AudioGroup::Effects);
+		bool PlayOneShotAt(AssetHandle clip, const glm::vec3& position, float volume = 1.0f, float pitch = 1.0f, AudioGroup group = AudioGroup::Effects);
 
 		// The engine-wide master volume (AudioEngine::SetMasterVolume): it outlives the scene, like a game's sound option.
 		static void SetMasterVolume(float volume);
 		static float GetMasterVolume();
+		// The volume of a group of the engine's sounds (AudioEngine::SetGroupVolume), which outlives the scene too.
+		static void SetGroupVolume(AudioGroup group, float volume);
+		static float GetGroupVolume(AudioGroup group);
 
 		//////////////////////////////////////////////////////////////////////////
 		// Inspection (tools, tests)
@@ -225,7 +230,7 @@ namespace Strata
 		// The first of m_ListenerCandidates in hierarchy order (invalid if there are none).
 		Entity SelectListener();
 		void UpdateOneShots(float timestep);
-		bool StartOneShot(AssetHandle clip, bool spatial, const glm::vec3& position, float volume, float pitch);
+		bool StartOneShot(AssetHandle clip, bool spatial, const glm::vec3& position, float volume, float pitch, AudioGroup group);
 		// Starts a waiting one-shot whose clip is ready; returns false if it should be dropped (`outReason` says why).
 		bool TryStartOneShot(OneShot& oneShot, std::string& outReason);
 		// Counts a one-shot that will not play and warns, naming the clip and the reason, at most once per clip per second.

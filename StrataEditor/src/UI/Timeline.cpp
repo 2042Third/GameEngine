@@ -552,6 +552,15 @@ namespace Strata::UI
 			const TimelineItemRef ref { trackIndex, static_cast<uint32_t>(index) };
 			ImVec2 itemMin;
 			ImVec2 itemMax;
+			if (item.Before > 0.0f && !track.Immediate)
+			{
+				GetItemRect(false, TimelineItem { 0.0f, item.Before }, min, max, itemMin, itemMax);
+				drawList->AddRectFilled(itemMin, itemMax, ToColorU32(item.Color, 0.14f), fontSize * 0.15f);
+				drawList->PushClipRect(itemMin, itemMax, true);
+				drawList->AddText(ImVec2(itemMin.x + fontSize * 0.3f, (itemMin.y + itemMax.y - fontSize) * 0.5f), ToColorU32(colors.TextSecondary), item.Label.data(), item.Label.data() + item.Label.size());
+				drawList->PopClipRect();
+				ItemProbe::RecordRect(fmt::format("{}Before", itemKeyPrefix), itemMin, itemMax);
+			}
 			GetItemRect(track.Immediate, item, min, max, itemMin, itemMax);
 			if (itemMax.x < min.x || itemMin.x > max.x)
 				continue;

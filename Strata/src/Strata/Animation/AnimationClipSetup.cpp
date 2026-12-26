@@ -227,6 +227,8 @@ namespace Strata
 			// Esoterica's tracks: ID tracks hold moments or spans, foot phases and transition markers are spans.
 			if (track.Type != AnimationEventType::ID && track.Kind != AnimationEventTrackKind::Duration)
 				return Fail(outError, fmt::format("Track '{}': {} tracks hold duration events", track.Name, AnimationEventTypeToString(track.Type)));
+			if (track.Measured && track.Type != AnimationEventType::Foot && (track.Type != AnimationEventType::ID || track.Kind != AnimationEventTrackKind::Immediate))
+				return Fail(outError, fmt::format("Track '{}': only a Foot track and a track of ID moments are measured", track.Name));
 			if (track.Events.size() > c_MaxEventsPerTrack)
 				return Fail(outError, fmt::format("Track '{}' has {} events (at most {})", track.Name, track.Events.size(), c_MaxEventsPerTrack));
 			if (track.IsSyncTrack)
@@ -377,7 +379,7 @@ namespace Strata
 			Fail(outError, "A track must be an object");
 			return std::nullopt;
 		}
-		if (!CheckMembers(object, { "Name", "Type", "Kind", "Sync", "Events" }, "Track", outError))
+		if (!CheckMembers(object, { "Name", "Type", "Kind", "Sync", "Measured", "Events" }, "Track", outError))
 			return std::nullopt;
 		AnimationEventTrack track;
 		std::string type = "ID";
@@ -405,7 +407,7 @@ namespace Strata
 			return std::nullopt;
 		}
 		track.Kind = *parsedKind;
-		if (!ReadBool(object, "Sync", track.IsSyncTrack, "Track", outError))
+		if (!ReadBool(object, "Sync", track.IsSyncTrack, "Track", outError) || !ReadBool(object, "Measured", track.Measured, "Track", outError))
 			return std::nullopt;
 
 		if (const nlohmann::json* events = JsonUtils::Find(object, "Events"))
@@ -507,8 +509,11 @@ namespace Strata
 		nlohmann::json events = nlohmann::json::array();
 		for (const AnimationClipEvent& event : track.Events)
 			events.push_back(EventToJson(track, event));
-		return { { "Name", track.Name }, { "Type", AnimationEventTypeToString(track.Type) }, { "Kind", AnimationEventTrackKindToString(track.Kind) },
+		nlohmann::json object = { { "Name", track.Name }, { "Type", AnimationEventTypeToString(track.Type) }, { "Kind", AnimationEventTrackKindToString(track.Kind) },
 			{ "Sync", track.IsSyncTrack }, { "Events", std::move(events) } };
+		if (track.Measured)
+			object["Measured"] = true;
+		return object;
 	}
 
 	nlohmann::json AnimationClipSetup::DataToJson(const AnimationClipSetupData& data)
@@ -581,7 +586,8 @@ namespace Strata
 	nlohmann::json AnimationClipSetup::Serialize() const
 	{
 		nlohmann::json json;
-		json["Strata"] = { { "Format", c_DocumentKey }, { "Version", c_FormatVersion } };
+		const bool measured = std::any_of(m_Data.Tracks.begin(), m_Data.Tracks.end(), [](const AnimationEventTrack& track) { return track.Measured; });
+		json["Strata"] = { { "Format", c_DocumentKey }, { "Version", measured ? c_FormatVersion : 1u } };
 		json[std::string(c_DocumentKey)] = DataToJson(m_Data);
 		return json;
 	}

@@ -6,7 +6,9 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -108,7 +110,8 @@ namespace Strata
 	std::vector<uint8_t> Skeleton::Serialize() const
 	{
 		BinaryWriter writer;
-		writer.Write(CookedSkeletonHeader { c_SkeletonMagic, c_CookedVersion, GetJointCount(), m_RootMotionJoint });
+		const bool hasFeet = m_Feet[0] != c_NoJoint;
+		writer.Write(CookedSkeletonHeader { c_SkeletonMagic, hasFeet ? c_CookedVersion : 1u, GetJointCount(), m_RootMotionJoint });
 		for (size_t joint = 0; joint < m_Names.size(); joint++)
 		{
 			const JointPose& pose = m_RestPose[joint];
@@ -127,6 +130,11 @@ namespace Strata
 		}
 		for (const std::string& name : m_Names)
 			writer.WriteString(name);
+		if (hasFeet)
+		{
+			writer.Write(static_cast<uint32_t>(m_Feet[0]));
+			writer.Write(static_cast<uint32_t>(m_Feet[1]));
+		}
 		return writer.TakeData();
 	}
 
@@ -143,7 +151,7 @@ namespace Strata
 		const CookedSkeletonHeader header = reader.Read<CookedSkeletonHeader>();
 		if (!reader.IsValid() || header.Magic != c_SkeletonMagic)
 			return fail("Not a cooked Strata skeleton");
-		if (header.Version != c_CookedVersion)
+		if (header.Version == 0 || header.Version > c_CookedVersion)
 			return fail(fmt::format("Unsupported cooked skeleton version {}", header.Version));
 		if (header.JointCount == 0 || header.JointCount > c_MaxJoints || header.JointCount > reader.GetRemaining() / sizeof(CookedJoint)
 			|| header.RootMotionJoint >= header.JointCount)
@@ -165,11 +173,41 @@ namespace Strata
 		std::vector<std::string> names(header.JointCount);
 		for (std::string& name : names)
 			name = reader.ReadString(c_MaxNameLength);
+		std::array<uint32_t, 2> feet = { c_NoJoint, c_NoJoint };
+		if (header.Version >= 2)
+			feet = { reader.Read<uint32_t>(), reader.Read<uint32_t>() };
 		if (!reader.IsValid())
 			return fail("Cooked skeleton is truncated");
 		if (reader.GetRemaining() != 0)
 			return fail("Cooked skeleton has trailing data");
-		return Create(std::move(names), std::move(parents), std::move(restPose), static_cast<JointIndex>(header.RootMotionJoint), outError);
+		if (header.Version >= 2 && (feet[0] >= header.JointCount || feet[1] >= header.JointCount))
+			return fail("Cooked skeleton feet are out of range");
+		Ref<Skeleton> skeleton = Create(std::move(names), std::move(parents), std::move(restPose), static_cast<JointIndex>(header.RootMotionJoint), outError);
+		if (skeleton && header.Version >= 2 && !skeleton->SetFeet(static_cast<JointIndex>(feet[0]), static_cast<JointIndex>(feet[1]), outError))
+			return nullptr;
+		return skeleton;
+	}
+
+	bool Skeleton::SetFeet(JointIndex left, JointIndex right, std::string* outError)
+	{
+		const auto fail = [outError](std::string message)
+		{
+			if (outError)
+				*outError = std::move(message);
+			return false;
+		};
+		if (left >= GetJointCount() || right >= GetJointCount())
+			return fail("A foot is no joint of the skeleton");
+		for (const auto& [foot, other] : { std::pair(left, right), std::pair(right, left) })
+		{
+			for (JointIndex joint = foot; joint != c_NoJoint; joint = m_Parents[joint])
+			{
+				if (joint == other)
+					return fail(left == right ? "Both feet are the same joint" : fmt::format("The foot '{}' hangs from the other one, '{}'", m_Names[foot], m_Names[other]));
+			}
+		}
+		m_Feet = { left, right };
+		return true;
 	}
 
 	AssetMemoryUsage Skeleton::GetMemoryUsage() const

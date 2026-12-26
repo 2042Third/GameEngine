@@ -351,7 +351,7 @@ TEST_SUITE("PerfGPU.VFX")
 			const char* Name;
 			float TargetHeight; // Where the look-dev's far shot looks
 		};
-		for (const Preset preset : { Preset { "Fire", 0.7f }, Preset { "Smoke", 1.6f }, Preset { "Sparks", 0.7f }, Preset { "Dust", 0.4f } })
+		for (const Preset preset : { Preset { "Fire", 0.7f }, Preset { "Campfire", 0.7f }, Preset { "Smoke", 1.6f }, Preset { "Sparks", 0.7f }, Preset { "Dust", 0.4f } })
 		{
 			INFO(preset.Name);
 			const std::optional<std::string> text = FileSystem::ReadText(presets / (std::string(preset.Name) + ".stparticles"));

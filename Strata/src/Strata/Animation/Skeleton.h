@@ -5,6 +5,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <span>
 #include <string>
 #include <string_view>
@@ -23,15 +24,16 @@ namespace Strata
 	// this skeleton too. The inverse bind matrices are not part of the skeleton: they belong to how a mesh was bound to it
 	// (Mesh's skin binding, one per glTF skin), as two skins may bind the same joint in different poses.
 	//
-	// Cooked format ("STSK"): a header, then per joint its parent and rest pose, then the names. Deserialize validates
-	// everything (counts, parent order, finite poses, unique names).
+	// Cooked format ("STSK"): a header, then per joint its parent and rest pose, then the names, then, in version 2, the feet. A
+	// skeleton whose feet nobody named is stored as version 1, as it always was. Deserialize validates everything (counts, parent
+	// order, finite poses, unique names).
 	class Skeleton : public Asset
 	{
 	public:
 		static AssetType GetStaticType() { return AssetType::Skeleton; }
 		AssetType GetType() const override { return GetStaticType(); }
 
-		static constexpr uint32_t c_CookedVersion = 1;
+		static constexpr uint32_t c_CookedVersion = 2;
 		// Joint indices are 16 bits wide in meshes and clips (c_NoJoint is reserved).
 		static constexpr uint32_t c_MaxJoints = 4096;
 		static constexpr uint32_t c_MaxNameLength = 1024;
@@ -61,6 +63,12 @@ namespace Strata
 		const std::vector<JointPose>& GetRestPose() const { return m_RestPose; }
 		// The joint whose motion root motion moves the animator's entity by.
 		JointIndex GetRootMotionJoint() const { return m_RootMotionJoint; }
+		// The feet somebody named (the model's import settings), left and right: c_NoJoint when nobody did, and what measures steps goes by
+		// the joints' names (ClipAnalysis).
+		const std::array<JointIndex, 2>& GetFeet() const { return m_Feet; }
+		// Names them, before anything shares the skeleton (importers). Refused, false with the reason: joints it does not have, and two
+		// that are one or of which one hangs from the other.
+		bool SetFeet(JointIndex left, JointIndex right, std::string* outError = nullptr);
 		// The joint with this name, or c_NoJoint (exact, case-sensitive match).
 		JointIndex FindJoint(std::string_view name) const;
 
@@ -79,6 +87,7 @@ namespace Strata
 		std::vector<JointIndex> m_Parents;
 		std::vector<JointPose> m_RestPose;
 		JointIndex m_RootMotionJoint = 0;
+		std::array<JointIndex, 2> m_Feet = { c_NoJoint, c_NoJoint };
 		std::unordered_map<std::string_view, JointIndex> m_JointsByName; // Views into m_Names
 	};
 

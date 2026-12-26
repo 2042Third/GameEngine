@@ -732,7 +732,10 @@ namespace Strata
 				AnimationClipSetupData data;
 				data.Clip = clip.Played;
 				for (AnimationEventTrack& track : AnimationClip::MakeFeetTracks(*marks[index], clip.Duration))
+				{
+					track.Measured = true;
 					data.Tracks.push_back(std::move(track));
+				}
 				const std::optional<std::string> document = ClipSetupEdit::CheckEventTimes(data, clip.Duration, &error) ? ClipSetupEdit::BuildDocument(data, &error) : std::nullopt;
 				if (!document)
 					return fail(fmt::format("The clip setup of '{}': {}", clip.Name, error));

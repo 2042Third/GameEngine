@@ -169,6 +169,7 @@ namespace Strata
 			uint32_t Slot = 1;
 			ViewportImageArea Image;   // Where its image was drawn (empty while it does not show)
 			bool Hovered = false;      // The mouse is over its image (and no other window or item)
+			bool LookedAt = false;     // The mouse is over it beside a dialog that leaves only its camera to it (UI::IsBesideModal)
 			bool TakesKeys = false;    // It takes this frame's keys (FindKeyTarget)
 			bool ShowsHints = false;   // Its tools' hint lines show: it takes the keys, else it is the active view
 			bool Piloting = false;     // It looks through the scene's primary camera ("Game camera")

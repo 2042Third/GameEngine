@@ -253,6 +253,7 @@
 	"PerfGPU.VFX.Smoke4K": { "Measured": 1.287, "Budget": 1.93, "Unit": "ms" },
 	"PerfGPU.VFX.ShowcaseFirePit": { "Unit": "ms", "Provisional": true, "Target": 0.5 },
 	"PerfGPU.VFX.Preset.Fire": { "Measured": 0.382, "Budget": 0.5, "Unit": "ms" },
+	"PerfGPU.VFX.Preset.Campfire": { "Measured": 0.3841, "Budget": 0.5, "Unit": "ms", "Target": 0.4 },
 	"PerfGPU.VFX.Preset.Smoke": { "Measured": 0.507, "Budget": 0.7605, "Unit": "ms", "Target": 0.4 },
 	"PerfGPU.VFX.Preset.Sparks": { "Unit": "ms", "Provisional": true, "Target": 0.3 },
 	"PerfGPU.VFX.Preset.Dust": { "Measured": 0.2667, "Budget": 0.4, "Unit": "ms", "Target": 0.3 },

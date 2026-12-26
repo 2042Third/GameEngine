@@ -134,6 +134,7 @@ namespace Strata
 		bool m_Running = true;
 		int m_ExitCode = 0;
 		bool m_Minimized = false;
+		bool m_ModulesMinimized = false; // What the modules were told last (EngineModule::OnMinimizedChanged)
 		double m_LastFrameTime = 0.0;
 		Timestep m_LastTimestep;
 		double m_LastFrameWorkTime = 0.0;

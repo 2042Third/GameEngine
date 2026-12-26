@@ -88,14 +88,18 @@ in a save of its own. The First Person kit keeps its settings this way, in a sav
 ```cpp
 SaveData save;
 save.SetFloat("MasterVolume", volume);
+save.SetFloat("MusicVolume", musicVolume);
 save.SetFloat("MouseSensitivity", sensitivity);
 save.Write("Settings");
 
 SaveData loaded;
 if (loaded.Read("Settings"))
+{
 	Audio::SetMasterVolume(loaded.GetFloat("MasterVolume", 0.8f));
+	Audio::SetGroupVolume(AudioGroup::Music, loaded.GetFloat("MusicVolume", 0.8f));
+}
 ```
 
 Read such settings once when the game starts (the kit reads them the first time a script asks for them) and apply them
-again after the player changes them: the engine keeps the master volume only for the run
+again after the player changes them: the engine keeps the volumes only for the run
 ([Audio.md](Audio.md#the-players-volume)).

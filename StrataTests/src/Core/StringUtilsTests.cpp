@@ -8,6 +8,15 @@ using namespace Strata;
 
 TEST_SUITE("Core.StringUtils")
 {
+	TEST_CASE("Capitalize begins a sentence and leaves the rest")
+	{
+		CHECK(StringUtils::Capitalize("its legs do Not") == "Its legs do Not");
+		CHECK(StringUtils::Capitalize("Done") == "Done");
+		CHECK(StringUtils::Capitalize("'a' is") == "'a' is");
+		CHECK(StringUtils::Capitalize("\xC3\xA4 b") == "\xC3\xA4 b");
+		CHECK(StringUtils::Capitalize("").empty());
+	}
+
 	TEST_CASE("Counts are formatted with their thousands separated")
 	{
 		CHECK(StringUtils::FormatThousands(0) == "0");

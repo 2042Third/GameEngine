@@ -961,6 +961,53 @@ TEST_SUITE("Audio.System")
 		CHECK(AudioSystem::GetMasterVolume() == 0.5f);
 	}
 
+	TEST_CASE("Sources and one-shots are heard at their volume group's volume")
+	{
+		ScopedAudioEngine engine;
+		REQUIRE(engine.Initialized);
+		AudioProject project;
+		const AssetHandle clip = project.AddClip(2.0f);
+
+		Scene scene;
+		Entity entity = scene.CreateEntity("Radio");
+		AudioSourceComponent& component = entity.AddComponent<AudioSourceComponent>();
+		component.Clip = clip;
+		component.Loop = true;
+		component.Spatial = false;
+		component.Group = AudioGroup::Music;
+		scene.OnRuntimeStart();
+		scene.OnUpdateRuntime(Timestep(1.0f / 60.0f));
+		AudioSystem& audio = GetAudio(scene);
+
+		// The volumes outlive scenes like the master volume.
+		AudioSystem::SetGroupVolume(AudioGroup::Music, 0.5f);
+		CHECK(AudioEngine::GetGroupVolume(AudioGroup::Music) == 0.5f);
+		CHECK(AudioSystem::GetGroupVolume(AudioGroup::Music) == 0.5f);
+		CHECK(MeasureRms() == doctest::Approx(c_SineRms * 0.5f).epsilon(0.05));
+
+		// The group applies at once when it changes, like every other value of the component.
+		entity.GetComponent<AudioSourceComponent>().Group = AudioGroup::Effects;
+		scene.OnUpdateRuntime(Timestep(1.0f / 60.0f));
+		CHECK(MeasureRms() == doctest::Approx(c_SineRms).epsilon(0.05));
+		CHECK(audio.IsPlaying(entity));
+
+		// Beside a silent source, one-shots of the group.
+		REQUIRE(audio.Stop(entity));
+		AudioSystem::SetGroupVolume(AudioGroup::Music, 0.0f);
+		REQUIRE(audio.PlayOneShot(clip, 1.0f, 1.0f, AudioGroup::Music));
+		REQUIRE(audio.PlayOneShotAt(clip, glm::vec3(0.0f), 1.0f, 1.0f, AudioGroup::Music));
+		CHECK_FALSE(audio.PlayOneShot(clip, 1.0f, 1.0f, static_cast<AudioGroup>(c_AudioGroupCount)));
+		CHECK(MeasureRms() == 0.0f);
+		const std::vector<AudioVoiceInfo> voices = audio.GetVoices();
+		REQUIRE(voices.size() == 3);
+		CHECK(voices[0].Group == AudioGroup::Effects);
+		CHECK(voices[1].Group == AudioGroup::Music);
+		CHECK(voices[2].Group == AudioGroup::Music);
+		CHECK(voices[2].Volume == 1.0f); // Its own
+		REQUIRE(audio.PlayOneShot(clip));
+		CHECK(MeasureRms() == doctest::Approx(c_SineRms).epsilon(0.05));
+	}
+
 	TEST_CASE("Gameplay calls start sources where their entity is now")
 	{
 		ScopedAudioEngine engine;

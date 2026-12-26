@@ -15,12 +15,14 @@ namespace Strata
 	namespace
 	{
 
-		// The engine service IAudioOutput: the AudioEngine's master volume, for modules that may not include Audio (scripts).
+		// The engine service IAudioOutput: the AudioEngine's volumes, for modules that may not include Audio (scripts).
 		class AudioOutputService final : public IAudioOutput
 		{
 		public:
 			void SetMasterVolume(float volume) override { AudioEngine::SetMasterVolume(volume); }
 			float GetMasterVolume() override { return AudioEngine::GetMasterVolume(); }
+			void SetGroupVolume(AudioGroup group, float volume) override { AudioEngine::SetGroupVolume(group, volume); }
+			float GetGroupVolume(AudioGroup group) override { return AudioEngine::GetGroupVolume(group); }
 		};
 
 	}

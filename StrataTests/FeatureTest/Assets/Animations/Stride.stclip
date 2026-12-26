@@ -1,0 +1,59 @@
+{
+	"AnimationClipSetup": {
+		"Clip": "ED7F1D454D0D8493",
+		"Loop": true,
+		"RootMotion": false,
+		"Tracks": [
+			{
+				"Events": [
+					{
+						"Duration": 0.25,
+						"Foot": "LeftFootDown",
+						"Start": 0.0
+					},
+					{
+						"Duration": 0.25,
+						"Foot": "RightFootPassing",
+						"Start": 0.25
+					},
+					{
+						"Duration": 0.25,
+						"Foot": "RightFootDown",
+						"Start": 0.5
+					},
+					{
+						"Duration": 0.25,
+						"Foot": "LeftFootPassing",
+						"Start": 0.75
+					}
+				],
+				"Kind": "Duration",
+				"Measured": true,
+				"Name": "Feet",
+				"Sync": true,
+				"Type": "Foot"
+			},
+			{
+				"Events": [
+					{
+						"ID": "Footstep",
+						"Start": 0.0
+					},
+					{
+						"ID": "Footstep",
+						"Start": 0.5
+					}
+				],
+				"Kind": "Immediate",
+				"Measured": true,
+				"Name": "Footsteps",
+				"Sync": false,
+				"Type": "ID"
+			}
+		]
+	},
+	"Strata": {
+		"Format": "AnimationClipSetup",
+		"Version": 2
+	}
+}

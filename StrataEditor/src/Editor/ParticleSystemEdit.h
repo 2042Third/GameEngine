@@ -32,9 +32,9 @@ namespace Strata
 	namespace ParticleSystemEdit
 	{
 
-		// The built-in starting points of effects (vfx.create {preset}, the Scene view's Shift+A > Effects): "Fire", "Smoke",
-		// "Sparks", "Dust" and "Empty". Empty (one emitter with a spawn rate, a shape and its initial values) is made in code.
-		// The others are documents in the presets directory's VFX/ (the repository's Presets/VFX, beside the editor once built
+		// The built-in starting points of effects (vfx.create {preset}, the Scene view's Shift+A > Effects): "Fire",
+		// "Campfire", "Smoke", "Sparks", "Dust" and "Empty". Empty (one emitter with a spawn rate, a shape and its initial
+		// values) is made in code. The others are documents in the presets directory's VFX/ (the repository's Presets/VFX, beside the editor once built
 		// or installed: EditorContext::GetPresetsDirectory), whose flipbooks lie in VFX/Flipbooks with .meta files holding the
 		// handles the documents reference: vfx.create and vfx.addPreset copy the flipbooks a project lacks into it with their
 		// handles (PresetFlipbook), then write the effect.
@@ -48,7 +48,7 @@ namespace Strata
 		// file (a few KiB): the commands keep what they read.
 		std::optional<nlohmann::json> MakePresetContent(const std::filesystem::path& presetsDirectory, std::string_view preset, std::string* outError = nullptr);
 
-		// "Fire, Smoke, Sparks, Dust, Empty": the preset names, for messages and schemas.
+		// "Fire, Campfire, Smoke, Sparks, Dust, Empty": the preset names, for messages and schemas.
 		std::string ListPresets();
 
 		// A flipbook a preset draws: the handle its content references and the file (with a .meta holding that handle) in the

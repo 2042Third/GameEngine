@@ -11,8 +11,10 @@
 #include <stb_image_resize2.h>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <climits>
+#include <cmath>
 #include <span>
 #include <string_view>
 
@@ -98,6 +100,148 @@ namespace Strata
 			return 4;
 		}
 
+		// What a picture is drawn on, for making its alpha: the paper's color, and how far from it a texel may be and still
+		// count as paper (its grain).
+		struct PicturePaper
+		{
+			glm::u8vec3 Color = glm::u8vec3(0);
+			float Grain = static_cast<float>(TextureImporter::c_AlphaFloor);
+		};
+
+		// The paper of an RGBA picture, read from its border: scans are not quite white, photographs of black not quite black.
+		// Where most of the border is even and near the clear end (black for Brightness, white for Darkness) its middle color is
+		// the paper; else, for a picture that fills its frame, the clear end itself.
+		PicturePaper FindPaper(std::span<const uint8_t> pixels, uint32_t width, uint32_t height, TextureAlpha source)
+		{
+			constexpr int c_MostPaperOffset = 96; // From the clear end: paper is 159 or lighter, black 96 or darker
+			constexpr int c_EvenSpread = 24;      // From the border's middle color, for a texel to count as the same paper
+			constexpr float c_EvenShare = 0.6f;   // Of the border: the picture may run out over the rest
+			constexpr float c_MostGrain = 40.0f;
+
+			const int clear = source == TextureAlpha::Darkness ? 255 : 0;
+			PicturePaper paper;
+			paper.Color = glm::u8vec3(static_cast<uint8_t>(clear));
+			std::array<std::array<uint32_t, 256>, 3> histograms = {};
+			uint32_t count = 0;
+			const auto visitBorder = [&](const auto& visit)
+			{
+				const auto visitTexel = [&](uint32_t x, uint32_t y)
+				{
+					const uint8_t* pixel = pixels.data() + (static_cast<size_t>(y) * width + x) * 4;
+					if (pixel[3] != 0) // What the file hides is no paper
+						visit(pixel);
+				};
+				for (uint32_t x = 0; x < width; x++)
+				{
+					visitTexel(x, 0);
+					if (height > 1)
+						visitTexel(x, height - 1);
+				}
+				for (uint32_t y = 1; y + 1 < height; y++)
+				{
+					visitTexel(0, y);
+					if (width > 1)
+						visitTexel(width - 1, y);
+				}
+			};
+			visitBorder([&](const uint8_t* pixel)
+			{
+				for (size_t channel = 0; channel < 3; channel++)
+					histograms[channel][pixel[channel]]++;
+				count++;
+			});
+			if (count == 0)
+				return paper;
+
+			glm::ivec3 middle(0);
+			for (size_t channel = 0; channel < 3; channel++)
+			{
+				uint32_t below = histograms[channel][0];
+				int value = 0;
+				while (below * 2 < count && value < 255)
+					below += histograms[channel][static_cast<size_t>(++value)];
+				if (std::abs(value - clear) > c_MostPaperOffset)
+					return paper;
+				middle[static_cast<glm::length_t>(channel)] = value;
+			}
+			// How far the border's texels are from its middle color: the grain is what nearly all of the even ones stay within.
+			std::array<uint32_t, c_EvenSpread + 1> spreads = {};
+			uint32_t even = 0;
+			visitBorder([&](const uint8_t* pixel)
+			{
+				const int spread = std::max({ std::abs(pixel[0] - middle.r), std::abs(pixel[1] - middle.g), std::abs(pixel[2] - middle.b) });
+				if (spread > c_EvenSpread)
+					return;
+				spreads[static_cast<size_t>(spread)]++;
+				even++;
+			});
+			if (static_cast<float>(even) < c_EvenShare * static_cast<float>(count))
+				return paper;
+			size_t grain = 0;
+			for (uint32_t within = spreads[0]; static_cast<float>(within) < 0.95f * static_cast<float>(even) && grain < c_EvenSpread;)
+				within += spreads[++grain];
+			paper.Color = glm::u8vec3(middle);
+			// The border is a sample: the grain inside the picture strays a little further than nearly all of it.
+			if (middle != glm::ivec3(clear))
+				paper.Grain = std::clamp(1.5f * static_cast<float>(grain) + 4.0f, paper.Grain, c_MostGrain);
+			return paper;
+		}
+
+		// Gives RGBA texels the alpha TextureAlpha::Brightness or Darkness describes. The stored values are used as they are (a
+		// file's middle gray, 128, is half clear), as painting programs show them.
+		void MakeAlpha(std::span<uint8_t> pixels, uint32_t width, uint32_t height, TextureAlpha source)
+		{
+			constexpr float c_Floor = static_cast<float>(TextureImporter::c_AlphaFloor);
+			const PicturePaper found = FindPaper(pixels, width, height, source);
+			// The picture as it would be on white or black: every channel stretched so that the paper's color becomes that.
+			std::array<std::array<uint8_t, 256>, 3> levels;
+			for (size_t channel = 0; channel < 3; channel++)
+			{
+				const float level = static_cast<float>(found.Color[static_cast<glm::length_t>(channel)]);
+				for (size_t value = 0; value < 256; value++)
+				{
+					const float stretched = source == TextureAlpha::Darkness ? static_cast<float>(value) * 255.0f / level
+						: (static_cast<float>(value) - level) * 255.0f / (255.0f - level);
+					levels[channel][value] = static_cast<uint8_t>(std::lround(std::clamp(stretched, 0.0f, 255.0f)));
+				}
+			}
+			const float paper = source == TextureAlpha::Darkness ? 255.0f : 0.0f;
+			glm::dvec3 sum(0.0);
+			double weight = 0.0;
+			for (size_t index = 0; index + 4 <= pixels.size(); index += 4)
+			{
+				uint8_t* pixel = pixels.data() + index;
+				for (size_t channel = 0; channel < 3; channel++)
+					pixel[channel] = levels[channel][pixel[channel]];
+				const float ink = source == TextureAlpha::Darkness ? static_cast<float>(255 - std::min({ pixel[0], pixel[1], pixel[2] }))
+					: static_cast<float>(std::max({ pixel[0], pixel[1], pixel[2] }));
+				const float alpha = std::clamp((ink - found.Grain) / (255.0f - c_Floor - found.Grain), 0.0f, 1.0f);
+				if (alpha > 0.0f)
+				{
+					// What the file itself hides has no say in the color of the clear texels.
+					const double seen = static_cast<double>(alpha) * pixel[3];
+					for (size_t channel = 0; channel < 3; channel++)
+					{
+						const float color = paper + (static_cast<float>(pixel[channel]) - paper) * 255.0f / ink;
+						pixel[channel] = static_cast<uint8_t>(std::lround(std::clamp(color, 0.0f, 255.0f)));
+						sum[static_cast<glm::length_t>(channel)] += static_cast<double>(pixel[channel]) * seen;
+					}
+					weight += seen;
+				}
+				pixel[3] = static_cast<uint8_t>(std::lround(alpha * static_cast<float>(pixel[3])));
+			}
+			// Clear texels take the average color, so that filtering and block compression bleed nothing foreign into the edges.
+			const glm::dvec3 average = weight > 0.0 ? sum / weight : glm::dvec3(paper);
+			for (size_t index = 0; index + 4 <= pixels.size(); index += 4)
+			{
+				uint8_t* pixel = pixels.data() + index;
+				if (pixel[3] != 0)
+					continue;
+				for (size_t channel = 0; channel < 3; channel++)
+					pixel[channel] = static_cast<uint8_t>(std::lround(average[static_cast<glm::length_t>(channel)]));
+			}
+		}
+
 		// Whether an RGBA image has a texel that is not fully opaque.
 		bool HasTranslucentTexels(const TextureCooker::Image& image)
 		{
@@ -148,6 +292,27 @@ namespace Strata
 			return glm::uvec2(std::max(1u, static_cast<uint32_t>(std::lround(width * scale))), std::max(1u, static_cast<uint32_t>(std::lround(height * scale))));
 		}
 
+	}
+
+	const char* TextureAlphaToString(TextureAlpha alpha)
+	{
+		switch (alpha)
+		{
+			case TextureAlpha::Image:      return "Image";
+			case TextureAlpha::Brightness: return "Brightness";
+			case TextureAlpha::Darkness:   return "Darkness";
+		}
+		return "Image";
+	}
+
+	std::optional<TextureAlpha> TextureAlphaFromString(std::string_view text)
+	{
+		for (TextureAlpha alpha : { TextureAlpha::Image, TextureAlpha::Brightness, TextureAlpha::Darkness })
+		{
+			if (text == TextureAlphaToString(alpha))
+				return alpha;
+		}
+		return std::nullopt;
 	}
 
 	const char* TextureUsageToString(TextureUsage usage)
@@ -204,6 +369,7 @@ namespace Strata
 	{
 		nlohmann::json json = nlohmann::json::object();
 		json["Usage"] = TextureUsageToString(Usage);
+		json["Alpha"] = TextureAlphaToString(Alpha);
 		json["Compression"] = TextureCompressionToString(Compression);
 		json["Quality"] = TextureQualityToString(Quality);
 		json["GenerateMips"] = GenerateMips;
@@ -237,6 +403,14 @@ namespace Strata
 				settings.Usage = *value;
 			else
 				warn("Unknown texture usage; expected Color, NormalMap, Data or HDR");
+		}
+		if (const nlohmann::json* alpha = JsonUtils::Find(json, "Alpha"))
+		{
+			std::optional<TextureAlpha> value = alpha->is_string() ? TextureAlphaFromString(alpha->get<std::string>()) : std::nullopt;
+			if (value)
+				settings.Alpha = *value;
+			else
+				warn("Unknown texture alpha; expected Image, Brightness or Darkness");
 		}
 		if (const nlohmann::json* compression = JsonUtils::Find(json, "Compression"))
 		{
@@ -421,6 +595,8 @@ namespace Strata
 	std::string TextureImporter::GetInactiveReason(std::string_view setting, const nlohmann::json& settings) const
 	{
 		const TextureImportSettings values = TextureImportSettings::FromJson(settings);
+		if (setting == "Alpha" && (values.Usage == TextureUsage::NormalMap || values.Usage == TextureUsage::HDR))
+			return "Alpha From applies to color and data textures (Usage Color or Data)";
 		if (setting == "Compression" && values.Usage == TextureUsage::HDR)
 			return "HDR textures stay 16-bit float: they are not block-compressed yet";
 		if (setting == "FlipGreen" && values.Usage != TextureUsage::NormalMap)
@@ -449,6 +625,10 @@ namespace Strata
 			.Enum("Usage", { "Color", "NormalMap", "Data", "HDR" }, TextureUsageToString(defaults.Usage))
 				.Tooltip("How the pixels are read: Color (sRGB albedo, emissive, UI), NormalMap (linear, mips renormalized), Data (linear roughness, "
 					"metallic, occlusion, masks) or HDR (16-bit float, environment maps)")
+			.Enum("Alpha", { "Image", "Brightness", "Darkness" }, TextureAlphaToString(defaults.Alpha)).DisplayName("Alpha From")
+				.Tooltip("Where the picture is see-through. Image: the file's own alpha (none: opaque everywhere). Brightness: black is clear, "
+					"for a light shape on black. Darkness: white is clear, for a dark shape on white, such as a scanned crack or a stamp. "
+					"The paper need not be pure: an even border near black or white is taken as clear. Decals and cutouts take their shape from the alpha")
 			.Enum("Compression", { "Auto", "Uncompressed" }, TextureCompressionToString(defaults.Compression))
 				.Tooltip("Auto stores the texture block-compressed in the format its usage needs (BC7 for color and for data of several "
 					"channels, BC4 for one channel, BC5 for normal maps; HDR stays 16-bit float); Uncompressed keeps every texel exact "
@@ -645,7 +825,8 @@ namespace Strata
 		{
 			// Only the channels the stored format needs are decoded: color keeps RGB or RGBA (gray becomes RGB, as sRGB
 			// formats are color), normal maps XYZ, data its own channels (gray and alpha become RGBA).
-			uint32_t channels = GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
+			const bool makesAlpha = settings.Alpha != TextureAlpha::Image && settings.Usage != TextureUsage::NormalMap;
+			uint32_t channels = makesAlpha ? 4 : GetDecodedChannels(settings.Usage, static_cast<uint32_t>(sourceChannels));
 			std::unique_ptr<stbi_uc, StbImageDeleter> decoded(stbi_load_from_memory(data, length, &decodedWidth, &decodedHeight, &ignoredChannels,
 				static_cast<int>(channels)));
 			if (!decoded)
@@ -654,6 +835,13 @@ namespace Strata
 				return fail("decoded size differs from the image header");
 			if (cancelled())
 				return fail(TextureCooker::c_CancelledError);
+
+			if (makesAlpha)
+			{
+				MakeAlpha(std::span<uint8_t>(decoded.get(), static_cast<size_t>(sourceWidth) * sourceHeight * 4), sourceWidth, sourceHeight, settings.Alpha);
+				if (cancelled())
+					return fail(TextureCooker::c_CancelledError);
+			}
 
 			const bool color = settings.Usage == TextureUsage::Color;
 			TextureCooker::Image level0;

@@ -143,6 +143,26 @@ namespace Strata
 			return fitted;
 		}
 
+		// Lays an image over a mid-gray checkerboard, on which dark and light shapes both read; an opaque one stays as it is.
+		void LayOverCheckerboard(ThumbnailImage& image)
+		{
+			constexpr uint32_t c_Cell = 8;
+			constexpr uint32_t c_Light = 155;
+			constexpr uint32_t c_Dark = 100;
+			for (uint32_t y = 0; y < image.Height; y++)
+			{
+				for (uint32_t x = 0; x < image.Width; x++)
+				{
+					uint8_t* pixel = image.Pixels.data() + (static_cast<size_t>(y) * image.Width + x) * 4;
+					const uint32_t alpha = pixel[3];
+					const uint32_t under = (x / c_Cell + y / c_Cell) % 2 == 0 ? c_Dark : c_Light;
+					for (int channel = 0; channel < 3; channel++)
+						pixel[channel] = static_cast<uint8_t>((pixel[channel] * alpha + under * (255 - alpha) + 127) / 255);
+					pixel[3] = 255;
+				}
+			}
+		}
+
 	}
 
 	struct ThumbnailCache::SharedState
@@ -1285,7 +1305,9 @@ namespace Strata
 					return fail(fmt::format("{} textures get no thumbnail", TextureFormatToString(view.Format)));
 			}
 		}
-		return FitImage(std::move(image), c_Size);
+		image = FitImage(std::move(image), c_Size);
+		LayOverCheckerboard(image);
+		return image;
 	}
 
 }

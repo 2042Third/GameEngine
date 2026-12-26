@@ -31,7 +31,7 @@ namespace Strata
 					"Renderer": {} }
 			] })";
 
-		constexpr std::array<std::string_view, 5> c_PresetNames = { "Fire", "Smoke", "Sparks", "Dust", "Empty" };
+		constexpr std::array<std::string_view, 6> c_PresetNames = { "Fire", "Campfire", "Smoke", "Sparks", "Dust", "Empty" };
 		constexpr std::string_view c_EmptyPresetName = "Empty";
 		// Where the presets' documents and flipbooks lie below the presets directory.
 		constexpr std::string_view c_PresetFolder = "VFX";

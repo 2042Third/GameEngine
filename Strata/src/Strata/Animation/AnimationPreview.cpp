@@ -810,10 +810,17 @@ namespace Strata
 		{
 			clipHandle = component->Clip;
 		}
-		Ref<Asset> clipAsset;
-		if (clipHandle.IsValid())
+		Ref<const Asset> clipAsset;
+		if (entry.Asked.State.empty() && entry.Asked.Clip.IsValid() && entry.Asked.Unsaved)
 		{
-			switch (RequestAsset(*manager, clipHandle, AssetType::AnimationClip, clipAsset))
+			clipAsset = entry.Asked.Unsaved;
+		}
+		else if (clipHandle.IsValid())
+		{
+			Ref<Asset> loaded;
+			const Arrival arrival = RequestAsset(*manager, clipHandle, AssetType::AnimationClip, loaded);
+			clipAsset = loaded;
+			switch (arrival)
 			{
 				case Arrival::Ready: break;
 				case Arrival::Loading: entry.State = Status::Waiting; return;

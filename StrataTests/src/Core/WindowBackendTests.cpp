@@ -50,6 +50,24 @@ namespace
 		bool& m_Started;
 	};
 
+	// Records what the application tells its modules of the window's minimizing, and how often it updates them.
+	class MinimizeRecordingModule final : public EngineModule
+	{
+	public:
+		MinimizeRecordingModule(std::vector<bool>& changes, uint32_t& updates)
+			: m_Changes(changes), m_Updates(updates)
+		{
+		}
+
+		std::string_view GetName() const override { return "MinimizeRecording"; }
+		bool OnInit(EngineContext&) override { return true; }
+		void OnUpdate(EngineFrame&) override { m_Updates++; }
+		void OnMinimizedChanged(bool minimized) override { m_Changes.push_back(minimized); }
+	private:
+		std::vector<bool>& m_Changes;
+		uint32_t& m_Updates;
+	};
+
 	ApplicationSpecification MakeWindowedSpecification()
 	{
 		ApplicationSpecification specification;
@@ -208,6 +226,23 @@ TEST_SUITE("Core.WindowBackend")
 
 		CHECK(stub->ProcessEventsCalls == 8);
 		CHECK(application.GetFrameCount() == 5);
+		CHECK(updates == 5);
+	}
+
+	TEST_CASE("Modules hear once that the window was minimized and once that it is back")
+	{
+		Tests::StubWindow* stub = nullptr;
+		ApplicationSpecification specification = MakeStubSpecification(stub);
+		specification.MaxFrames = 5;
+		std::vector<bool> changes;
+		uint32_t updates = 0;
+		specification.Modules.push_back([&changes, &updates]() { return CreateScope<MinimizeRecordingModule>(changes, updates); });
+		Application application(specification);
+		REQUIRE(stub);
+		stub->OnProcessEvents = [](Tests::StubWindow& window, uint32_t call) { window.Minimized = call >= 1 && call <= 3; };
+		application.Run();
+
+		CHECK(changes == std::vector<bool> { true, false });
 		CHECK(updates == 5);
 	}
 

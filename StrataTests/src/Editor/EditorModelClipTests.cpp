@@ -6,6 +6,7 @@
 #include "FeatureTest/FeatureTestUtils.h"
 #include "TestHelpers.h"
 
+#include "Editor/ClipDrafts.h"
 #include "Editor/ClipPlayback.h"
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
@@ -15,6 +16,7 @@
 #include <Strata/Animation/AnimationClip.h>
 #include <Strata/Animation/AnimationComponents.h>
 #include <Strata/Animation/AnimationPreview.h>
+#include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/EditorAssetManager.h>
 #include <Strata/Asset/ModelClipFiles.h>
@@ -23,11 +25,14 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/Scene.h>
+#include <Strata/Scene/SceneServices.h>
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -263,6 +268,392 @@ TEST_SUITE("Editor.ClipFiles")
 		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
 		REQUIRE(harness.Undo());
 		CHECK_FALSE(harness.GetAssets().GetMetadata(mirrored));
+	}
+
+	TEST_CASE("clip.derive drafts a strafe from a walk, with its mirrored clip, in one undo step, and changes its settings")
+	{
+		// The feature project's figure with whole legs.
+		ModelClipHarness harness;
+		harness.Clips = harness.ProjectFile.parent_path() / "Assets" / "Models" / "Strider.gltf.stkeys";
+		harness.Model = harness.GetAssets().FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(harness.Model.IsValid());
+		const auto get = [&](const std::string& key) { return DeriveSubAssetHandle(harness.Model, "Animation/" + key); };
+		const nlohmann::json walk = UUIDToJson(get("Walk"));
+
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		const nlohmann::json result = harness.Run("clip.derive", { { "clip", walk }, { "name", "StrafeLeft" }, { "mirror", "StrafeRight" } });
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps + 1);
+		CHECK(result["name"] == "StrafeLeft");
+		CHECK(result["origin"] == "Draft");
+		CHECK(result["draftOf"] == walk);
+		CHECK(result["turn"] == 90.0f);
+		CHECK(result["stride"] == 0.65f);
+		CHECK(result["hipTurn"] == 20.0f);
+		CHECK(result["direction"] == "left");
+		CHECK(result["groundSpeed"].get<float>() == doctest::Approx(0.9f * 0.65f).epsilon(0.03));
+		CHECK(result["mirror"] == UUIDToJson(get("StrafeRight")));
+		// What the import made is what the command told.
+		const nlohmann::json measured = harness.Run("clip.analyze", { { "clip", result["clip"] } });
+		CHECK(measured["groundSpeed"].get<float>() == doctest::Approx(result["groundSpeed"].get<float>()).epsilon(0.001));
+		CHECK(harness.Run("clip.analyze", { { "clip", result["mirror"] } })["direction"] == "right");
+
+		// Its settings: those that are not given stay.
+		const nlohmann::json changed = harness.Run("clip.derive", { { "clip", result["clip"] }, { "stride", 0.5 } });
+		CHECK(changed["clip"] == result["clip"]);
+		CHECK(changed["name"] == "StrafeLeft");
+		CHECK(changed["turn"] == 90.0f);
+		CHECK(changed["stride"] == 0.5f);
+		CHECK(changed["groundSpeed"].get<float>() == doctest::Approx(0.45f).epsilon(0.03));
+		CHECK(changed["mirror"].is_null());
+		REQUIRE(harness.Undo());
+		CHECK(harness.Run("clip.analyze", { { "clip", result["clip"] } })["groundSpeed"].get<float>() == doctest::Approx(0.9f * 0.65f).epsilon(0.03));
+		CHECK(harness.Run("clip.derive", { { "clip", walk }, { "name", "Back" }, { "direction", "back" } })["stride"] == 0.9f);
+		REQUIRE(harness.Undo());
+
+		// Refused without a trace.
+		const size_t before = harness.Context.GetUndoStack().GetHistory().size();
+		const std::vector<uint8_t> bytes = FileSystem::ReadBytes(harness.Clips).value();
+		const auto refuse = [&](const nlohmann::json& parameters, std::string_view reason)
+		{
+			CAPTURE(parameters.dump());
+			const EditorCommandResult refused = harness.Try("clip.derive", parameters);
+			CHECK_FALSE(refused.Success);
+			CHECK_MESSAGE(refused.Error.find(reason) != std::string::npos, refused.Error);
+		};
+		refuse({ { "clip", walk } }, "name");
+		refuse({ { "clip", walk }, { "name", "strafeleft" } }, "already");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "mirror", "Other" } }, "The mirrored clip: ");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "direction", "up" } }, "'direction'");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "direction", "left" }, { "turn", 90 } }, "not both");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "turn", 181 } }, "'turn' must be between -180 and 180");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "stride", 0.1 } }, "'stride' must be between");
+		refuse({ { "clip", walk }, { "name", "Other" }, { "hipTurn", "far" } }, "'hipTurn' must be a number");
+		refuse({ { "clip", result["mirror"] }, { "name", "Other" } }, "'StrafeRight' is itself made from another clip: draft from 'Walk' instead");
+		refuse({ { "clip", result["clip"] }, { "name", "Other" } }, "is a draft");
+		refuse({ { "clip", c_WaveClip }, { "name", "Other" } }, "No draft of 'Wave' can be made. ");
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == before);
+		CHECK(FileSystem::ReadBytes(harness.Clips).value() == bytes);
+
+		// The walk stays while a draft follows it, and the draft while its mirror image does.
+		const EditorCommandResult kept = harness.Try("clip.remove", { { "clip", result["clip"] } });
+		CHECK_FALSE(kept.Success);
+		REQUIRE(harness.Undo());
+		CHECK_FALSE(harness.GetAssets().GetMetadata(get("StrafeLeft")));
+		CHECK_FALSE(harness.GetAssets().GetMetadata(get("StrafeRight")));
+	}
+
+	TEST_CASE("A clip setup starts with what the clip's feet do and follows the clip, until somebody changes an event")
+	{
+		// The feature project's figure with whole legs.
+		ModelClipHarness harness;
+		harness.Model = harness.GetAssets().FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(harness.Model.IsValid());
+		const nlohmann::json walk = UUIDToJson(DeriveSubAssetHandle(harness.Model, "Animation/Walk"));
+		const nlohmann::json analyzed = harness.Run("clip.analyze", { { "clip", walk } });
+		REQUIRE(analyzed["steps"] == true);
+		CHECK(analyzed["stored"] == true);
+		const auto listFeet = [](const nlohmann::json& described)
+		{
+			std::vector<std::pair<std::string, double>> list;
+			for (const nlohmann::json& event : described["setup"]["Tracks"][0]["Events"])
+				list.emplace_back(event["Foot"].get<std::string>(), event["Start"].get<double>());
+			return list;
+		};
+
+		const nlohmann::json created = harness.Run("clip.create", { { "path", "Animations/Walk.stclip" }, { "source", walk } });
+		const nlohmann::json setup = created["asset"];
+		REQUIRE(created["setup"]["Tracks"].size() == 2);
+		CHECK(created["setup"]["Tracks"][0]["Name"] == "Feet");
+		CHECK(created["setup"]["Tracks"][0]["Measured"] == true);
+		CHECK(created["setup"]["Tracks"][0]["Sync"] == true);
+		CHECK(created["setup"]["Tracks"][1]["Name"] == "Footsteps");
+		CHECK(created["setup"]["Tracks"][1]["Measured"] == true);
+		const std::vector<std::pair<std::string, double>> feet = listFeet(created);
+		REQUIRE(feet.size() == analyzed["feet"].size());
+		for (size_t index = 0; index < feet.size(); index++)
+		{
+			CHECK(analyzed["feet"][index]["phase"] == feet[index].first);
+			CHECK(feet[index].second == doctest::Approx(analyzed["feet"][index]["time"].get<double>()));
+		}
+		// None where none are asked for, and for clips whose feet do not step.
+		CHECK(harness.Run("clip.create", { { "path", "Animations/Bare.stclip" }, { "source", walk }, { "tracks", nlohmann::json::array() } })["setup"]["Tracks"].empty());
+		CHECK(harness.Run("clip.create", { { "path", "Animations/Wave.stclip" }, { "source", c_WaveClip } })["setup"]["Tracks"].empty());
+		// Events of one's own stay as they are given, and are then no measured ones; the clip's own are.
+		nlohmann::json given = created["setup"]["Tracks"];
+		CHECK(harness.Run("clip.create", { { "path", "Animations/Same.stclip" }, { "source", walk }, { "tracks", given } })["setup"]["Tracks"] == given);
+		given[0]["Events"][0]["Duration"] = given[0]["Events"][0]["Duration"].get<double>() * 0.5;
+		const nlohmann::json own = harness.Run("clip.create", { { "path", "Animations/Own.stclip" }, { "source", walk }, { "tracks", given } })["setup"]["Tracks"];
+		CHECK_FALSE(own[0].contains("Measured"));
+		CHECK(own[0]["Events"].size() == given[0]["Events"].size());
+		CHECK(own[0]["Events"][0]["Duration"].get<double>() == doctest::Approx(given[0]["Events"][0]["Duration"].get<double>()));
+		CHECK(own[1]["Measured"] == true);
+		const nlohmann::json refused = { { "path", "Animations/Bad.stclip" }, { "source", c_WaveClip },
+			{ "tracks", { { { "Name", "Feet" }, { "Type", "Foot" }, { "Measured", true } } } } };
+		CHECK_MESSAGE(harness.Try("clip.create", refused).Error.find("has no steps to measure") != std::string::npos, harness.Try("clip.create", refused).Error);
+
+		// The walk is exported again, stepping with the other foot first: the model's keys with the sides' names exchanged.
+		const std::filesystem::path model = harness.ProjectFile.parent_path() / "Assets" / "Models" / "Strider.gltf";
+		const auto exportWalk = [&](bool exchanged)
+		{
+			nlohmann::json document = JsonUtils::Parse(FileSystem::ReadText(model).value()).value();
+			document.erase("meshes");
+			document.erase("skins");
+			for (nlohmann::json& node : document["nodes"])
+			{
+				node.erase("mesh");
+				node.erase("skin");
+				std::string name = node.value("name", std::string());
+				if (exchanged && name.ends_with(".L"))
+					node["name"] = name.substr(0, name.size() - 1) + "R";
+				else if (exchanged && name.ends_with(".R"))
+					node["name"] = name.substr(0, name.size() - 1) + "L";
+			}
+			const std::string text = JsonUtils::Dump(document);
+			const std::optional<EditorAssetManager::CompanionFile> companion = harness.GetAssets().GetCompanion(harness.Model, ModelClipFile::c_Extension);
+			std::optional<std::vector<uint8_t>> bytes;
+			REQUIRE(companion);
+			REQUIRE(companion->Read(bytes));
+			ModelClipFile file = bytes ? ModelClipFile::Deserialize(*bytes).value() : ModelClipFile();
+			std::erase_if(file.Clips, [](const ModelClip& clip) { return clip.Key == "Walk"; });
+			ModelClip& clip = file.Clips.emplace_back();
+			clip.Key = clip.Name = clip.Action = "Walk";
+			clip.Origin = ModelClipOrigin::Blender;
+			clip.Fingerprint = exchanged ? "exchanged" : "same";
+			clip.Keys.assign(text.begin(), text.end());
+			std::string error;
+			REQUIRE_MESSAGE(harness.GetAssets().WriteCompanion(harness.Model, ModelClipFile::c_Extension, file.Serialize(), bytes, &error), error);
+			harness.Settle();
+		};
+		const AssetHandle handle = UUIDFromJson(setup).value();
+		const std::optional<std::vector<uint8_t>> stored = FileSystem::ReadBytes(harness.GetAssets().GetAbsolutePath(handle));
+		const size_t steps = harness.Context.GetUndoStack().GetHistory().size();
+		exportWalk(true);
+		const nlohmann::json followed = harness.Run("clip.info", { { "clip", setup } });
+		const std::vector<std::pair<std::string, double>> other = listFeet(followed);
+		REQUIRE(other.size() == feet.size());
+		CHECK(other != feet);
+		CHECK(harness.Run("clip.analyze", { { "clip", walk } })["feet"][0]["phase"] == other[0].first);
+		CHECK(followed["syncTrack"][0]["id"] == other[0].first);
+		// It is no edit: the file and the undo steps are as they were.
+		CHECK(FileSystem::ReadBytes(harness.GetAssets().GetAbsolutePath(handle)) == stored);
+		CHECK(harness.Context.GetUndoStack().GetHistory().size() == steps);
+
+		// Changing an event makes its track somebody's; the other one goes on following.
+		const nlohmann::json moved = harness.Run("clip.setEvents", { { "clip", setup }, { "tracks", [&]()
+		{
+			nlohmann::json tracks = followed["setup"]["Tracks"];
+			tracks[0]["Events"][0]["Duration"] = tracks[0]["Events"][0]["Duration"].get<double>() * 0.5;
+			return tracks;
+		}() } });
+		CHECK_FALSE(moved["setup"]["Tracks"][0].contains("Measured"));
+		CHECK(moved["setup"]["Tracks"][1]["Measured"] == true);
+		exportWalk(false);
+		const nlohmann::json kept = harness.Run("clip.info", { { "clip", setup } });
+		CHECK(kept["setup"]["Tracks"][0] == moved["setup"]["Tracks"][0]);
+		CHECK(kept["setup"]["Tracks"][1]["Measured"] == true);
+		// A command that names an event of a measured track ends its following too.
+		const nlohmann::json removed = harness.Run("clip.removeEvent", { { "clip", setup }, { "track", "Footsteps" }, { "event", 0 } });
+		CHECK_FALSE(removed["setup"]["Tracks"][1].contains("Measured"));
+		// Asked for again: "Measured" without events.
+		const nlohmann::json again = harness.Run("clip.setEvents", { { "clip", setup }, { "tracks", { { { "Name", "Feet" }, { "Type", "Foot" }, { "Sync", true }, { "Measured", true } } } } });
+		CHECK(listFeet(again) == feet);
+		CHECK(again["setup"]["Tracks"][0]["Measured"] == true);
+
+		// Another clip whose feet do not step: the events stay and follow nothing.
+		const nlohmann::json options = harness.Run("clip.setOptions", { { "clip", setup }, { "source", c_WaveClip } });
+		CHECK_FALSE(options["setup"]["Tracks"][0].contains("Measured"));
+	}
+
+	TEST_CASE("clip.setBody names the feet of a rig whose joints say nothing, and its clips are measured then")
+	{
+		ModelClipHarness harness;
+		const std::filesystem::path models = harness.ProjectFile.parent_path() / "Assets" / "Models";
+		std::string text = FileSystem::ReadText(models / "Strider.gltf").value();
+		for (const auto& [name, plain] : { std::pair("\"Foot.L\"", "\"Bone.012\""), std::pair("\"Foot.R\"", "\"Bone.013\"") })
+		{
+			for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at))
+				text.replace(at, std::string_view(name).size(), plain);
+		}
+		const std::filesystem::path outside = CreateTemporaryDirectory("EditorModelClipBody") / "Nameless.gltf";
+		REQUIRE(FileSystem::WriteText(outside, text));
+		const nlohmann::json model = harness.Run("asset.import", { { "file", FileSystem::ToUTF8(outside) }, { "directory", "Models" } })["asset"];
+		harness.Model = UUIDFromJson(model).value();
+		const nlohmann::json walk = UUIDToJson(DeriveSubAssetHandle(harness.Model, "Animation/Walk"));
+		const nlohmann::json before = harness.Run("clip.analyze", { { "clip", walk } });
+		CHECK(before["steps"] == false);
+		CHECK_MESSAGE(before["reason"].get<std::string>().find("Left Foot and Right Foot name them") != std::string::npos, before["reason"]);
+
+		const auto refuse = [&](const std::string& left, const std::string& right, std::string_view expected)
+		{
+			const EditorCommandResult result = harness.Try("clip.setBody", { { "model", model }, { "leftFoot", left }, { "rightFoot", right } });
+			CHECK_FALSE(result.Success);
+			CHECK_MESSAGE(result.Error.find(expected) != std::string::npos, result.Error);
+		};
+		refuse("Bone.012", "Bone.099", "The model has no joint 'Bone.099'. Its joints near the ground at rest: ");
+		refuse("Bone.012", "Bone.099", "Bone.013");
+		refuse("Bone.012", "", "Name both feet");
+		refuse("Bone.012", "Bone.012", "Both feet are the same joint");
+		refuse("Bone.012", "Shin.L", "hangs from the other one");
+		CHECK(harness.GetAssets().GetImportSettings(harness.Model)["LeftFoot"] == "");
+
+		const nlohmann::json named = harness.Run("clip.setBody", { { "model", model }, { "leftFoot", "Bone.012" }, { "rightFoot", "Bone.013" } });
+		const auto item = std::find_if(named["clips"].begin(), named["clips"].end(), [&](const nlohmann::json& clip) { return clip["clip"] == walk; });
+		REQUIRE(item != named["clips"].end());
+		CHECK((*item)["steps"] == true);
+		CHECK((*item)["direction"] == "forward");
+		const nlohmann::json after = harness.Run("clip.analyze", { { "clip", walk } });
+		CHECK(after["steps"] == true);
+		CHECK(after["stored"] == true);
+		CHECK(after["groundSpeed"].get<float>() == doctest::Approx(0.9f).epsilon(0.03));
+		// One undo step, which imports in the background as the command does; the same names again are none.
+		const auto getSteps = [&]() { return harness.Context.GetUndoStack().GetHistory().size(); };
+		const size_t steps = getSteps();
+		CHECK(harness.Context.GetUndoStack().GetUndoName() == "Set Feet of 'Nameless.gltf'");
+		harness.Run("clip.setBody", { { "model", model }, { "leftFoot", "Bone.012" }, { "rightFoot", "Bone.013" } });
+		CHECK(getSteps() == steps);
+		const auto finishImport = [&]()
+		{
+			return WaitUntil([&]() { harness.Context.Update(0.016f); return !harness.GetAssets().IsImportPending(harness.Model); }, std::chrono::milliseconds(15000));
+		};
+		harness.Run("edit.undo");
+		REQUIRE(finishImport());
+		CHECK(harness.GetAssets().GetImportSettings(harness.Model)["LeftFoot"] == "");
+		CHECK(harness.Run("clip.analyze", { { "clip", walk } })["steps"] == false);
+		harness.Run("edit.redo");
+		REQUIRE(finishImport());
+		CHECK(harness.GetAssets().GetImportSettings(harness.Model)["RightFoot"] == "Bone.013");
+		CHECK(harness.Run("clip.analyze", { { "clip", walk } })["steps"] == true);
+		// Nobody's any more.
+		const nlohmann::json forgotten = harness.Run("clip.setBody", { { "model", model }, { "leftFoot", "" }, { "rightFoot", "" } });
+		CHECK(forgotten["clips"][0]["steps"] == false);
+	}
+
+	TEST_CASE("A draft plays on the scene's character before it is a clip, another version in its place at the same moment")
+	{
+		ModelClipHarness harness;
+		EditorContext& context = harness.Context;
+		const AssetHandle strider = harness.GetAssets().FindAssetByPath("Models/Strider.gltf");
+		REQUIRE(strider.IsValid());
+		const AssetHandle walk = DeriveSubAssetHandle(strider, "Animation/Walk");
+		// The model's walk is found by its name, never the draft made of it.
+		std::optional<ClipDrafts::Walk> found;
+		CHECK(WaitUntil([&]() { context.Update(0.016f); found = ClipDrafts::FindWalk(harness.GetAssets(), strider); return found.has_value(); }, std::chrono::milliseconds(15000)));
+		REQUIRE(found);
+		CHECK(found->Clip == walk);
+		CHECK(WaitUntil([&]() { context.Update(0.016f); found = ClipDrafts::FindWalk(harness.GetAssets(), harness.Model); return found.has_value(); }, std::chrono::milliseconds(15000)));
+		REQUIRE(found);
+		CHECK_FALSE(found->Clip.IsValid());
+		CHECK_FALSE(found->HasFeet); // It is an arm
+
+		context.NewScene();
+		harness.Run("asset.place", { { "asset", "Models/Strider.gltf" }, { "point", { 0, 0, 0 } } });
+		const uint64_t steps = context.GetUndoStack().GetHistory().size();
+		const uint64_t assets = harness.GetAssets().GetChangeVersion();
+		ClipDraftPreview preview;
+		const ClipPlayback& playback = context.GetClipPlayback();
+		ClipDraftSettings settings;
+		const auto show = [&](const std::function<bool()>& condition)
+		{
+			return WaitUntil([&]() { preview.Show(context, walk, "StrafeLeft", settings); context.Update(0.016f); return condition(); }, std::chrono::milliseconds(15000));
+		};
+		REQUIRE(show([&]() { return playback.GetUnsaved() != nullptr; }));
+		CHECK(preview.GetProblem().empty());
+		CHECK(preview.GetSettings() == settings);
+		CHECK(preview.GetUnseen().empty());
+		// The character has the pose of the clip that is no asset yet, not that of the walk it stands in for.
+		const Ref<Skeleton> skeleton = AssetManager::LoadAssetSync<Skeleton>(DeriveSubAssetHandle(strider, "Skeleton"));
+		const Ref<AnimationClip> walking = AssetManager::LoadAssetSync<AnimationClip>(walk);
+		REQUIRE(skeleton);
+		REQUIRE(walking);
+		const auto checkPose = [&]()
+		{
+			const auto requests = context.GetAnimationPreview().GetRequests();
+			REQUIRE(requests.size() == 1);
+			SkeletonPose shown;
+			REQUIRE(context.GetAnimationPreview().GetPose(requests[0].first, shown));
+			REQUIRE(shown.Joints.size() == skeleton->GetJointCount());
+			const auto findDistance = [&](const AnimationClip& clip)
+			{
+				std::vector<JointPose> pose(skeleton->GetRestPose().begin(), skeleton->GetRestPose().end());
+				clip.Sample(clip.Bind(*skeleton), std::fmod(requests[0].second.Time, clip.GetDuration()), pose);
+				std::vector<glm::mat4> model(pose.size());
+				skeleton->ComputeModelTransforms(pose, model);
+				float most = 0.0f;
+				for (const char* foot : { "Foot.L", "Foot.R" })
+				{
+					const JointIndex joint = skeleton->FindJoint(foot);
+					REQUIRE(joint != c_NoJoint);
+					most = std::max(most, glm::length(glm::vec3(model[joint][3] - shown.Joints[joint][3])));
+				}
+				return most;
+			};
+			CHECK(findDistance(*requests[0].second.Unsaved) < 1.0e-3f);
+			CHECK(findDistance(*walking) > 0.03f);
+		};
+		context.Update(0.2f);
+		checkPose();
+		CHECK(playback.GetClip() == walk);
+		CHECK(playback.GetUnsaved()->GetName() == "StrafeLeft");
+		REQUIRE(preview.GetFacts());
+		CHECK(preview.GetFacts()->GroundVelocity.x == doctest::Approx(0.585f).epsilon(0.03));
+		const auto getRequest = [&context]() { const auto requests = context.GetAnimationPreview().GetRequests(); REQUIRE(requests.size() == 1); return requests[0].second; };
+		CHECK(getRequest().Unsaved == playback.GetUnsaved());
+		context.Update(0.3f);
+		const float time = getRequest().Time;
+		CHECK(time >= 0.3f);
+
+		// Other settings: the version before plays on until the next is made.
+		const Ref<const AnimationClip> first = playback.GetUnsaved();
+		settings.Stride = 0.4f;
+		REQUIRE(show([&]() { return playback.GetUnsaved() != first; }));
+		CHECK(getRequest().Time >= time);
+		CHECK(preview.GetFacts()->GroundVelocity.x == doctest::Approx(0.36f).epsilon(0.03));
+		context.Update(0.016f);
+		checkPose();
+		// Settings without a draft: says why, and the last one plays on.
+		settings.Stride = 5.0f;
+		REQUIRE(show([&]() { return !preview.GetProblem().empty(); }));
+		CHECK(preview.GetSettings()->Stride == 5.0f); // What the problem is about, whatever is asked for next
+		CHECK(playback.IsPlaying());
+		settings.Stride = 0.4f;
+		REQUIRE(show([&]() { return preview.GetProblem().empty(); }));
+		CHECK(preview.GetSettings() == settings);
+		// The usual stride in place of the settings', which is not made again once it is what is asked for.
+		const auto ask = [&](bool usual, const std::function<bool()>& condition)
+		{
+			return WaitUntil([&]() { preview.Show(context, walk, "StrafeLeft", settings, usual); context.Update(0.016f); return condition(); }, std::chrono::milliseconds(15000));
+		};
+		REQUIRE(ask(true, [&]() { return preview.GetSettings()->Stride != 0.4f; }));
+		CHECK(preview.GetSettings()->Stride == doctest::Approx(0.65f));
+		const Ref<const AnimationClip> usual = playback.GetUnsaved();
+		settings = *preview.GetSettings();
+		for (int update = 0; update < 30; update++)
+			ask(false, []() { return true; });
+		CHECK(playback.GetUnsaved() == usual);
+		CHECK(harness.GetAssets().GetChangeVersion() == assets);
+		// The walk is another one: so is the draft.
+		harness.Run("asset.reimport", { { "asset", "Models/Strider.gltf" } });
+		CHECK(ask(false, [&]() { return playback.GetUnsaved() != usual; }));
+		const uint64_t imported = harness.GetAssets().GetChangeVersion();
+		preview.Stop(context);
+		CHECK_FALSE(playback.IsPlaying());
+		CHECK(playback.GetUnsaved() == nullptr);
+		CHECK(context.GetAnimationPreview().GetRequests().empty());
+
+		// What someone else plays meanwhile is not stopped.
+		REQUIRE(show([&]() { return playback.GetUnsaved() != nullptr; }));
+		harness.Run("clip.play", { { "clip", UUIDToJson(walk) } });
+		CHECK(playback.GetUnsaved() == nullptr);
+		preview.Stop(context);
+		CHECK(playback.IsPlaying());
+		CHECK(context.GetUndoStack().GetHistory().size() == steps);
+		CHECK(harness.GetAssets().GetChangeVersion() == imported);
+
+		// Without a character there is a draft, and what is missing.
+		context.NewScene();
+		REQUIRE(show([&]() { return !preview.GetUnseen().empty(); }));
+		CHECK_MESSAGE(preview.GetUnseen().find("no character") != std::string::npos, preview.GetUnseen());
+		CHECK(preview.GetProblem().empty());
 	}
 
 	TEST_CASE("blender.restore puts an earlier version back and declines the present one")

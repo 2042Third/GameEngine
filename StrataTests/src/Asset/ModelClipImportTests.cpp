@@ -30,6 +30,7 @@
 #include <cmath>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -478,6 +479,11 @@ TEST_SUITE("Asset.ModelClips")
 		const std::optional<std::vector<uint8_t>> robotBytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb");
 		REQUIRE(robotBytes);
 		REQUIRE(FileSystem::WriteBytes(model, *robotBytes));
+		// It comes with the .meta of a project from before there was the setting Clip Steps.
+		const std::optional<nlohmann::json> meta = JsonUtils::Parse(FileSystem::ReadText(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb.meta").value_or(std::string()));
+		REQUIRE(meta);
+		REQUIRE_FALSE((*meta)["ImportSettings"].contains("ClipSteps"));
+		REQUIRE(FileSystem::WriteText(FileSystem::FromUTF8(FileSystem::ToUTF8(model) + ".meta"), JsonUtils::Dump(*meta)));
 
 		// Beside the model: its walk as if it came from Blender, and the mirror images of its walk, its run and its wave.
 		ModelClipFile file;
@@ -586,6 +592,222 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(*again->GetFacts() == *analysis.Analyze(*loadClip("Walking")));
 		CHECK(again->GetSyncTrack().GetEventCount() == 4);
 		CHECK(loadClip("Wave Mirrored")->GetFacts() == nullptr);
+	}
+
+	TEST_CASE("Clip Steps gives the robot's own walk and run their steps and leaves its 12 other clips alone; new files have it on")
+	{
+		ScopedJobSystem jobs;
+		std::string error;
+		const std::filesystem::path sample = Tests::CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		const std::optional<std::vector<uint8_t>> robotBytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb");
+		REQUIRE(robotBytes);
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ModelClipOwnSteps");
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		// A new file, without a .meta.
+		REQUIRE(FileSystem::WriteBytes(specification.AssetDirectory / "Robot.glb", *robotBytes));
+		const Ref<EditorAssetManager> manager = CreateRef<EditorAssetManager>(specification);
+		manager->Scan();
+		const AssetHandle robot = manager->FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const auto listSteps = [&]()
+		{
+			std::string stepping;
+			size_t others = 0;
+			for (AssetHandle handle : manager->GetImportInfo(robot).SubAssets)
+			{
+				const std::optional<AssetMetadata> metadata = manager->GetMetadata(handle);
+				if (!metadata || metadata->Type != AssetType::AnimationClip)
+					continue;
+				const Ref<AnimationClip> clip = std::dynamic_pointer_cast<AnimationClip>(manager->LoadAssetSync(handle));
+				REQUIRE(clip);
+				if (clip->GetFacts())
+					stepping += (stepping.empty() ? "" : " ") + metadata->Name;
+				else
+					others++;
+			}
+			return fmt::format("{}, {} others", stepping, others);
+		};
+		CHECK(manager->GetImportSettings(robot)["ClipSteps"] == true);
+		CHECK(listSteps() == "Running Walking, 12 others");
+		REQUIRE_MESSAGE(manager->SetImportSettings(robot, { { "ClipSteps", false } }, &error), error);
+		CHECK(listSteps() == ", 14 others");
+		// The setting is the file's own from then on, whatever a new one would get.
+		REQUIRE(manager->ReimportAsset(robot));
+		CHECK(manager->GetImportSettings(robot)["ClipSteps"] == false);
+	}
+
+	TEST_CASE("Feet the settings name are the skeleton's, and names the model does not have say so")
+	{
+		ScopedJobSystem jobs;
+		ArmProject project("ModelClipFeet");
+		const auto getFeet = [&]() { return project.Load<Skeleton>("Skeleton")->GetFeet(); };
+		CHECK(getFeet()[0] == c_NoJoint);
+		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "Ankle" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("the model has no joint 'Ankle'"));
+		// An arm has no feet by its names either, which is said in place of a promise.
+		CHECK(project.HasWarning("no joint is called foot or ankle"));
+		CHECK(getFeet()[0] == c_NoJoint);
+		// Two joints of one chain are no two feet.
+		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "Shoulder" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("hangs from the other one"));
+		// The blanks around a typed name are not part of it.
+		project.QueueRefresh({ { "LeftFoot", " Elbow " }, { "RightFoot", "Shoulder " } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("hangs from the other one"));
+		project.QueueRefresh({ { "LeftFoot", "Elbow" }, { "RightFoot", "" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK(project.HasWarning("Right Foot is empty, and both have to be named"));
+		project.QueueRefresh({ { "LeftFoot", "" }, { "RightFoot", "" } });
+		project.Manager->WaitForImports();
+		project.Settle();
+		CHECK_FALSE(project.HasWarning("Left Foot"));
+	}
+
+	TEST_CASE("The robot's walk is drafted to its sides and back, and its drafts follow the walk like mirrored clips")
+	{
+		ScopedJobSystem jobs;
+		const std::filesystem::path root = Tests::CreateTemporaryDirectory("ModelClipDrafts");
+		std::string error;
+		const std::filesystem::path sample = Tests::CopySampleProject("ThirdPerson", &error);
+		REQUIRE_MESSAGE(!sample.empty(), error);
+		EditorAssetManagerSpecification specification;
+		specification.AssetDirectory = root / "Assets";
+		specification.CacheDirectory = root / "Cache";
+		specification.WatchFiles = false;
+		const std::filesystem::path model = specification.AssetDirectory / "Robot.glb";
+		const std::optional<std::vector<uint8_t>> bytes = FileSystem::ReadBytes(sample / "Assets" / "Models" / "Robot" / "RobotExpressive.glb");
+		REQUIRE(bytes);
+		REQUIRE(FileSystem::WriteBytes(model, *bytes));
+		const std::filesystem::path clips = FileSystem::FromUTF8(FileSystem::ToUTF8(model) + ".stkeys");
+		ModelClipFile file;
+		const std::vector<ModelOwnClip> own = { { "Walking", "Walking" }, { "Running", "Running" }, { "Wave", "Wave" } };
+		REQUIRE(file.AddDraft("Walking", "Left", {}, own, &error) == "Left");
+		REQUIRE(file.AddMirror("Left", "Right", own, &error) == "Right");
+		REQUIRE(file.AddDraft("Walking", "Diagonal", { .Turn = 45.0f, .Stride = 0.8f }, own, &error) == "Diagonal");
+		REQUIRE(file.AddDraft("Walking", "Back", { .Turn = 180.0f, .Stride = 0.9f, .HipTurn = 0.0f }, own, &error) == "Back");
+		REQUIRE(file.AddDraft("Wave", "Never", {}, own, &error) == "Never"); // A wave takes no steps
+		REQUIRE(FileSystem::WriteBytes(clips, file.Serialize()));
+		const Ref<EditorAssetManager> manager = CreateRef<EditorAssetManager>(specification);
+		manager->Scan();
+		const AssetHandle robot = manager->FindAssetByPath("Robot.glb");
+		REQUIRE(robot.IsValid());
+		const auto load = [&](const std::string& key) { return manager->LoadAssetSync(DeriveSubAssetHandle(robot, key)); };
+		const auto loadClip = [&](const std::string& name)
+		{
+			const Ref<AnimationClip> clip = std::dynamic_pointer_cast<AnimationClip>(load("Animation/" + name));
+			REQUIRE_MESSAGE(clip, name);
+			return clip;
+		};
+		const Ref<Skeleton> skeleton = std::dynamic_pointer_cast<Skeleton>(load("Skeleton"));
+		REQUIRE(skeleton);
+		CHECK_FALSE(manager->GetMetadata(DeriveSubAssetHandle(robot, "Animation/Never")));
+		const std::vector<std::string> warnings = manager->GetImportInfo(robot).Warnings;
+		CHECK(std::count_if(warnings.begin(), warnings.end(), [](const std::string& warning) { return warning.find("'Never'") != std::string::npos; }) == 1);
+		CHECK(std::none_of(warnings.begin(), warnings.end(), [](const std::string& warning) { return warning.find("'Left'") != std::string::npos; }));
+		const nlohmann::json record = manager->GetImportRecord(robot).value();
+		CHECK(GltfImporter::FindClipOrigin(record, "Animation/Left") == ModelClipOrigin::Draft);
+		CHECK(GltfImporter::FindClipSource(record, "Animation/Left") == "Walking");
+		CHECK(GltfImporter::FindClipSource(record, "Animation/Right") == "Left");
+		CHECK(GltfImporter::FindClipDraft(record, "Animation/Diagonal") == ClipDraftSettings { .Turn = 45.0f, .Stride = 0.8f });
+		CHECK_FALSE(GltfImporter::FindClipDraft(record, "Animation/Right"));
+
+		// It goes where it says, as far as its steps, in time with the walk.
+		const std::optional<ClipFacts> walk = ClipAnalysis(*skeleton).Analyze(*loadClip("Walking"));
+		REQUIRE(walk);
+		const float speed = walk->GetGroundSpeed();
+		const auto checkWay = [&](const std::string& name, const glm::vec2& way)
+		{
+			const ClipFacts* facts = loadClip(name)->GetFacts();
+			REQUIRE_MESSAGE(facts, name);
+			MESSAGE(name, " covers ", facts->GroundVelocity.x, ", ", facts->GroundVelocity.y, " of the walk's ", speed, " units per second");
+			CHECK(glm::length(facts->GroundVelocity - way * speed) < 0.08f * speed);
+			CHECK(facts->Feet.size() == walk->Feet.size());
+		};
+		checkWay("Left", { 0.65f, 0.0f });
+		checkWay("Right", { -0.65f, 0.0f });
+		checkWay("Diagonal", { 0.8f * std::sqrt(0.5f), 0.8f * std::sqrt(0.5f) });
+		checkWay("Back", { 0.0f, -0.9f });
+
+		// The left foot stays the left one: its smallest distance to the left of the other, in the 4.4 unit tall figure's units.
+		const auto measureApart = [&](const std::string& name)
+		{
+			const Ref<AnimationClip> clip = loadClip(name);
+			float apart = std::numeric_limits<float>::max();
+			for (int step = 0; step <= 240; step++)
+			{
+				std::vector<JointPose> pose = skeleton->GetRestPose();
+				clip->Sample(clip->Bind(*skeleton), clip->GetDuration() * static_cast<float>(step) / 240.0f, pose);
+				std::vector<glm::mat4> transforms(pose.size());
+				skeleton->ComputeModelTransforms(pose, transforms);
+				apart = std::min(apart, transforms[skeleton->FindJoint("Foot.L")][3].x - transforms[skeleton->FindJoint("Foot.R")][3].x);
+			}
+			MESSAGE(name, " keeps its feet ", apart, " units apart");
+			return apart;
+		};
+		CHECK(measureApart("Left") > 0.1f);
+		CHECK(measureApart("Right") > 0.1f);
+		CHECK(measureApart("Diagonal") > 0.3f);
+
+		// While the other foot swings, the one that stands stays flat on the ground and slides evenly against the way the clip goes. Its
+		// legs are 1.5 units long.
+		const auto checkStance = [&](const std::string& name)
+		{
+			const Ref<AnimationClip> clip = loadClip(name);
+			const ClipFacts* facts = clip->GetFacts();
+			REQUIRE(facts);
+			for (const auto& [joint, phase, other] : { std::tuple("Foot.L", FootPhase::LeftFootDown, FootPhase::RightFootDown), std::tuple("Foot.R", FootPhase::RightFootDown, FootPhase::LeftFootDown) })
+			{
+				const auto find = [facts](FootPhase wanted) { return std::find_if(facts->Feet.begin(), facts->Feet.end(), [wanted](const ClipFootMark& mark) { return mark.Phase == wanted; })->Time; };
+				const float from = find(phase);
+				const float until = find(other) + (find(other) < from ? clip->GetDuration() : 0.0f);
+				glm::vec3 first(0.0f);
+				float lowest = std::numeric_limits<float>::max();
+				float highest = std::numeric_limits<float>::lowest();
+				float slid = 0.0f;
+				for (int step = 0; step <= 40; step++)
+				{
+					const float time = glm::mix(from, until, 0.2f + 0.6f * static_cast<float>(step) / 40.0f);
+					std::vector<JointPose> pose = skeleton->GetRestPose();
+					clip->Sample(clip->Bind(*skeleton), std::fmod(time, clip->GetDuration()), pose);
+					std::vector<glm::mat4> transforms(pose.size());
+					skeleton->ComputeModelTransforms(pose, transforms);
+					const glm::vec3 foot = glm::vec3(transforms[skeleton->FindJoint(joint)][3]) + glm::vec3(facts->GroundVelocity.x, 0.0f, facts->GroundVelocity.y) * time;
+					if (step == 0)
+						first = foot;
+					lowest = std::min(lowest, foot.y);
+					highest = std::max(highest, foot.y);
+					slid = std::max(slid, glm::length(glm::vec2(foot.x - first.x, foot.z - first.z)));
+				}
+				MESSAGE(name, ": ", std::string(joint), " stands within ", highest - lowest, " units of height and slides ", slid);
+				CHECK(highest - lowest < 0.1f);
+				CHECK(slid < 0.3f); // The walk itself is that uneven
+			}
+		};
+		checkStance("Left");
+		checkStance("Right");
+
+		// Shorter steps: only this draft and its mirror image change.
+		const std::vector<uint8_t> left = loadClip("Left")->Serialize();
+		const std::vector<uint8_t> back = loadClip("Back")->Serialize();
+		REQUIRE(file.SetDraft("Left", { .Stride = 0.4f }, &error));
+		REQUIRE(FileSystem::WriteBytes(clips, file.Serialize()));
+		REQUIRE_MESSAGE(manager->SetImportSettingsInBackground(robot, nlohmann::json::object(), &error), error);
+		manager->WaitForImports();
+		CHECK(Tests::WaitUntil([&]() { manager->Update(); return !manager->HasPendingLoads(); }, std::chrono::milliseconds(15000)));
+		CHECK(loadClip("Left")->Serialize() != left);
+		CHECK(loadClip("Back")->Serialize() == back);
+		checkWay("Left", { 0.4f, 0.0f });
+		checkWay("Right", { -0.4f, 0.0f });
 	}
 
 	TEST_CASE("A clip from Blender starts at 0 wherever its action lies on the timeline")
@@ -790,6 +1012,12 @@ TEST_SUITE("Asset.ModelClips")
 		lost.Origin = ModelClipOrigin::Mirror;
 		lost.MirrorOf = "Nod";
 		file.Clips.push_back(lost);
+		ModelClip gone;
+		gone.Key = "Gone";
+		gone.Name = "Gone";
+		gone.Origin = ModelClipOrigin::Draft;
+		gone.DraftOf = "Nod";
+		file.Clips.push_back(gone);
 		project.WriteClips(file);
 		project.Refresh();
 		CHECK(project.ListClips() == "Wave=Wave Reach=Reach");
@@ -798,6 +1026,7 @@ TEST_SUITE("Asset.ModelClips")
 		CHECK(project.HasWarning("The keys of the clip 'Reach' from Blender were not imported"));
 		CHECK(project.HasWarning("The keys of the clip 'Nod' from Blender were not imported"));
 		CHECK(project.HasWarning("mirrors 'Nod'"));
+		CHECK(project.HasWarning("is drafted from 'Nod'"));
 		CHECK(project.HasWarning("The model's own clip plays as 'Reach' instead"));
 		// What people are told is what plays.
 		CHECK(project.GetOrigin("Animation/Wave") == ModelClipOrigin::Model);

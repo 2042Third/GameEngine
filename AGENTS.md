@@ -279,7 +279,7 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
 
 `AudioEngine`, clips, sources and the "Audio" scene system (Play mode only) live in `Strata/src/Strata/Audio/`
 ([Audio](Docs/DeveloperGuide.md#audio)). Game code plays sound through `AudioSystem` (scripts: the SDK's `AudioSource`
-and `Audio`), never `AudioEngine` directly; tests mix on the null device.
+and `Audio`), never `AudioEngine` directly; volume groups (`AudioGroup`) are only appended; tests mix on the null device.
 
 ## VFX
 
@@ -310,7 +310,8 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
 - What a player's script needs to strafe goes through `PlayerStrafe`; a released sample player that changes gets its hash
   there ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
 - Clips made outside a model's file live beside it in `<model file>.stkeys`: change them through `ModelClipEdit::Run`,
-  their rules only in `ModelClipFile` ([Importers](Docs/DeveloperGuide.md#importers)).
+  their rules only in `ModelClipFile` ([Importers](Docs/DeveloperGuide.md#importers)). Drafted clips are made only by
+  `ClipDerivation`, from settings kept there; a measured track follows its clip until its events are edited.
 - A file a project names (a model's `.blend`) becomes a path only through `ModelClipFile::IsLink` and `ResolveLink` and is
   shown only with `Platform::ShowInFileManager`, never opened: a project never chooses what runs.
 

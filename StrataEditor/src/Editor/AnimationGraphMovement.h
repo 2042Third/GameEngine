@@ -26,8 +26,9 @@ namespace Strata
 	class EditorContext;
 	class Skeleton;
 
-	// Puts clips that step into an animation graph so that they play while the character moves their way (animgraph.useClip
-	// with as: "Moving"), without a project: the command measures the clips and commits the edit.
+	// Puts clips into an animation graph (animgraph.useClip), without a project: clips that step so that they play while the
+	// character moves their way, others as something it stays in, does once or does with its upper body alone (Purpose). The
+	// command measures the clips and commits the edit.
 	namespace AnimationGraphMovement
 	{
 
@@ -47,6 +48,7 @@ namespace Strata
 			std::optional<glm::vec2> Way;
 			float Pace = 0.0f;          // How fast the character goes with it, in metres per second (a start's clips); 0: as its feet go by themselves
 			bool Travels = false;       // It carries the character along (the root joint goes somewhere over the clip)
+			bool Closes = true;         // It ends in the pose it starts in, so that it can play over and over
 			float Duration = 0.0f;      // Seconds
 			std::vector<AnimationID> SyncEvents; // Of its sync track, in order
 			std::vector<std::string> Events;     // The names scripts hear while it plays, each once
@@ -55,12 +57,37 @@ namespace Strata
 			std::vector<std::string> UnknownJoints;
 		};
 
+		// What a clip is for.
+		enum class Purpose : uint8_t
+		{
+			Moving = 0, // It plays while the character moves the way its feet step
+			Staying,    // While a Bool parameter is true: over and over, or once and then its last pose when it does not close: a dance, sitting down
+			Once,       // Once when a trigger is set: a kick, a hit
+			Gesture     // Once when a trigger is set, on the upper body alone, over whatever else the character does: a wave
+		};
+		const char* PurposeToString(Purpose purpose);
+		std::optional<Purpose> PurposeFromString(std::string_view text);
+
+		// From where a script reaches the animator of a character: the scripts that move it are often on an entity above.
+		struct ScriptReach
+		{
+			std::string Entity; // The nearest entity with a script and a character controller or body, else with a script, else the character; empty: no character is known
+			std::string Animator = "GetEntity().GetAnimator()"; // What gives a script on it the animator
+		};
+		ScriptReach FindScriptReach(const Scene& scene, Entity character);
+
 		struct Request
 		{
 			std::vector<Clip> Clips;
-			std::string State;            // Id or name; "": the first state that blends by speed or direction, entry states before others
+			Purpose As = Purpose::Moving;
+			std::string State;            // Id or name; "": the first state that blends by speed or direction, entry states before others.
+			                              // Staying and Once: the state the character goes back to; "": the one its machine starts in
+			std::string Parameter;        // Staying: the Bool, Once and Gesture: the Trigger that starts the clip; "": one named like it
+			std::string Joint;            // Gesture: it moves this joint and those below; "": the upper body (FindUpperBody)
+			const Skeleton* Character = nullptr; // Gesture: whose upper body
 			bool Strafes = false;         // The character's script moves it aside without turning it, while the player aims (PlayerStrafe)
 			bool Beside = false;          // A clip to the side or back leaves the one that steps that way already, at another pace
+			ScriptReach Reach;            // Staying, Once and Gesture: for the lines that start them
 			float CharacterScale = 0.0f;  // Of the entity that plays the graph; 0: not known, read off the graph's own speeds
 			// What a character does from nothing (animgraph.startLocomotion): the graph must be empty, the clips get the entry state,
 			// each at its Pace, Idle (when given) plays in their center and each action has a state that a trigger starts.
@@ -87,7 +114,18 @@ namespace Strata
 		// should know or do], details: [what else changed], script: what the character's script must do for them, actions (with
 		// Request::Start): [{clip, name, state, trigger}]}.
 		// An action goes back to the clips' state when it is done, and starts out of any state but itself.
+		//
+		// The other purposes give each clip a state of its own, which its parameter starts (a trigger out of any other state, Staying's
+		// Bool out of the state it goes back to): in the machine that poses the character (Staying, Once), else in a machine of its own that nothing plays yet (added: false), or in a layer
+		// over the character's pose (Gesture), in the one the graph has for gestures already or a new one under its foot IK. What the
+		// graph had stays as it is. Refused: a clip that has such a state already, a single pose to do once, a gesture without a pose
+		// to lay it over. Value: {state, added, reached, clips: [{clip, name, node, state, parameter, loops, returns (the state it
+		// goes back to; "" for none)}], notes, details, script: the lines that start them, for the end of a script's OnUpdate}.
 		AnimationGraphEdit::Result Use(const AnimationGraphData& data, const AnimationNodeRegistry& registry, const Request& request);
+
+		// The joint of a character above which its legs hang: the first of its spine, whose part of the body does not walk. Found by the
+		// joints of its two sides (ClipMirror's names) that reach the ground at rest. c_NoJoint for a skeleton without legs or anything above them.
+		JointIndex FindUpperBody(const Skeleton& skeleton);
 
 		// A clip or clip setup as Use takes it, measured on the skeleton of the character that plays it (null: on its own); nothing,
 		// with the reason, for what does not load.
@@ -95,6 +133,9 @@ namespace Strata
 		// Whether a clip carries the character along: its root joint ends somewhere else over the ground than it starts, by a fair
 		// part of the figure's size.
 		bool Travels(const AnimationClip& clip, const Skeleton& skeleton);
+		// Whether a clip ends in the pose it starts in, wherever it carries the character: no joint is more than a small part of the
+		// figure's size away. A clip that sits down does not.
+		bool Closes(const AnimationClip& clip, const Skeleton& skeleton);
 
 		// The clips a graph blends by the character's own motion, but for the one in the center.
 		struct Step

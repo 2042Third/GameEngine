@@ -5,6 +5,7 @@
 #include "UI/KeymapInput.h"
 #include "UI/PropertyWidgets.h"
 #include "UI/Theme.h"
+#include "UI/Widgets.h"
 
 #include <Strata/Core/Log.h>
 
@@ -30,27 +31,10 @@ namespace Strata::UI
 			return ImGui::ColorConvertFloat4ToU32(ImVec4(clamped.r, clamped.g, clamped.b, clamped.a));
 		}
 
-		void DrawCheckerboard(ImDrawList* drawList, const ImVec2& min, const ImVec2& max)
-		{
-			const ThemeColors& colors = GetThemeColors();
-			const float cell = std::max(2.0f, (max.y - min.y) * 0.5f);
-			drawList->AddRectFilled(min, max, ToColorU32(colors.Control));
-			const ImU32 dark = ToColorU32(colors.Chrome);
-			int row = 0;
-			for (float y = min.y; y < max.y; y += cell, ++row)
-			{
-				int column = 0;
-				for (float x = min.x; x < max.x; x += cell, ++column)
-				{
-					if ((row + column) % 2 == 0)
-						drawList->AddRectFilled(ImVec2(x, y), ImVec2(std::min(x + cell, max.x), std::min(y + cell, max.y)), dark);
-				}
-			}
-		}
-
 		void DrawGradient(ImDrawList* drawList, const ColorGradient& gradient, const ImVec2& min, const ImVec2& max)
 		{
-			DrawCheckerboard(drawList, min, max);
+			const ThemeColors& colors = GetThemeColors();
+			Checkerboard(drawList, min, max, (max.y - min.y) * 0.5f, colors.Control, colors.Chrome);
 			std::array<glm::vec4, c_BarSegments + 1> samples;
 			gradient.Sample(samples);
 			const float width = max.x - min.x;

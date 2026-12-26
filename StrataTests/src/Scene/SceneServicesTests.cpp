@@ -37,8 +37,8 @@ namespace
 		bool IsPlaying(Entity) override { return false; }
 		bool Seek(Entity, float) override { return true; }
 		float GetPlaybackPosition(Entity) override { return 0.0f; }
-		bool PlayOneShot(AssetHandle, float, float) override { return true; }
-		bool PlayOneShotAt(AssetHandle, const glm::vec3&, float, float) override { return true; }
+		bool PlayOneShot(AssetHandle, float, float, AudioGroup) override { return true; }
+		bool PlayOneShotAt(AssetHandle, const glm::vec3&, float, float, AudioGroup) override { return true; }
 		bool HasSource(Entity) override { return false; }
 	};
 
@@ -162,6 +162,10 @@ TEST_SUITE("Scene.Services")
 		output->SetMasterVolume(0.5f);
 		CHECK(output->GetMasterVolume() == 0.5f);
 		output->SetMasterVolume(previous);
+		output->SetGroupVolume(AudioGroup::Music, 0.25f);
+		CHECK(output->GetGroupVolume(AudioGroup::Music) == 0.25f);
+		CHECK(output->GetGroupVolume(AudioGroup::Effects) == 1.0f);
+		output->SetGroupVolume(AudioGroup::Music, 1.0f);
 #else
 		CHECK(EngineServices::Get<IAudioOutput>() == nullptr);
 #endif

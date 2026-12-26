@@ -28,8 +28,13 @@ namespace Strata
 		GameWindowState GetState() override;
 
 		// Applies the requests made since the last call (the latest of each kind). What the window already is changes nothing
-		// and is not logged, so a game may apply its options every frame.
+		// and is not logged, so a game may apply its options every frame. Also ends what OnFocusLost started: the game's
+		// update has seen it.
 		void ApplyRequests();
+		// The window lost the focus (its WindowLostFocusEvent): the state reports it unfocused at least until the next
+		// ApplyRequests, so that every loss is seen by one update of the game. A fullscreen window minimizes as it loses the
+		// focus (Alt+Tab) and no frame runs until it is back, focused again: read later, the loss never happened.
+		void OnFocusLost() { m_FocusLost = true; }
 		bool HasPendingRequests() const;
 	private:
 		Window* m_Window = nullptr;
@@ -37,6 +42,7 @@ namespace Strata
 		std::optional<uint32_t> m_PendingWidth;
 		std::optional<uint32_t> m_PendingHeight;
 		std::optional<bool> m_PendingVSync;
+		bool m_FocusLost = false; // Since the last ApplyRequests
 		// The resolution applied last, and the framebuffer's size after the last change: the same resolution asked for again
 		// is applied only when the window was resized since.
 		std::optional<glm::uvec2> m_AppliedResolution;

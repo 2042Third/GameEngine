@@ -94,6 +94,9 @@ namespace Strata
 		virtual void OnRenderUI(EngineFrame&) {}
 		// After the work time was measured, in reverse order, only for frames that ran (presenting, captures).
 		virtual void OnEndFrame(EngineFrame&) {}
+		// The window was minimized, or came back: every frame between the two calls is skipped, so the layers stand still and no
+		// module gets the frame's hooks. After the frame's Input stage.
+		virtual void OnMinimizedChanged(bool /*minimized*/) {}
 		// Every event, after the application's own bookkeeping and before the layers; one a module handles goes no further.
 		virtual void OnEvent(Event&) {}
 

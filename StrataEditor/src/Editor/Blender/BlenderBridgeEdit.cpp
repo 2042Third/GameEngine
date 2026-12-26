@@ -167,19 +167,22 @@ namespace Strata
 					if (!clip)
 						return fail("The model no longer has this clip");
 					work.Action = clip->Entry && !clip->Entry->Action.empty() ? clip->Entry->Action : clip->Name;
-					if (clip->Origin == ModelClipOrigin::Mirror)
+					if (clip->Entry && clip->Entry->FollowsClip())
 					{
-						const ModelClipFile::ListedClip* source = findClip(clip->Entry->MirrorOf);
-						const std::string sourceName = source ? source->Name : clip->Entry->MirrorOf;
+						const bool mirrored = clip->Origin == ModelClipOrigin::Mirror;
+						const ModelClipFile::ListedClip* source = findClip(clip->Entry->GetSource());
+						const std::string sourceName = source ? source->Name : clip->Entry->GetSource();
+						const std::string made = mirrored ? fmt::format("{} is {} mirrored", clip->Name, sourceName) : fmt::format("{} is drafted from {}", clip->Name, sourceName);
 						if (own)
 						{
-							return fail(fmt::format("{} is {} mirrored by Strata, and your own Blender file has no action for it. Edit {}, or make an action for it in Blender",
-								clip->Name, sourceName, sourceName));
+							return fail(fmt::format("{} by Strata, and your own Blender file has no action for it. {}ake an action for it in Blender", made,
+								mirrored ? fmt::format("Edit {}, or m", sourceName) : std::string("M")));
 						}
 						if (!request.Detach)
 						{
-							return end(EditorCommandResult::Fail(fmt::format("{} is {} mirrored. Edited on its own, {} will no longer follow {} from the next save on "
-								"(detach: true); or edit {}", clip->Name, sourceName, clip->Name, sourceName, sourceName), { { "mirrorOf", sourceName } }));
+							return end(EditorCommandResult::Fail(fmt::format("{}. Edited on its own, {} will no longer follow {} from the next save on (detach: true){}", made,
+								clip->Name, sourceName, mirrored ? fmt::format("; or edit {}", sourceName) : std::string()),
+								{ { mirrored ? "mirrorOf" : "draftOf", sourceName } }));
 						}
 						work.SendsNumbers = true;
 						work.PoseClip = GetClipHandle(model.Handle, request.Clip);
@@ -205,7 +208,7 @@ namespace Strata
 					if (!request.Create->From.empty() && !from)
 						return fail("The model has no clip to take the pose from");
 					// An action of the file is copied there, with whatever drives its bones; everything else comes as numbers.
-					work.SendsNumbers = !from || from->Origin == ModelClipOrigin::Mirror;
+					work.SendsNumbers = !from || (from->Entry && from->Entry->FollowsClip());
 					if (work.SendsNumbers && own)
 						return fail("In your own Blender file a new clip starts from an action of that file: choose a clip it has, or make the action in Blender");
 					work.PoseClip = work.SendsNumbers && from ? GetClipHandle(model.Handle, from->Key) : UUID::Null();

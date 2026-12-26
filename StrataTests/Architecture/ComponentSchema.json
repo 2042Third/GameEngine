@@ -1439,7 +1439,7 @@
 					"Name": "Material",
 					"Section": "Projection",
 					"Speed": 0.0,
-					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. Without one the decal shows nothing; nothing shows while it loads",
+					"Tooltip": "The material projected: its base color and alpha (the coverage), normal map, roughness, metallic, occlusion and emission. Without a material the decal shows nothing; nothing shows while it loads. Does it cover the whole box? Its color texture has no alpha: select the texture and set its Alpha From to Brightness (a light shape on black) or Darkness (a dark shape on white)",
 					"Type": "Asset"
 				},
 				{
@@ -5144,6 +5144,29 @@
 					"Speed": 0.0,
 					"Tooltip": "",
 					"Type": "Float"
+				},
+				{
+					"AssetFilter": 0,
+					"DisplayName": "Group",
+					"EnumValues": [
+						{
+							"DisplayName": "",
+							"Name": "Effects",
+							"Value": 0
+						},
+						{
+							"DisplayName": "",
+							"Name": "Music",
+							"Value": 1
+						}
+					],
+					"Flags": 0,
+					"Max": 0.0,
+					"Min": 0.0,
+					"Name": "Group",
+					"Speed": 0.0,
+					"Tooltip": "Which of the players' volume sliders it follows. Music: the score. Effects: every other sound, also ambience and voices. A settings menu's script sets the groups' volumes (Audio::SetGroupVolume; the First Person kit's does)",
+					"Type": "Enum"
 				},
 				{
 					"AssetFilter": 0,

@@ -8,8 +8,8 @@
 
 // The settings menu, on the root of the "Settings Menu" prefab (its widgets send it their events): the Graphics rows
 // (Recommended, what the game chose for this computer, or Default, the project's quality, where it chose nothing; under it
-// Low, Medium, High, Ultra: one toggle group, the players' Graphics Quality preset), master volume, mouse and gamepad look
-// sensitivity (each slider beside its value), invert look, and rebinding Jump, Run, Interact and Throw on the keyboard
+// Low, Medium, High, Ultra: one toggle group, the players' Graphics Quality preset), the volumes of everything, of the
+// music and of all other sounds, mouse and gamepad look sensitivity (each slider beside its value), invert look, and rebinding Jump, Run, Interact and Throw on the keyboard
 // and mouse ("press a key"; their gamepad bindings stay), with a reset. A rebinding is cancelled by Esc, the gamepad's B
 // or Start, or nothing pressed for CaptureSeconds, and refuses a control another Gameplay action uses (naming it). Every
 // change applies at once; sliders are saved once they rest, the rest at once, and the bindings with Input::SaveBindings.
@@ -23,10 +23,14 @@ public:
 	Strata::Entity GraphicsMedium;
 	Strata::Entity GraphicsHigh;
 	Strata::Entity GraphicsUltra;
-	Strata::Entity VolumeSlider;
+	Strata::Entity VolumeSlider;       // Of everything the game plays
+	Strata::Entity MusicSlider;        // Of the Music group
+	Strata::Entity EffectsSlider;      // Of the Effects group: every sound that is not music
 	Strata::Entity MouseSlider;
 	Strata::Entity GamepadSlider;
 	Strata::Entity VolumeValue;        // UITexts beside the sliders: "80%", "1.00x"
+	Strata::Entity MusicValue;
+	Strata::Entity EffectsValue;
 	Strata::Entity MouseValue;
 	Strata::Entity GamepadValue;
 	Strata::Entity InvertYToggle;
@@ -43,6 +47,7 @@ public:
 	int32_t Saves = 0;                 // Times the settings were saved
 	int32_t GraphicsSaves = 0;         // Times the graphics options were saved
 	int32_t Rebinds = 0;               // Times a control was rebound
+	int32_t Samples = 0;               // Times a sound was played to judge a volume by
 	// While it is open: the panel it hides and the widget that gets the focus back (fields: a hot reload keeps them).
 	Strata::Entity HiddenPanel;
 	Strata::Entity ReturnFocus;
@@ -85,5 +90,6 @@ private:
 	float m_CaptureLeft = 0.0f;
 	std::optional<uint64_t> m_CaptureEndFrame;
 	bool m_SavePending = false;
+	bool m_PlaySample = false; // Once the slider rests, a sound at the volume it was left at
 	double m_LastChange = 0.0;
 };

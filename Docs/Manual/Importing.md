@@ -152,7 +152,7 @@ renaming, deleting and restoring the model in the editor takes it along; when yo
 both files. The Content Browser does not show the file: it belongs to the model.
 
 **A clip in this file plays instead of the model's own clip of that name, also after you export the model again.** The
-model's Asset tab says where its clips come from: the Animations row counts them ("16 (2 from Blender, 1 mirrored)"), and
+model's Asset tab says where its clips come from: the Animations row counts them ("17 (1 from Blender, 1 drafted, 1 mirrored)"), and
 the list under **Clips** has those first, each marked; click a clip for its own tab, which names the file. If you change a clip in the
 model and still see the old one, look there.
 
@@ -160,10 +160,11 @@ Right-click a clip in that list for:
 
 - **Rename...** gives it another name without touching the model, and whatever plays the clip still does.
 - **Add Mirrored Clip...** adds one with left and right swapped, which follows every change of the first.
-- **Remove** takes away a clip that the file added, unless something uses it. When the model has a clip of that name
+- **Change the Draft...** (a step that Strata drafted from the walk) changes the length of its steps and how far it turns.
+- **Remove** takes away a clip that the file added, unless something uses it or another clip is made from it. When the model has a clip of that name
   too, it gives the model's own back.
 
-Each is one undo step (an agent's commands: `clip.rename`, `clip.mirror`, `clip.remove`).
+Each is one undo step (an agent's commands: `clip.rename`, `clip.mirror`, `clip.derive`, `clip.remove`).
 
 Deleting the `.stkeys` file removes the clips it added, and what plays them stops. Clips it had replaced or renamed are
 the model's own again.
@@ -182,3 +183,8 @@ Each Apply is one step of the undo history: **Ctrl+Z** puts the settings back an
 while the game plays. When the settings were changed in the meantime by something this history does not hold (another program
 or a version control update wrote the `.meta` file, or you changed them while editing a prefab), the undo changes nothing, a
 message says which setting differs, and that step leaves the history: the next Ctrl+Z takes back the step before it.
+
+Two groups of them are about a character's clips. **Clip Steps** measures when the feet of the model's own walks and runs land, so that they
+keep in step with other clips and raise `Footstep` events. New files have it on; a model your project had before Strata 0.11.0 has it
+off until you turn it on. **Left Foot** and **Right Foot** say which bones are the feet when the bones' names do not
+tell ([Clips and their events](Animation.md#clips-and-their-events)).

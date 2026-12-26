@@ -8,6 +8,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -94,6 +95,45 @@ TEST_SUITE("Animation.Assets")
 		bad[1] = JointPose();
 		bad[1].Rotation = glm::quat(0.0f, 0.0f, 0.0f, 0.0f);
 		CHECK_FALSE(Skeleton::Create({ "A", "B" }, { c_NoJoint, 0 }, bad, c_NoJoint, &error));
+	}
+
+	TEST_CASE("A skeleton keeps the feet somebody named, and is stored as before while nobody did")
+	{
+		std::vector<JointPose> rest(4);
+		const auto create = [&]() { return Skeleton::Create({ "Hips", "Bone.012", "Bone.013", "Bone.014" }, { c_NoJoint, 0, 0, 1 }, rest); };
+		const Ref<Skeleton> skeleton = create();
+		REQUIRE(skeleton);
+		CHECK(skeleton->GetFeet() == std::array<JointIndex, 2> { c_NoJoint, c_NoJoint });
+		const std::vector<uint8_t> plain = skeleton->Serialize();
+		CHECK(plain[4] == 1); // The version older engines read
+
+		std::string error;
+		CHECK_FALSE(skeleton->SetFeet(1, 9, &error));
+		CHECK_FALSE(skeleton->SetFeet(1, 1, &error));
+		CHECK(error == "Both feet are the same joint");
+		CHECK_FALSE(skeleton->SetFeet(3, 1, &error));
+		CHECK(error == "The foot 'Bone.014' hangs from the other one, 'Bone.012'");
+		CHECK_FALSE(skeleton->SetFeet(1, 3, &error));
+		CHECK(skeleton->Serialize() == plain); // Refusals change nothing
+		REQUIRE_MESSAGE(skeleton->SetFeet(3, 2, &error), error);
+
+		const std::vector<uint8_t> cooked = skeleton->Serialize();
+		CHECK(cooked[4] == 2);
+		const Ref<Skeleton> loaded = Skeleton::Deserialize(cooked, &error);
+		REQUIRE_MESSAGE(loaded, error);
+		CHECK(loaded->GetFeet() == std::array<JointIndex, 2> { 3, 2 });
+		CHECK(loaded->Serialize() == cooked);
+		CheckCorruptionRejected(cooked, [](std::span<const uint8_t> data)
+		{
+			const Ref<Skeleton> damaged = Skeleton::Deserialize(data);
+			if (damaged && damaged->GetFeet()[0] != c_NoJoint)
+			{
+				CHECK(damaged->GetFeet()[0] < damaged->GetJointCount());
+				CHECK(damaged->GetFeet()[1] < damaged->GetJointCount());
+				CHECK(damaged->GetFeet()[0] != damaged->GetFeet()[1]);
+			}
+			return damaged != nullptr;
+		});
 	}
 
 	TEST_CASE("Skeleton loading rejects truncated and garbage bytes")

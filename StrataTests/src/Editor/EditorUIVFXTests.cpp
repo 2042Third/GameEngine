@@ -153,7 +153,7 @@ TEST_SUITE("Editor.UI.VFX")
 		HarnessEditor& editor = rig.Editor;
 		REQUIRE(editor.Click("Hierarchy.Create"));
 		REQUIRE(editor.Click("Create.Effects"));
-		for (const char* preset : { "Fire", "Smoke", "Sparks", "Dust", "Empty" })
+		for (const char* preset : { "Fire", "Campfire", "Smoke", "Sparks", "Dust", "Empty" })
 			CHECK(UI::ItemProbe::Find(std::string("Create.Effects.") + preset).has_value());
 		REQUIRE(editor.Click("Create.Effects.Fire"));
 		// The asset is written in the background first: the entity comes, selected, once it is.
@@ -553,7 +553,7 @@ TEST_SUITE("Editor.UI.VFX")
 		{
 			REQUIRE(editor.Click("ContentBrowser.New"));
 			REQUIRE(editor.Click("ContentBrowser.New.Effect"));
-			for (const char* preset : { "Empty", "Fire", "Smoke", "Sparks", "Dust" })
+			for (const char* preset : { "Empty", "Fire", "Campfire", "Smoke", "Sparks", "Dust" })
 				CHECK(UI::ItemProbe::Find(std::string("ContentBrowser.New.Effect.") + preset).has_value());
 			// Empty comes first, above the presets.
 			CHECK(UI::ItemProbe::Find("ContentBrowser.New.Effect.Empty")->Min.y < UI::ItemProbe::Find("ContentBrowser.New.Effect.Fire")->Min.y);

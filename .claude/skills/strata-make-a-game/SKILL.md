@@ -363,14 +363,14 @@ you can go on with `{"wait": false}` and watch `editor.status`'s `saving` (the s
   where its light reaches).
 - Flames, smoke, sparks and dust are particle effects (`vfx.addPreset`; skill `strata-editor-automation`, "Particle
   effects"), never emissive cones or entity cubes. A fire lights its surroundings through its effect's Light module (a
-  flickering point light with the flames' `SourceRadius`; `vfx.addPreset` Fire has one), or through a point light at the
-  flames standing above their middle. The presets are textured (their flipbooks come into
-  `Effects/Flipbooks` with the first placement); the Showcase sample's fire pit (`Assets/Effects/Campfire`, its flipbooks
-  in `Assets/Generated/VFX/`; `asset.import {directories: [...]}` of both folders brings them with their `.meta` files) is
-  another worked fire, its values in Docs/Manual/Effects.md ("Textures and flipbooks"); textured flames take about 1,500
-  nits blended (Blend 0.6) or 700 added (Blend 1, the preset's) at a dusk exposure (the Renderer's Roll Off Emission, on
-  by default, keeps them from burning white where auto exposure opens up for a dark scene; leave it on), rise slowly and
-  fade before they detach, smoke is many faint lit puffs with
+  flickering point light with the flames' `SourceRadius`; `vfx.addPreset` Fire, for the dark, and Campfire, for daylight
+  too, have one), or through a point light at the flames standing above their middle. The presets are textured (their
+  flipbooks come into `Effects/Flipbooks` with the first placement); the Showcase sample's fire pit
+  (`Assets/Effects/Campfire`, its flipbooks in `Assets/Generated/VFX/`; `asset.import {directories: [...]}` of both
+  folders brings them with their `.meta` files) is another worked fire, its values in Docs/Manual/Effects.md ("Textures
+  and flipbooks"); textured flames take about 1,500 nits blended (Blend 0.6) or 700 added (Blend 1, the preset's) at a
+  dusk exposure (the Renderer's Roll Off Emission, on by default, keeps them from burning white where auto exposure
+  opens up for a dark scene; leave it on), rise slowly and fade before they detach, smoke is many faint lit puffs with
   a real albedo (0.3-0.6), and a flame inside a lantern needs blended glass with a black base color (transmissive glass
   hides particles, white glass glows like frosted glass). Judge effects playing (`vfx.preview play`), not only paused.
 - Fog and depth: a `HeightFog` entity (`Density`, `HeightFalloff`, color from the sky) fades the distance and fills
@@ -574,15 +574,17 @@ is each one's regression:
   degrees: glTF faces +Z) with an animation graph made through commands (upgraded from its first version 1 controller,
   then `clip.*` and `animgraph.*`: idle, walk, run and steps to the sides and back in a synchronized `Blend2D` by the
   direction it moves in, made from a `Blend1D` by one `animgraph.useClip` (for a new character `animgraph.startLocomotion
-  {model, speeds: {walk, run}}` makes that blend from its clips at once, at the speeds your script moves it); standing and
+  {model, speeds: {walk, run}}` makes that blend from its clips at once, at the speeds your script moves it; a character with a walk and
+  no strafes gets them from `clip.derive`, and `useClip` with `as` `Staying`, `Once` or `Gesture` adds a dance, a hit or a wave); standing and
   running jumps, the running one landing in step, waves and thumbs up on an upper-body layer while it moves, `FootIK`
   with knees for its IK-control feet, `Footstep` events from clip setups reaching scripts on the animator's entity);
   camera-relative movement with coyote time, facing the camera's way while the action `Aim` is held (a character that
   always turns to where it walks never strafes); a follow camera whose arm a raycast shortens; triggers that collect
   and launch; a crate the controller pushes; a main menu scene that loads the course (`Game::LoadScene`, the scene as an
-  asset field so pruned exports keep it); settings in a save file applied with `Audio::SetMasterVolume`,
-  `Game::SetWindowMode` and `Game::SetVSync`, and a Graphics row (Low to Ultra toggles in one group: `Graphics::SetPreset`,
-  `Graphics::Save`; offer one in every 3D game's settings menu); a pause menu at time scale 0; an attract mode kept in the script module's
+  asset field so pruned exports keep it); settings in a save file applied with `Audio::SetMasterVolume` and
+  `SetGroupVolume`, `Game::SetWindowMode` and `Game::SetVSync`, and a Graphics row (Low to Ultra toggles in one group:
+  `Graphics::SetPreset`, `Graphics::Save`; offer one in every 3D game's settings menu); a pause menu at time scale 0
+  (the First Person kit's also opens when `Game::IsFocused` turns false); an attract mode kept in the script module's
   own state across scene loads; a flag in a hand (`AttachToJoint`: the joint's transform carries the model's scale, so
   the child's scale divides by it).
 

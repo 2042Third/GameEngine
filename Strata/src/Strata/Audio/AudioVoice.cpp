@@ -170,7 +170,7 @@ namespace Strata
 
 	AudioVoice::~AudioVoice() = default;
 
-	Scope<AudioVoice> AudioVoice::Create(ma_engine* engine, const Ref<AudioClip>& clip, const AudioSourceSettings& settings)
+	Scope<AudioVoice> AudioVoice::Create(ma_engine* engine, ma_sound* group, const Ref<AudioClip>& clip, const AudioSourceSettings& settings)
 	{
 		ST_PROFILE_FUNCTION();
 		ST_CORE_ASSERT(engine, "AudioVoice::Create: engine is null");
@@ -215,7 +215,7 @@ namespace Strata
 		}
 
 		// Sounds are created stopped, so the audio thread does not mix this one before its settings are applied.
-		result = ma_sound_init_from_data_source(engine, &data.Source, 0, nullptr, &data.Sound);
+		result = ma_sound_init_from_data_source(engine, &data.Source, 0, group, &data.Sound);
 		if (result != MA_SUCCESS)
 		{
 			ST_CORE_ERROR("AudioVoice: failed to create a mixer voice for '{}' ({})", clip->GetDebugName(), ma_result_description(result));
@@ -308,6 +308,18 @@ namespace Strata
 		const ma_result result = ma_node_set_output_bus_volume(&m_Data->Sound, 0, volume);
 		if (result != MA_SUCCESS)
 			ST_CORE_ERROR("AudioVoice: failed to set the volume of '{}' ({})", m_Data->Clip->GetDebugName(), ma_result_description(result));
+	}
+
+	void AudioVoice::SetGroup(ma_sound* group)
+	{
+		// Detached first: that waits for the audio thread to leave the group the voice is in. Attaching alone would wait on the
+		// group it joins (miniaudio passes the new input bus to the detachment), while the audio thread may still be walking
+		// the old one through this voice.
+		ma_result result = ma_node_detach_output_bus(&m_Data->Sound, 0);
+		if (result == MA_SUCCESS)
+			result = ma_node_attach_output_bus(&m_Data->Sound, 0, group, 0);
+		if (result != MA_SUCCESS)
+			ST_CORE_ERROR("AudioVoice: failed to move '{}' to another volume group ({})", m_Data->Clip->GetDebugName(), ma_result_description(result));
 	}
 
 	void AudioVoice::SetPitch(float pitch)

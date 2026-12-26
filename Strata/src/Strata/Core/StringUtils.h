@@ -18,6 +18,15 @@ namespace Strata::StringUtils
 		return result;
 	}
 
+	// With its first letter in upper case (ASCII), as a sentence begins.
+	inline std::string Capitalize(std::string_view text)
+	{
+		std::string sentence(text);
+		if (!sentence.empty() && sentence[0] >= 'a' && sentence[0] <= 'z')
+			sentence[0] = static_cast<char>(sentence[0] - 'a' + 'A');
+		return sentence;
+	}
+
 	inline bool EqualsIgnoreCase(std::string_view a, std::string_view b)
 	{
 		if (a.size() != b.size())

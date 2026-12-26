@@ -2,6 +2,7 @@
 
 #include <Strata/Animation/AnimationPreview.h>
 #include <Strata/Asset/AssetTypes.h>
+#include <Strata/Core/Base.h>
 #include <Strata/Core/UUID.h>
 #include <Strata/Scene/Entity.h>
 
@@ -14,6 +15,7 @@
 namespace Strata
 {
 
+	class AnimationClip;
 	class EditorContext;
 
 	// Plays one animation clip over and over on a character of the edited scene while the game does not play: clip.play and the Play
@@ -26,6 +28,9 @@ namespace Strata
 		// selected or first animator of the scene with the skeleton of the clip's model, else a selected animator. False, with what the
 		// person can do about it, when there is none or the game plays.
 		bool Play(EditorContext& context, AssetHandle clip, Entity character, std::string* outError = nullptr);
+		// Plays a clip made from `clip` that is no asset yet, on the character `clip` would play on. While it plays, another version
+		// takes its place at the same moment of the clip.
+		bool PlayUnsaved(EditorContext& context, AssetHandle clip, Ref<const AnimationClip> made, std::string* outError = nullptr);
 		// Shows what the character showed before.
 		void Stop(EditorContext& context);
 		// Goes on with the clip by the frame's time, and ends it when its scene or character is gone, the game starts or something else
@@ -34,6 +39,8 @@ namespace Strata
 
 		bool IsPlaying() const { return m_Clip.IsValid(); }
 		AssetHandle GetClip() const { return m_Clip; }
+		// What plays in place of GetClip's; null while that clip itself plays.
+		const Ref<const AnimationClip>& GetUnsaved() const { return m_Unsaved; }
 		UUID GetEntity() const { return m_Entity; }
 		// The clip is loaded and the character stands in it.
 		bool IsShown() const { return m_Shown; }
@@ -43,9 +50,11 @@ namespace Strata
 	private:
 		bool Pose(EditorContext& context, Entity character);
 		void End(std::string error);
+		bool IsOurs(const AnimationPreview::Request& request) const;
 		static const AnimationPreview::Request* FindRequest(const std::vector<std::pair<entt::entity, AnimationPreview::Request>>& requests, Entity character);
 	private:
 		AssetHandle m_Clip = UUID::Null();
+		Ref<const AnimationClip> m_Unsaved;
 		UUID m_Entity = UUID::Null();
 		std::weak_ptr<Scene> m_Scene;
 		std::optional<AnimationPreview::Request> m_Before; // What the character showed on request before

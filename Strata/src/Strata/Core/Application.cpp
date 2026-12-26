@@ -314,6 +314,12 @@ namespace Strata
 			InputActions::Update();
 		}
 
+		if (m_Minimized != m_ModulesMinimized)
+		{
+			m_ModulesMinimized = m_Minimized;
+			for (EngineModule* module : GetStartedModules())
+				module->OnMinimizedChanged(m_Minimized);
+		}
 		if (m_Minimized)
 		{
 			// Avoid spinning at 100% CPU while minimized.

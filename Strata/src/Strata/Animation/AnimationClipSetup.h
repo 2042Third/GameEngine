@@ -54,6 +54,7 @@ namespace Strata
 	};
 
 	class AnimationClip;
+	struct ClipFacts;
 
 	// The setup of an imported animation clip for animation graphs: Esoterica's clip descriptor and, bound to its loaded
 	// clip, its compiled clip. It names the source clip (a glTF sub-asset, which carries no events), holds typed event
@@ -63,10 +64,12 @@ namespace Strata
 	//   { "Strata": { "Format": "AnimationClipSetup", "Version": 1 },
 	//     "AnimationClipSetup": { "Clip": "<animation clip handle>", "Loop": true, "RootMotion": true,
 	//       "Tracks": [ { "Name", "Type": "ID" | "Foot" | "Transition", "Kind": "Immediate" | "Duration", "Sync": false,
-	//         "Events": [ { "Start": seconds, "Duration": seconds (duration tracks), "ID": text (ID: required; Transition:
+	//         "Measured": true (left out when false), "Events": [ { "Start": seconds, "Duration": seconds (duration tracks), "ID": text (ID: required; Transition:
 	//           optional), "Foot": "LeftFootDown" | "RightFootPassing" | "RightFootDown" | "LeftFootPassing" | "None" (Foot),
 	//           "Rule": "AllowTransition" | "ConditionallyAllowTransition" | "BlockTransition" (Transition) } ] } ] } }
-	// Members a type does not use and unknown members are refused; "Loop", "RootMotion", "Tracks", "Kind" (ID: Immediate,
+	// A measured track (Foot, or immediate ID events) holds what the feet of the clip did when it was made and follows the clip: bound to one
+	// that carries its steps (AnimationClip::GetFacts), it plays those in place of its own events. Documents with one are version 2, so that an
+	// older engine refuses them instead of dropping it; all others stay version 1. Members a type does not use and unknown members are refused; "Loop", "RootMotion", "Tracks", "Kind" (ID: Immediate,
 	// others: Duration), "Sync" and "Duration" may be left out. Times are seconds of the source clip.
 	//
 	// A setup is a clip source for graphs' Clip nodes (AnimationClipSource, which the node finds with dynamic_cast on
@@ -87,7 +90,7 @@ namespace Strata
 		static AssetType GetStaticType() { return AssetType::AnimationClipSetup; }
 		AssetType GetType() const override { return GetStaticType(); }
 
-		static constexpr uint32_t c_FormatVersion = 1;
+		static constexpr uint32_t c_FormatVersion = 2;
 		static constexpr uint32_t c_MaxTracks = 64;
 		static constexpr uint32_t c_MaxEventsPerTrack = 1024;
 		static constexpr uint32_t c_MaxNameLength = 256;
@@ -100,6 +103,8 @@ namespace Strata
 		static bool Validate(const AnimationClipSetupData& data, std::string* outError = nullptr);
 		// Sorts every track's events by start time (stable), as Create does.
 		static void SortEvents(AnimationClipSetupData& data);
+		// Gives the measured tracks the events these facts of a clip make (`duration`: its length in seconds). Other tracks stay as they are.
+		static void FollowClip(AnimationClipSetupData& data, const ClipFacts& facts, float duration);
 
 		static Ref<AnimationClipSetup> FromJson(const nlohmann::json& document, std::string* outError = nullptr);
 		static Ref<AnimationClipSetup> Deserialize(std::span<const uint8_t> data, std::string* outError = nullptr);
@@ -118,7 +123,8 @@ namespace Strata
 			std::string* outError = nullptr);
 
 		// The setup bound to its loaded clip: a new asset (the same handle and data) that plays it. Null when the clip is
-		// missing or is another clip than the one the setup names (a clip without a handle, as tests make, is taken).
+		// missing or is another clip than the one the setup names (a clip without a handle, as tests make, is taken). Its data is what
+		// plays: measured tracks with the clip's steps.
 		static Ref<const AnimationClipSetup> Bind(const AnimationClipSetup& setup, Ref<const AnimationClip> clip);
 		// Bind, made once and shared by every caller with the same clip object (made again when the clip object is
 		// replaced: a re-import or reload). What graph instances get for a resource that is a clip setup. Any thread.

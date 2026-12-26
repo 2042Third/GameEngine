@@ -2,6 +2,8 @@
 
 #include "UI/StrafeHelp.h"
 
+#include "Editor/AnimationGraphMovement.h"
+
 #include <Strata/Asset/AssetTypes.h>
 
 #include <cstdint>
@@ -32,9 +34,16 @@ namespace Strata
 		};
 		Stepping FindStepping(EditorContext& context, AssetHandle model, std::span<const AssetHandle> clips);
 		std::string GetTooltip(std::string_view disabled);
+		// Of "Use...", which asks what a clip is for (EditorShell::ShowUseClip).
+		inline constexpr const char* c_UseTooltip = "Puts it into the animation graph of the character in the scene: for moving, as a state it stays in, for something it does "
+			"once or as a gesture (animgraph.useClip)";
 
 	}
 
+	// Use for Movement, and Use..., which asks first what the clip is for: "UseClip.As.<purpose>", ".Parameter" (the switch or
+	// trigger's name), ".Joint" (where a gesture begins, when the character's upper body is not found by name), ".Controller", ".Target" (which character
+	// and graph), ".Problem" (why it could not be used), ".ShowGraph" beside it, ".Confirm" and ".Cancel"; its result has the lines that start the clip (".Script", ".Copy").
+	//
 	// Puts clips that step into the graph that a character of the edited scene with their skeleton plays (asks which when several
 	// graphs do), then says what that changed, what is still missing and what to do next: for clips to the side and back what the
 	// character's script needs (StrafeHelp), else Play the Game. The mirror image of a clip goes along while nothing in the graph
@@ -45,6 +54,7 @@ namespace Strata
 	{
 	public:
 		void Open(std::vector<AssetHandle> clips);
+		void OpenUse(AssetHandle clip);
 		void Draw(EditorPanelContext& context);
 		bool IsOpen() const { return m_Open || m_OpenRequested; }
 
@@ -52,7 +62,22 @@ namespace Strata
 	private:
 		// Finds the graphs that can take the clips, and uses them when there is one.
 		void Start(EditorPanelContext& context);
-		// False when it failed, which a toast tells.
+		// Use...: what the clip is most likely for.
+		void StartAsking(EditorPanelContext& context);
+		// Uses the clip for what was chosen; false when it failed, with the reason in m_Problem.
+		bool UseAsked(EditorPanelContext& context);
+		// The graph it goes into, of m_Choices, and what is to be asked and told for it.
+		void Choose(EditorPanelContext& context, size_t choice);
+		// "On Robot, in the graph Robot.", and when the clip is another model's.
+		std::string DescribeTarget(EditorContext& context, AssetHandle controller) const;
+		void DrawTarget(float width) const;
+		void DrawQuestion(EditorPanelContext& context, float width);
+		// What an answer of animgraph.useClip says besides where the clips are.
+		void ReadAnswer(const nlohmann::json& value);
+		// animgraph.useClip. Null when it fails, which a toast tells, and the dialog's own line (m_Problem) while it asks: a toast
+		// is dimmed behind it.
+		nlohmann::json RunUseClip(EditorPanelContext& context, const nlohmann::json& parameters);
+		// False when it failed (RunUseClip).
 		bool Use(EditorPanelContext& context, AssetHandle controller);
 		// The mirror images of the clips asked for that go along, and the one to offer.
 		void AddOtherSides(EditorPanelContext& context, AssetHandle controller);
@@ -74,6 +99,19 @@ namespace Strata
 		bool m_Aside = false;               // Some step to the side or back
 		bool m_Plays = false;               // The graph compiles and plays the clips' state
 		StrafeHelp m_StrafeHelp;
+		bool m_Asking = false;              // Use...: until the person said what for
+		AnimationGraphMovement::Purpose m_Purpose = AnimationGraphMovement::Purpose::Moving;
+		std::string m_ClipName;
+		std::string m_CannotMove;           // Why the clip is none for moving; empty: it is
+		std::string m_Parameter;            // Its switch or trigger
+		bool m_ParameterTyped = false;      // The person's; else one the graph does not have yet
+		std::vector<std::string> m_Joints;  // The character's, while its upper body is not found by name
+		std::string m_Joint;                // Of these: where the gesture begins
+		std::string m_Target;               // Which character and graph
+		std::string m_Problem;              // Why the last try failed, until something else is chosen
+		size_t m_Choice = 0;                // Of m_Choices
+		std::string m_Script;               // The lines that start the clip
+		double m_CopiedUntil = 0.0;
 	};
 
 }

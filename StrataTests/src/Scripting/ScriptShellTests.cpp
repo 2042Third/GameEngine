@@ -197,7 +197,7 @@ TEST_SUITE("Scripting.Game")
 		RunFrames(scene, 1);
 
 		const ScriptSystem& system = GetScriptSystem(scene);
-		CheckScriptChecks(system, entity, "WindowRequests", 5);
+		CheckScriptChecks(system, entity, "WindowRequests", 6);
 		CHECK(GetField<bool>(system, entity, "WindowRequests", "Accepted"));
 		CHECK(GetField<glm::vec2>(system, entity, "WindowRequests", "Size") == glm::vec2(640.0f, 360.0f));
 		// Refused requests never reach the window.
@@ -216,7 +216,7 @@ TEST_SUITE("Scripting.Game")
 		scene.OnRuntimeStart();
 		RunFrames(scene, 1);
 		const ScriptSystem& system = GetScriptSystem(scene);
-		CheckScriptChecks(system, entity, "WindowRequests", 5);
+		CheckScriptChecks(system, entity, "WindowRequests", 6);
 		CHECK_FALSE(GetField<bool>(system, entity, "WindowRequests", "Accepted"));
 		CHECK(GetField<glm::vec2>(system, entity, "WindowRequests", "Size") == glm::vec2(0.0f));
 		CHECK(Logged(log.GetEntries(), "no window to change"));
@@ -255,6 +255,43 @@ TEST_SUITE("Scripting.Game")
 		service.ApplyRequests();
 		CHECK(service.GetState().Width == 1024);
 		CHECK(service.GetState().Mode == GameWindowMode::Fullscreen);
+		scene.OnRuntimeStop();
+	}
+
+	TEST_CASE("Scripts see the player leave the game's window and come back, and a game without one is never left")
+	{
+		ScopedScriptEngine engine(GetTestScriptModule(STRATA_TEST_SCRIPTS_API));
+		Scene scene;
+		Entity entity = scene.CreateEntity("Window");
+		AddScriptEntry(entity, "WindowRequests");
+		StubWindow window;
+		GameWindowService service(&window);
+		{
+			EngineServices::ScopedProvider<IGameWindow> provider(service);
+			scene.OnRuntimeStart();
+			for (const bool focused : { true, false, false, true })
+			{
+				window.Focused = focused;
+				RunFrames(scene, 1);
+				CHECK(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused") == focused);
+			}
+			// Lost and back between two updates, as a fullscreen window that Alt+Tab minimized: one update still sees the loss.
+			window.Focused = true;
+			service.OnFocusLost();
+			for (const bool focused : { false, true })
+			{
+				RunFrames(scene, 1);
+				CHECK(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused") == focused);
+				service.ApplyRequests(); // As the runtime does after every update of the game
+			}
+			window.Focused = false;
+			RunFrames(scene, 1);
+			CHECK_FALSE(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused"));
+		}
+		// Without a window service, and headless: nobody can leave a window that is not there.
+		RunFrames(scene, 1);
+		CHECK(GetField<bool>(GetScriptSystem(scene), entity, "WindowRequests", "Focused"));
+		CHECK(GameWindowService(nullptr).GetState().Focused);
 		scene.OnRuntimeStop();
 	}
 

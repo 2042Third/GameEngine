@@ -163,6 +163,12 @@ namespace Strata
 			return changed;
 		}
 
+		// The settings of a file before its .meta's own are merged in: a file without one is new.
+		nlohmann::json GetStartingSettings(const AssetImporter& importer, const std::filesystem::path& file, const AssetMeta& meta)
+		{
+			return meta.Status == AssetMetaStatus::Missing ? importer.GetNewFileSettings(file) : importer.GetDefaultSettings(file);
+		}
+
 		// File systems keep times at a resolution (NTFS 100 ns, exFAT 10 ms, FAT and HFS+ 2 s): a file written again within it
 		// keeps its time. A record must not vouch for a time so recent that the file may still change without changing it, or
 		// an edit of the same size right after would pass for the recorded contents: such times are recorded as unknown (0),
@@ -1359,7 +1365,6 @@ namespace Strata
 		source.Path = relativePath;
 		source.Importer = importer;
 		source.Type = importer->GetType();
-		source.Settings = importer->GetDefaultSettings(path);
 		source.SourceSize = FileSystem::GetFileSize(path).value_or(0);
 		source.SourceTime = FileSystem::GetLastWriteTime(path).value_or(0);
 
@@ -1372,6 +1377,7 @@ namespace Strata
 				FileSystem::ToUTF8(metaPath), meta.Error, relativePath);
 			return UUID::Null();
 		}
+		source.Settings = GetStartingSettings(*importer, path, meta);
 		MergeSettings(source.Settings, meta.Settings);
 		AssetHandle handle = meta.Status == AssetMetaStatus::Valid && !assignNewHandle ? meta.Handle : UUID::Null();
 		bool writeMeta = meta.Status == AssetMetaStatus::Missing || assignNewHandle;
@@ -1583,7 +1589,7 @@ namespace Strata
 					source.Skip = true;
 					continue;
 				}
-				source.Settings = source.Importer->GetDefaultSettings(source.Absolute);
+				source.Settings = GetStartingSettings(*source.Importer, source.Absolute, meta);
 				MergeSettings(source.Settings, meta.Settings);
 				source.Handle = meta.Status == AssetMetaStatus::Valid ? meta.Handle : UUID::Null();
 				source.NewHandle = meta.Status == AssetMetaStatus::Missing;
@@ -1749,7 +1755,7 @@ namespace Strata
 				source.Skip = true;
 				continue;
 			}
-			source.Settings = source.Importer->GetDefaultSettings(source.Absolute);
+			source.Settings = GetStartingSettings(*source.Importer, source.Absolute, meta);
 			MergeSettings(source.Settings, meta.Settings);
 			source.SourceSize = FileSystem::GetFileSize(source.Absolute).value_or(0);
 			source.SourceTime = FileSystem::GetLastWriteTime(source.Absolute).value_or(0);

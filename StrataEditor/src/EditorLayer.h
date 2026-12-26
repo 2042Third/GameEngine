@@ -217,7 +217,9 @@ namespace Strata
 		void ShowNewScriptDialog() override;
 		void ShowNewAnimationDialog(AssetHandle model, AssetHandle from, float seconds) override;
 		void ShowClipNameDialog(AssetHandle clip, bool mirror) override;
+		void ShowClipDraftDialog(AssetHandle clip) override;
 		void ShowUseForMovement(std::vector<AssetHandle> clips) override;
+		void ShowUseClip(AssetHandle clip) override;
 		void ShowStartLocomotion(AssetHandle model, AssetHandle controller) override;
 		void PreviewAnimationGraph(AssetHandle controller, UUID character, const std::vector<std::pair<std::string, float>>& values) override;
 		void PlayGame() override { StartPlay(); }
@@ -393,6 +395,7 @@ namespace Strata
 		NewScriptDialog m_NewScriptDialog;
 		NewAnimationDialog m_NewAnimationDialog;
 		ClipNameDialog m_ClipNameDialog;
+		ClipDraftDialog m_ClipDraftDialog;
 		UseForMovementDialog m_UseForMovementDialog;
 		StartLocomotionDialog m_StartLocomotionDialog;
 		PreferencesDialog m_PreferencesDialog;

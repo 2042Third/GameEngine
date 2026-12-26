@@ -118,7 +118,7 @@ namespace Strata
 	}
 
 	ClipAnalysis::ClipAnalysis(const Skeleton& skeleton)
-		: m_Skeleton(skeleton)
+		: m_Skeleton(skeleton), m_Feet(skeleton.GetFeet())
 	{
 		const std::vector<std::string>& names = skeleton.GetJointNames();
 		const std::vector<JointIndex> partners = ClipMirror::FindPartners(names);
@@ -177,7 +177,7 @@ namespace Strata
 			return std::nullopt;
 		};
 		if (!HasFeet())
-			return none("The model has no left and right joint named foot or ankle");
+			return none("The model has no left and right joint named foot or ankle: its import settings Left Foot and Right Foot name them");
 		const float duration = clip.GetDuration();
 		if (!(duration > 0.0f) || !(m_LegLength > 0.0f) || !std::isfinite(m_LegLength))
 			return none("The clip is a single pose");

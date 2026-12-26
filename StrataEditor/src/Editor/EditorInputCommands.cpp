@@ -1032,11 +1032,30 @@ namespace Strata
 				});
 			}, EditorCommandKind::Session }));
 
+		registry.Register({ "input.focus",
+			"Has the player leave the running game (play mode) for another program, or come back: Game::IsFocused reads `focused` from the "
+			"game's next update on, whatever window has the focus, until input.releaseAll or play stops. For games that pause or turn "
+			"their sound down when they lose the focus. Simulated input reaches the game either way. The editor's own window is left alone.",
+			ObjectSchema({ { "focused", BoolSchema("Whether the game's window has the focus") } }, { "focused" }),
+			[](EditorContext& context, const nlohmann::json& parameters)
+			{
+				CommandArguments arguments(parameters);
+				const bool focused = arguments.GetBool("focused", true);
+				if (!arguments.IsValid())
+					return arguments.Fail();
+				if (!IsGameRunning(context))
+					return NoGameError();
+				context.GetGameWindow().SetSimulatedFocus(focused);
+				return EditorCommandResult::Ok({ { "focused", focused } });
+			}, EditorCommandKind::Session });
+
 		registry.Register(MayDefer({ "input.releaseAll",
 			"Ends every hold of simulated input in the running game (play mode): held keys, mouse buttons, gamepad buttons and input actions go "
 			"up and held gamepad axes return to the device's values in the game's next frame, "
 			"unfinished taps end there (their commands answer with interrupted true), and presses still waiting for a game frame are dropped. "
-			"Answers once the game has seen it, or at once with wait false (the default while paused), with what was released.",
+			"input.focus ends too: the game reads its window's focus again (false, and the game may pause, while another program has it). "
+			"Answers once the game has seen it, or at once with wait false (the default while paused), with what was released (focus: what "
+			"input.focus had set, or null).",
 			ObjectSchema({ { "wait", WaitSchema() } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -1047,13 +1066,16 @@ namespace Strata
 				if (!IsGameRunning(context))
 					return NoGameError();
 				SimulatedInput& input = context.GetSimulatedInput();
+				const std::optional<bool> focus = context.GetGameWindow().GetSimulatedFocus();
 				nlohmann::json released = {
 					{ "keys", DescribeButtons(input, SimulatedControlType::Key) },
 					{ "mouseButtons", DescribeButtons(input, SimulatedControlType::MouseButton) },
 					{ "gamepadButtons", DescribeGamepadButtons(input) },
 					{ "gamepadAxes", DescribeGamepadAxes(input) },
-					{ "simulatedActions", DescribeHeldActions(input) } };
+					{ "simulatedActions", DescribeHeldActions(input) },
+					{ "focus", focus ? nlohmann::json(*focus) : nlohmann::json(nullptr) } };
 				input.ReleaseAll();
+				context.GetGameWindow().SetSimulatedFocus(std::nullopt);
 				return AnswerWhenSeen(context, wait, Input::GetFrameIndex() + 1, { { "released", std::move(released) } }, "releases");
 			}, EditorCommandKind::Session }));
 
@@ -1061,7 +1083,8 @@ namespace Strata
 			"Simulated input in the running game: the keys, mouse buttons and gamepad buttons the input.* commands hold, the gamepad axes they "
 			"hold with their values, the input actions input.action holds with theirs (simulatedActions), the gamepads simulated input connected "
 			"(gamepads), the pointer position the game sees (null until input.mouseMove), whether the game is paused so input waits for its next "
-			"frame (paused), whether input is waiting for that frame (queued), every hold with the fixed steps it covers (holds: [{type, name, "
+			"frame (paused), whether input is waiting for that frame (queued), whether the game has the focus as Game::IsFocused reads it "
+			"(focused, see input.focus), every hold with the fixed steps it covers (holds: [{type, name, "
 			"firstStep, lastStep (null until released)}]), the game's fixed steps so far (fixedSteps) and whether an input.sequence runs "
 			"(sequenceRunning). Device input (a person at the keyboard) is not included in those. The game's input actions as it reads them now "
 			"(actions: [{action, map, kind, down, value}], device input included), "
@@ -1074,6 +1097,7 @@ namespace Strata
 				state["playing"] = IsGameRunning(context);
 				state["paused"] = Input::IsSuspended();
 				state["queued"] = Input::HasQueuedSimulatedInput();
+				state["focused"] = context.GetGameWindow().GetState().Focused;
 				nlohmann::json gamepads = nlohmann::json::array();
 				for (uint32_t gamepad = 0; gamepad < c_MaxGamepads; gamepad++)
 				{

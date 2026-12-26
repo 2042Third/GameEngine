@@ -35,11 +35,11 @@ namespace Strata
 		// Rename..., Add Mirrored Clip..., Go Back and Remove, by what each does to this clip: for the places that list a model's clips.
 		void DrawClipFileItems(EditorContext& context, EditorShell& shell, AssetHandle clip, std::string_view probe);
 		// The buttons of the Asset tab for a model or a clip of one: Edit in Blender, New Animation..., and the other items behind "...".
-		// `unavailable`: BlenderBridge::DescribeUnavailable, `mirrored`: whether the clip follows another one; the tab keeps both.
-		void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool mirrored);
+		// `unavailable`: BlenderBridge::DescribeUnavailable, `follows`: whether the clip is made from another one; the tab keeps both.
+		void DrawButtons(EditorContext& context, EditorShell& shell, const AssetMetadata& asset, const std::string& unavailable, bool follows);
 		// A model's notes (BlenderBridge::GetNotes), a line each with its buttons, recorded as "<probe>.<id>[.<button>]". `unused`: with
 		// the one about clips nothing uses yet, which a place that is about one clip says for itself; it has Use for Movement
-		// ("<probe>.unused.use") while some of them step. Returns the id of the button that was chosen, empty for none.
+		// ("<probe>.unused.use") while some of them step, and Use <clip>... ("<probe>.unused.useOther") for the first that does not. Returns the id of the button that was chosen, empty for none.
 		std::string DrawNotes(EditorContext& context, EditorShell& shell, AssetHandle model, std::string_view probe, bool unused = true);
 		// Whether the clip plays on the character in the scene now (clip.play).
 		bool IsPlaying(const EditorContext& context, AssetHandle clip);

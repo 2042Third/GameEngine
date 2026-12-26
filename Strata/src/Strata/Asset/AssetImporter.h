@@ -126,7 +126,11 @@ namespace Strata
 		virtual std::vector<std::string> GetExtensions() const = 0; // Lower case, with the dot (".png")
 		// Increment whenever the output format changes; stale cached imports are then redone automatically.
 		virtual uint32_t GetVersion() const = 0;
+		// What a setting missing in a file's .meta reads as.
 		virtual nlohmann::json GetDefaultSettings(const std::filesystem::path& sourcePath) const;
+		// The settings a file without a .meta gets: the defaults, but for a setting that is on only for new files because it would change what
+		// the assets of an existing project do.
+		virtual nlohmann::json GetNewFileSettings(const std::filesystem::path& sourcePath) const { return GetDefaultSettings(sourcePath); }
 		// The import settings the importer understands, in the order editors show them, as reflected properties of the
 		// settings object (the JSON object of a .meta's "ImportSettings"): a property's getter reads its setting from a
 		// `const nlohmann::json*` (the default when it is missing or invalid) and its setter writes it, so

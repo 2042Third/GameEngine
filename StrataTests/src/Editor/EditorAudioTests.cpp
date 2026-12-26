@@ -51,6 +51,10 @@ TEST_SUITE("Editor.Audio")
 			AudioSystem::SetMasterVolume(0.5f);
 			CHECK(MeasureRms() == doctest::Approx(c_SineRms * 0.5f).epsilon(0.05));
 
+			// (its music group on its own too)
+			AudioSystem::SetGroupVolume(AudioGroup::Music, 0.0f);
+			CHECK(MeasureRms() == doctest::Approx(c_SineRms * 0.5f).epsilon(0.05));
+
 			run("play.pause", { { "paused", true } });
 			CHECK(ComputeRms(Render(4800)) == 0.0f);
 			run("play.step", { { "frames", 1 } });
@@ -59,9 +63,10 @@ TEST_SUITE("Editor.Audio")
 			run("play.pause", { { "paused", false } });
 			CHECK(MeasureRms() == doctest::Approx(c_SineRms * 0.5f).epsilon(0.05));
 
-			// ...but stopping restores the editor's volume, and releases every voice.
+			// ...but stopping restores the editor's volumes, and releases every voice.
 			run("play.stop");
 			CHECK(AudioEngine::GetMasterVolume() == 1.0f);
+			CHECK(AudioEngine::GetGroupVolume(AudioGroup::Music) == 1.0f);
 			const AudioStats stats = AudioEngine::GetStats();
 			CHECK(stats.SourceCount == 0);
 			CHECK(stats.AllocatedVoices == 0);
@@ -98,6 +103,7 @@ TEST_SUITE("Editor.Audio")
 		source.Clip = loop;
 		source.Loop = true;
 		source.Spatial = false;
+		source.Group = AudioGroup::Music;
 		const AssetHandle blip = project.AddClip(0.5f);
 		run("play.start");
 		context.Update(Timestep(1.0f / 60.0f));
@@ -105,6 +111,7 @@ TEST_SUITE("Editor.Audio")
 		REQUIRE(audio);
 		REQUIRE(audio->PlayOneShot(blip));
 		REQUIRE(audio->PlayOneShotAt(blip, glm::vec3(1.0f, 2.0f, 3.0f), 0.5f));
+		AudioSystem::SetGroupVolume(AudioGroup::Music, 0.25f);
 
 		const nlohmann::json state = run("audio.state");
 		REQUIRE(state["voices"].size() == 3);
@@ -117,6 +124,10 @@ TEST_SUITE("Editor.Audio")
 		CHECK(state["voices"][2]["spatial"] == true);
 		CHECK(state["voices"][2]["position"] == nlohmann::json { 1.0, 2.0, 3.0 });
 		CHECK(state["voices"][2]["volume"] == 0.5);
+		CHECK(first["group"] == "Music");
+		CHECK(first["volume"] == 1.0);
+		CHECK(state["voices"][1]["group"] == "Effects");
+		CHECK(state["groupVolumes"] == nlohmann::json { { "Effects", 1.0 }, { "Music", 0.25 } });
 		CHECK(state["oneShots"]["playing"] == 2);
 		CHECK(state["oneShots"]["played"] == 2);
 		CHECK(state["oneShots"]["dropped"] == 0);

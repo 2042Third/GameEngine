@@ -1,0 +1,3 @@
+{"Strata":{"Format":"Prefab","Version":1},"Prefab":{"EntityCount":1,"Entities":[
+{"Components":{"AudioSource":{"Clip":"4064B8F670DAC5B0","Group":"Music","Loop":true,"MaxDistance":50,"MinDistance":1,"Pitch":1,"PlayOnStart":true,"Rolloff":1,"Spatial":false,"Volume":0.7},"Name":{"Name":"Music"},"Transform":{"Rotation":[0,0,0,1],"Scale":[1,1,1],"Translation":[0,0,0]}},"ID":"16D1D367C2CE3E91"}
+]}}

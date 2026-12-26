@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Strata/Animation/ClipDraft.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -17,7 +19,8 @@ namespace Strata
 	{
 		Model = 0, // The model's own file: the entry only renames the clip, or remembers what was declined
 		Blender,   // Its keys lie in the clip file, as Blender's glTF exporter wrote them
-		Mirror     // Made by the import from another clip (MirrorOf), left and right swapped
+		Mirror,    // Made by the import from another clip (MirrorOf), left and right swapped
+		Draft      // Made by the import from a clip that walks (DraftOf), going another way (ClipDerivation)
 	};
 
 	// A clip as a model's clip file describes it. It has three names: Key, which never changes and makes the clip's asset
@@ -29,9 +32,15 @@ namespace Strata
 		std::string Action; // Empty until Blender's file held the clip once
 		ModelClipOrigin Origin = ModelClipOrigin::Model;
 		std::string MirrorOf;      // Mirror: the key of the clip it follows
+		std::string DraftOf;       // Draft: the key of the clip it follows
+		ClipDraftSettings Draft;   // Draft
 		std::string Fingerprint;   // Blender: of the action the keys were made from, as the exporting script computes it
 		std::string Declined;      // The action's fingerprint that was removed or gone back from: it is not taken again
 		std::vector<uint8_t> Keys; // Blender: a .glb with the clip's animation and the nodes it moves, without meshes
+
+		// Whether the import makes it from another clip, and that one's key (empty for every other clip).
+		bool FollowsClip() const { return Origin == ModelClipOrigin::Mirror || Origin == ModelClipOrigin::Draft; }
+		const std::string& GetSource() const { return Origin == ModelClipOrigin::Draft ? DraftOf : MirrorOf; }
 
 		bool operator==(const ModelClip&) const = default;
 	};
@@ -61,7 +70,7 @@ namespace Strata
 	public:
 		static constexpr std::string_view c_Extension = ".stkeys";
 		static constexpr std::string_view c_SubAssetPrefix = "Animation/"; // A clip's sub-asset key is this and its Key
-		static constexpr uint32_t c_Version = 1;
+		static constexpr uint32_t c_Version = 2; // 2: drafts. A file without them stays readable by the Stratas that knew only 1
 		static constexpr size_t c_MaxClips = 4096;
 		static constexpr size_t c_MaxNameLength = 1024;
 		static constexpr size_t c_MaxIndexSize = 16u << 20;
@@ -140,9 +149,14 @@ namespace Strata
 		// Adds a clip that follows another one, left and right swapped. Returns its key; empty, with the reason, when the clip
 		// is unknown or itself a mirror, or the name cannot be used.
 		std::string AddMirror(std::string_view key, const std::string& newName, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
-		// Removes a clip that came from Blender or a mirror; its action's present version is declined, so that the next save
+		// Adds a clip drafted from another one of the model's own or from Blender, or gives a draft other settings. AddDraft returns its
+		// key; empty, with the reason, as AddMirror.
+		std::string AddDraft(std::string_view key, const std::string& newName, const ClipDraftSettings& settings, std::span<const ModelOwnClip> own,
+			std::string* outError = nullptr);
+		bool SetDraft(std::string_view key, const ClipDraftSettings& settings, std::string* outError = nullptr);
+		// Removes a clip that came from Blender, a mirror or a draft; its action's present version is declined, so that the next save
 		// does not bring it back. A clip the model's file has too is the model's again. False, with the reason, for unknown
-		// clips, those of the model's file, and those a mirror follows.
+		// clips, those of the model's file, and those a mirror or a draft follows.
 		bool Remove(std::string_view key, std::span<const ModelOwnClip> own, std::string* outError = nullptr);
 		// Whether the model still has the clip after Remove: its own file has it too.
 		static bool IsOwn(std::string_view key, std::span<const ModelOwnClip> own);
@@ -152,6 +166,7 @@ namespace Strata
 	};
 
 	const char* ModelClipOriginToString(ModelClipOrigin origin);
+	std::optional<ModelClipOrigin> ModelClipOriginFromString(std::string_view text);
 
 	// "Models/Robot.glb" -> "Models/Robot.glb.stkeys".
 	std::filesystem::path GetModelClipFilePath(const std::filesystem::path& modelPath);
