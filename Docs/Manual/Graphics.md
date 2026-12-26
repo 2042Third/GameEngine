@@ -86,9 +86,11 @@ what each one costs:
   machine with an NVIDIA GPU only: on integrated and Apple GPUs choose Off. Rooms look much darker at Low than at High.
   **LowTraced**, **HighTraced** and **UltraTraced** (set by hand: no preset's) are the same three with their rays traced
   against the scene itself, on graphics cards with ray tracing; on others they draw as Low, High and Ultra. Rooms come out
-  brighter and closer to the truth, lamps and characters light what is around them, and the stage takes about 3.5 ms instead of 5 at High at
-  3840 x 2160, for about 45 MiB more per view and the scene's ray tracing structures. While the sun turns or things move, their light is a
-  little less steady than at the marched levels, and the ground deep under a low car looks too bright from close by.
+  brighter and closer to the truth, lamps and characters light what is around them, and the stage takes about 2 ms instead of 5 at High at
+  3840 x 2160 (3.5 to 5.5 ms in the first ten seconds after the game starts, or the setting is chosen), and up to 0.3 ms more for the
+  scene's ray tracing structures. It takes about 45 MiB more per view, which the memory rows count on every card, and the
+  structures, which they do not count. While the sun turns or things move, their light is a little less steady than at the marched
+  levels, the ground deep under a low car looks too bright from close by, and smooth walls near openings may show square patches of light.
 - **Effects density** is the share of particles fire, smoke, sparks and dust make over time: Low makes half of them,
   which halves the particle work where effects fill the screen (the `GPU.EffectsSimulate`, `GPU.Effects` and
   `GPU.EffectsDraw` stages), and thin smoke and fire look sparser. Bursts, such as an explosion's, keep their counts. It
@@ -162,7 +164,7 @@ have.
 
 1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
-   HighTraced takes about 1.5 ms less than High.
+   HighTraced takes about 3 ms less than High.
 2. **Ambient occlusion samples**: 1.1 ms at Medium, 1.8 at High and 3.0 at Ultra at 3840 x 2160, less on smaller
    displays.
 3. **Screen-space reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase.
