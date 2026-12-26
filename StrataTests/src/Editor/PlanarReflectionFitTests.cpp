@@ -658,6 +658,9 @@ TEST_SUITE("Editor.PlanarReflections")
 		PlaneHarness::Use(floor, harness.AddMaterial(0.35f));
 		Entity disc = harness.Add("Disc", BuiltinAssets::CylinderMesh, { 0.0f, -0.49f, 20.0f }, {}, { 2.0f, 1.0f, 2.0f });
 		PlaneHarness::Use(disc, harness.AddMaterial(0.05f, 1.0f));
+		// Another like it runs on under the floor, beside the first's rectangle: nobody sees it, so it is no reason to take the floor in.
+		Entity hidden = harness.Add("Hidden Disc", BuiltinAssets::CylinderMesh, { 1.6f, -0.51f, 20.0f }, {}, { 2.0f, 1.0f, 2.0f });
+		PlaneHarness::Use(hidden, harness.AddMaterial(0.05f, 1.0f));
 		const nlohmann::json round = add(disc);
 		CHECK(componentOf(round).BlendDistance == defaults.BlendDistance);
 		CHECK(componentOf(round).MaxRoughness < 0.35f);

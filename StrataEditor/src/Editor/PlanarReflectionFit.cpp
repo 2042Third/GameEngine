@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -188,13 +189,22 @@ namespace Strata
 			constexpr float c_DirectionSteps = 32.0f;
 			std::unordered_map<PlaneKey, Piece, PlaneKeyHash> pieces;
 			const Piece* best = nullptr;
+			// Neighbors mostly lie in one piece: it is looked up once for a run of them.
+			PlaneKey lastKey;
+			Piece* last = nullptr;
 			ForEachTriangle(mesh, world, [&](const Triangle& triangle)
 			{
 				if (!qualifies(triangle))
 					return;
 				const float distance = glm::dot(triangle.Normal, triangle.Corners[0]);
 				const glm::vec4 steps(glm::round(triangle.Normal * c_DirectionSteps), std::clamp(std::round(distance / PlanarReflectionFit::c_FlatHeight), -1.0e9f, 1.0e9f));
-				Piece& piece = pieces[PlaneKey { glm::ivec4(steps) }];
+				const PlaneKey key { glm::ivec4(steps) };
+				if (!last || !(key == lastKey))
+				{
+					last = &pieces[key];
+					lastKey = key;
+				}
+				Piece& piece = *last;
 				piece.Area += triangle.Area;
 				if (triangle.Area > piece.Largest.Area)
 					piece.Largest = triangle;
@@ -217,6 +227,7 @@ namespace Strata
 				glm::vec2 High;
 			};
 			std::vector<Flat> pieces;
+			pieces.reserve(mesh.GetIndices().size() / 3); // Memory is only taken where it is written, and a dense floor is most of its mesh
 			glm::vec2 low(std::numeric_limits<float>::max());
 			glm::vec2 high(std::numeric_limits<float>::lowest());
 			size_t seedPiece = 0;
@@ -288,6 +299,7 @@ namespace Strata
 				}
 			}
 			std::vector<FaceTriangle> face;
+			face.reserve(pieces.size());
 			for (const Flat& piece : pieces)
 			{
 				const glm::ivec2 from = toCell(piece.Low);
@@ -304,40 +316,83 @@ namespace Strata
 
 		// Drops points that lie inside the octagon of the outermost ones, which no hull has as a corner (Akl and Toussaint): a dense
 		// floor's hull is then sorted out of its rim alone.
-		void KeepRim(std::vector<glm::vec2>& points)
+		std::vector<glm::vec2> KeepRim(const std::vector<glm::vec2>& points)
 		{
-			constexpr float c_Diagonal = 0.70710678f;
-			const std::array<glm::vec2, 8> directions = { glm::vec2(1.0f, 0.0f), glm::vec2(c_Diagonal), glm::vec2(0.0f, 1.0f), glm::vec2(-c_Diagonal, c_Diagonal),
-				glm::vec2(-1.0f, 0.0f), glm::vec2(-c_Diagonal), glm::vec2(0.0f, -1.0f), glm::vec2(c_Diagonal, -c_Diagonal) };
 			if (points.size() <= 64)
-				return;
+				return points;
+			// The outermost along +X, X + Y, +Y, Y - X and their opposites: counter-clockwise around the points.
 			std::array<glm::vec2, 8> outermost;
 			outermost.fill(points.front());
+			const auto getSum = [](const glm::vec2& point) { return point.x + point.y; };
+			const auto getDifference = [](const glm::vec2& point) { return point.y - point.x; };
+			glm::vec2 low = points.front();
+			glm::vec2 high = points.front();
+			glm::vec2 lowDiagonal(getSum(low), getDifference(low));
+			glm::vec2 highDiagonal = lowDiagonal;
 			for (const glm::vec2& point : points)
 			{
-				for (size_t index = 0; index < directions.size(); index++)
+				const glm::vec2 diagonal(getSum(point), getDifference(point));
+				if (point.x > high.x)
 				{
-					if (glm::dot(point, directions[index]) > glm::dot(outermost[index], directions[index]))
-						outermost[index] = point;
+					high.x = point.x;
+					outermost[0] = point;
+				}
+				if (diagonal.x > highDiagonal.x)
+				{
+					highDiagonal.x = diagonal.x;
+					outermost[1] = point;
+				}
+				if (point.y > high.y)
+				{
+					high.y = point.y;
+					outermost[2] = point;
+				}
+				if (diagonal.y > highDiagonal.y)
+				{
+					highDiagonal.y = diagonal.y;
+					outermost[3] = point;
+				}
+				if (point.x < low.x)
+				{
+					low.x = point.x;
+					outermost[4] = point;
+				}
+				if (diagonal.x < lowDiagonal.x)
+				{
+					lowDiagonal.x = diagonal.x;
+					outermost[5] = point;
+				}
+				if (point.y < low.y)
+				{
+					low.y = point.y;
+					outermost[6] = point;
+				}
+				if (diagonal.y < lowDiagonal.y)
+				{
+					lowDiagonal.y = diagonal.y;
+					outermost[7] = point;
 				}
 			}
-			points.erase(std::remove_if(points.begin(), points.end(), [&outermost](const glm::vec2& point)
+			std::vector<glm::vec2> rim;
+			for (const glm::vec2& point : points)
 			{
-				for (size_t index = 0; index < outermost.size(); index++)
+				bool inside = true;
+				for (size_t index = 0; index < outermost.size() && inside; index++)
 				{
 					const glm::vec2& from = outermost[index];
 					const glm::vec2& to = outermost[(index + 1) % outermost.size()];
-					if (from != to && Cross(to - from, point - from) <= 0.0f)
-						return false;
+					inside = from == to || Cross(to - from, point - from) > 0.0f;
 				}
-				return true;
-			}), points.end());
+				if (!inside)
+					rim.push_back(point);
+			}
+			return rim;
 		}
 
 		// The corners of the points' convex hull, counter-clockwise (Andrew's monotone chain).
-		std::vector<glm::vec2> GetHull(std::vector<glm::vec2> points)
+		std::vector<glm::vec2> GetHull(const std::vector<glm::vec2>& all)
 		{
-			KeepRim(points);
+			std::vector<glm::vec2> points = KeepRim(all);
 			std::sort(points.begin(), points.end(), [](const glm::vec2& a, const glm::vec2& b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
 			points.erase(std::unique(points.begin(), points.end()), points.end());
 			if (points.size() < 3)
@@ -381,9 +436,9 @@ namespace Strata
 			return { along, along * middle.x + across * middle.y, high - low };
 		}
 		// Along the axes, or along an edge of the hull where that takes a twentieth off the area (a panel modeled at an angle).
-		Bounds GetTightBounds(std::vector<glm::vec2> points)
+		Bounds GetTightBounds(const std::vector<glm::vec2>& points)
 		{
-			const std::vector<glm::vec2> hull = GetHull(std::move(points));
+			const std::vector<glm::vec2> hull = GetHull(points);
 			Bounds best = GetBounds(hull, glm::vec2(1.0f, 0.0f));
 			constexpr float c_ClearlyTighter = 0.95f;
 			float area = best.Size.x * best.Size.y * c_ClearlyTighter;
@@ -590,6 +645,23 @@ namespace Strata
 			return places;
 		}
 
+		// Of what lies within `thickness` of the plane at each of the places from `first` on the uppermost: the one that is seen. Another puddle's
+		// disc runs on under the ground there.
+		std::vector<const SceneFront*> GetUppermost(std::span<const SceneFront> fronts, size_t first, float thickness)
+		{
+			std::vector<const SceneFront*> uppermost;
+			for (const SceneFront& front : fronts)
+			{
+				if (front.Point < first || !front.OnTriangle || std::abs(front.Height) >= thickness)
+					continue;
+				if (uppermost.empty() || uppermost.back()->Point != front.Point)
+					uppermost.push_back(&front);
+				else if (front.Height > uppermost.back()->Height)
+					uppermost.back() = &front;
+			}
+			return uppermost;
+		}
+
 		// What else lies in the rectangle's plane, beside the face and in the places it leaves free, and would take the reflection: the
 		// lowest roughness there. Null: nothing.
 		std::optional<float> FindRoughnessBeside(Scene& scene, AssetManagerBase& manager, const PlanarReflectionOrder::Plane& plane, const std::vector<glm::vec2>& freePlaces,
@@ -601,13 +673,14 @@ namespace Strata
 				places.push_back(GetPlace(plane, place * 2.0f - 1.0f));
 			AddPlacesBeside(plane, c_PerEdge, places);
 			std::optional<float> lowest;
-			for (const SceneFront& front : SceneQuery::FindFronts(scene, places, plane.Normal, thickness))
+			const std::vector<SceneFront> fronts = SceneQuery::FindFronts(scene, places, plane.Normal, thickness);
+			for (const SceneFront* front : GetUppermost(fronts, 0, thickness))
 			{
-				const MeshRendererComponent* renderer = front.OnTriangle ? front.FrontEntity.TryGetComponent<MeshRendererComponent>() : nullptr;
+				const MeshRendererComponent* renderer = front->FrontEntity.TryGetComponent<MeshRendererComponent>();
 				const Ref<Mesh> mesh = renderer ? manager.GetAsset<Mesh>(renderer->Mesh) : nullptr;
-				if (!mesh || GetTiltDegrees(front.Normal, plane.Normal) >= c_NoTiltDegrees)
+				if (!mesh || GetTiltDegrees(front->Normal, plane.Normal) >= c_NoTiltDegrees)
 					continue;
-				const MaterialLook look = LookAt(manager, GetDrawnMaterial(*renderer, *mesh, front.Submesh));
+				const MaterialLook look = LookAt(manager, GetDrawnMaterial(*renderer, *mesh, front->Submesh));
 				if (look.Takes && !look.Loading && look.Roughness < roughest)
 					lowest = std::min(lowest.value_or(1.0f), look.Roughness);
 			}
@@ -885,17 +958,17 @@ namespace Strata
 			std::optional<SurfaceReport> worst;
 			std::optional<SurfaceReport> beside; // The nearest that lies beyond the Thickness
 			bool loading = false;
-			bool continues = false;
-			for (const SceneFront& front : SceneQuery::FindFronts(scene, places, plane.Normal, std::max(c_SearchDistance, component->Thickness)))
+			const std::vector<SceneFront> fronts = SceneQuery::FindFronts(scene, places, plane.Normal, std::max(c_SearchDistance, component->Thickness));
+			for (const SceneFront& front : fronts)
 			{
 				const MeshRendererComponent* renderer = front.FrontEntity.TryGetComponent<MeshRendererComponent>();
-				if (front.MeshMissing || !renderer || (front.Point >= inside && continues))
+				if (front.MeshMissing || !renderer || front.Point >= inside)
 					continue;
 				const Ref<Mesh> mesh = front.OnTriangle ? manager->GetAsset<Mesh>(renderer->Mesh) : nullptr;
 				if (!mesh)
 				{
 					// Its bounds stand in: they reach the plane where they are entered above its lower side.
-					loading = loading || (front.Point < inside && front.Height >= -component->Thickness);
+					loading = loading || front.Height >= -component->Thickness;
 					continue;
 				}
 				SurfaceReport found;
@@ -905,7 +978,7 @@ namespace Strata
 				found.TiltDegrees = GetTiltDegrees(front.Normal, plane.Normal);
 				if (std::abs(front.Height) >= component->Thickness)
 				{
-					if (front.Point < inside && !beside && !mesh->IsSkinned())
+					if (!beside && !mesh->IsSkinned())
 					{
 						found.Problem = SurfaceProblem::OffPlane;
 						beside = found;
@@ -913,11 +986,6 @@ namespace Strata
 					continue;
 				}
 				const MaterialLook look = LookAt(*manager, GetDrawnMaterial(*renderer, *mesh, front.Submesh));
-				if (front.Point >= inside)
-				{
-					continues = look.Takes && !look.Loading && look.Roughness < component->MaxRoughness && found.TiltDegrees <= c_WholeTiltDegrees;
-					continue;
-				}
 				found.Roughness = look.Roughness;
 				found.RoughnessMapped = look.RoughnessMapped;
 				found.Metallic = look.Metallic;
@@ -955,7 +1023,15 @@ namespace Strata
 			}
 			if (shown)
 			{
-				shown->Continues = continues;
+				for (const SceneFront* front : GetUppermost(fronts, inside, component->Thickness))
+				{
+					const MeshRendererComponent* renderer = front->FrontEntity.TryGetComponent<MeshRendererComponent>();
+					const Ref<Mesh> mesh = renderer ? manager->GetAsset<Mesh>(renderer->Mesh) : nullptr;
+					if (!mesh || GetTiltDegrees(front->Normal, plane.Normal) > c_WholeTiltDegrees)
+						continue;
+					const MaterialLook look = LookAt(*manager, GetDrawnMaterial(*renderer, *mesh, front->Submesh));
+					shown->Continues = shown->Continues || (look.Takes && !look.Loading && look.Roughness < component->MaxRoughness);
+				}
 				return *shown;
 			}
 			SurfaceReport report;
