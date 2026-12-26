@@ -145,7 +145,8 @@ namespace Strata
 		float FieldFade = 0.0f;            // Meters over which it fades to the fallback beyond that
 		// Re-injection runs (every bounce): High. Low bounces once: its field brightens the series of bounces to about 1.8 times
 		// High's (the Cornell box's ceiling, 165-235 nits per albedo against 89-142), though the gather's depth-moment visibility
-		// and its guard now keep bounced light outside a closed room out of its corners.
+		// and its guard now keep bounced light outside a closed room out of its corners. Its traced twin bounces on: exact rays leave a
+		// floor the sun does not reach to the second bounce, and it was black.
 		bool Bounces = false;
 		// The orphan rays' parent weight (RenderData::c_GIOrphanWeight; Include/GIMarch.slang's GetOrphanShare): High. Low has none:
 		// its coarse voxels hold thin walls so faintly that a ray marched on past its interval's end goes through them (the sealed
@@ -233,6 +234,9 @@ namespace Strata
 		// not jump; the field's history then covers at most c_GIHistoryJumpFrames jumps of its course
 		// (SceneRenderer::SettleGlobalIllumination).
 		bool LightJumped(const LightInputs& before, const LightInputs& after);
+		// The frames the histories of the probes in a lamp's reach keep while its color lies `change` (a share of the larger of the two)
+		// from what they hold: RenderData::c_GIHistoryLampFrames over it, within [c_GIHistoryMoverFrames, c_GIHistoryFrames].
+		float GetLampHistoryFrames(float change);
 		// The probe field's minimum corner around a camera: the nearest whole step of the layout's FieldSnap to the camera less
 		// half the field's extent, per axis, so the camera stays within half a step of the field's center.
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);

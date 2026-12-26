@@ -169,6 +169,7 @@ namespace Strata
 		{
 			// For a scene whose Post Process asks for global illumination (SceneRenderer::EnsureGlobalIlluminationResources): the
 			// layout's voxel clipmap (its sub-voxel cells included), probe cascades and field, the same at every output size. None at Off.
+			// A traced level counts as traced: a card without ray queries allocates its marched twin's, which is less (the row says so).
 			std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(settings.GlobalIllumination);
 			if (!layout)
 				return 0;
@@ -195,7 +196,9 @@ namespace Strata
 			{ "Reflections", true, "GPU.Reflections", &ReflectionsBytes },
 			{ "MotionBlurQuality", true, "GPU.MotionBlur", &MotionBlurBytes },
 			{ "ReflectionProbeResolution", true, "GPU.Reflections", &ReflectionProbeBytes }, // Conversions run in the reflections' stage
-			{ "GlobalIllumination", true, "GPU.RadianceCascades", &GlobalIlluminationBytes }, // The gather runs in GPU.Opaque (Ultra's near probes: a third of its cost)
+			// The gather runs in GPU.Opaque (Ultra's near probes: a third of its cost). A traced level also has the scene's structures
+			// kept (GPU.RayScene, GPU.RayCharacters; their memory is the scene's, not the view's: SceneRendererStats).
+			{ "GlobalIllumination", true, "GPU.RadianceCascades", &GlobalIlluminationBytes },
 			{ "EffectsDensity", true, "GPU.Effects", nullptr }, // Fewer particles in the same pools; simulated in GPU.EffectsSimulate, drawn in GPU.EffectsDraw
 			// The players' rows: comfort and preference, not cost.
 			{ "AntiAliasing", false, "", nullptr },                 // Its cost is the chosen method's (GPU.TAA or GPU.Post)
@@ -912,8 +915,9 @@ namespace Strata
 				"camera, from 3 m below it to 1.6 m above (slightly fewer blotches on near floors and walls, deeper contact shadows) for "
 				"about 67 MiB and 2.9 ms more; Off draws none. LowTraced, HighTraced and UltraTraced are the same three with their rays "
 				"traced against the scene itself, on graphics cards with ray tracing (on others they draw as Low, High and Ultra): brighter, "
-				"truer rooms, bounce light from lamps and characters and less GPU time, for about 45 MiB more at HighTraced; light from the "
-				"sun that turns or objects that move settles a little less smoothly.", EnumOptions(c_GlobalIlluminationNames),
+				"truer rooms, bounce light from lamps and characters and less GPU time, for about 45 MiB more at HighTraced (only where the "
+				"card traces) and the scene's ray tracing structures; light from the sun that turns or objects that move settles a little "
+				"less smoothly.", EnumOptions(c_GlobalIlluminationNames),
 				GlobalIlluminationLevelToString(high.GlobalIllumination)));
 			section.Fields.push_back(NumberField("EffectsDensity", "Effects density", "How many particles fire, smoke, sparks and dust make: 1 "
 				"makes all of them, 0.5 (Low) half, which saves GPU time where effects fill the screen; thin smoke and fire look sparser. "

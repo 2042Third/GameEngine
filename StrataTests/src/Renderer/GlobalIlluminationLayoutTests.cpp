@@ -231,7 +231,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			CHECK(traced.Cascades.size() == marched.Cascades.size());
 			CHECK(traced.Cascades.front().Grid == marched.Cascades.front().Grid);
 			CHECK(traced.NearProbes.Cascades.size() == marched.NearProbes.Cascades.size());
-			CHECK(traced.Bounces == marched.Bounces);
+			CHECK(traced.Bounces); // LowTraced's too: exact rays leave black what the sun does not reach
 			CHECK(traced.GetMemoryBytes() > marched.GetMemoryBytes());
 			// The march that stands in for the rays keeps its own intervals; the rays' are longer and join end to start.
 			for (size_t k = 0; k < traced.Cascades.size(); k++)
@@ -252,13 +252,15 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			}
 			// Without its rays' textures it holds what the marched layout holds.
 			traced.Rays = false;
+			traced.Bounces = marched.Bounces;
 			CHECK(traced.GetMemoryBytes() == marched.GetMemoryBytes());
 		}
 		// High: cascade 0's 92,160 probes of 64 rays, 8 bytes each, and their validity of the frame before; Ultra: the 75,712 of the
-		// finest near cascade too; Low: 11,520 probes, whose hits take no bounce.
+		// finest near cascade too; Low: 11,520 probes, their validity too, and the frame's faces, which Low's march keeps none of
+		// (48 bytes a probe instead of a texel).
 		CHECK(GetLayout(GlobalIlluminationLevel::HighTraced).GetMemoryBytes() == 244665968 + 47185920 + 368640);
 		CHECK(GetLayout(GlobalIlluminationLevel::UltraTraced).GetMemoryBytes() == 314751628 + 47185920 + 368640 + 38764544);
-		CHECK(GetLayout(GlobalIlluminationLevel::LowTraced).GetMemoryBytes() == 40563320 + 5898240);
+		CHECK(GetLayout(GlobalIlluminationLevel::LowTraced).GetMemoryBytes() == 40563320 + 5898240 + 46080 + 552960 - 8);
 	}
 
 	TEST_CASE("Directions and solid angles")
@@ -918,12 +920,33 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(clamped.y == 65408.0f);
 	}
 
-	TEST_CASE("High bounces on, Low once")
+	TEST_CASE("A lamp that changes less leaves the histories in its reach longer")
+	{
+		constexpr float c_Shortest = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
+		constexpr float c_Longest = static_cast<float>(RenderData::c_GIHistoryFrames);
+		CHECK(GlobalIllumination::GetLampHistoryFrames(0.0f) == c_Longest);
+		CHECK(GlobalIllumination::GetLampHistoryFrames(1e-6f) == c_Longest);
+		CHECK(GlobalIllumination::GetLampHistoryFrames(RenderData::c_GIHistoryLightJump) > 32.0f);
+		CHECK(GlobalIllumination::GetLampHistoryFrames(0.1f) == doctest::Approx(10.0f * RenderData::c_GIHistoryLampFrames));
+		CHECK(GlobalIllumination::GetLampHistoryFrames(1.0f) == c_Shortest); // Switched on or off
+		float previous = c_Longest;
+		for (float change = 0.0f; change <= 1.0f; change += 0.01f)
+		{
+			const float frames = GlobalIllumination::GetLampHistoryFrames(change);
+			CHECK(frames <= previous);
+			CHECK(frames >= c_Shortest);
+			previous = frames;
+		}
+	}
+
+	TEST_CASE("High bounces on, Low once but for its traced twin")
 	{
 		// Low's field brightens the series of bounces to about 1.8 times High's (the Cornell box with every bounce), so its
 		// re-injection stays off until Low's light matches High's.
 		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::High)->Bounces);
 		CHECK_FALSE(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::Low)->Bounces);
+		// Exact rays leave to the second bounce what the sun does not reach, so Low's traced twin bounces on.
+		CHECK(GlobalIllumination::ComputeLayout(GlobalIlluminationLevel::LowTraced)->Bounces);
 	}
 
 	TEST_CASE("High marches orphan rays, Low none")

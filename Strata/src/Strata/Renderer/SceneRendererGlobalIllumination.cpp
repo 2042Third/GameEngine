@@ -331,7 +331,7 @@ namespace Strata
 		for (glm::vec4& origin : moved.VoxelOrigin)
 			move(origin);
 		move(moved.NearOrigin);
-		moved.FieldCenter = glm::vec4(glm::vec3(center), 0.0f);
+		moved.FieldCenter = glm::vec4(glm::vec3(center), field.Constants.FieldCenter.w);
 		return moved;
 	}
 
@@ -820,7 +820,7 @@ namespace Strata
 		// Rays trace once every mesh in reach was met (as of the frame before): until then, and where they cannot be, the march stands in.
 		// The first frame of either starts the history and the bounces again: they see the world a little differently, and what a
 		// frame shows then depends on the frames of its own tracer alone.
-		gi.PlannedRays = gi.Layout.Rays && m_RayTracingScene && m_RayTracingScene->IsReady();
+		gi.PlannedRays = gi.Layout.Rays && !gi.RaysFailed && IsRaySceneReady();
 		gi.VoxelsShown = options.LightingView == SceneLightingView::Voxels;
 		const bool tracerChanged = gi.PlannedRays != gi.RayFrame;
 		const glm::i64vec3 fieldProbe = GlobalIllumination::GetFieldProbeIndex(gi.Layout, fieldMinimum);
@@ -863,6 +863,7 @@ namespace Strata
 		field = {};
 		field.FieldOrigin = constants.FieldOrigin;
 		field.FieldSize = glm::vec4(glm::vec3(firstCascade.Grid), work.Pending ? 0.0f : 1.0f);
+		field.FieldCenter.w = gi.PlannedRays ? 1.0f : 0.0f;
 		const float fieldReach = gi.Layout.FieldFullExtent.x + gi.Layout.FieldFade;
 		field.FieldFade = glm::vec4(fieldReach, gi.Layout.FieldFullExtent.y + gi.Layout.FieldFade, fieldReach, gi.Layout.FieldFade);
 		for (uint32_t level = 0; level < 3 && level < levels; level++)
@@ -944,10 +945,11 @@ namespace Strata
 		}
 		gi.HistoryRegionData.clear();
 		uint32_t regionsLeftOut = 0;
-		const auto addRegion = [&](const GlobalIlluminationResources::MoverBox& box)
+		// `share`: of a whole history that the probes there keep at most (GIHistoryRegion).
+		const auto addRegion = [&](const GlobalIlluminationResources::MoverBox& box, float share = 0.0f)
 		{
 			if (gi.HistoryRegionData.size() < RenderData::c_GIMaxHistoryRegions)
-				gi.HistoryRegionData.push_back({ glm::vec4(glm::vec3(box.Minimum - cameraPosition), 0.0f), glm::vec4(glm::vec3(box.Maximum - cameraPosition), 0.0f) });
+				gi.HistoryRegionData.push_back({ glm::vec4(glm::vec3(box.Minimum - cameraPosition), share), glm::vec4(glm::vec3(box.Maximum - cameraPosition), 0.0f) });
 			else
 				regionsLeftOut++;
 		};
@@ -983,10 +985,18 @@ namespace Strata
 			if (character.Box.StillFrames <= RenderData::c_GIHistoryMoverRestFrames)
 				addRegion(character.Box);
 		}
-		for (const GlobalIlluminationResources::MoverBox& box : gi.LeftCharacterBounds)
-			addRegion(box);
-		for (const GlobalIlluminationResources::MoverBox& box : gi.LampBounds)
-			addRegion(box);
+		for (const GlobalIlluminationResources::RayCharacter& character : gi.LeftCharacters)
+			addRegion(character.Box);
+		for (const GlobalIlluminationResources::RayLamp& lamp : gi.Lamps)
+		{
+			if (lamp.HistoryFrames <= 0.0f)
+				continue;
+			constexpr float c_Shortest = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
+			const float share = (lamp.HistoryFrames - c_Shortest) / (static_cast<float>(RenderData::c_GIHistoryFrames) - c_Shortest);
+			addRegion(lamp.Box, glm::clamp(share, 0.0f, 1.0f));
+			if (lamp.LeftHolds)
+				addRegion(lamp.Left);
+		}
 		for (const GlobalIlluminationResources::MoverBox& box : gi.HandedOverBounds)
 			addRegion(box);
 		m_Stats.GIHistoryRegions = static_cast<uint32_t>(gi.HistoryRegionData.size());
@@ -1021,14 +1031,21 @@ namespace Strata
 	{
 		GlobalIlluminationResources& gi = *m_GI;
 		gi.RaysChanged = false;
-		gi.LeftCharacterBounds.clear();
 		if (!gi.PlannedRays)
 		{
 			gi.Characters.clear();
-			gi.LampBounds.clear();
+			gi.LeftCharacters.clear();
+			gi.Lamps.clear();
 			gi.LampScene = 0;
+			gi.RaysWaited = false;
 			return;
 		}
+		// A material, a texture or a mesh that came since the scene was ready changes hits without a word: the light settles from
+		// the frame on in which the last of them is there.
+		const RaySceneStats& rayScene = m_RayTracingScene->GetStats();
+		const bool raysWait = rayScene.MeshesWaiting + rayScene.MaterialsWaiting + rayScene.TexturesWaiting > 0;
+		gi.RaysChanged = gi.RaysWaited && !raysWait;
+		gi.RaysWaited = raysWait;
 		const glm::dvec3 fieldMaximum = fieldMinimum + glm::dvec3(gi.Layout.FieldExtent);
 		const auto reachesField = [&](const GlobalIlluminationResources::MoverBox& box)
 		{
@@ -1037,15 +1054,25 @@ namespace Strata
 		// The characters the frame before met (this frame's are chosen after this), where they are now.
 		gi.PreviousCharacters.swap(gi.Characters);
 		gi.Characters.clear();
+		const auto findCharacter = [](const std::vector<GlobalIlluminationResources::RayCharacter>& list, uint32_t proxy) -> const GlobalIlluminationResources::RayCharacter*
+		{
+			const auto found = std::lower_bound(list.begin(), list.end(), proxy, [](const GlobalIlluminationResources::RayCharacter& other, uint32_t value) { return other.Proxy < value; });
+			return found != list.end() && found->Proxy == proxy ? &*found : nullptr;
+		};
+		// In the same pose at the same place.
+		const auto isStill = [](const GlobalIlluminationResources::RayCharacter& a, const GlobalIlluminationResources::RayCharacter& b)
+		{
+			return a.PaletteVersion == b.PaletteVersion && a.Transform == b.Transform;
+		};
 		for (const RenderData::RayCharacter& met : m_RayTracingScene->GetCharacters())
 		{
 			if (met.Proxy >= renderScene.GetProxyCapacity() || (renderScene.GetProxyFlags(met.Proxy) & RenderProxyFlags::Skin) == 0)
 				continue;
 			const AABB& bounds = renderScene.GetWorldBounds(met.Proxy);
-			GlobalIlluminationResources::RayCharacter character { met.Proxy, renderScene.GetPaletteVersion(met.Proxy), { glm::dvec3(bounds.Min), glm::dvec3(bounds.Max), 0 } };
-			const auto before = std::lower_bound(gi.PreviousCharacters.begin(), gi.PreviousCharacters.end(), met.Proxy,
-				[](const GlobalIlluminationResources::RayCharacter& other, uint32_t proxy) { return other.Proxy < proxy; });
-			const bool still = before != gi.PreviousCharacters.end() && before->Proxy == met.Proxy && before->PaletteVersion == character.PaletteVersion;
+			GlobalIlluminationResources::RayCharacter character { met.Proxy, renderScene.GetPaletteVersion(met.Proxy), renderScene.GetWorldTransform(met.Proxy),
+				{ glm::dvec3(bounds.Min), glm::dvec3(bounds.Max), 0 } };
+			const GlobalIlluminationResources::RayCharacter* before = findCharacter(gi.PreviousCharacters, met.Proxy);
+			const bool still = before && isStill(*before, character);
 			if (still)
 				character.Box.StillFrames = std::min(before->Box.StillFrames + 1, RenderData::c_GIHistoryMoverRestFrames + 1);
 			if (!reachesField(character.Box))
@@ -1053,40 +1080,46 @@ namespace Strata
 			gi.RaysChanged = gi.RaysChanged || !still;
 			gi.Characters.push_back(character);
 		}
-		// Where one was the frame before that moved on, or is gone.
+		// Where one was the frame before that moved on, or is gone. The places left earlier stay as long as a resting mover's does,
+		// but those the character still reaches, whose own region holds them.
+		const auto overlap = [](const GlobalIlluminationResources::MoverBox& a, const GlobalIlluminationResources::MoverBox& b)
+		{
+			return glm::all(glm::lessThanEqual(a.Minimum, b.Maximum)) && glm::all(glm::greaterThanEqual(a.Maximum, b.Minimum));
+		};
+		for (GlobalIlluminationResources::RayCharacter& left : gi.LeftCharacters)
+			left.Box.StillFrames++;
+		std::erase_if(gi.LeftCharacters, [&](const GlobalIlluminationResources::RayCharacter& left)
+		{
+			const GlobalIlluminationResources::RayCharacter* now = findCharacter(gi.Characters, left.Proxy);
+			return left.Box.StillFrames > RenderData::c_GIHistoryMoverRestFrames || (now && overlap(left.Box, now->Box));
+		});
 		for (const GlobalIlluminationResources::RayCharacter& before : gi.PreviousCharacters)
 		{
-			const auto now = std::lower_bound(gi.Characters.begin(), gi.Characters.end(), before.Proxy,
-				[](const GlobalIlluminationResources::RayCharacter& other, uint32_t proxy) { return other.Proxy < proxy; });
-			const bool gone = now == gi.Characters.end() || now->Proxy != before.Proxy;
-			if (gone || now->PaletteVersion != before.PaletteVersion)
-				gi.LeftCharacterBounds.push_back(before.Box);
-			gi.RaysChanged = gi.RaysChanged || gone;
+			const GlobalIlluminationResources::RayCharacter* now = findCharacter(gi.Characters, before.Proxy);
+			if (!now || !isStill(before, *now))
+			{
+				gi.LeftCharacters.push_back(before);
+				gi.LeftCharacters.back().Box.StillFrames = 0;
+			}
+			gi.RaysChanged = gi.RaysChanged || !now;
 		}
 
-		// The lights that changed, where they reached and where they reach now.
-		for (GlobalIlluminationResources::MoverBox& box : gi.LampBounds)
-			box.StillFrames++;
-		std::erase_if(gi.LampBounds, [](const GlobalIlluminationResources::MoverBox& box) { return box.StillFrames > RenderData::c_GIHistoryMoverRestFrames; });
+		// The lights that changed since the frame before join those followed already.
 		const RenderLights& lights = renderScene.GetLights();
 		const std::span<const RenderData::LightRecord> records = lights.GetRecords();
 		gi.LampChanges.clear();
 		if (gi.LampScene != renderScene.GetId() || !lights.GetChanges(gi.LampVersion, gi.LampChanges))
 		{
 			gi.LampRecords.assign(records.begin(), records.end());
-			gi.LampBounds.clear();
+			gi.Lamps.clear();
 			gi.RaysChanged = true;
 		}
-		const auto addLamp = [&](const RenderData::LightRecord& record)
+		const auto getColor = [](const RenderData::LightRecord& record) { return record.SpotAngles.z != 0.0f ? glm::vec3(record.Color) : glm::vec3(0.0f); };
+		const auto getReach = [](const RenderData::LightRecord& record)
 		{
 			const glm::dvec3 center(glm::vec3(record.Bounds));
 			const glm::dvec3 radius(static_cast<double>(record.Bounds.w));
-			const GlobalIlluminationResources::MoverBox box { center - radius, center + radius, 0 };
-			if (record.SpotAngles.z == 0.0f || !reachesField(box))
-				return;
-			gi.RaysChanged = true;
-			if (gi.LampBounds.size() < RenderData::c_GIMaxHistoryRegions)
-				gi.LampBounds.push_back(box);
+			return GlobalIlluminationResources::MoverBox { center - radius, center + radius, 0 };
 		};
 		std::sort(gi.LampChanges.begin(), gi.LampChanges.end());
 		gi.LampChanges.erase(std::unique(gi.LampChanges.begin(), gi.LampChanges.end()), gi.LampChanges.end());
@@ -1097,16 +1130,78 @@ namespace Strata
 				continue;
 			const RenderData::LightRecord before = gi.LampRecords[index];
 			const RenderData::LightRecord& now = records[index];
+			gi.LampRecords[index] = now;
 			// Plain floats without padding.
 			if (std::memcmp(&before, &now, sizeof(now)) == 0)
 				continue;
-			gi.LampRecords[index] = now;
-			addLamp(now);
-			if (before.Bounds != now.Bounds || now.SpotAngles.z == 0.0f)
-				addLamp(before);
+			// A record lights nothing where its light is not drawn.
+			const bool drawnBefore = before.SpotAngles.z != 0.0f;
+			const bool drawn = now.SpotAngles.z != 0.0f;
+			const GlobalIlluminationResources::MoverBox reachBefore = getReach(before);
+			const GlobalIlluminationResources::MoverBox reach = getReach(now);
+			if (!(drawnBefore && reachesField(reachBefore)) && !(drawn && reachesField(reach)))
+				continue;
+			auto lamp = std::lower_bound(gi.Lamps.begin(), gi.Lamps.end(), index, [](const GlobalIlluminationResources::RayLamp& other, uint32_t record) { return other.Record < record; });
+			if (lamp == gi.Lamps.end() || lamp->Record != index)
+			{
+				GlobalIlluminationResources::RayLamp followed;
+				followed.Record = index;
+				followed.Held = getColor(before);
+				lamp = gi.Lamps.insert(lamp, followed);
+			}
+			// Anything but its color: it moved, turned, came or went, and all of its light is another, here and where it was.
+			RenderData::LightRecord recolored = before;
+			recolored.Color = now.Color;
+			if (std::memcmp(&recolored, &now, sizeof(now)) != 0)
+			{
+				lamp->FollowFrames = RenderData::c_GIHistoryMoverRestFrames + 1;
+				if (drawnBefore && drawn && before.Bounds != now.Bounds)
+				{
+					lamp->Left = reachBefore;
+					lamp->LeftHolds = true;
+				}
+			}
+			lamp->Box = drawn ? reach : reachBefore;
 		}
 		gi.LampScene = renderScene.GetId();
 		gi.LampVersion = lights.GetVersion();
+
+		// How long the histories in reach of each are. One that moved, came or went shortens them as a mover does. One whose color
+		// changed shortens them by how far it lies from what they hold, which follows it as a running mean over those frames does: a
+		// flame that flickers about its brightness leaves a room's probes the frames their rays need, a fade is followed closely, and
+		// once the light stands still the histories take in what is left of the change as if it had come at once.
+		const auto getLargest = [](const glm::vec3& color) { return glm::max(color.x, glm::max(color.y, color.z)); };
+		for (GlobalIlluminationResources::RayLamp& lamp : gi.Lamps)
+		{
+			const glm::vec3 color = getColor(gi.LampRecords[lamp.Record]);
+			const bool changedNow = lamp.Box.StillFrames == 0;
+			const float largest = std::max(getLargest(color), getLargest(lamp.Held));
+			const float change = largest > 0.0f ? getLargest(glm::abs(color - lamp.Held)) / largest : 0.0f;
+			const bool differs = change >= RenderData::c_GIHistoryLightJump;
+			const bool stands = lamp.Box.StillFrames++ >= RenderData::c_GIHistoryMoverRestFrames;
+			if (lamp.FollowFrames == 0 && differs && stands)
+				lamp.FollowFrames = RenderData::c_GIHistoryMoverRestFrames + 1;
+			else if (lamp.FollowFrames == 0 && stands)
+				lamp.Done = true;
+			if (lamp.FollowFrames > 0)
+			{
+				gi.RaysChanged = gi.RaysChanged || changedNow || lamp.FollowFrames == RenderData::c_GIHistoryMoverRestFrames + 1;
+				lamp.HistoryFrames = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
+				lamp.Held = color;
+				lamp.FollowFrames--;
+				continue;
+			}
+			lamp.LeftHolds = false;
+			lamp.HistoryFrames = 0.0f;
+			// What it changes by less adds up, for Held stays.
+			if (differs)
+			{
+				gi.RaysChanged = gi.RaysChanged || changedNow;
+				lamp.HistoryFrames = GlobalIllumination::GetLampHistoryFrames(change);
+				lamp.Held += (color - lamp.Held) / lamp.HistoryFrames;
+			}
+		}
+		std::erase_if(gi.Lamps, [](const GlobalIlluminationResources::RayLamp& lamp) { return lamp.Done; });
 	}
 
 	void SceneRenderer::SettleGlobalIllumination(const RenderData::FrameConstants& frame)
@@ -1175,9 +1270,9 @@ namespace Strata
 		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
 		const bool bouncesSettled = !bounces || gi.StableFrames >= settleFrames + RenderData::c_GIHistorySettleFrames;
 		const bool historySettled = gi.HistoryFrames >= RenderData::c_GIHistorySettleFrames && gi.StableInputFrames >= RenderData::c_GIHistorySettleFrames;
-		// Rays that wait for the scene's structures start the history again when they come.
-		const bool tracerSettled = gi.PlannedRays || !gi.Layout.Rays || m_RayTracingFailed;
-		if (!bouncesSettled || !historySettled || !tracerSettled)
+		// Rays that wait for the scene's structures start the history again when they come, and what loads yet changes what they hit.
+		m_Stats.GlobalIlluminationWaitsForRays = gi.Layout.Rays && !m_RayTracingFailed && !gi.RaysFailed && (!gi.PlannedRays || gi.RaysWaited);
+		if (!bouncesSettled || !historySettled || m_Stats.GlobalIlluminationWaitsForRays)
 			m_Stats.GlobalIlluminationSettled = false;
 	}
 
@@ -1467,11 +1562,36 @@ namespace Strata
 		return RecordGlobalIlluminationLight(commandList);
 	}
 
+	void SceneRenderer::BindGlobalIlluminationRays()
+	{
+		GlobalIlluminationResources& gi = *m_GI;
+		if (!gi.Layout.Rays || gi.RaysBound)
+			return;
+		if (gi.RaysPause > 0)
+		{
+			gi.RaysPause--;
+			return;
+		}
+		gi.RaysBound = MakeGlobalIlluminationRaySets();
+		if (gi.RaysBound)
+		{
+			gi.RaysFailed = false;
+			return;
+		}
+		// The march stands in, and the log says why: once, however often it is tried again (from nothing).
+		if (!gi.RaysFailed)
+			m_Errors.Report("failed to create the pipelines or bindings of global illumination's rays; it marches through its voxels");
+		gi.RaysFailed = true;
+		gi.RaysPause = c_RayTracingPauseFrames;
+		for (GlobalIlluminationResources::Pass* pass : gi.GetRayPasses())
+			*pass = {};
+	}
+
 	bool SceneRenderer::MakeGlobalIlluminationRaySets()
 	{
 		GlobalIlluminationResources& gi = *m_GI;
-		if (!gi.Layout.Rays)
-			return true;
+		if (m_RayTracingRefusal == RayTracingRefusal::GlobalIllumination)
+			return false;
 		if (!m_RayTracingPrograms)
 			m_RayTracingPrograms = RayTracingPrograms::Create(m_Device);
 		if (!m_RayTracingPrograms)
@@ -1663,6 +1783,9 @@ namespace Strata
 			};
 			for (GlobalIlluminationResources::Pass* pass : gi.GetLightPasses())
 				pass->Sets.clear();
+			for (GlobalIlluminationResources::Pass* pass : gi.GetRayPasses())
+				pass->Sets.clear();
+			gi.RaysBound = false;
 			for (uint32_t level = 0; level < levels; level++)
 			{
 				nvrhi::BindingSetDesc desc = common(false);
@@ -1780,7 +1903,6 @@ namespace Strata
 				nearReduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
 				makeSet(gi.NearReduce, nearReduce, gi.Layout.Cells ? "GI/FieldReduceNearCells.comp" : "GI/FieldReduceNear.comp");
 			}
-			created = MakeGlobalIlluminationRaySets() && created;
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;
 			if (!created)
@@ -1791,7 +1913,8 @@ namespace Strata
 		}
 
 		// The rays against the scene's triangles, or the march through the voxels.
-		const bool rays = gi.PlannedRays && m_RayTracingFrame && m_RayTracingScene->IsReady();
+		BindGlobalIlluminationRays();
+		const bool rays = gi.PlannedRays && gi.RaysBound && m_RayTracingFrame && IsRaySceneReady();
 		gi.RayFrame = rays;
 		m_Stats.GlobalIlluminationRays = rays;
 
@@ -1870,9 +1993,13 @@ namespace Strata
 			dispatchRays(gi.March, k - 1, layout.Cascades[k], parameters(k));
 		const glm::uvec3 grid = layout.Cascades.front().Grid;
 		dispatch(rays ? gi.TracedReduce : gi.Reduce, 0, parameters(0), grid.x, grid.y, grid.z);
-		gi.FieldRender = m_RenderCount + 1; // The next frame may read this field (re-injection)
+		// The next frame may read this field (re-injection), but where it holds both tracers' light: its history goes on from the
+		// other's, for the frame was planned for that.
+		gi.FieldRender = rays == gi.PlannedRays ? m_RenderCount + 1 : 0;
 		// The near cascades (after the field's, whose top cascade the last near one continues into): their validity, their weights
-		// over their parents, their rays top down, and the finest's into its own field.
+		// over their parents, their rays top down, and the finest's into its own field. Their rays' hits take the bounces from this
+		// frame's field, one bounce ahead of the field's own, at the places of the frame before: the slab of probes a scroll brought in
+		// since lies past where the field's weight ends (ST_GI_FIELD's fade), so none of its light comes from the wrong side.
 		const std::vector<ProbeCascadeLayout>& nearCascades = layout.NearProbes.Cascades;
 		if (gi.NearFrame && gi.NearReduce.Sets.size() == 1)
 		{

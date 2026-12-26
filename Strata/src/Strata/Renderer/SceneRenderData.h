@@ -1142,6 +1142,10 @@ namespace Strata
 		// hold the light where it stands before their histories grow again. So does one handed over to the static layer at
 		// the end of its rest, after the fades (SceneRenderer::PrepareGlobalIllumination).
 		constexpr uint32_t c_GIHistoryMoverRestFrames = 8;
+		// A lamp that changes its color by a share c of it keeps c_GIHistoryLampFrames / c frames in the histories within its reach
+		// (traced GI alone: GlobalIllumination::GetLampHistoryFrames): a flame flickering by a tenth twenty, a lamp fading by a
+		// hundredth a frame fourteen.
+		constexpr float c_GIHistoryLampFrames = 2.0f;
 		constexpr glm::vec2 c_GIHistoryMoverReach { 2.0f, 6.0f };
 		constexpr uint32_t c_GIHistoryOutputFrames = 3;
 		constexpr float c_GIHistoryMoverNoise = 0.1f;
@@ -1276,11 +1280,13 @@ namespace Strata
 		static_assert(sizeof(GlobalIlluminationConstants) == c_GIMaxVoxelLevels * 80 + 32 + 32 + 16 + 32 + 16 + 48 + 16 + 16 + 16 + 64 + 16 + 16 + 64);
 
 		// A box a mover left or reached since the frame before (a moving proxy's bounds there and here), camera-relative:
-		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp).
+		// the field's history is short around it (c_GIHistoryMoverNoise, c_GIHistoryMoverFrames; GI/FieldReduce.comp). Traced GI
+		// has them for characters and lamps too, those with a share of a whole history that stays (a lamp's flicker: Minimum.w; 0
+		// for what moves).
 		struct GIHistoryRegion
 		{
-			glm::vec4 Minimum; // xyz (m); w unused
-			glm::vec4 Maximum;
+			glm::vec4 Minimum; // xyz (m); w: the share, which only the traced passes read
+			glm::vec4 Maximum; // xyz (m); w unused
 		};
 		static_assert(sizeof(GIHistoryRegion) == 32);
 
@@ -1322,7 +1328,7 @@ namespace Strata
 			glm::vec4 VoxelDimensions;    // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light (GlobalIlluminationSettings::GapLight)
 			glm::ivec4 FieldTexel;        // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when drawn points take the never-black floor (GlobalIlluminationSettings::NeverBlack)
 			// xyz: the camera the field follows, camera-relative: 0, but in a mirrored view, which is lit by the field of the view it
-			// belongs to (SceneRenderer::MoveField); w unused
+			// belongs to (SceneRenderer::MoveField); w: 1 when the probes' rays were traced against the triangles
 			glm::vec4 FieldCenter;
 			// The near probes (GlobalIlluminationLayout::NearProbes), which the gather reads where they reach and the field beyond:
 			glm::vec4 NearOrigin;         // xyz: their grid's minimum corner, camera-relative (near probe i at + (i + 0.5) spacings); w: their spacing

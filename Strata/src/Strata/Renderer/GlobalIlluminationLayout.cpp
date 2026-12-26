@@ -233,7 +233,9 @@ namespace Strata
 			// and the fade. High's holds 8.8 m.
 			layout.FieldFullExtent = high ? glm::vec2(7.5f, 5.5f) : glm::vec2(7.0f, 2.8f);
 			layout.FieldFade = 2.0f;
-			layout.Bounces = high;
+			// Low's march takes one bounce, which its coarse voxels' light hides the lack of; rays that meet the triangles leave what the
+			// sun does not reach dark without more.
+			layout.Bounces = high || traced;
 			layout.Cells = true;
 			layout.Rays = traced;
 			layout.OrphanWeight = high || traced ? RenderData::c_GIOrphanWeight : 0.0f;
@@ -406,6 +408,13 @@ namespace Strata
 		bool LightJumped(const LightInputs& before, const LightInputs& after)
 		{
 			return GetLightChange(before, after) > 1.0f;
+		}
+
+		float GetLampHistoryFrames(float change)
+		{
+			constexpr float c_Shortest = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
+			constexpr float c_Longest = static_cast<float>(RenderData::c_GIHistoryFrames);
+			return change > 0.0f ? std::clamp(RenderData::c_GIHistoryLampFrames / change, c_Shortest, c_Longest) : c_Longest;
 		}
 
 		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum)

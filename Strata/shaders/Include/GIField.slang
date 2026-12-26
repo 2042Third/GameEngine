@@ -25,7 +25,8 @@ struct GIFieldConstants
 	float4 VoxelDimensions;      // xyz: voxels per axis; w: 1 when drawn points in gaps the voxels close take the gap's light
 	int4 FieldTexel;             // xyz: the field's textures hold probe i at texel (i + FieldTexel) mod the grid (toroidal); w: 1 when
 	                             // drawn points take the never-black floor (ApplyNeverBlack)
-	float4 FieldCenter;          // xyz: the camera the field follows, camera-relative (0, but in a mirrored view)
+	float4 FieldCenter;          // xyz: the camera the field follows, camera-relative (0, but in a mirrored view); w: 1 when its probes' rays
+	                             // were traced against the triangles
 #ifdef ST_GI_FIELD_NEAR_PROBES
 	float4 NearOrigin;           // The near probes: xyz their grid's minimum corner, camera-relative; w their spacing
 	float4 NearSize;             // xyz: the near probes per axis; w: 1 when they are used this frame

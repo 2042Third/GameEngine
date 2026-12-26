@@ -908,6 +908,9 @@ namespace Strata
 		bool GlobalIlluminationPending = false;
 		bool GlobalIlluminationSettled = true;
 		bool GlobalIlluminationRays = false; // Its rays were traced against the scene's triangles this frame, not marched through the voxels
+		// Its light changes yet without a change of the scene, so it is not settled: a traced level marches until the scene's structures
+		// are built, or traces while meshes, materials or textures its rays meet are loading. False where rays cannot be traced.
+		bool GlobalIlluminationWaitsForRays = false;
 		// The frame's forward passes drew with the shaders that read global illumination's field (PipelineKey::Field): the field
 		// was joined into the image, or one of its views showed. False in every other frame, the pending ones too: those draw
 		// with shaders that hold nothing of the field.
@@ -1421,6 +1424,17 @@ namespace Strata
 
 		// The scene as rays meet it, of the latest frame that traced; null after a frame that did not.
 		const RayTracingScene* GetRayTracingScene() const { return m_RayTracingScene.get(); }
+		// While set, the ray tracing scene's structures stay unready, or the scene, or what global illumination traces it with, cannot
+		// be made, as on a device out of memory: tests of what stands in for the rays (GeometryPool::SetTablesUnavailable does the
+		// same for the geometry's tables).
+		enum class RayTracingRefusal
+		{
+			None,
+			Structures,
+			Scene,
+			GlobalIllumination
+		};
+		void SetRayTracingRefusal(RayTracingRefusal refusal) { m_RayTracingRefusal = refusal; }
 		// The latest frame's SceneRenderOptions::RayTracing::Queries: a RenderData::RayQueryResult each (null without queries).
 		nvrhi::IBuffer* GetRayQueryResults() const { return m_RayQueryResults; }
 		// What the last frame drew: its batches and draw lists, which hold the index of every drawn instance
@@ -2596,6 +2610,8 @@ namespace Strata
 		// Ray tracing (SceneRendererRayTracing.cpp). Whether anything in the frame traces, and how far and how finely: what traces adds
 		// what it needs here.
 		std::optional<RaySceneSettings> GetRayTracingSettings(const SceneRenderOptions& options) const;
+		// Every mesh in reach was met, as of the latest frame that traced (RayTracingScene::IsReady).
+		bool IsRaySceneReady() const;
 		// Records the scene as rays meet it, after the frame's uploads and before its passes, when something asked for it
 		// (m_RayTracingFrame), and the caller's queries; lets go of all of it otherwise.
 		void PrepareRayTracing(const RenderScene& renderScene, const SceneCamera& camera, const SceneRenderOptions& options, nvrhi::ICommandList* commandList,
@@ -2700,7 +2716,9 @@ namespace Strata
 		// The GI's light (GPU.RadianceCascades after the voxelization): injection, probes, cascades, the field. False (reported) when
 		// its pipelines or bindings could not be made.
 		bool RecordGlobalIlluminationLight(nvrhi::ICommandList* commandList);
-		// The binding sets and pipelines of the rays against the scene's triangles (a layout with GlobalIlluminationLayout::Rays; else none).
+		// The binding sets and pipelines of the rays against the scene's triangles (a layout with GlobalIlluminationLayout::Rays): made
+		// when they are not there, and again c_RayTracingPauseFrames frames after they could not be.
+		void BindGlobalIlluminationRays();
 		bool MakeGlobalIlluminationRaySets();
 		void SubmitGlobalIlluminationReadback();
 		void ResolveGlobalIlluminationCounters(bool wait);
@@ -3790,6 +3808,10 @@ namespace Strata
 		bool m_RayTracingFrame = false; // The frame has the scene ready to trace
 		uint32_t m_RayTracingPause = 0; // Frames without rays before a scene that could not be made is tried again
 		bool m_RayTracingFailed = false; // It could not be made the last time, which the log says once
+		// After a failure (memory, most likely) the frames go on without rays for a while: making the whole scene again every frame
+		// would cost the most exactly when there is the least.
+		static constexpr uint32_t c_RayTracingPauseFrames = 120;
+		RayTracingRefusal m_RayTracingRefusal = RayTracingRefusal::None;
 		// The path-traced view (SceneRendererPathTracing.cpp): its image and samples, made by the first frame that traces paths and
 		// let go by the first that does not; the pipelines are kept.
 		struct PathTracingState

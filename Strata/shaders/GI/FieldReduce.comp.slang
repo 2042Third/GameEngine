@@ -91,7 +91,7 @@ Texture3D<float4> u_Validity : register(t57);
 // them): a probe near one keeps a short history.
 struct GIHistoryRegion
 {
-	float4 Minimum;
+	float4 Minimum; // w: the share of a whole history that stays (a lamp that flickers), which only traced probes read
 	float4 Maximum;
 };
 StructuredBuffer<GIHistoryRegion> u_HistoryRegions : register(t61);
@@ -155,7 +155,8 @@ groupshared float s_DrawnLuminance[6];
 // near) what is drawn eases over a few frames instead of showing one frame's directions alone; 1 where the history starts
 // (nothing to ease from) and while the bounces build up.
 groupshared float s_OutputWeight;
-// The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike).
+// The distance from the probe to the nearest region where something moves (asuint of a float >= 0: uints order alike). Traced
+// probes: the least share of a whole history a region leaves it (GetRegionShare).
 groupshared uint s_RegionDistance;
 
 // The history's arithmetic is `precise` and written out (no dot, lerp or smoothstep, which `precise` does not reach into): the
@@ -172,6 +173,17 @@ float PreciseSmoothstep(float edge0, float edge1, float x)
 	precise float smoothed = t * t * (3.0 - 2.0 * t);
 	return smoothed;
 }
+
+#ifdef ST_GI_TRACED
+// The share of a whole history a region leaves a probe `distance` meters from it: the region's own (GIHistoryRegion::Minimum.w) within
+// ST_GI_HISTORY_MOVER_REACH.x of cascade 0's spacings, all of it from .y on.
+float GetRegionShare(float distance, float share)
+{
+	precise float far = PreciseSmoothstep(ST_GI_HISTORY_MOVER_REACH.x * u_GI.FieldOrigin.w, ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w, distance);
+	precise float left = far + (1.0 - far) * share;
+	return left;
+}
+#endif
 
 // The weight this frame's light takes in a probe's history (1: it starts again), and the history's state updated, per face of
 // the probe (decided on the faces' luminance). `frames` the frames the history accumulated (0: none to go on from; at most
@@ -397,6 +409,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			GIHistoryRegion box = u_HistoryRegions[region];
 			float3 outside = max(max(box.Minimum.xyz - position, position - box.Maximum.xyz), float3(0.0, 0.0, 0.0));
 			precise float distance = sqrt((outside.x * outside.x + outside.y * outside.y) + outside.z * outside.z);
+#ifdef ST_GI_TRACED
+			distance = GetRegionShare(distance, box.Minimum.w);
+#endif
 			nearest = min(nearest, distance);
 		}
 		InterlockedMin(s_RegionDistance, asuint(nearest));
@@ -609,7 +624,9 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 				}
 				precise float ratio = spread / ST_GI_HISTORY_MOVER_NOISE;
 				precise float needed = clamp(ratio * ratio, ST_GI_HISTORY_MOVER_FRAMES, longest);
-#ifdef ST_GI_NEAR_PASS
+#ifdef ST_GI_TRACED
+				precise float near = min(asfloat(s_RegionDistance), 1.0);
+#elif defined(ST_GI_NEAR_PASS)
 				// A mover's reach is in cascade 0's spacings for the near probes too (the same meters).
 				precise float near = PreciseSmoothstep(ST_GI_HISTORY_MOVER_REACH.x * u_GI.FieldOrigin.w, ST_GI_HISTORY_MOVER_REACH.y * u_GI.FieldOrigin.w,
 					asfloat(s_RegionDistance));
