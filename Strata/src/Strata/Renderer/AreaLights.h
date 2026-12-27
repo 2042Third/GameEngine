@@ -43,9 +43,11 @@ namespace Strata::AreaLights
 	// the vector and the normal * 0.5 + 0.5, the length).
 	constexpr uint32_t c_TermsLayer = 1;
 
-	// Include/PBR.slang's constants the shading uses: the roughness under which no lobe is evaluated, and the clear coat's F0.
+	// Include/PBR.slang's constants the shading uses: the roughness under which no lobe is evaluated, the clear coat's F0, and where
+	// a normal map's bumps begin to lose a light (GetBumpShare).
 	constexpr float c_MinRoughness = 0.045f;
 	constexpr float c_ClearcoatF0 = 0.04f;
+	constexpr float c_BumpLightStart = 0.25f;
 
 	// A layer's values, texel after texel, row by row (c_TableSize * c_TableSize * c_TableChannels floats: what a texture of
 	// the layer is filled with). Empty for a layer the tables do not have.
@@ -159,11 +161,17 @@ namespace Strata::AreaLights
 	// window local lights fade with, without the inverse square: the form factor holds the distance already).
 	float GetRangeWindow(const glm::vec3& position, const AreaLight& light);
 
+	// The share of the light a normal map's bump gets where the surface that carries it turns from the light, by how high the
+	// light's highest corner stands over the surface's plane and over the bump's (Include/PBR.slang's GetBumpShare): 0 for a light
+	// wholly under the surface's horizon, 1 for a bump whose normal is the surface's.
+	float GetBumpShare(const glm::vec3& position, const glm::vec3& vertexNormal, const glm::vec3& normal, const AreaLight& light);
+
 	// What the shading reads of a surface (the shaders' SurfaceData) and of its clear coat (ClearcoatData).
 	struct Surface
 	{
 		glm::vec3 Position = glm::vec3(0.0f);
 		glm::vec3 Normal = glm::vec3(0.0f, 0.0f, 1.0f);
+		glm::vec3 VertexNormal = glm::vec3(0.0f, 0.0f, 1.0f); // Normal without the normal map
 		glm::vec3 View = glm::vec3(0.0f, 0.0f, 1.0f);  // Surface to viewer, unit
 		glm::vec3 Albedo = glm::vec3(1.0f);
 		float Metallic = 0.0f;
@@ -187,6 +195,7 @@ namespace Strata::AreaLights
 	//   Specular: SpecularFraction * Es * SpecularEnergy * specularWeight.
 	//   Under a coat the two lose what the coat reflects, Strength * (c_ClearcoatF0 coatDFG.x + coatDFG.y) * its
 	//   SpecularEnergy, and the coat adds its own lobe's share times that reflectance and specularWeight.
+	//   What the surface and the coat get each is multiplied by GetBumpShare for its own normal.
 	// A `specularWeight` of 0 (a reflection probe's capture) evaluates no specular lobe.
 	glm::vec3 Shade(const Surface& surface, const Coat& coat, const glm::vec2& coatDFG, const glm::vec2& dfg, float diffuseWeight, const AreaLight& light,
 		float specularWeight);

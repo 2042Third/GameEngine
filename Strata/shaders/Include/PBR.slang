@@ -125,10 +125,26 @@ float GetHorizonFade(float3 reflected, float3 geometricNormal)
 	return fade * fade;
 }
 
+// The light a normal map's bumps get where the face that carries them turns from it. A bump facing a light that stands behind its
+// face is hidden by the face itself, which the shadow maps cannot be asked near its horizon: their normal offset lifts the place
+// they look up out of the face's own shadow. So the light goes out as the face turns from it: over the last of its way, while the
+// face gets less than c_BumpLightStart of what the bump gets, so that a low sun still draws a ground's relief. A surface whose normal
+// is its face's keeps all its light: this is exactly 1 there.
+static const float c_BumpLightStart = 0.25;
+
+// The share of a light that a bump gets, from the cosines between the light's direction and the face's normal (the vertices', without
+// the normal map) and the bump's.
+float GetBumpShare(float faceCosine, float bumpCosine)
+{
+	float share = clamp(faceCosine / (c_BumpLightStart * max(bumpCosine, 1e-4)), 0.0, 1.0);
+	return share * share * (3.0 - 2.0 * share);
+}
+
 struct SurfaceData
 {
 	float3 Position;
 	float3 Normal;
+	float3 VertexNormal; // The vertices', facing the viewer: Normal without the normal map (GetBumpShare)
 	float3 View;        // Surface to camera, normalized
 	float3 Albedo;
 	float Alpha;
@@ -169,7 +185,7 @@ float3 EvaluateLightWeighted(SurfaceData surface, float3 lightDirection, float3 
 	// Diffuse keeps 1 - F: the compensated light leaves a dielectric's specular under 0.5% brighter, below what the diffuse
 	// lobe's approximation already is off by.
 	float3 diffuse = (1.0 - F) * (1.0 - surface.Metallic) * surface.Albedo * INV_PI * diffuseWeight;
-	return (diffuse + specular * specularWeight) * radiance * NoL;
+	return (diffuse + specular * specularWeight) * radiance * NoL * GetBumpShare(dot(surface.VertexNormal, lightDirection), NoL);
 }
 
 // Radiance reflected toward the viewer from light arriving along `lightDirection` (surface to light) with the
@@ -200,8 +216,8 @@ float ClearcoatFresnel(ClearcoatData coat, float cosine)
 
 // Radiance the coat reflects toward the viewer (`view`, surface to camera) from light arriving along `lightDirection`; with
 // `baseWeight` what of that light passes the coat to the base (1 - the coat's Fresnel at the half vector). `sourceAlpha2` widens
-// the coat's highlight for the source's size, as EvaluateLightWeighted's.
-float3 EvaluateClearcoat(ClearcoatData coat, float3 view, float3 lightDirection, float3 radiance, float sourceAlpha2, out float baseWeight)
+// the coat's highlight for the source's size, as EvaluateLightWeighted's; `vertexNormal` is the surface's (SurfaceData::VertexNormal).
+float3 EvaluateClearcoat(ClearcoatData coat, float3 vertexNormal, float3 view, float3 lightDirection, float3 radiance, float sourceAlpha2, out float baseWeight)
 {
 	float3 H = normalize(view + lightDirection);
 	float fresnel = ClearcoatFresnel(coat, dot(view, H));
@@ -213,7 +229,8 @@ float3 EvaluateClearcoat(ClearcoatData coat, float3 view, float3 lightDirection,
 	float NoH = clamp(dot(coat.Normal, H), 0.0, 1.0);
 	float roughness = max(coat.Roughness, c_MinRoughness);
 	float alpha = roughness * roughness;
-	return DistributionGGX(NoH, GetLobeAlpha(alpha, sourceAlpha2)) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * fresnel * coat.SpecularEnergy * radiance * NoL;
+	return DistributionGGX(NoH, GetLobeAlpha(alpha, sourceAlpha2)) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * fresnel * coat.SpecularEnergy * radiance * NoL
+		* GetBumpShare(dot(vertexNormal, lightDirection), NoL);
 }
 
 // Smooth distance falloff for punctual lights: inverse square, windowed to reach zero at the range.

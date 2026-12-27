@@ -312,6 +312,15 @@ AreaLight LoadAreaLight(LightData light, LightShape shape)
 	return area;
 }
 
+// GetBumpShare for a rect light: by how high its highest corner stands over the face's plane and over the bump's.
+float GetAreaBumpShare(float3 position, float3 vertexNormal, float3 normal, AreaLight light)
+{
+	float3 toCenter = light.Center - position;
+	float overFace = dot(toCenter, vertexNormal) + abs(dot(light.AxisX, vertexNormal)) + abs(dot(light.AxisY, vertexNormal));
+	float overBump = dot(toCenter, normal) + abs(dot(light.AxisX, normal)) + abs(dot(light.AxisY, normal));
+	return GetBumpShare(overFace, overBump);
+}
+
 // The radiance a surface reflects toward the viewer from the light, unshadowed, faded by the light's range (AreaLights::Shade):
 // 0 behind a one-sided light, on its plane and out of its range. Diffuse gets what the specular lobe reflects not (as image
 // light's), the highlight is the lobe's covered share times its reflectance and compensation, and a clear coat covers both by
@@ -332,12 +341,16 @@ float3 ShadeAreaLight(SurfaceData surface, ClearcoatData coat, float2 coatDFG, f
 		float fraction = AreaSpecularFraction(surface.Position, surface.Normal, surface.View, surface.Roughness, light);
 		result += reflectance * surface.SpecularEnergy * (fraction * specularWeight);
 	}
+	result *= GetAreaBumpShare(surface.Position, surface.VertexNormal, surface.Normal, light);
 	if (coat.Strength > 0.0)
 	{
 		float coatReflectance = coat.Strength * (c_ClearcoatF0 * coatDFG.x + coatDFG.y) * coat.SpecularEnergy;
 		result *= 1.0 - coatReflectance;
 		if (specularWeight > 0.0)
-			result += float3(AreaSpecularFraction(surface.Position, coat.Normal, surface.View, coat.Roughness, light) * coatReflectance * specularWeight);
+		{
+			result += float3(AreaSpecularFraction(surface.Position, coat.Normal, surface.View, coat.Roughness, light) * coatReflectance * specularWeight
+				* GetAreaBumpShare(surface.Position, surface.VertexNormal, coat.Normal, light));
+		}
 	}
 	return light.Radiance * (result * window);
 }

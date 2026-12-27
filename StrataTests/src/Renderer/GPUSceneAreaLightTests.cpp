@@ -190,6 +190,7 @@ namespace
 		AreaLights::Surface surface;
 		surface.Position = glm::vec3(relative);
 		surface.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+		surface.VertexNormal = surface.Normal;
 		surface.View = view.Camera->Orthographic ? glm::normalize(glm::vec3(glm::inverse(view.Camera->View)[2])) : glm::vec3(glm::normalize(-relative));
 		surface.Albedo = material.Albedo;
 		surface.Metallic = material.Metallic;

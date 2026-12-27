@@ -186,7 +186,7 @@ float3 LightSurface(SurfaceData surface, ClearcoatData coat, float diffuseWeight
 	if (coat.Strength > 0.0)
 	{
 		float baseWeight;
-		float3 coatLight = EvaluateClearcoat(coat, surface.View, lightDirection, radiance, sourceAlpha2, baseWeight);
+		float3 coatLight = EvaluateClearcoat(coat, surface.VertexNormal, surface.View, lightDirection, radiance, sourceAlpha2, baseWeight);
 		// The coat's highlight is specular light: the diffuse view keeps only what reaches the base.
 		if (lightingView == ST_LIGHTING_VIEW_DIFFUSE)
 			light = light * baseWeight;
@@ -317,6 +317,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	SurfaceData surface;
 	surface.Position = v_RelativePosition;
 	surface.Normal = shadingNormal;
+	surface.VertexNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
 	surface.View = GetViewVector(v_RelativePosition);
 	surface.Albedo = albedo;
 	surface.Alpha = baseAlpha;
@@ -351,8 +352,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 		{
 #ifdef ST_FORWARD_TRANSPARENT
 			// Transparent surfaces are not in the prepass: the same filter, per pixel (no blur, no contact shadows).
-			float3 geometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-			shadow = SampleDirectionalShadow(v_RelativePosition, geometricNormal, viewDepth, st_FragCoord.xy);
+			shadow = SampleDirectionalShadow(v_RelativePosition, surface.VertexNormal, viewDepth, st_FragCoord.xy);
 #else
 			float encoded = u_ScreenShadows.Load(int3(int2(st_FragCoord.xy), 0)).r;
 			shadow = encoded * encoded;
@@ -368,7 +368,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	{
 		SurfaceData lampSurface = surface;
 #ifndef ST_FORWARD_TRANSPARENT
-		lampSurface.SpecularEnergy *= 1.0 - GetMirroredHighlight(surface.Position, normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0), surface.Roughness);
+		lampSurface.SpecularEnergy *= 1.0 - GetMirroredHighlight(surface.Position, surface.VertexNormal, surface.Roughness);
 #endif
 		uint clusterBase = GetClusterIndex(st_FragCoord.xy, viewDepth) * GetClusterStride();
 		uint clusterLights = min(u_ClusterLights[clusterBase], u_Frame.ClusterGrid.w);
@@ -402,8 +402,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 				if (areaSlot > 0u && any((areaColor > float3(0.0))))
 				{
 #ifdef ST_FORWARD_TRANSPARENT
-					float3 areaNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-					areaColor *= SampleAreaLightShadow(areaSlot - 1u, surface.Position, areaNormal, st_FragCoord.xy, area);
+					areaColor *= SampleAreaLightShadow(areaSlot - 1u, surface.Position, surface.VertexNormal, st_FragCoord.xy, area);
 #else
 					uint maskLayer = uint(light.SpotAngles.w + 0.5);
 					if (maskLayer > 0u)
@@ -429,9 +428,9 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 			if (attenuation <= 0.0)
 				continue;
 			float3 lightDirection = normalize(toLight);
-			// A light behind the surface adds nothing without a clear coat (EvaluateLightWeighted returns 0 for N.L <= 0, also
-			// for glass): skipped before its shadow's taps.
-			if (coat.Strength <= 0.0 && dot(surface.Normal, lightDirection) <= 0.0)
+			// A light behind the face adds nothing (GetBumpShare), nor one behind the bump without a clear coat
+			// (EvaluateLightWeighted returns 0 for N.L <= 0, also for glass): skipped before its shadow's taps.
+			if (dot(surface.VertexNormal, lightDirection) <= 0.0 || (coat.Strength <= 0.0 && dot(surface.Normal, lightDirection) <= 0.0))
 				continue;
 			// A shadowed light's slot plus one (SceneRenderer's local shadows). Opaque surfaces take a soft light's shadow from its
 			// mask (the soft filter, blurred), as the sun's.
@@ -448,8 +447,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 				else
 #endif
 				{
-					float3 geometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-					attenuation *= SampleLocalShadow(shadowSlot - 1u, surface.Position, geometricNormal, st_FragCoord.xy);
+					attenuation *= SampleLocalShadow(shadowSlot - 1u, surface.Position, surface.VertexNormal, st_FragCoord.xy);
 				}
 			}
 			// The highlight takes the bulb's or flame's angular size (SpotAngles.w: its radius; 0, a point, skips it).
@@ -474,8 +472,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	// them (Include/AmbientOcclusionFit.slang). Diffuse light only; specular occlusion keeps the visibility.
 	float3 diffuseOcclusionColor = u_Frame.AOParams.y > 0.0 ? AOMultiBounce(diffuseOcclusion, surface.Albedo * (1.0 - surface.Metallic))
 		: float3(diffuseOcclusion);
-	float3 surfaceGeometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-	IndirectInputs indirectInputs = GetIndirectInputs(surface, f0, dfg, NoV, surfaceGeometricNormal, st_FragCoord.xy, diffuseOcclusion,
+	IndirectInputs indirectInputs = GetIndirectInputs(surface, f0, dfg, NoV, surface.VertexNormal, st_FragCoord.xy, diffuseOcclusion,
 		diffuseOcclusionColor, diffuseWeight);
 	// The base's image-based light (or constant ambient), which the clear coat covers below.
 	float3 indirect;
@@ -486,13 +483,13 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 		// The field, sampled at this one place for the join and the GI views (its gather's loops compiled in once) and only
 		// where one of them reads it, after today's inputs as the join always sampled it.
 		float openShare;
-		float4 field = SampleIrradianceField(u_Samplers[0], surface.Position, surfaceGeometricNormal, surface.Normal, surface.View, true, openShare);
+		float4 field = SampleIrradianceField(u_Samplers[0], surface.Position, surface.VertexNormal, surface.Normal, surface.View, true, openShare);
 		// The screen-space occlusion first, then the never-black floor (Include/GIField.slang), only where the field lights.
 		float3 fieldLight = field.rgb * screenOcclusion;
 		if (field.a > 0.0)
-			fieldLight = ApplyNeverBlack(u_Samplers[0], surface.Position, surfaceGeometricNormal, surface.Normal, surface.View, fieldLight);
+			fieldLight = ApplyNeverBlack(u_Samplers[0], surface.Position, surface.VertexNormal, surface.Normal, surface.View, fieldLight);
 		if (globalIlluminationView)
-			return ShadeGlobalIlluminationView(lightingView, surface, field, fieldLight, openShare, surfaceGeometricNormal, f0, dfg, NoV, diffuseOcclusion,
+			return ShadeGlobalIlluminationView(lightingView, surface, field, fieldLight, openShare, surface.VertexNormal, f0, dfg, NoV, diffuseOcclusion,
 				diffuseWeight);
 		// Global illumination joined (the scene asked, the field is used; .z the intensity): inside the field its diffuse light
 		// replaces today's (box probes, the sky or the constant ambient), blended over the field's fade; specular stays today's.

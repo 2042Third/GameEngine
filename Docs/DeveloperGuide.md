@@ -8634,6 +8634,19 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `GetSpecularEnergy`, a coat covers both with its directional reflectance. `GPU.SceneRenderer.AreaLights` checks a floor
   against the analytic form factor (within 0.08% measured) and a white furnace under a light filling the sky (diffuse and
   coated surfaces within 1.3%; metals short by the fit's own error, "Area lights").
+- **Bumps get light only from in front of their face** (`PBR.slang`'s `GetBumpShare`): a normal map's bump can face a light that
+  stands behind the face, and the shadow maps cannot be asked there: their normal offset lifts the place they look up out of
+  the face's own shadow, so the inner walls of the Showcase's hut had bright flecks of a sun that shone on their other side. Every
+  direct light is therefore multiplied by a share of the two cosines: 0 where the light stands behind the face by the vertices'
+  normal (`SurfaceData::VertexNormal`), all of it from where the face gets a quarter (`c_BumpLightStart`) of what the bump gets, smooth
+  between, so a low sun still draws a ground's relief. The edge is measured against the bump, not in degrees, so a surface whose
+  normal is its vertices' keeps every bit of its light and round things their terminator; two-sided leaves use the normal of the side
+  that is seen, as before. `EvaluateLightWeighted` and `EvaluateClearcoat` (with the coat's own normal) hold it, so the sun, point and
+  spot lights, blended and glass surfaces and `ShadeHit` (the path-traced view, traced reflections, GI's rays) follow one rule; rect
+  lights take the height of their highest corner over both planes (`GetAreaBumpShare`, `AreaLights::GetBumpShare`). The screen-space
+  sun mask knows no shading normal and stays as it is. `ShadeHit` also keeps its harder test against the triangle's own normal, where
+  the vertices' are smoothed. A new light goes through one of these functions, or multiplies by the share itself
+  (`GPUSceneBumpLightTests.cpp`).
 - **Specular anti-aliasing** (`PBR.slang`'s `WidenRoughness`, `SceneRendererSpecification::SpecularAntiAliasing`, on by
   default, `MaterialParams.z`): a highlight narrower than a pixel lands on some pixels and misses their neighbors, so
   normal-mapped and curved surfaces sparkle at 4K and as they move. The shading normal's change across the pixel is a spread

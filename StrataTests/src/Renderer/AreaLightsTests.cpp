@@ -1259,6 +1259,7 @@ TEST_SUITE("Renderer.AreaLights")
 		AreaLights::Surface surface;
 		surface.Position = frame.GetPoint(glm::dvec3(0.0));
 		surface.Normal = frame.GetDirection(glm::dvec3(0.0, 0.0, 1.0));
+		surface.VertexNormal = surface.Normal;
 		surface.View = frame.GetDirection(glm::normalize(glm::dvec3(0.5, 0.2, 0.7)));
 		surface.Albedo = glm::vec3(0.8f, 0.6f, 0.4f);
 		surface.Metallic = 0.25f;
@@ -1330,6 +1331,7 @@ TEST_SUITE("Renderer.AreaLights")
 		AreaLights::Surface behind = surface;
 		behind.Position = frame.GetPoint(glm::dvec3(0.2, 0.0, 1.6));
 		behind.Normal = frame.GetDirection(glm::dvec3(0.0, 0.0, -1.0));
+		behind.VertexNormal = behind.Normal;
 		behind.View = frame.GetDirection(glm::normalize(glm::dvec3(0.5, 0.2, -0.7)));
 		CHECK(AreaLights::Shade(behind, coat, coatDFG, dfg, 1.0f, light, 1.0f) == glm::vec3(0.0f));
 		AreaLights::AreaLight flat = MakeAxisLight(true);
@@ -1337,6 +1339,7 @@ TEST_SUITE("Renderer.AreaLights")
 		AreaLights::Surface beside;
 		beside.Position = glm::vec3(0.9f, 0.1f, 0.0f);
 		beside.Normal = glm::vec3(-1.0f, 0.0f, 0.0f);
+		beside.VertexNormal = beside.Normal;
 		beside.View = glm::vec3(-0.6f, 0.0f, 0.8f);
 		CHECK(AreaLights::Shade(beside, noCoat, coatDFG, dfg, 1.0f, flat, 1.0f) == glm::vec3(0.0f));
 		// The two-sided light's back shades as its front does: the surface behind is the image, in the light's plane, of
@@ -1380,6 +1383,7 @@ TEST_SUITE("Renderer.AreaLights")
 		AreaLights::Surface surface;
 		surface.Position = position;
 		surface.Normal = normal;
+		surface.VertexNormal = surface.Normal;
 		surface.View = view;
 		surface.Roughness = AreaLights::c_MinRoughness;
 		const glm::vec2 dfg(0.7f, 0.2f);
@@ -1409,17 +1413,64 @@ TEST_SUITE("Renderer.AreaLights")
 		CHECK(glm::length(glm::dvec3(shaded) - glm::dvec3(expected)) <= 1e-5 * glm::length(glm::dvec3(expected)));
 	}
 
-	TEST_CASE("The least roughness and the coat's F0 are the shaders'")
+	TEST_CASE("The least roughness, the coat's F0 and where bumps lose a light are the shaders'")
 	{
-		// AreaLights.h repeats two constants of Include/PBR.slang, which no C++ code can include.
+		// AreaLights.h repeats three constants of Include/PBR.slang, which no C++ code can include.
 		const std::optional<std::string> source = FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Strata" / "shaders" / "Include" / "PBR.slang");
 		REQUIRE(source.has_value());
 		const std::optional<double> minRoughness = FindShaderConstant(*source, "c_MinRoughness");
 		const std::optional<double> clearcoatF0 = FindShaderConstant(*source, "c_ClearcoatF0");
 		REQUIRE(minRoughness.has_value());
 		REQUIRE(clearcoatF0.has_value());
+		const std::optional<double> bumpLightStart = FindShaderConstant(*source, "c_BumpLightStart");
+		REQUIRE(bumpLightStart.has_value());
 		CHECK(static_cast<float>(*minRoughness) == AreaLights::c_MinRoughness);
+		CHECK(static_cast<float>(*bumpLightStart) == AreaLights::c_BumpLightStart);
 		CHECK(static_cast<float>(*clearcoatF0) == AreaLights::c_ClearcoatF0);
+	}
+
+	TEST_CASE("A bump gets nothing of a light under the horizon of the surface that carries it")
+	{
+		const Frame frame = MakeFrame();
+		const glm::vec2 dfg(0.7f, 0.2f);
+		const glm::vec2 coatDFG(0.9f, 0.05f);
+		AreaLights::Surface surface;
+		surface.Position = frame.GetPoint(glm::dvec3(0.0));
+		surface.VertexNormal = frame.GetDirection(glm::dvec3(0.0, 0.0, 1.0));
+		surface.Normal = frame.GetDirection(glm::normalize(glm::dvec3(-0.6, 0.0, 0.8)));
+		surface.View = surface.VertexNormal;
+		AreaLights::Coat coat;
+		coat.Normal = surface.Normal;
+		coat.Strength = 1.0f;
+		coat.Roughness = 0.6f;
+		// A panel 2 m toward -X, 0.4 m high, that faces the surface, its center `height` over the surface's plane.
+		const auto shade = [&](double height, bool coated)
+		{
+			AreaLights::AreaLight light = MakeLight(frame, glm::dvec3(-2.0, 0.0, height), glm::dvec3(1.0, 0.0, 0.0), glm::dvec3(0.0, 1.0, 0.0), 0.2, 0.2);
+			light.InverseRangeSquared = 1.0f / 400.0f;
+			AreaLights::Surface shaded = surface;
+			if (coated)
+				shaded.Albedo = glm::vec3(0.0f);
+			return AreaLights::Shade(shaded, coated ? coat : AreaLights::Coat(), coatDFG, dfg, 1.0f, light, coated ? 1.0f : 0.0f).x;
+		};
+		for (const bool coated : { false, true })
+		{
+			CAPTURE(coated);
+			const float high = shade(1.0, coated);
+			CHECK(high > 0.0f);
+			CHECK(shade(-0.21, coated) == 0.0f);
+			float before = 0.0f;
+			for (double height = -0.2; height <= 0.4; height += 0.02) // Farther up it only moves away
+			{
+				CAPTURE(height);
+				const float light = shade(height, coated);
+				CHECK(light >= before * 0.999f);
+				CHECK(light - before < 0.25f * high);
+				before = light;
+			}
+			CHECK(AreaLights::GetBumpShare(surface.Position, surface.VertexNormal, surface.VertexNormal,
+				MakeLight(frame, glm::dvec3(-2.0, 0.0, -0.19), glm::dvec3(1.0, 0.0, 0.0), glm::dvec3(0.0, 1.0, 0.0), 0.2, 0.2)) == 1.0f);
+		}
 	}
 
 	TEST_CASE("A light that fills the sky returns its radiance from a white surface")
@@ -1451,6 +1502,7 @@ TEST_SUITE("Renderer.AreaLights")
 				AreaLights::Surface surface;
 				surface.Position = frame.GetPoint(glm::dvec3(0.0));
 				surface.Normal = frame.GetDirection(glm::dvec3(0.0, 0.0, 1.0));
+				surface.VertexNormal = surface.Normal;
 				surface.View = frame.GetDirection(glm::dvec3(std::sqrt(1.0 - cosine * cosine), 0.0, cosine));
 				surface.Roughness = roughness;
 				surface.Albedo = glm::vec3(1.0f);

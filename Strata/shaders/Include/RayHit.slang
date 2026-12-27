@@ -303,6 +303,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	SurfaceData surface;
 	surface.Position = hit.Position;
 	surface.Normal = hit.Normal;
+	surface.VertexNormal = hit.VertexNormal;
 	surface.View = hit.View;
 	surface.Albedo = hit.Albedo;
 	surface.Alpha = 1.0;
@@ -337,7 +338,7 @@ float3 ShadeDirection(HitShading shading, float3 toLight, float3 radiance, float
 	if (shading.Coat.Strength > 0.0)
 	{
 		float baseWeight;
-		float3 coatLight = EvaluateClearcoat(shading.Coat, shading.Surface.View, toLight, radiance, sourceAlpha2, baseWeight);
+		float3 coatLight = EvaluateClearcoat(shading.Coat, shading.Surface.VertexNormal, shading.Surface.View, toLight, radiance, sourceAlpha2, baseWeight);
 		light = light * baseWeight + coatLight * shading.SpecularWeight;
 	}
 	return light;
@@ -438,7 +439,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			float3 axisY;
 			GetPerpendicularAxes(toSun, axisX, axisY);
 			float3 ray = normalize(toSun + (axisX * lighting.SunSample.x + axisY * lighting.SunSample.y) * u_Frame.ShadowParams.x);
-			// Light on a face turned from the sun comes from its normal map alone: the face shadows itself.
+			// A face turned from the sun shadows itself; the triangle's own normal decides, where the vertices' are smoothed.
 			if (dot(hit.GeometricNormal, ray) <= 0.0 || !TraceVisible(OffsetRayOrigin(hit.Position, hit.GeometricNormal, hit.OriginOffset, ray), ray, 0.0,
 					c_RaySunDistance, MakeRayCone(0.0, lighting.ShadowSpread), lighting.ShadowMask, lighting.ShadowFlags, lighting.MaxCandidates))
 				light = float3(0.0);

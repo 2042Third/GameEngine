@@ -395,6 +395,16 @@ namespace Strata::AreaLights
 		return window * window;
 	}
 
+	float GetBumpShare(const glm::vec3& position, const glm::vec3& vertexNormal, const glm::vec3& normal, const AreaLight& light)
+	{
+		const auto getReach = [&](const glm::vec3& axis)
+		{
+			return glm::dot(light.Center - position, axis) + std::abs(glm::dot(light.AxisX, axis)) + std::abs(glm::dot(light.AxisY, axis));
+		};
+		const float share = std::clamp(getReach(vertexNormal) / (c_BumpLightStart * std::max(getReach(normal), 1e-4f)), 0.0f, 1.0f);
+		return share * share * (3.0f - 2.0f * share);
+	}
+
 	glm::vec3 Shade(const Surface& surface, const Coat& coat, const glm::vec2& coatDFG, const glm::vec2& dfg, float diffuseWeight, const AreaLight& light,
 		float specularWeight)
 	{
@@ -412,12 +422,16 @@ namespace Strata::AreaLights
 			const float fraction = SpecularFraction(surface.Position, surface.Normal, surface.View, surface.Roughness, light);
 			result += reflectance * surface.SpecularEnergy * (fraction * specularWeight);
 		}
+		result *= GetBumpShare(surface.Position, surface.VertexNormal, surface.Normal, light);
 		if (coat.Strength > 0.0f)
 		{
 			const float coatReflectance = coat.Strength * (c_ClearcoatF0 * coatDFG.x + coatDFG.y) * coat.SpecularEnergy;
 			result *= 1.0f - coatReflectance;
 			if (specularWeight > 0.0f)
-				result += glm::vec3(SpecularFraction(surface.Position, coat.Normal, surface.View, coat.Roughness, light) * coatReflectance * specularWeight);
+			{
+				result += glm::vec3(SpecularFraction(surface.Position, coat.Normal, surface.View, coat.Roughness, light) * coatReflectance * specularWeight
+					* GetBumpShare(surface.Position, surface.VertexNormal, coat.Normal, light));
+			}
 		}
 		return light.Radiance * (result * window);
 	}
