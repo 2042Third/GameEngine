@@ -1,10 +1,14 @@
 #include <doctest/doctest.h>
 
+#include "TestCrashReporter.h"
+
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/PlatformDetection.h>
 #include <Strata/Core/Symbolizer.h>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cstdint>
@@ -84,16 +88,27 @@ namespace
 		std::fprintf(stderr, "\n");
 	}
 
+	std::atomic<bool> s_HangReported = false;
+
 	// What every other thread of the process is doing, on the standard error stream.
 	void PrintThreadStacks()
 	{
-		std::vector<Strata::Symbolizer::ThreadStack> stacks = Strata::Symbolizer::CaptureThreadStacks();
+		const std::vector<Strata::Symbolizer::ThreadStack> stacks = Strata::Symbolizer::CaptureThreadStacks();
 		std::vector<Strata::Symbolizer::Frame> frames;
+		// The bare addresses first: naming them reads the modules' symbols, which waits for ever if the hang is there.
 		for (const Strata::Symbolizer::ThreadStack& stack : stacks)
 		{
-			for (const uint64_t address : stack.Addresses)
-				frames.push_back(Strata::Symbolizer::Describe(address));
+			std::fprintf(stderr, "[thread] %llu %s, at", static_cast<unsigned long long>(stack.ThreadID), stack.Name.c_str());
+			for (size_t index = 0; index < stack.Addresses.size(); index++)
+			{
+				// A return address may be the first of the next line, or the next function: the call before it is meant.
+				const Strata::Symbolizer::Frame& frame = frames.emplace_back(Strata::Symbolizer::Describe(stack.Addresses[index] - (index == 0 ? 0 : 1)));
+				std::fprintf(stderr, " %s+0x%llx", Strata::FileSystem::ToUTF8(frame.ModulePath.filename()).c_str(),
+					static_cast<unsigned long long>(frame.Address - frame.ModuleBase));
+			}
+			std::fprintf(stderr, "\n");
 		}
+		std::fflush(stderr);
 		Strata::Symbolizer::Resolve(frames, {});
 		size_t next = 0;
 		for (const Strata::Symbolizer::ThreadStack& stack : stacks)
@@ -133,6 +148,7 @@ namespace
 			PrintThreadStacks();
 			// What doctest had to say so far waits in the buffer of a stream that is no terminal. Last: a stopped thread may hold it.
 			std::fflush(stdout);
+			s_HangReported.store(true);
 		}).detach();
 	}
 
@@ -279,6 +295,16 @@ namespace
 
 	[[maybe_unused]] const bool s_FatalSignalReporterInstalled = InstallFatalSignalReporter();
 #endif
+
+}
+
+namespace Strata::Tests
+{
+
+	bool IsHangReported()
+	{
+		return s_HangReported.load();
+	}
 
 }
 

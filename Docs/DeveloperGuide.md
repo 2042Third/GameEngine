@@ -1076,8 +1076,8 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   ends the case and its variables while the job still waits, and a job that reads a gate which is gone waits for ever, with the
   process that joins it. It opens the gate before it fails.
 - **A run that hangs says where**: with `STRATA_TEST_STACKS_AFTER=<seconds>` StrataTests, still running that long after it began,
-  writes the test case it is in, every other thread's stack (Windows x64; `Symbolizer::CaptureThreadStacks`) and what doctest had
-  to say, once, and goes on. CI sets it a minute below CTest's limit.
+  writes the test case it is in, every other thread's stack (Windows x64; `Symbolizer::CaptureThreadStacks`: first as modules and
+  offsets, then by name, which can hang itself where the hang is in the loader) and what doctest had to say, once, and goes on. CI sets it a minute below CTest's limit.
 - Tests follow the transform contract (see [Architecture rules](../AGENTS.md#architecture-rules)): a direct write to a
   `TransformComponent` after the scene was updated is followed by `MarkModified<TransformComponent>()` (or
   `Scene::MarkTransformChanged` when the test is about listeners not being signaled), otherwise Debug runs assert.

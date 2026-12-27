@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "TestCrashReporter.h"
 #include "TestHelpers.h"
 
 #include <Strata/Core/Platform.h>
@@ -71,7 +72,7 @@ namespace
 	{
 		std::vector<Symbolizer::Frame> frames;
 		for (const uint64_t address : addresses)
-			frames.push_back(Symbolizer::Describe(address));
+			frames.push_back(Symbolizer::Describe(frames.empty() ? address : address - 1)); // All but the first are return addresses
 		Symbolizer::Resolve(frames, {});
 		return frames;
 	}
@@ -107,10 +108,12 @@ TEST_SUITE("Testing.HangReport")
 		}
 	}
 
+	// Run by the next case. The process ends the thread that reports when it ends itself, so it stays until the report is out: naming the
+	// addresses reads gigabytes of symbols, which a busy machine takes seconds for.
 	TEST_CASE("waits longer than the run's limit" * doctest::skip())
 	{
 		HeldThread held;
-		std::this_thread::sleep_for(std::chrono::seconds(4));
+		CHECK(Tests::WaitUntil([]() { return Tests::IsHangReported(); }, std::chrono::seconds(100)));
 	}
 
 	TEST_CASE("A run that is still going at its limit says which test case it is in and where its threads are")
