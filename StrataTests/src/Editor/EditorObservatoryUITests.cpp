@@ -747,7 +747,8 @@ TEST_SUITE("Editor.UI")
 		CHECK(ImGuiHarness::CountFallbackGlyphs(tooltip) == 0);
 		CHECK(ImGuiHarness::CountFallbackGlyphs(window) == 0);
 
-		// Copy as JSON: what editor.perf returns for every recorded frame.
+		// Copy as JSON: what editor.perf returns for every recorded frame. Commands are a stage themselves, listed from the first on.
+		editor.Run("editor.perf");
 		REQUIRE(editor.Click("Performance.CopyJson"));
 		std::string error;
 		const std::optional<nlohmann::json> copied = JsonUtils::Parse(editor.Harness.GetClipboard(), &error);
@@ -759,6 +760,11 @@ TEST_SUITE("Editor.UI")
 			CHECK(copied->contains(key));
 		}
 		CHECK((*copied)["frames"].get<uint32_t>() >= 8);
+		for (const auto& [name, stage] : perf["stages"].items())
+		{
+			CAPTURE(name);
+			CHECK((*copied)["stages"].contains(name));
+		}
 		CHECK((*copied)["stages"].size() == perf["stages"].size());
 		CHECK((*copied)["stages"]["Assets.Update"]["avgMs"].get<float>() > 0.0f);
 	}
