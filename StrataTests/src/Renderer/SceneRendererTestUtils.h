@@ -132,6 +132,18 @@ namespace Strata::Tests
 		}
 	};
 
+	// The normal a target holds in two numbers (Include/Scene.slang's OctahedralDecode).
+	inline glm::vec3 DecodeOctahedral(const glm::vec2& encoded)
+	{
+		glm::vec3 normal(encoded, 1.0f - std::abs(encoded.x) - std::abs(encoded.y));
+		if (normal.z < 0.0f)
+		{
+			const glm::vec2 folded = (1.0f - glm::abs(glm::vec2(normal.y, normal.x))) * glm::vec2(normal.x >= 0.0f ? 1.0f : -1.0f, normal.y >= 0.0f ? 1.0f : -1.0f);
+			normal = glm::vec3(folded, normal.z);
+		}
+		return glm::normalize(normal);
+	}
+
 	// A perspective camera at `position` looking at `target`, `verticalFovDegrees` high.
 	inline SceneCamera LookAt(const glm::vec3& position, const glm::vec3& target, float aspectRatio = 1.0f, float verticalFovDegrees = 60.0f)
 	{

@@ -305,12 +305,15 @@ namespace Strata
 		// Switches only the editor's captures turn off (viewport.capture {renderer}), to show what a technique does; every other
 		// renderer keeps them on, and its frames are as without them, to the bit. SpecularEnergyCompensation: the forward pass
 		// scales specular light by GetSpecularEnergy (Include/PBR.slang), which restores what single scattering loses on rough
-		// surfaces; off, the specular light is the single-scattering lobe's. HorizonFade: reflections a normal map turns into the
-		// surface fade out (GetHorizonFade); off, they do not. Both reach the forward pass as FrameConstants::CaptureSwitches
-		// bits (a uniform branch, nothing while 0). SpatialReflectionResolve: the spatial screen-space reflections' 5x5 resolve
-		// (Effects/ReflectionResolve.comp); off, the forward pass reads each pixel's traced reflection as the march found it.
+		// surfaces; off, the specular light is the single-scattering lobe's. HorizonFade: normals a normal map turns so far that
+		// they would reflect what lies under the surface are turned back (GetReflectingNormal); off, they are not. HorizonCut: image light
+		// is read from where a lobe reaches over its surface (GetImageLobe); off, as wide round the mirror direction as the cubes are blurred. The three reach the
+		// forward pass as FrameConstants::CaptureSwitches bits (a uniform branch, nothing while 0). SpatialReflectionResolve: the
+		// spatial screen-space reflections' 5x5 resolve (Effects/ReflectionResolve.comp); off, the forward pass reads each pixel's
+		// traced reflection as the march found it.
 		bool SpecularEnergyCompensation = true;
 		bool HorizonFade = true;
+		bool HorizonCut = true;
 		bool SpatialReflectionResolve = true;
 		// FXAA's sub-pixel aliasing removal: 0.25, or 0.75 (PostProcess/FXAAWideSubpixel.frag, a variant compiled with it:
 		// the default's shader is unchanged); other values draw at 0.25. Only captures change it.
@@ -704,12 +707,11 @@ namespace Strata
 		glm::uvec2 Size = glm::uvec2(0);
 		nvrhi::ITexture* Color = nullptr;
 		nvrhi::ITexture* Depth = nullptr;
-		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), BlurredLevels levels of each
-		// from half the picture's size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is.
+		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), from half the picture's
+		// size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is, in every level they have.
 		// They are written as the frame shows the plane.
 		nvrhi::ITexture* Blurred = nullptr;
 		nvrhi::ITexture* Nearness = nullptr;
-		uint32_t BlurredLevels = 0;
 		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
 		// velocity target); null otherwise. PreviousPlane is where the plane was then.
 		nvrhi::ITexture* Motion = nullptr;

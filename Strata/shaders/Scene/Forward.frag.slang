@@ -124,7 +124,7 @@ uint GetLightingView()
 	return uint(u_Frame.MaterialParams.y + 0.5);
 }
 
-// GetSpecularEnergy and GetHorizonFade (Include/PBR.slang) as the frame shades them: 1 where a capture turned them off
+// GetSpecularEnergy and GetReflectingNormal (Include/PBR.slang) as the frame shades them: 1 and the normal itself where a capture turned them off
 // (FrameConstants::CaptureSwitches, a uniform branch; 0 in every other frame).
 float3 GetFrameSpecularEnergy(float3 f0, float2 dfg)
 {
@@ -133,11 +133,24 @@ float3 GetFrameSpecularEnergy(float3 f0, float2 dfg)
 	return GetSpecularEnergy(f0, dfg);
 }
 
-float GetFrameHorizonFade(float3 reflected, float3 geometricNormal)
+float3 GetFrameReflectingNormal(float3 normal, float3 vertexNormal, float3 view)
 {
 	if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) != 0u)
-		return 1.0;
-	return GetHorizonFade(reflected, geometricNormal);
+		return normal;
+	return GetReflectingNormal(normal, vertexNormal, view);
+}
+
+ImageLobe GetFrameImageLobe(float3 reflected, float3 normal, float3 vertexNormal, float roughness)
+{
+	if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_CUT) != 0u)
+	{
+		ImageLobe lobe;
+		lobe.Direction = reflected;
+		lobe.Roughness = roughness;
+		return lobe;
+	}
+	// Without the normals turned back a reflection may lie under the face: it shows what is there.
+	return GetImageLobe(reflected, normal, (u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) != 0u ? normal : vertexNormal, roughness);
 }
 
 // The views whose values are not light (occlusion, albedo, the clusters' lights): written unexposed, without fog or what glass
@@ -186,7 +199,7 @@ float3 LightSurface(SurfaceData surface, ClearcoatData coat, float diffuseWeight
 	if (coat.Strength > 0.0)
 	{
 		float baseWeight;
-		float3 coatLight = EvaluateClearcoat(coat, surface.View, lightDirection, radiance, sourceAlpha2, baseWeight);
+		float3 coatLight = EvaluateClearcoat(coat, surface.VertexNormal, surface.View, lightDirection, radiance, sourceAlpha2, baseWeight);
 		// The coat's highlight is specular light: the diffuse view keeps only what reaches the base.
 		if (lightingView == ST_LIGHTING_VIEW_DIFFUSE)
 			light = light * baseWeight;
@@ -196,16 +209,16 @@ float3 LightSurface(SurfaceData surface, ClearcoatData coat, float diffuseWeight
 	return light;
 }
 
-// The specular light arriving along `reflected` at a surface of `roughness` (the clear coat's): the reflection probes' whose
+// The specular light arriving at a surface through `lobe` (the clear coat's): the reflection probes' whose
 // boxes hold it, and the sky's (prefiltered) where they leave room, or without a sky the constant ambient as a uniform sky.
-float3 SampleSpecularLight(float3 relativePosition, float3 normal, float3 reflected, float roughness, bool environment)
+float3 SampleSpecularLight(float3 relativePosition, float3 normal, ImageLobe lobe, bool environment)
 {
 	ProbeLight probes;
 	probes.Radiance = float3(0.0);
 	probes.Weight = 0.0;
 	if (u_ProbeCounts.x > 0u)
-		probes = EvaluateReflectionProbes(relativePosition, normal, reflected, roughness);
-	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(reflected), roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
+		probes = EvaluateReflectionProbes(relativePosition, normal, lobe.Direction, lobe.Roughness);
+	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction), lobe.Roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
 	return probes.Radiance + sky * (1.0 - probes.Weight);
 }
 
@@ -235,7 +248,7 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	inputs.DiffuseOcclusionColor = diffuseOcclusionColor;
 	inputs.DiffuseWeight = diffuseWeight;
 	inputs.GeometricNormal = geometricNormal;
-	inputs.Reflected = reflect(-surface.View, surface.Normal);
+	ImageLobe lobe = GetFrameImageLobe(reflect(-surface.View, surface.SpecularNormal), surface.SpecularNormal, geometricNormal, surface.Roughness);
 	// Image-based lighting: diffuse irradiance plus split-sum specular (prefiltered radiance x environment BRDF, compensated
 	// for multiple scattering); diffuse gets what specular leaves.
 	inputs.SpecularColor = (f0 * dfg.x + dfg.y) * surface.SpecularEnergy;
@@ -245,7 +258,7 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	inputs.Probes.Radiance = float3(0.0);
 	inputs.Probes.Weight = 0.0;
 	if (u_ProbeCounts.x > 0u)
-		inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, inputs.Reflected, surface.Roughness);
+		inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, lobe.Direction, lobe.Roughness);
 	inputs.Sky = 1.0 - inputs.Probes.Weight;
 	// Screen-space reflections replace the probes' and the sky's specular light by their confidence.
 	inputs.ScreenReflection = float4(0.0);
@@ -262,17 +275,15 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	if (inputs.Environment)
 	{
 		inputs.SkyIrradiance = u_IrradianceMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(surface.Normal), 0.0).rgb;
-		inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(inputs.Reflected),
-			surface.Roughness * u_Frame.EnvironmentParams.z).rgb;
+		inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction),
+			lobe.Roughness * u_Frame.EnvironmentParams.z).rgb;
 	}
 	// Strata 0.7.0's branch order: probes first, then screen-space reflections, then the sky, else the constant ambient.
 	inputs.Form = inputs.Probes.Weight > 0.0 ? ST_INDIRECT_PROBES : inputs.ScreenReflection.a > 0.0 ? ST_INDIRECT_SCREEN
 		: inputs.Environment ? ST_INDIRECT_SKY : ST_INDIRECT_AMBIENT;
-	// Specular occlusion from ambient occlusion (Lagarde): tighter for smooth surfaces and grazing views; reflections a normal
-	// map turns into the surface fade out (GetHorizonFade).
+	// Specular occlusion from ambient occlusion (Lagarde): tighter for smooth surfaces and grazing views.
 	inputs.SpecularOcclusion = inputs.Form == ST_INDIRECT_AMBIENT ? 1.0
-		: clamp(pow(NoV + diffuseOcclusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + diffuseOcclusion, 0.0, 1.0)
-		* GetFrameHorizonFade(inputs.Reflected, geometricNormal);
+		: clamp(pow(NoV + diffuseOcclusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + diffuseOcclusion, 0.0, 1.0);
 	// The same on the material's occlusion alone, for what screen-space reflections found (exactly 1 without an occlusion map).
 	inputs.ScreenReflectionOcclusion = clamp(pow(NoV + surface.Occlusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0);
 	inputs.FieldWeight = 0.0;
@@ -317,7 +328,9 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	SurfaceData surface;
 	surface.Position = v_RelativePosition;
 	surface.Normal = shadingNormal;
+	surface.VertexNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
 	surface.View = GetViewVector(v_RelativePosition);
+	surface.SpecularNormal = GetFrameReflectingNormal(shadingNormal, surface.VertexNormal, surface.View);
 	surface.Albedo = albedo;
 	surface.Alpha = baseAlpha;
 	surface.Metallic = metallic;
@@ -327,7 +340,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	surface.Emissive = emissive;
 	// The split sum's BRDF table at the surface: its specular reflectance of image light and the compensation of its lobe for
 	// multiple scattering, which direct light takes too.
-	float NoV = max(dot(surface.Normal, surface.View), 1e-4);
+	float NoV = max(dot(surface.SpecularNormal, surface.View), 1e-4);
 	// A dielectric reflects head-on what its IOR gives (MaterialGPU::GetDielectricF0: 0.04 at 1.5), a metal its albedo.
 	float3 f0 = lerp(float3(material.Absorption.w), surface.Albedo, surface.Metallic);
 	surface.F0 = f0;
@@ -337,6 +350,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	float2 coatDFG = float2(1.0, 0.0);
 	if (coat.Strength > 0.0)
 	{
+		coat.Normal = GetFrameReflectingNormal(coat.Normal, surface.VertexNormal, surface.View);
 		coatNoV = max(dot(coat.Normal, surface.View), 1e-4);
 		coatDFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(coatNoV, coat.Roughness), 0.0).rg;
 		coat.SpecularEnergy = GetFrameSpecularEnergy(float3(c_ClearcoatF0), coatDFG).x;
@@ -351,8 +365,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 		{
 #ifdef ST_FORWARD_TRANSPARENT
 			// Transparent surfaces are not in the prepass: the same filter, per pixel (no blur, no contact shadows).
-			float3 geometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-			shadow = SampleDirectionalShadow(v_RelativePosition, geometricNormal, viewDepth, st_FragCoord.xy);
+			shadow = SampleDirectionalShadow(v_RelativePosition, surface.VertexNormal, viewDepth, st_FragCoord.xy);
 #else
 			float encoded = u_ScreenShadows.Load(int3(int2(st_FragCoord.xy), 0)).r;
 			shadow = encoded * encoded;
@@ -368,7 +381,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	{
 		SurfaceData lampSurface = surface;
 #ifndef ST_FORWARD_TRANSPARENT
-		lampSurface.SpecularEnergy *= 1.0 - GetMirroredHighlight(surface.Position, normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0), surface.Roughness);
+		lampSurface.SpecularEnergy *= 1.0 - GetMirroredHighlight(surface.Position, surface.VertexNormal, surface.Roughness);
 #endif
 		uint clusterBase = GetClusterIndex(st_FragCoord.xy, viewDepth) * GetClusterStride();
 		uint clusterLights = min(u_ClusterLights[clusterBase], u_Frame.ClusterGrid.w);
@@ -402,8 +415,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 				if (areaSlot > 0u && any((areaColor > float3(0.0))))
 				{
 #ifdef ST_FORWARD_TRANSPARENT
-					float3 areaNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-					areaColor *= SampleAreaLightShadow(areaSlot - 1u, surface.Position, areaNormal, st_FragCoord.xy, area);
+					areaColor *= SampleAreaLightShadow(areaSlot - 1u, surface.Position, surface.VertexNormal, st_FragCoord.xy, area);
 #else
 					uint maskLayer = uint(light.SpotAngles.w + 0.5);
 					if (maskLayer > 0u)
@@ -429,9 +441,10 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 			if (attenuation <= 0.0)
 				continue;
 			float3 lightDirection = normalize(toLight);
-			// A light behind the surface adds nothing without a clear coat (EvaluateLightWeighted returns 0 for N.L <= 0, also
-			// for glass): skipped before its shadow's taps.
-			if (coat.Strength <= 0.0 && dot(surface.Normal, lightDirection) <= 0.0)
+			// A light behind the face adds nothing (GetBumpShare), nor one behind the bump without a clear coat
+			// (EvaluateLightWeighted returns 0 for N.L <= 0, also for glass): skipped before its shadow's taps.
+			if (dot(surface.VertexNormal, lightDirection) <= 0.0 || (coat.Strength <= 0.0 && dot(surface.Normal, lightDirection) <= 0.0
+				&& dot(surface.SpecularNormal, lightDirection) <= 0.0))
 				continue;
 			// A shadowed light's slot plus one (SceneRenderer's local shadows). Opaque surfaces take a soft light's shadow from its
 			// mask (the soft filter, blurred), as the sun's.
@@ -448,8 +461,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 				else
 #endif
 				{
-					float3 geometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-					attenuation *= SampleLocalShadow(shadowSlot - 1u, surface.Position, geometricNormal, st_FragCoord.xy);
+					attenuation *= SampleLocalShadow(shadowSlot - 1u, surface.Position, surface.VertexNormal, st_FragCoord.xy);
 				}
 			}
 			// The highlight takes the bulb's or flame's angular size (SpotAngles.w: its radius; 0, a point, skips it).
@@ -474,8 +486,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 	// them (Include/AmbientOcclusionFit.slang). Diffuse light only; specular occlusion keeps the visibility.
 	float3 diffuseOcclusionColor = u_Frame.AOParams.y > 0.0 ? AOMultiBounce(diffuseOcclusion, surface.Albedo * (1.0 - surface.Metallic))
 		: float3(diffuseOcclusion);
-	float3 surfaceGeometricNormal = normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0);
-	IndirectInputs indirectInputs = GetIndirectInputs(surface, f0, dfg, NoV, surfaceGeometricNormal, st_FragCoord.xy, diffuseOcclusion,
+	IndirectInputs indirectInputs = GetIndirectInputs(surface, f0, dfg, NoV, surface.VertexNormal, st_FragCoord.xy, diffuseOcclusion,
 		diffuseOcclusionColor, diffuseWeight);
 	// The base's image-based light (or constant ambient), which the clear coat covers below.
 	float3 indirect;
@@ -486,13 +497,13 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 		// The field, sampled at this one place for the join and the GI views (its gather's loops compiled in once) and only
 		// where one of them reads it, after today's inputs as the join always sampled it.
 		float openShare;
-		float4 field = SampleIrradianceField(u_Samplers[0], surface.Position, surfaceGeometricNormal, surface.Normal, surface.View, true, openShare);
+		float4 field = SampleIrradianceField(u_Samplers[0], surface.Position, surface.VertexNormal, surface.Normal, surface.View, true, openShare);
 		// The screen-space occlusion first, then the never-black floor (Include/GIField.slang), only where the field lights.
 		float3 fieldLight = field.rgb * screenOcclusion;
 		if (field.a > 0.0)
-			fieldLight = ApplyNeverBlack(u_Samplers[0], surface.Position, surfaceGeometricNormal, surface.Normal, surface.View, fieldLight);
+			fieldLight = ApplyNeverBlack(u_Samplers[0], surface.Position, surface.VertexNormal, surface.Normal, surface.View, fieldLight);
 		if (globalIlluminationView)
-			return ShadeGlobalIlluminationView(lightingView, surface, field, fieldLight, openShare, surfaceGeometricNormal, f0, dfg, NoV, diffuseOcclusion,
+			return ShadeGlobalIlluminationView(lightingView, surface, field, fieldLight, openShare, surface.VertexNormal, f0, dfg, NoV, diffuseOcclusion,
 				diffuseWeight);
 		// Global illumination joined (the scene asked, the field is used; .z the intensity): inside the field its diffuse light
 		// replaces today's (box probes, the sky or the constant ambient), blended over the field's fade; specular stays today's.
@@ -525,10 +536,9 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 		// The coat reflects the probes', the sky's or the ambient light by its prefiltered Fresnel (split sum, as the base), and
 		// the light under it, the base's and the emission, loses what it reflects.
 		float coatReflectance = coat.Strength * (c_ClearcoatF0 * coatDFG.x + coatDFG.y) * coat.SpecularEnergy;
-		float3 coatReflected = reflect(-surface.View, coat.Normal);
-		float3 coatRadiance = SampleSpecularLight(surface.Position, coat.Normal, coatReflected, coat.Roughness, indirectInputs.Environment);
-		float coatOcclusion = clamp(pow(coatNoV + diffuseOcclusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + diffuseOcclusion, 0.0, 1.0)
-			* GetFrameHorizonFade(coatReflected, indirectInputs.GeometricNormal);
+		ImageLobe coatLobe = GetFrameImageLobe(reflect(-surface.View, coat.Normal), coat.Normal, surface.VertexNormal, coat.Roughness);
+		float3 coatRadiance = SampleSpecularLight(surface.Position, coat.Normal, coatLobe, indirectInputs.Environment);
+		float coatOcclusion = clamp(pow(coatNoV + diffuseOcclusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + diffuseOcclusion, 0.0, 1.0);
 		if (lightingView == ST_LIGHTING_VIEW_DIFFUSE)
 			indirect = indirect * (1.0 - coatReflectance);
 		else
@@ -563,7 +573,7 @@ float3 TransmitLight(InstanceData instance, MaterialData material, float3 normal
 	float level = roughness * float(TextureLevels(u_SceneColor) - 1);
 	float3 behind = u_SceneColor.SampleLevel(u_LinearClampSampler, uv, level).rgb / u_Frame.TemporalParams.y;
 
-	float NoV = max(dot(normal, view), 1e-4);
+	float NoV = max(dot(GetFrameReflectingNormal(normal, normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0), view), view), 1e-4);
 	float2 dfg = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(NoV, roughness), 0.0).rg;
 	// What the surface reflects, compensated as its specular light is (ShadeLitSurface): the rest passes through.
 	float3 f0 = lerp(float3(material.Absorption.w), albedo, metallic);

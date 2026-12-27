@@ -238,11 +238,11 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 
 		// Where the path goes on: off the specular lobe or the diffuse one, by what each sends back. The lobes are ShadeHit's.
 		float3 view = surface.View;
-		float3 normal = surface.Normal;
+		float3 normal = GetReflectingNormal(surface.Normal, surface.VertexNormal, view);
 		float NoV = dot(normal, view);
 		if (NoV < 0.01)
 		{
-			// A normal map's normal that faces away from the ray is bent back until it is seen.
+			// A smoothed normal that faces away from the ray is bent back until it is seen.
 			normal = normalize(normal + view * (0.01 - NoV));
 			NoV = max(dot(normal, view), 1e-3);
 		}
@@ -267,6 +267,7 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 			lit.Exact = MakeHitShading(surface, true);
 			lit.Blurred = MakeHitShading(blurred, true);
 			lobes.Normal = normal;
+			lobes.DiffuseNormal = surface.Normal;
 			lobes.View = view;
 			lobes.Alpha = alpha;
 			lobes.SpecularShare = specularShare;
@@ -291,10 +292,11 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 			throughput /= 1.0 - passes;
 		}
 
+		float choice = NextRandom();
+		float3 lobeNormal = choice < specularShare ? normal : surface.Normal;
 		float3 axisX;
 		float3 axisY;
-		GetPerpendicularAxes(normal, axisX, axisY);
-		float choice = NextRandom();
+		GetPerpendicularAxes(lobeNormal, axisX, axisY);
 		float2 random = NextRandom2();
 		float3 next;
 		float spread;
@@ -317,7 +319,7 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		else
 		{
 			float2 disk = SampleDisk(random);
-			next = normalize(axisX * disk.x + axisY * disk.y + normal * sqrt(max(1.0 - dot(disk, disk), 0.0)));
+			next = normalize(axisX * disk.x + axisY * disk.y + lobeNormal * sqrt(max(1.0 - dot(disk, disk), 0.0)));
 			float VoH = clamp(dot(view, normalize(view + next)), 0.0, 1.0);
 			throughput *= diffuse * (1.0 - FresnelSchlick(f0, VoH)) / (1.0 - specularShare);
 			spread = c_PathDiffuseSpread;
@@ -327,7 +329,11 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		if (dot(next, surface.GeometricNormal) <= 0.0)
 			break;
 		if (u_Parameters.LampCount > 0u)
-			light += throughput * GetRectLampsAlong(lit, lighting, lobes, next, lampTotal);
+		{
+			// With the share GatherPathLamps' light has (ShadeDirection), or the two ways to the same light would not agree.
+			light += throughput * GetRectLampsAlong(lit, lighting, lobes, next, lampTotal)
+				* GetBumpShare(dot(surface.VertexNormal, next), dot(lobeNormal, next));
+		}
 		if (bounce + 1u >= c_PathSureBounces)
 		{
 			float survival = clamp(GetLargest(throughput), 0.05, 0.95);

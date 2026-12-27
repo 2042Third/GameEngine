@@ -47,6 +47,15 @@ namespace Strata
 			return SceneRaycast::Cast(scene, down, c_PivotLift + c_TargetSearchDepth, ignore, MakeHiddenFilter());
 		}
 
+		// Whether a point stands before the camera within the height of its view.
+		bool IsInView(const EditorCamera& camera, const glm::vec3& point)
+		{
+			const glm::vec3 toPoint = point - camera.GetPosition();
+			const float depth = glm::dot(toPoint, camera.GetForward());
+			const float halfHeight = camera.IsOrthographic() ? camera.GetOrthographicHeight() * 0.5f : depth * std::tan(glm::radians(camera.GetFOV()) * 0.5f);
+			return depth > 0.0f && std::abs(glm::dot(toPoint, camera.GetUp())) <= halfHeight;
+		}
+
 		// Adds an entity's mesh bounds and its descendants' to `bounds`, in the scene's space.
 		void AddSubtreeBounds(Scene& scene, Entity entity, AABB& bounds)
 		{
@@ -81,7 +90,10 @@ namespace Strata
 			const Ray view(camera.GetPosition(), camera.GetForward());
 			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, view, camera.GetFar(), ignore, MakeHiddenFilter()))
 				return ToSurface(*hit);
-			return Surface { camera.GetTarget(), glm::vec3(0.0f, 1.0f, 0.0f), false };
+			// Nothing there: the grid is the ground, as for a drop (Place), where the view shows it under or over the target.
+			const glm::vec3& target = camera.GetTarget();
+			const glm::vec3 onGrid(target.x, 0.0f, target.z);
+			return Surface { IsInView(camera, onGrid) ? onGrid : target, glm::vec3(0.0f, 1.0f, 0.0f), false };
 		}
 
 		const char* PlacementSourceToString(PlacementSource source)

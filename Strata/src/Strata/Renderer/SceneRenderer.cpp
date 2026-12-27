@@ -3979,6 +3979,7 @@ namespace Strata
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
 			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade)
+			| (m_Specification.HorizonCut ? 0u : RenderData::c_CaptureNoHorizonCut)
 			| (options.LightSources ? 0u : RenderData::c_CaptureNoLightFaces), 0u, 0u, 0u);
 		frame.ClipPlane = m_ClipPlane.value_or(glm::vec4(0.0f));
 
@@ -4243,6 +4244,10 @@ namespace Strata
 		commandList->clearTextureFloat(m_NormalTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		if (m_EntityIDTexture)
 			commandList->clearTextureUInt(m_EntityIDTexture, nvrhi::AllSubresources, 0);
+		// What memory held before would reach the picture where nothing is drawn: passes read their pixel's neighbors, past an
+		// object's outline too (ReflectionGather.comp).
+		if (IsSurfaceFrame())
+			commandList->clearTextureFloat(m_SurfaceTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		if (m_MotionFrame)
 			commandList->clearTextureFloat(m_VelocityTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		// The clear color is a luminance too: pre-exposed like everything drawn over it.

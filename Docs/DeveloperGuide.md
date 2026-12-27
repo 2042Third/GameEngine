@@ -1072,6 +1072,13 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   test that looks at a scene load under way holds its read there (`Tests::SceneReadGate`), since a starved main thread
   may find it finished at its next update; and file times are not assumed to survive a copy (a copied file gets the
   current time on POSIX).
+- A test that holds a job back (a gate) shares the gate's state with the job (`Tests::BackgroundGate`): a failed `REQUIRE`
+  ends the case and its variables while the job still waits, and a job that reads a gate which is gone waits for ever, with the
+  process that joins it. It opens the gate before it fails. A flag of the test's own that jobs read is declared before the job
+  system that runs them.
+- **A run that hangs says where**: with `STRATA_TEST_STACKS_AFTER=<seconds>` StrataTests, still running that long after it began,
+  writes the test case it is in, every other thread's stack (Windows x64; `Symbolizer::CaptureThreadStacks`: first as modules and
+  offsets, then by name, which can hang itself where the hang is in the loader) and what doctest had to say, once, and goes on. CI sets it a minute below CTest's limit.
 - Tests follow the transform contract (see [Architecture rules](../AGENTS.md#architecture-rules)): a direct write to a
   `TransformComponent` after the scene was updated is followed by `MarkModified<TransformComponent>()` (or
   `Scene::MarkTransformChanged` when the test is about listeners not being signaled), otherwise Debug runs assert.
@@ -6232,9 +6239,9 @@ editor, previewed in the Scene view while the scene is edited.
   `RigidBody`; the "Mesh only" submenu (probes `Create.MeshOnly.<Mesh>`) makes them without.
 - **Placing content** (`Editor/SceneRaycast`, `Editor/EditorPlacement`): new top-level entities from the create menus
   appear under the view's pivot, resting on the surface there (`EditorPlacement::FindPivotSurface`, `RestOn` with the
-  mesh's bounds), with the translation sent through `entity.create`; Add to Scene and drops on the Hierarchy's empty
-  space put a prefab or model under the pivot by the bounds of what it draws (`EditorActions::InstantiatePrefab`,
-  `GetPlacementBounds`), and `entity.dropToGround {entities}` (End) moves entities down onto what is below them, one
+  mesh's bounds; where the scene has nothing there, on the grid if the view shows it there), with the translation sent through `entity.create`; Add to
+  Scene and drops on the Hierarchy's empty space put a prefab or model under the pivot by the bounds of what it draws
+  (`EditorActions::InstantiatePrefab`, `GetPlacementBounds`), and `entity.dropToGround {entities}` (End) moves entities down onto what is below them, one
   undo step. Rays hit the mesh renderers through the render scene's spatial index and the loaded meshes' triangles,
   reaching meshes through `Scene::GetAssetManager()`: code that needs what is under a point uses `SceneRaycast::Cast`,
   never a loop over the scene's entities. `Cast` takes the entities to leave out with their descendants (what is being
@@ -6699,7 +6706,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `CaptureRendererSwitches` in `ViewportRenderer.h`) turn techniques on or off for one picture, to show what they do:
   `SceneRendererSpecification`'s `FadeLevelsOfDetail`, `GPUDriven` (false: the CPU path), `BatchAcrossMaterials`,
   `TextureStreaming`, `SpecularAntiAliasing`, `VisibilityFeedback`, `OcclusionCulling`, `DitherOutput`, and the capture-only
-  fields `SpecularEnergyCompensation`, `HorizonFade`, `SpatialReflectionResolve` (false: the forward pass reads each pixel's
+  fields `SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut` (false: image light is read as if nothing lay under the horizon),
+  `SpatialReflectionResolve` (false: the forward pass reads each pixel's
   traced reflection, copied over the resolved target), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
   occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
@@ -8621,9 +8629,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   from the table fetch the surface setup of `ShadeLitSurface` makes, and multiplies direct light's specular term
   (`EvaluateLightWeighted`, `EvaluateClearcoat`), image light's split sum (`IndirectInputs::SpecularColor`), the coat's
   reflectance, and what glass reflects in `TransmitLight` (what passes through is what it does not reflect); the forward pass
-  reads it through `GetFrameSpecularEnergy`, as `GetHorizonFade` through `GetFrameHorizonFade`, which return 1 where a
-  capture turned them off (`SceneRendererSpecification::SpecularEnergyCompensation`, `HorizonFade`: the bits of
-  `FrameConstants::CaptureSwitches`, 0 in every other frame, a uniform branch). Image light's
+  reads it through `GetFrameSpecularEnergy`, as `GetReflectingNormal` through `GetFrameReflectingNormal` and `GetImageLobe`
+  through `GetFrameImageLobe`, which return 1, the map's own normal and the mirror direction where a capture turned them off
+  (`SceneRendererSpecification::SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut`: the bits of `FrameConstants::CaptureSwitches`, 0 in every other frame, a uniform branch). Image light's
   diffuse keeps `1 - SpecularColor` (diffuse gets what specular leaves); direct light's keeps `1 - F`, as the compensation
   adds under 0.5% to a dielectric's reflection. A white metal in a white furnace reflects the whole sky at every roughness
   (0.31 of it at roughness 1 before; `GPU.SceneRenderer.Lighting`'s furnace cases): check every shading change with them,
@@ -8634,6 +8642,20 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `GetSpecularEnergy`, a coat covers both with its directional reflectance. `GPU.SceneRenderer.AreaLights` checks a floor
   against the analytic form factor (within 0.08% measured) and a white furnace under a light filling the sky (diffuse and
   coated surfaces within 1.3%; metals short by the fit's own error, "Area lights").
+- **Bumps get light only from in front of their face** (`PBR.slang`'s `GetBumpShare`): a normal map's bump can face a light that
+  stands behind the face, and the shadow maps cannot be asked there: their normal offset lifts the place they look up out of
+  the face's own shadow, so the inner walls of the Showcase's hut had bright flecks of a sun that shone on their other side. Every
+  direct light is therefore multiplied by a share of the two cosines: 0 where the light stands behind the face by the vertices'
+  normal (`SurfaceData::VertexNormal`), all of it from where the face gets a quarter (`c_BumpLightStart`) of what the bump gets, smooth
+  between, so a low sun still draws a ground's relief. The edge is measured against the bump, not in degrees, so a surface whose
+  normal is its vertices' keeps every bit of its light and round things their terminator; two-sided leaves use the normal of the side
+  that is seen, as before. `EvaluateLightWeighted` and `EvaluateClearcoat` (with the coat's own normal) hold it, so the sun, point and
+  spot lights, blended and glass surfaces and `ShadeHit` (the path-traced view, traced reflections, GI's rays) follow one rule; rect
+  lights take the heights of their parts over both planes, less what the face hides of the part the bump sees (`GetAreaBumpShare`,
+  `AreaLights::GetBumpShare`). The screen-space
+  sun mask knows no shading normal and stays as it is. `ShadeHit` also keeps its harder test against the triangle's own normal, where
+  the vertices' are smoothed. A new light goes through one of these functions, or multiplies by the share itself
+  (`GPUSceneBumpLightTests.cpp`).
 - **Specular anti-aliasing** (`PBR.slang`'s `WidenRoughness`, `SceneRendererSpecification::SpecularAntiAliasing`, on by
   default, `MaterialParams.z`): a highlight narrower than a pixel lands on some pixels and misses their neighbors, so
   normal-mapped and curved surfaces sparkle at 4K and as they move. The shading normal's change across the pixel is a spread
@@ -8687,13 +8709,31 @@ lights, Post Process and the sky), and never a resolution below the output's.
   radius (a lantern 0.03 to 0.06 m, a fire pit's flames 0.2 to 0.3 m), never more: a larger value widens and dims the
   highlight. "A point light's source radius..." checks a mirror plane's half-peak area against the bulb's mirror image,
   the light kept on a distant bulb, a matte surface and the shadow atlas unchanged (at Medium's fixed filter).
-- **The horizon fade** (`GetHorizonFade`): a normal map can turn the reflected vector into the surface, where image light
-  would show the surface's own underside. Image light (probes, sky, screen-space reflections, through the specular
-  occlusion) is multiplied by `clamp(1 + R . Ng / 0.25, 0, 1)^2` with Ng the geometric normal (facing the viewer), reaching
-  0 about 15 degrees below the surface; the coat takes its own. Direct light has its own `NoL`. Smooth surfaces without a
-  normal map reflect above their surface and are unchanged.
+- **Bumps seen at a flat angle reflect what lies over the ground** (`PBR.slang`'s `GetReflectingNormal`): there a normal map
+  turns many normals so far from the viewer that they would mirror what is under the face, or are seen from behind. Those
+  bumps are hidden behind the ones before them; shaded as they are they were black pits wherever little else lights a ground
+  (until 0.11.0 image light faded out for them). Their normal is turned back to where the view's reflection runs along the face of the vertices'
+  normal, for the specular lobe alone: `SurfaceData::SpecularNormal`, with which direct light's highlight, image light, the
+  split sum's `NoV`, rect lights (`AreaLights::GetReflectingNormal`), the coat (its own normal), `ShadeHit` and the path
+  tracer's specular bounces work. Diffuse light keeps the map's normal, or the relief would flatten. Every other normal
+  stays as it is to the bit; a surface without a normal map changes only where its smoothed normal faces away from the viewer,
+  at the rims of round things made of flat triangles. The prepass writes this normal into the surface target, so screen-space,
+  traced and planar reflections look where the lobe does (`GPUSceneSpecularTests.cpp`). Such a reflection runs along the face give
+  or take a rounding, so whoever starts a ray from the target lifts it off the surface (`BeginScreenRay`'s `c_LowestScreenRise`,
+  `c_LowestReflection`) instead of asking whether it points in or out: half of them would be refused, pixel by pixel. The screen's
+  march also passes over the ground such a ray runs along (`IsRayGround`): a pixel holds one depth, so the ray seems to sink into it.
+- **Image light stops at the horizon** (`PBR.slang`'s `GetImageLobe`): the prefiltered cubes are blurred round every direction
+  alike, as if the surface faced it (the split sum's N = V = R). At a flat angle up to half of that blur lies under the surface,
+  where its lobe cannot reach, and the BRDF table already counts only what is over it: a rough wet ground showed the
+  sky's own ground, or a probe's picture of the yard, instead of more sky, at half its light and brown. So the sky and the
+  probes are looked up in a raised direction (the middle of what the bump's plane and the face's leave of the lobe) and at a smaller
+  roughness (its width). The three constants are fitted to the lobe's integral over six skies that change with the height: the
+  mean error is 0.12 where it was 0.21, and a sky over black ground is read to within 0.18 where it was 0.50; what is left
+  comes from a round blur standing for a long lobe. Straight on, for a mirror and under an even sky nothing changes. The forward pass's base and
+  coat and `ShadeHit` use it; screen-space and traced rays keep the mirror direction and cut their lobes themselves. A new reader of
+  the prefiltered cubes for a surface's specular light goes through it (`GPUSceneFlatAngleTests.cpp`).
 - **The indirect light's seam** (`Include/IndirectLight.slang`): the forward pass fills `IndirectInputs` once per pixel
-  (`GetIndirectInputs` in `Scene/Forward.frag.slang`: the split sum's reflectance, the reflected direction, the geometric
+  (`GetIndirectInputs` in `Scene/Forward.frag.slang`: the split sum's reflectance, the geometric
   normal, the occlusions, the probes, the screen-space reflection, the sky's share and its two cube reads), and the base's
   indirect light is `ComposeIndirect(GatherIndirectDiffuse, GatherIndirectSpecular)`, keeping 0.7.0's four forms
   (`ST_INDIRECT_PROBES`, `SCREEN`, `SKY`, `AMBIENT`) bit for bit; the clear coat follows. Streams add fields at the end of
@@ -11192,7 +11232,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   pipelines with `PipelineKey::Surface`, after the velocity target) also writes the surface target: RGBA16F at full
   resolution, the normal-mapped view-space normal (octahedral; `GetShadingNormal` of `Include/MaterialTextures.slang`, as
   the forward pass shades it), the roughness and the metallic factor, the maps sampled before any discard; unlit surfaces
-  write roughness 1. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the probes' conversions) then
+  write roughness 1. It is cleared to 0 first: passes read a pixel's neighbors past an object's outline too, and what the memory held there
+  made single pixels of identical renders differ. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the probes' conversions) then
   traces at half resolution, each texel from one pixel of its 2x2 block (another each frame): the view reflected about
   that normal, cut where it leaves the screen, passes the far plane or (toward the camera) nears the near plane, is
   marched in screen space, where UV and depth change linearly along it, in 24 steps closer together near its start
@@ -11214,7 +11255,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   split-sum BRDF, as `radiance * (1 - a) + rgb`: premultiplied, a texel that found nothing adds no black to the pixels
   beside a reflection (`GPU.SceneRenderer.SSR`'s edge case); without a sky the constant ambient still lights the diffuse
   part. What a ray found is visible light, so the specular occlusion (the screen's ambient occlusion with Lagarde's
-  formula and the horizon fade) darkens only the fallback it replaces, `(fallback * occlusion * (1 - a) + rgb *
+  formula) darkens only the fallback it replaces, `(fallback * occlusion * (1 - a) + rgb *
   materialOcclusion) * reflectance` (`GatherIndirectSpecular`); the material's own occlusion map stays on what the ray
   found (`IndirectInputs::ScreenReflectionOcclusion`, Lagarde's formula on it alone: exactly 1 without a map), since no
   screen-space ray sees crevices below a pixel. Pixels without a screen reflection keep the expression bit for bit
@@ -12045,7 +12086,9 @@ samples}` and `viewport.comparePathTraced` are its only users.
   (`PlanarReflection::Nearness`: 1 on the plane, 0 for the sky; the means of its sixth and seventh powers and of itself), both with the share of the
   texel that counts. The sixth power lets a near thing count before a far one, and the seventh tells its nearness from its share of the place
   (`GetWideNearness`). Where a ray's wide place holds near and far things the ray looks at the near ones first, and at the far ones as far as the picture
-  shows nothing near there and nothing near hides them: a box in a wide lake so leaves no rectangle of its own on the water behind it. As many levels are written as `MaxRoughness` can read. Under half a texel of blur one
+  shows nothing near there and nothing near hides them: a box in a wide lake so leaves no rectangle of its own on the water behind it. Every level the textures have is written each frame, whatever `MaxRoughness`:
+  what a surface reads is not bounded by it (`GetMaterialRoughness` leaves the waves water cannot show out of its weight, and a lobe in an orthographic
+  view reaches as far as the scene does), and a level nobody wrote holds what the memory held before. Under half a texel of blur one
   sharp read is all. Against the integral of the microfacets over a hard edge the error is at most 0.055 (rms, of 1) up to roughness 0.35;
   against a path-traced picture a lit streak is within about a tenth of its peak and the contrast of slats within 0.07 up to 0.4.
 - **The mirror's own surface occludes** what stands on it, though the mirrored view leaves it out: `AODenoise`'s form for views with a clip

@@ -71,7 +71,11 @@ void st_Main()
 		// screen-space reflections trace the lobe the surface shows.
 		float materialRoughness = clamp(material.Roughness * maps.Roughness, 0.0, 1.0);
 		float roughness = AddHiddenSlopes(WidenRoughness(materialRoughness, ddx(shading.Still), ddy(shading.Still), u_Frame.MaterialParams.z), shading.HiddenSlopes);
-		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), shading.Normal))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
+		// The normal the forward pass's specular lobe stands on: what mirrors the ground under it finds nothing on the screen.
+		float3 reflecting = shading.Normal;
+		if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) == 0u)
+			reflecting = GetReflectingNormal(shading.Normal, normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0), GetViewVector(v_RelativePosition));
+		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), reflecting))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
 		if (IsRippling(material))
 			surface.w = MarkRipples(surface.w, materialRoughness, material.RippleIndex);
 	}

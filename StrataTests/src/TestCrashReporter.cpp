@@ -1,15 +1,26 @@
 #include <doctest/doctest.h>
 
+#include "TestCrashReporter.h"
+
+#include <Strata/Core/FileSystem.h>
 #include <Strata/Core/Platform.h>
 #include <Strata/Core/PlatformDetection.h>
+#include <Strata/Core/Symbolizer.h>
 
 #include <algorithm>
+#include <atomic>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <system_error>
+#include <thread>
 #include <utility>
+#include <vector>
 
 #if !defined(ST_PLATFORM_WINDOWS)
 	#include <pthread.h>
@@ -69,6 +80,78 @@ namespace
 		return TraceMode::Off;
 	}
 
+	void PrintCall(const std::string& function, const std::string& file, uint32_t line)
+	{
+		std::fprintf(stderr, "    %s", function.empty() ? "(unknown)" : function.c_str());
+		if (!file.empty())
+			std::fprintf(stderr, " (%s:%u)", file.c_str(), line);
+		std::fprintf(stderr, "\n");
+	}
+
+	std::atomic<bool> s_HangReported = false;
+
+	// What every other thread of the process is doing, on the standard error stream.
+	void PrintThreadStacks()
+	{
+		const std::vector<Strata::Symbolizer::ThreadStack> stacks = Strata::Symbolizer::CaptureThreadStacks();
+		std::vector<Strata::Symbolizer::Frame> frames;
+		// The bare addresses first: naming them reads the modules' symbols, which waits for ever if the hang is there.
+		for (const Strata::Symbolizer::ThreadStack& stack : stacks)
+		{
+			std::fprintf(stderr, "[thread] %llu %s, at", static_cast<unsigned long long>(stack.ThreadID), stack.Name.c_str());
+			for (size_t index = 0; index < stack.Addresses.size(); index++)
+			{
+				// A return address may be the first of the next line, or the next function: the call before it is meant.
+				const Strata::Symbolizer::Frame& frame = frames.emplace_back(Strata::Symbolizer::Describe(stack.Addresses[index] - (index == 0 ? 0 : 1)));
+				std::fprintf(stderr, " %s+0x%llx", Strata::FileSystem::ToUTF8(frame.ModulePath.filename()).c_str(),
+					static_cast<unsigned long long>(frame.Address - frame.ModuleBase));
+			}
+			std::fprintf(stderr, "\n");
+		}
+		std::fflush(stderr);
+		Strata::Symbolizer::Resolve(frames, {});
+		size_t next = 0;
+		for (const Strata::Symbolizer::ThreadStack& stack : stacks)
+		{
+			std::fprintf(stderr, "[thread] %llu %s\n", static_cast<unsigned long long>(stack.ThreadID), stack.Name.c_str());
+			for (size_t index = 0; index < stack.Addresses.size(); index++)
+			{
+				const Strata::Symbolizer::Frame& frame = frames[next++];
+				for (const Strata::Symbolizer::InlinedCall& call : frame.Inlined)
+					PrintCall(call.Function, call.File, call.Line);
+				PrintCall(frame.Function, frame.File, frame.Line);
+			}
+		}
+		std::fflush(stderr);
+	}
+
+	// STRATA_TEST_STACKS_AFTER=<seconds>: a run that is still going so long after it began writes the test case it is in and the stacks
+	// of its threads, once, and goes on. CI sets it a little below CTest's limit, so that a run which hangs says where before it is
+	// ended. The thread is let go: it must also see a process that hangs as it ends.
+	void WatchForHang()
+	{
+		const std::optional<std::string> value = Strata::Platform::GetEnvVar("STRATA_TEST_STACKS_AFTER");
+		if (!value)
+			return;
+		uint32_t seconds = 0;
+		const auto [end, error] = std::from_chars(value->data(), value->data() + value->size(), seconds);
+		if (error != std::errc() || end != value->data() + value->size() || seconds == 0)
+		{
+			std::fprintf(stderr, "STRATA_TEST_STACKS_AFTER must be a number of seconds above 0, not '%s'\n", value->c_str());
+			return;
+		}
+		std::thread([limit = std::chrono::seconds(seconds)]()
+		{
+			std::this_thread::sleep_for(limit);
+			std::fprintf(stderr, "[still running] after %lld s, in: %s\n", static_cast<long long>(limit.count()), s_CurrentTestCase);
+			std::fflush(stderr);
+			PrintThreadStacks();
+			// What doctest had to say so far waits in the buffer of a stream that is no terminal. Last: a stopped thread may hold it.
+			std::fflush(stdout);
+			s_HangReported.store(true);
+		}).detach();
+	}
+
 	std::string JoinLines(std::string text)
 	{
 		std::replace(text.begin(), text.end(), '\r', ' ');
@@ -84,7 +167,7 @@ namespace
 		}
 
 		void report_query(const doctest::QueryData&) override {}
-		void test_run_start() override {}
+		void test_run_start() override { WatchForHang(); }
 		void test_run_end(const doctest::TestRunStats&) override {}
 		void test_case_start(const doctest::TestCaseData& data) override
 		{
@@ -212,6 +295,16 @@ namespace
 
 	[[maybe_unused]] const bool s_FatalSignalReporterInstalled = InstallFatalSignalReporter();
 #endif
+
+}
+
+namespace Strata::Tests
+{
+
+	bool IsHangReported()
+	{
+		return s_HangReported.load();
+	}
 
 }
 

@@ -48,4 +48,17 @@ namespace Strata::Symbolizer
 	// call it from a job. Calls are serialized (DbgHelp is single-threaded); any thread.
 	void Resolve(std::span<Frame> frames, std::span<const std::filesystem::path> searchDirectories);
 
+	// Where a thread of the process is, the innermost call first; addresses only (Describe and Resolve name them). All but the first are
+	// return addresses, the instruction after the call: name the address before them.
+	struct ThreadStack
+	{
+		uint64_t ThreadID = 0;
+		std::string Name; // Platform::SetCurrentThreadName's; empty without one
+		std::vector<uint64_t> Addresses;
+	};
+
+	// Every other thread's stack, for a process that hangs: each thread is stopped for the moment its stack is read. On Windows
+	// x64; empty elsewhere. Any thread.
+	std::vector<ThreadStack> CaptureThreadStacks();
+
 }

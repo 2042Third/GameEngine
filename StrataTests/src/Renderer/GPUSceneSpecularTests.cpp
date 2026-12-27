@@ -1,6 +1,9 @@
+#include "Renderer/PathTracingTestUtils.h"
 #include "Renderer/TAATestUtils.h"
 
 #include "Strata/Renderer/RendererQuality.h"
+
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <chrono>
@@ -9,9 +12,9 @@
 #include <cstring>
 #include <vector>
 
-// Specular that holds at 4K (Include/PBR.slang's WidenRoughness and GetHorizonFade, RendererQualitySettings::EnvironmentResolution):
+// Specular that holds at 4K (Include/PBR.slang's WidenRoughness and GetReflectingNormal, RendererQualitySettings::EnvironmentResolution):
 // specular anti-aliasing calms a bumpy highlight and keeps its light, the prepass's surface target holds the roughness the
-// forward pass shades, reflections a normal map turns into the surface fade out, and the prefiltered sky's size follows the
+// forward pass shades, normals a map turns into the surface reflect along it, and the prefiltered sky's size follows the
 // quality.
 
 using namespace Strata;
@@ -63,10 +66,11 @@ namespace
 
 	// A mirror-like metal plane under a sky bright only below the horizon (4 nits), its normal map (with normalMap) tilting
 	// every normal 60 degrees away from GetHorizonFadeCamera's camera, 70 degrees up: the reflected direction points 50 degrees
-	// below the plane. Without the normal map the plane reflects the black sky above it.
-	void AddHorizonFadeScene(SceneTestAssets& assets, Scene& scene, bool normalMap)
+	// below the plane. Without the normal map the plane reflects the black sky above it. With `brightBelow` false the sky is bright above
+	// instead.
+	void AddHorizonFadeScene(SceneTestAssets& assets, Scene& scene, bool normalMap, bool brightBelow = true)
 	{
-		const AssetHandle sky = assets.Add(CreateEnvironmentTexture(glm::vec3(0.0f), glm::vec3(4.0f)), "Sky");
+		const AssetHandle sky = assets.Add(CreateEnvironmentTexture(glm::vec3(brightBelow ? 0.0f : 4.0f), glm::vec3(brightBelow ? 4.0f : 0.0f)), "Sky");
 		AddNeutralPostProcess(scene);
 		SkyLightComponent& skyLight = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
 		skyLight.EnvironmentMap = sky;
@@ -257,6 +261,37 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The surface target holds nothing where nothing is drawn, whatever was there before")
+	{
+		// What a pixel's neighbors hold past an object's outline is read (a traced reflection's curvature): it may not be the memory's.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadMeshes(assets);
+		Scene scene;
+		AddNeutralPostProcess(scene).ScreenSpaceReflections = true;
+		MaterialProperties metal;
+		metal.Metallic = 1.0f;
+		metal.Roughness = 0.4f;
+		AddMesh(scene, BuiltinAssets::SphereMesh, assets.AddMaterial(metal), glm::vec3(0.0f), "Sphere");
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.Quality.Reflections = ReflectionsQuality::Spatial;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
+		const size_t middle = static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2;
+		const auto readMiddle = [&](const glm::vec3& target)
+		{
+			// They reflect the frame before.
+			for (int frame = 0; frame < 2; frame++)
+				REQUIRE(renderer.Render(scene, LookAt(glm::vec3(0.0f, 0.0f, 3.0f), target)));
+			REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+			return ReadHDRA(renderer.GetSurfaceTexture())[middle];
+		};
+		CHECK(readMiddle(glm::vec3(0.0f)).w == 1.0f);
+		CHECK(readMiddle(glm::vec3(3.0f, 0.0f, 3.0f)) == glm::vec4(0.0f)); // The sphere left the view
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The surface target holds the roughness the forward pass shades")
 	{
 		// Screen-space reflections trace the prepass's surface target: a flat plane keeps its material's roughness (to the
@@ -317,30 +352,104 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Normal-mapped reflections fade below the geometric surface")
+	TEST_CASE("The surface target's normals reflect nothing from under the ground")
 	{
-		// The pixel's reflection points 50 degrees below the plane (AddHorizonFadeScene). Without the fade it would reflect the
-		// sky's light there, the bottom's 4 nits times the metal's reflectance (above 0.9); with it, at most 0.3 of that.
+		// What screen-space, traced and planar reflections start from: the normal the forward pass's lobe stands on (GetReflectingNormal).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		LoadMeshes(assets);
-		Scene scene;
-		AddHorizonFadeScene(assets, scene, true);
-		SceneRenderer renderer = CreateSpecularRenderer("HorizonFade", true);
-		renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
-		RenderSettled(gpu, renderer, scene, GetHorizonFadeCamera(), true);
-		const std::vector<glm::vec3> image = ReadHDR(renderer.GetHDRTexture());
-		const glm::vec3 center = image[static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2];
-		CAPTURE(center);
-		CHECK(Luminance(center) <= 0.3f * 4.0f * 0.9f);
+		MaterialProperties bumpy;
+		bumpy.Metallic = 1.0f;
+		bumpy.Roughness = 0.3f;
+		bumpy.NormalMap = assets.AddBumpyNormalMap(32);
+		bumpy.UVTiling = glm::vec2(20.0f);
+		const AssetHandle material = assets.AddMaterial(bumpy);
+		for (const float elevation : { 4.0f, 12.0f })
+		{
+			for (const bool turnedBack : { true, false })
+			{
+				CAPTURE(elevation);
+				CAPTURE(turnedBack);
+				Scene scene;
+				AddNeutralPostProcess(scene).ScreenSpaceReflections = true;
+				AddSun(scene, glm::normalize(glm::vec3(0.3f, -1.0f, -0.4f)), 3.0f, false);
+				AddMesh(scene, BuiltinAssets::PlaneMesh, material, glm::vec3(0.0f), "Ground").GetComponent<TransformComponent>().Scale = glm::vec3(10.0f);
+				SceneRendererSpecification specification = CreateSpecularRenderer("Reflecting", false, false, turnedBack).GetSpecification();
+				specification.Quality.Reflections = ReflectionsQuality::Spatial;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
+				const float radians = glm::radians(elevation);
+				const SceneCamera camera = LookAt(glm::vec3(0.0f, std::sin(radians), std::cos(radians)) * 2.5f, glm::vec3(0.0f), 1.0f, 3.0f);
+				for (int frame = 0; frame < 3; frame++)
+				{
+					REQUIRE(renderer.Render(scene, camera));
+					FinishFrame(gpu);
+				}
+				REQUIRE(renderer.GetSurfaceTexture());
+				const std::vector<glm::vec4> surface = ReadHDRA(renderer.GetSurfaceTexture());
+				const glm::mat3 toWorld = glm::transpose(glm::mat3(camera.View));
+				float lowest = 1.0f;
+				uint32_t along = 0;
+				for (uint32_t y = 0; y < c_SpecularViewSize; y++)
+				{
+					for (uint32_t x = 0; x < c_SpecularViewSize; x++)
+					{
+						const glm::vec3 normal = toWorld * DecodeOctahedral(glm::vec2(surface[static_cast<size_t>(y) * c_SpecularViewSize + x]));
+						const glm::vec3 way = GetPixelRay(camera, glm::vec2(x, y) + 0.5f, glm::vec2(c_SpecularViewSize)).Direction;
+						const float rise = glm::reflect(way, normal).y;
+						lowest = std::min(lowest, rise);
+						along += std::abs(rise) < 2e-3f ? 1u : 0u;
+					}
+				}
+				const float share = static_cast<float>(along) / static_cast<float>(c_SpecularViewSize * c_SpecularViewSize);
+				MESSAGE(fmt::format("{} degrees, {}: the lowest reflection rises by {:.4f}, {:.1f}% run along the ground", elevation, turnedBack ? "turned back" : "as mapped",
+					lowest, share * 100.0f));
+				if (turnedBack)
+				{
+					CHECK(lowest > -2e-3f);
+					CHECK(share > 0.1f);
+				}
+				else
+				{
+					CHECK(lowest < -0.2f);
+				}
+			}
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Without the horizon fade a normal map's reflection below the surface shows, and a plain surface is unchanged")
+	TEST_CASE("A normal map's reflections below the geometric surface run along it")
 	{
-		// SceneRendererSpecification::HorizonFade off (viewport.capture's renderer switch): the reflection the fade holds below
-		// 0.3 of the sky's light comes through. A plane without a normal map reflects only above its surface, so the switch
+		// The pixel's reflection points 50 degrees below the plane (AddHorizonFadeScene): it would show the bottom's 4 nits times the
+		// metal's reflectance (above 0.9) and nothing of the sky's. Turned back to the plane's horizon it shows about half of each.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadMeshes(assets);
+		const auto render = [&](bool brightBelow)
+		{
+			Scene scene;
+			AddHorizonFadeScene(assets, scene, true, brightBelow);
+			SceneRenderer renderer = CreateSpecularRenderer("HorizonFade", true);
+			renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
+			RenderSettled(gpu, renderer, scene, GetHorizonFadeCamera(), true);
+			return Luminance(ReadHDR(renderer.GetHDRTexture())[static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2]);
+		};
+		const float below = render(true);
+		const float above = render(false);
+		CAPTURE(below);
+		CAPTURE(above);
+		CHECK(below <= 0.6f * 4.0f);
+		CHECK(above >= 0.4f * 4.0f);
+		CHECK(above + below == doctest::Approx(4.0f).epsilon(0.1));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Where it is switched off a normal map's reflection below the surface shows, and a plain surface is unchanged")
+	{
+		// SceneRendererSpecification::HorizonFade off (viewport.capture's renderer switch): the reflection shows only what lies below.
+		// A plane without a normal map reflects only above its surface, so the switch
 		// changes none of its pixels.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -359,7 +468,7 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		const std::vector<glm::vec3> unfaded = render(true, false);
 		const glm::vec3 center = unfaded[static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2];
 		CAPTURE(center);
-		CHECK(Luminance(center) >= 0.6f * 4.0f * 0.9f);
+		CHECK(Luminance(center) >= 0.9f * 4.0f);
 		const std::vector<glm::vec3> plainFaded = render(false, true);
 		const std::vector<glm::vec3> plainUnfaded = render(false, false);
 		REQUIRE(plainFaded.size() == plainUnfaded.size());

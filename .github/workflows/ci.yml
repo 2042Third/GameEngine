@@ -208,6 +208,7 @@ jobs:
         shell: bash
         env:
           STRATA_TEST_TRACE: "1" # Tests print each test case as it starts, so a crash names its test
+          STRATA_TEST_STACKS_AFTER: "840" # A run that hangs writes its threads' stacks before CTest's limit ends it
         run: |
           set -o pipefail
           # Linux overcommits memory: a test that runs away with memory or disk would take the whole runner down (the

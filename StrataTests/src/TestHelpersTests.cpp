@@ -1,12 +1,17 @@
 #include <doctest/doctest.h>
 
+#include "Editor/SaveTestUtils.h"
 #include "TestHelpers.h"
 
 #include "Strata/Core/FileSystem.h"
+#include "Strata/Core/JobSystem.h"
 
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 // The shared test helpers that tests rely on to explain their failures.
@@ -15,6 +20,25 @@ using namespace Strata;
 
 TEST_SUITE("TestHelpers")
 {
+	// The gate fails its test, as it should. A gate whose job then looked for it in its place held the thread for ever, and the job
+	// system waited for the thread: the likely end of a run of Editor.Scan that sat until its time was up.
+	TEST_CASE("A gate whose thread comes too late fails its test and lets the thread go" * doctest::should_fail())
+	{
+		std::atomic<bool> release = false; // Outlives the job system, whose thread reads it to the end
+		Tests::GatedJobSystem jobs;
+		const JobHandle busy = JobSystem::Submit([&release]()
+		{
+			while (!release.load())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}, JobPriority::Background);
+		struct Release
+		{
+			std::atomic<bool>& Flag;
+			~Release() { Flag.store(true); }
+		} releaseAtEnd { release };
+		Tests::BackgroundGate gate(std::chrono::milliseconds(20));
+	}
+
 	TEST_CASE("FindUnexpectedMessages finds a program's warnings, errors and critical messages that nothing allows")
 	{
 		const std::string_view output = "[08:12:36] [info] App: started [warning] in the text\r\n"

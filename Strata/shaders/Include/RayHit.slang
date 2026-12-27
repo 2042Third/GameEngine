@@ -259,9 +259,11 @@ AreaLight LoadRayAreaLight(LightRecord record)
 	return LoadAreaLight(LoadRayLight(record), shape);
 }
 
-// How much a light sends to a point facing `normal` (0: nothing), to rank the lights of a cell there.
-float GetRayLightWeight(LightRecord record, float3 position, float3 normal, bool coated)
+// How much a light sends to a hit's surface (0: nothing), to rank the lights of a cell there: what stands behind the face lights none of its bumps
+// (GetBumpShare), and of the others the lobe that faces the light more counts.
+float GetRayLightWeight(LightRecord record, SurfaceData surface, bool coated)
 {
+	float3 position = surface.Position;
 	LightData light = LoadRayLight(record);
 	float strength = max(light.Color.r, max(light.Color.g, light.Color.b));
 	if (uint(light.DirectionType.w) >= ST_LIGHT_RECT)
@@ -280,7 +282,9 @@ float GetRayLightWeight(LightRecord record, float3 position, float3 normal, bool
 	float attenuation = DistanceAttenuation(distanceSquared, light.Color.w);
 	if (uint(light.DirectionType.w) == ST_LIGHT_SPOT)
 		attenuation *= SpotAttenuation(-toLight, light.DirectionType.xyz, light.SpotAngles.x, light.SpotAngles.y);
-	float facing = dot(normal, toLight) / sqrt(max(distanceSquared, 1e-8));
+	if (dot(surface.VertexNormal, toLight) <= 0.0)
+		return 0.0;
+	float facing = max(dot(surface.Normal, toLight), dot(surface.SpecularNormal, toLight)) / sqrt(max(distanceSquared, 1e-8));
 	return strength * attenuation * (coated ? 1.0 : max(facing, 0.0));
 }
 
@@ -303,6 +307,8 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	SurfaceData surface;
 	surface.Position = hit.Position;
 	surface.Normal = hit.Normal;
+	surface.VertexNormal = hit.VertexNormal;
+	surface.SpecularNormal = GetReflectingNormal(hit.Normal, hit.VertexNormal, hit.View);
 	surface.View = hit.View;
 	surface.Albedo = hit.Albedo;
 	surface.Alpha = 1.0;
@@ -312,7 +318,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	surface.Occlusion = hit.Occlusion;
 	surface.Emissive = hit.Emission;
 	surface.F0 = lerp(float3(hit.F0), hit.Albedo, hit.Metallic);
-	shading.NoV = max(dot(surface.Normal, surface.View), 1e-4);
+	shading.NoV = max(dot(surface.SpecularNormal, surface.View), 1e-4);
 	shading.DFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(shading.NoV, surface.Roughness), 0.0).rg;
 	surface.SpecularEnergy = GetSpecularEnergy(surface.F0, shading.DFG);
 	shading.Surface = surface;
@@ -321,6 +327,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	shading.CoatDFG = float2(1.0, 0.0);
 	if (shading.Coat.Strength > 0.0)
 	{
+		shading.Coat.Normal = GetReflectingNormal(hit.Coat.Normal, hit.VertexNormal, hit.View);
 		shading.CoatNoV = max(dot(shading.Coat.Normal, surface.View), 1e-4);
 		shading.CoatDFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(shading.CoatNoV, shading.Coat.Roughness), 0.0).rg;
 		shading.Coat.SpecularEnergy = GetSpecularEnergy(float3(c_ClearcoatF0), shading.CoatDFG).x;
@@ -337,7 +344,7 @@ float3 ShadeDirection(HitShading shading, float3 toLight, float3 radiance, float
 	if (shading.Coat.Strength > 0.0)
 	{
 		float baseWeight;
-		float3 coatLight = EvaluateClearcoat(shading.Coat, shading.Surface.View, toLight, radiance, sourceAlpha2, baseWeight);
+		float3 coatLight = EvaluateClearcoat(shading.Coat, shading.Surface.VertexNormal, shading.Surface.View, toLight, radiance, sourceAlpha2, baseWeight);
 		light = light * baseWeight + coatLight * shading.SpecularWeight;
 	}
 	return light;
@@ -438,7 +445,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			float3 axisY;
 			GetPerpendicularAxes(toSun, axisX, axisY);
 			float3 ray = normalize(toSun + (axisX * lighting.SunSample.x + axisY * lighting.SunSample.y) * u_Frame.ShadowParams.x);
-			// Light on a face turned from the sun comes from its normal map alone: the face shadows itself.
+			// A face turned from the sun shadows itself; the triangle's own normal decides, where the vertices' are smoothed.
 			if (dot(hit.GeometricNormal, ray) <= 0.0 || !TraceVisible(OffsetRayOrigin(hit.Position, hit.GeometricNormal, hit.OriginOffset, ray), ray, 0.0,
 					c_RaySunDistance, MakeRayCone(0.0, lighting.ShadowSpread), lighting.ShadowMask, lighting.ShadowFlags, lighting.MaxCandidates))
 				light = float3(0.0);
@@ -457,7 +464,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			uint index = u_RayLightGrid[list + entry];
 			if (index == ST_RAY_NO_LIGHT)
 				break;
-			float weight = GetRayLightWeight(u_RayLightRecords[index], hit.Position, hit.Normal, coat.Strength > 0.0);
+			float weight = GetRayLightWeight(u_RayLightRecords[index], surface, coat.Strength > 0.0);
 			if (weight > 0.0)
 			{
 				lamps[found] = index;
@@ -493,13 +500,13 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			: float3(surface.Occlusion);
 		inputs.DiffuseWeight = diffuseWeight;
 		inputs.GeometricNormal = hit.VertexNormal;
-		inputs.Reflected = reflect(-surface.View, surface.Normal);
+		ImageLobe lobe = GetImageLobe(reflect(-surface.View, surface.SpecularNormal), surface.SpecularNormal, surface.VertexNormal, surface.Roughness);
 		inputs.SpecularColor = (surface.F0 * dfg.x + dfg.y) * surface.SpecularEnergy;
 		inputs.Probes.Irradiance = float3(0.0);
 		inputs.Probes.Radiance = float3(0.0);
 		inputs.Probes.Weight = 0.0;
 		if (u_ProbeCounts.x > 0u)
-			inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, inputs.Reflected, surface.Roughness);
+			inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, lobe.Direction, lobe.Roughness);
 		inputs.Sky = 1.0 - inputs.Probes.Weight;
 		inputs.ScreenReflection = float4(0.0);
 		inputs.ScreenReflectionOcclusion = 1.0;
@@ -509,13 +516,12 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 		if (inputs.Environment)
 		{
 			inputs.SkyIrradiance = u_IrradianceMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(surface.Normal), 0.0).rgb;
-			inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(inputs.Reflected),
-				surface.Roughness * u_Frame.EnvironmentParams.z).rgb;
+			inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction),
+				lobe.Roughness * u_Frame.EnvironmentParams.z).rgb;
 		}
 		inputs.Form = inputs.Probes.Weight > 0.0 ? ST_INDIRECT_PROBES : inputs.Environment ? ST_INDIRECT_SKY : ST_INDIRECT_AMBIENT;
 		inputs.SpecularOcclusion = inputs.Form == ST_INDIRECT_AMBIENT ? 1.0
-			: clamp(pow(NoV + surface.Occlusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0)
-			* GetHorizonFade(inputs.Reflected, hit.VertexNormal);
+			: clamp(pow(NoV + surface.Occlusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0);
 		inputs.FieldWeight = 0.0;
 		inputs.FieldIrradiance = float3(0.0);
 		inputs.FieldOpen = 1.0;
@@ -545,16 +551,15 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			indirect *= 1.0 - coatReflectance;
 			if (specularWeight > 0.0)
 			{
-				float3 coatReflected = reflect(-surface.View, coat.Normal);
+				ImageLobe coatLobe = GetImageLobe(reflect(-surface.View, coat.Normal), coat.Normal, surface.VertexNormal, coat.Roughness);
 				ProbeLight probes;
 				probes.Irradiance = float3(0.0);
 				probes.Radiance = float3(0.0);
 				probes.Weight = 0.0;
 				if (u_ProbeCounts.x > 0u)
-					probes = EvaluateReflectionProbes(surface.Position, coat.Normal, coatReflected, coat.Roughness);
-				float coatOcclusion = clamp(pow(coatNoV + surface.Occlusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0)
-					* GetHorizonFade(coatReflected, hit.VertexNormal);
-				indirect += (probes.Radiance + GetSkyRadiance(coatReflected, coat.Roughness) * (1.0 - probes.Weight)) * coatReflectance * coatOcclusion;
+					probes = EvaluateReflectionProbes(surface.Position, coat.Normal, coatLobe.Direction, coatLobe.Roughness);
+				float coatOcclusion = clamp(pow(coatNoV + surface.Occlusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0);
+				indirect += (probes.Radiance + GetSkyRadiance(coatLobe.Direction, coatLobe.Roughness) * (1.0 - probes.Weight)) * coatReflectance * coatOcclusion;
 			}
 		}
 		color += indirect;

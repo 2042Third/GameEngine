@@ -306,6 +306,9 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 			return;
 		SceneTestAssets assets;
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 2.0f, 4.0f), glm::vec3(0.0f));
+		// One renderer for every picture: each new one compiles the path tracer again, and a software driver takes seconds for it.
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_PictureSize, c_PictureSize);
 		enum class Kind { Point, Spot, Rect };
 		// The light on the floor beneath a box and at its shadow's edge, over what is there without the box.
 		const auto measure = [&](Kind kind, float radius, bool castShadows, bool hidden = false)
@@ -349,8 +352,6 @@ TEST_SUITE("GPU.SceneRenderer.PathTracing")
 				}
 				SceneRenderOptions options = PathOptions(256);
 				options.ExcludeProxyBits = ProxyVisibilityBits::EditorHidden;
-				SceneRenderer renderer(ExactSpecification());
-				renderer.SetViewportSize(c_PictureSize, c_PictureSize);
 				pictures[box ? 1 : 0] = TracePicture(gpu, renderer, scene, camera, options);
 				gpu.ReleaseFinished();
 			}

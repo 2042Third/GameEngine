@@ -26,6 +26,7 @@
 			"Cases": [
 				"GPU.SceneRenderer.AreaLightCornell / Until area lights reach the GI, a GI scene counts a light surface's emission again (measured)",
 				"GPU.SceneRenderer.GPUDriven / The GI's voxels",
+				"GPU.SceneRenderer.TracedReflections / In a room with global illumination reflections show the light it brings",
 				"GPU.SceneRenderer.PlanarReflections / The mirrored view is lit by the global illumination of the view it belongs to",
 				"GPU.SceneRenderer.PlanarReflections / Drawing the mirrored views leaves the frame as it is: histories, metered exposure and traced light",
 				"GPU.SceneRenderer.RayTracing / Hits read global illumination's field, and its near probes, where the frame joins them",
@@ -61,6 +62,26 @@
 			"Reason": "The driver filters the checkered floor differently at 80 degrees: a contrast of 0.123 traced, 0.138 from sixteen times the pixels and 0.162 in the normal picture, where the reference machine has 0.132, 0.138 and 0.104. So the traced picture misses the case's nine tenths of the second by 0.001 and is less sharp than the normal one.",
 			"Cases": [
 				"GPU.SceneRenderer.PathTracing / A texture seen at a flat angle is as sharp as four times the pixels averaged show it, and no less than in the normal picture"
+			]
+		},
+		{
+			"Reason": "The driver's compute shaders filter SampleGrad without anisotropy, so a rough surface's lobe is read as wide as it is long. The reference machine with anisotropic filtering off gives the same numbers: slats of a contrast of 0.32 where 0.71 is traced (0.65 with it) at roughness 0.2, and a blur's error of 0.0506 (0.0418 with it) where the case allows 0.05.",
+			"Cases": [
+				"GPU.SceneRenderer.PlanarReflections.Blur / A rough surface blurs the reflection as its microfacets do: drawn out toward the eye, and sharp where things touch it",
+				"GPU.SceneRenderer.PlanarReflections.Blur / Thin bright things leave one soft streak each on a rough floor, as traced light does, and no copies beside it"
+			]
+		},
+		{
+			"Reason": "The driver's filters differ a little from the reference machine's, and each case's ratio passes its limit by under one percent. The floor at a grazing angle is 1.560 times the plain floor's error for at most 1.55 (1.42 there, where the plain floor's own error is larger); the water at 40 m changes 1.110 times as much as without anti-aliasing for at most 1.1 (1.04 there, and 1.107 with anisotropic filtering off).",
+			"Cases": [
+				"GPU.SceneRenderer.PlanarReflections.Motion / A polished floor of a dark material keeps its own detail and its reflection sharp as the camera moves",
+				"GPU.SceneRenderer.Ripples / With temporal anti-aliasing the reflections in moving water flicker no more from frame to frame than without"
+			]
+		},
+		{
+			"Reason": "The case wants the screen-space reflections beside a plane equal to those of a frame without one, to the bit: 47 of its checks are one step of a half float off here, none on the reference machine. Where the step comes from is not settled: with a load in place of the merge's filtered fetch the pictures still differed.",
+			"Cases": [
+				"GPU.SceneRenderer.PlanarReflections.Composition / The plane owns the pixels it shows whole, and what it leaves goes to screen-space reflections, then to the probes and the sky"
 			]
 		},
 		{

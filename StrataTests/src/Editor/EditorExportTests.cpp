@@ -9,6 +9,7 @@
 #include "Editor/EditorContext.h"
 #include "Editor/GameExport.h"
 #include "Editor/GameIcon.h"
+#include "Editor/SaveTestUtils.h"
 #include "Editor/TestPEImage.h"
 #include "Scripting/ScriptTestUtils.h"
 #include "TestHelpers.h"
@@ -292,16 +293,7 @@ TEST_SUITE("Editor.Export")
 		harness.Run("scene.saveAs", { { "path", "Scenes/Level2.stscene" } });
 		harness.Run("scene.open", { { "scene", "Scenes/Main.stscene" } });
 
-		std::atomic<bool> release = false;
-		std::atomic<bool> holding = false;
-		const JobHandle blocker = JobSystem::SubmitIO([&]()
-		{
-			holding = true;
-			while (!release)
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		});
-		while (!holding)
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		IOGate gate(1);
 		EditorCommandResult result = harness.Start({ { "directory", FileSystem::ToUTF8(harness.Directory / "Build") }, { "includeRuntime", false } });
 		REQUIRE(result.IsPending());
 		harness.Context.Update(Timestep(1.0f / 60.0f));
@@ -322,9 +314,8 @@ TEST_SUITE("Editor.Export")
 		std::string error;
 		REQUIRE_MESSAGE(assets.SaveNativeAsset(assets.FindAssetByPath("Scenes/Level2.stscene"),
 			std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(document.data()), document.size()), false, &error), error);
-		release = true;
+		gate.Open();
 		result = CompleteCommand(harness.Context, std::move(result));
-		blocker.Wait();
 
 		// The pack would hold the scene without the material: the export fails and says why, and leaves no game behind.
 		CHECK_FALSE(result.Success);

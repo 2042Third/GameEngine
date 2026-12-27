@@ -1,3 +1,4 @@
+#include "Renderer/PathTracingTestUtils.h"
 #include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/ReflectionMetrics.h"
 #include "Renderer/TAATestUtils.h"
@@ -879,6 +880,89 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		CAPTURE(holes);
 		CAPTURE(texels);
 		CHECK(holes == 0u);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Bumps that reflect along the ground all find the wall behind it")
+	{
+		// Seen at a flat angle many bumps' normals are turned back until they reflect along the ground (GetReflectingNormal). Whether such a ray is
+		// traced must not hang on the last bit of the two normals it is made from (up to half of them were refused, a grain that changed with the camera), nor
+		// may the floor under the ray, whose pixels hold one depth each, end it (then under a sixth of them found anything).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_BumpsViewSize = 384;
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		struct View
+		{
+			float Elevation;
+			float Least; // The share of the rays that find something: the flatter, the more floor a pixel's one depth stands for
+		};
+		constexpr View c_Views[] = { { 8.0f, 0.75f }, { 9.0f, 0.8f }, { 10.0f, 0.85f }, { 11.0f, 0.88f }, { 13.0f, 0.92f } };
+		for (const ReflectionMode& mode : c_ReflectionModes)
+		{
+			for (const View& view : c_Views)
+			{
+				const float elevation = view.Elevation;
+				CAPTURE(mode.Name);
+				CAPTURE(elevation);
+				MirrorScene scene(assets, 0.2f);
+				MaterialProperties ground;
+				ground.BaseColor = glm::vec4(1.0f);
+				ground.Metallic = 1.0f;
+				ground.Roughness = 0.2f;
+				ground.NormalMap = assets.AddBumpyNormalMap(32);
+				ground.UVTiling = glm::vec2(10.0f);
+				scene.Floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(ground);
+				scene.Floor.MarkModified<MeshRendererComponent>();
+				TransformComponent& wall = scene.Cube.GetComponent<TransformComponent>();
+				wall.Translation = glm::vec3(0.0f, 4.0f, -1.6f);
+				wall.Scale = glm::vec3(16.0f, 8.0f, 0.2f);
+				scene.Cube.MarkModified<TransformComponent>();
+				scene.Camera = LookAt(glm::vec3(0.4f, std::sin(glm::radians(elevation)), std::cos(glm::radians(elevation))) * 3.0f, glm::vec3(0.0f), 1.0f, 20.0f);
+				SetAntiAliasingFor(scene.Contents, mode.Quality);
+				SceneRendererSpecification specification = CreateReflectionRenderer("Bumps", mode.Quality).GetSpecification();
+				specification.SpatialReflectionResolve = false; // What each pixel's own ray found
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_BumpsViewSize, c_BumpsViewSize);
+				WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+				RenderFrames(gpu, renderer, scene.Contents, scene.Camera, mode.Quality == ReflectionsQuality::Spatial ? 3 : 8);
+				REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+				REQUIRE(renderer.GetSurfaceTexture());
+				REQUIRE(renderer.GetScreenReflectionTexture());
+				const std::vector<glm::vec4> surface = ReadHDRA(renderer.GetSurfaceTexture());
+				const ReadbackImage found = ReadHalfImage(renderer.GetScreenReflectionTexture());
+				const glm::mat3 toWorld = glm::transpose(glm::mat3(scene.Camera.View));
+				uint32_t along = 0;
+				uint32_t traced = 0;
+				for (uint32_t y = 0; y < c_BumpsViewSize; y++)
+				{
+					for (uint32_t x = 0; x < c_BumpsViewSize; x++)
+					{
+						const PixelRay ray = GetPixelRay(scene.Camera, glm::vec2(x, y) + 0.5f, glm::vec2(c_BumpsViewSize));
+						// The ground from the middle of the picture to 5 cm before the wall.
+						const glm::vec3 place = ray.Origin - ray.Direction * (ray.Origin.y / ray.Direction.y);
+						if (ray.Direction.y >= 0.0f || place.z < -1.45f || place.z > 0.0f)
+							continue;
+						const glm::vec3 normal = toWorld * DecodeOctahedral(glm::vec2(surface[static_cast<size_t>(y) * c_BumpsViewSize + x]));
+						const glm::vec3 reflected = glm::reflect(ray.Direction, normal);
+						if (std::abs(reflected.y) > 2e-3f || reflected.z > -1e-3f)
+							continue;
+						// Where it meets the wall, unless that is beside the picture, where no ray finds anything.
+						const glm::vec4 met = scene.Camera.Projection * scene.Camera.View * glm::vec4(place + reflected * ((-1.5f - place.z) / reflected.z), 1.0f);
+						if (std::abs(met.x) > 0.95f * met.w)
+							continue;
+						along++;
+						traced += ReadHalfTexel(found, x * found.Width / c_BumpsViewSize, y * found.Height / c_BumpsViewSize).a > 0.0f ? 1u : 0u;
+					}
+				}
+				const float share = static_cast<float>(traced) / static_cast<float>(std::max(along, 1u));
+				MESSAGE(fmt::format("{} at {} degrees: {} pixels reflect along the ground, {:.1f}% found something", mode.Name, elevation, along, share * 100.0f));
+				REQUIRE(along > 200u);
+				CHECK(share > view.Least);
+				gpu.ReleaseFinished();
+			}
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

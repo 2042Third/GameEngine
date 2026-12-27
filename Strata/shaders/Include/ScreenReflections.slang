@@ -17,6 +17,8 @@ static const float c_ThicknessScale = 0.02;
 // A hit whose ray would have gone on beyond the screen's edge fades over the last this fraction of the screen's smaller side
 // the ray has left to its exit: what it would have met there is unknown.
 static const float c_EdgeFade = 0.1;
+// The sine a ray rises by over its surface at least, about half a degree (TracedReflections.slang's c_LowestReflection).
+static const float c_LowestScreenRise = 0.01;
 
 // The planes the frame shows, in frames that show some (ReflectionParams.x above 1).
 StructuredBuffer<PlanarSurfaceBuffer> u_PlanarSurfaces : register(t28);
@@ -72,6 +74,7 @@ struct ScreenRay
 	float3 Delta;
 	float Pixels;
 	float3 Direction;
+	float3 Ground; // The geometric normal of the surface it starts on
 	bool LeavesScreen;
 };
 
@@ -89,10 +92,19 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
 	float3 incident = orthographic ? float3(0.0, 0.0, -1.0) : normalize(position);
 	float3 direction = reflect(incident, normal);
-	ray.Direction = direction;
-	// A normal map may turn the reflection into the surface itself: nothing in front of it to reflect.
-	if (dot(direction, OctahedralDecode(TexelFetch(u_Normals, pixel, 0).rg)) <= 0.0)
+	// Bumps at flat angles reflect along the face (PBR.slang's GetReflectingNormal), give or take the targets' rounding: such a ray is lifted off its surface, as
+	// traced and mirrored ones are (TracedReflections.slang, PlanarSurfaces.slang). One that points into the surface has nothing in front of it to reflect.
+	float3 geometricNormal = OctahedralDecode(TexelFetch(u_Normals, pixel, 0).rg);
+	ray.Ground = geometricNormal;
+	float rise = dot(direction, geometricNormal);
+	if (rise < -c_LowestScreenRise)
+	{
+		ray.Direction = direction;
 		return false;
+	}
+	if (rise < c_LowestScreenRise)
+		direction = normalize(direction + geometricNormal * (c_LowestScreenRise - rise));
+	ray.Direction = direction;
 
 	// The ray's far end: far away from the camera, or (toward it) just before the near plane.
 	float rayLength = c_FarDistance;
@@ -126,15 +138,20 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 
 #ifdef ST_SSR_LIGHT_SURFACES
 // How many of the four texels a gather at `uv` reads show a light surface (the surface target's metallic factor
-// c_SurfaceLightMarker): a hit whose color's fetches blend one sends no light. Only drawn texels count: the surface target is
-// not cleared, so where nothing was drawn (the depth buffer's 0) it holds nothing meaningful.
+// c_SurfaceLightMarker): a hit whose color's fetches blend one sends no light. Where nothing is drawn the target holds 0.
 float CountLightSurfaceTexels(float2 uv)
 {
-	float4 marked = step(u_Surface.GatherAlpha(u_LinearClampSampler, uv), float4(-0.5));
-	float4 drawn = step(float4(1.0e-7), u_Depth.GatherRed(u_LinearClampSampler, uv));
-	return dot(marked, drawn);
+	return dot(step(u_Surface.GatherAlpha(u_LinearClampSampler, uv), float4(-0.5)), float4(1.0));
 }
 #endif
+
+// Whether what a ray seems to have met at a pixel is the ground it runs over: a surface that lies as the one it starts on, and that it runs away from. A
+// pixel holds one depth, so a ray along a floor is, by up to half a pixel's depth, behind the floor under it. The march goes on.
+bool IsRayGround(ScreenRay ray, int2 hitPixel)
+{
+	float3 normal = OctahedralDecode(TexelFetch(u_Normals, hitPixel, 0).rg);
+	return dot(normal, ray.Direction) >= 0.0 && dot(normal, ray.Ground) > 0.9;
+}
 
 // How much a hit at `hitUV` (pixel `hitPixel`) of a ray is believed: the depth buffer holds front faces only, so a surface the
 // ray meets from behind is not what it would see; and where the ray leaves the screen, a hit close to its exit fades (what

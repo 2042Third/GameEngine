@@ -241,7 +241,9 @@ namespace Strata
 			{ "DitherOutput", &CaptureRendererSwitches::DitherOutput, "The 8-bit output is dithered (false shows the banding of gradients)" },
 			{ "SpecularEnergyCompensation", &CaptureRendererSwitches::SpecularEnergyCompensation, "Specular light is compensated for multiple scattering "
 				"(false: the single-scattering lobe, darker on rough surfaces)" },
-			{ "HorizonFade", &CaptureRendererSwitches::HorizonFade, "Reflections a normal map turns into the surface fade out" },
+			{ "HorizonFade", &CaptureRendererSwitches::HorizonFade, "Normals a normal map turns so far that they would reflect what lies under the surface are turned back to its horizon" },
+			{ "HorizonCut", &CaptureRendererSwitches::HorizonCut, "Rough surfaces at a flat angle take the sky's and the probes' reflections from over "
+				"the surface alone (false: from what lies under it too)" },
 			{ "SpatialReflectionResolve", &CaptureRendererSwitches::SpatialReflectionResolve, "Spatial screen-space reflections are resolved over 5x5 pixels "
 				"(false: each pixel's traced reflection as the march found it)" },
 			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
@@ -286,6 +288,8 @@ namespace Strata
 			specification.SpecularEnergyCompensation = *SpecularEnergyCompensation;
 		if (HorizonFade)
 			specification.HorizonFade = *HorizonFade;
+		if (HorizonCut)
+			specification.HorizonCut = *HorizonCut;
 		if (SpatialReflectionResolve)
 			specification.SpatialReflectionResolve = *SpatialReflectionResolve;
 		if (AmbientOcclusionDepthLevels)

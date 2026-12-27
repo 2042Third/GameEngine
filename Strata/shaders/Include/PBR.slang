@@ -114,21 +114,87 @@ float AddHiddenSlopes(float perceptualRoughness, float hidden)
 	return sqrt(sqrt(min(alpha * alpha + hidden, 1.0)));
 }
 
-// How far below the geometric surface image light may still be reflected: a normal map can turn the reflected vector into
-// the surface, where it would see the surface itself; the fade reaches 0 about 15 degrees below it.
-static const float c_HorizonFadeWidth = 0.25;
-
-// The share of image light a reflection along `reflected` keeps against the surface's `geometricNormal` (both unit).
-float GetHorizonFade(float3 reflected, float3 geometricNormal)
+// The normal a surface's specular lobe stands on. Seen at a flat angle a normal map turns many normals so far from the viewer that
+// they would mirror what lies under the face that carries them, or be seen from behind. There is no light down there: such bumps are
+// hidden behind the ones before them, and what the eye meets reflects what lies over the ground. So their normal is turned back to where the
+// view's reflection runs along the face; every other normal stays as it is, to the bit. `vertexNormal` is the face's
+// (SurfaceData::VertexNormal). Diffuse light keeps the map's own normal. A surface without a normal map changes only where its smoothed normal faces
+// away from the viewer, at the rim of round things made of flat triangles. AreaLights::GetReflectingNormal is the same.
+float3 GetReflectingNormal(float3 normal, float3 vertexNormal, float3 view)
 {
-	float fade = clamp(1.0 + dot(reflected, geometricNormal) / c_HorizonFadeWidth, 0.0, 1.0);
-	return fade * fade;
+	float3 reflected = reflect(-view, normal);
+	float below = dot(reflected, vertexNormal);
+	if (below >= 0.0)
+		return normal;
+	float3 along = reflected - vertexNormal * below;
+	float length2 = dot(along, along);
+	return length2 > 1e-8 ? normalize(view + along / sqrt(length2)) : vertexNormal;
+}
+
+// What of prefiltered image light (the sky's and the probes' cubes) stands for a surface's specular light: the direction to look it up in and the
+// roughness whose level to read. The cubes are blurred round every direction alike, as if the surface faced it. Of a rough surface seen at a flat
+// angle that blur lies half under the surface, where its lobe cannot reach: the BRDF table counts the light over it alone, and what
+// the cube holds of the ground below took the sky's place (a wet yard at dusk was half as bright as it is, and brown). So the direction is raised to the middle of
+// what is left of the lobe over the surface, and the blur narrowed to its width. The three constants are fitted to the integral of the lobe
+// (GGX, height-correlated Smith) for skies that change with the height, at roughness 0.15 to 1 and 0.5 to 75 degrees: the mean error is 0.12 for 0.21, a sky over
+// black ground is read to within 0.18 for 0.50. Seen straight on, and of a mirror, everything stays as it is. An even sky does not change.
+static const float c_LobeRise = 3.8;
+static const float c_LobeRiseEnd = 6.2;
+static const float c_LobeNarrowing = 0.5;
+
+struct ImageLobe
+{
+	float3 Direction;
+	float Roughness;
+};
+
+// `direction` raised over the plane with the normal `plane` to where the middle of the lobe lies that the plane cuts, whose reflection rises by
+// the sine `rise`; `lowest2` is the squared sine of a reflection along the plane. What stands that high already stays, to the bit.
+float3 RaiseReflection(float3 direction, float3 plane, float rise, float lowest2)
+{
+	float raised2 = rise * rise + lowest2 * (1.0 - rise);
+	float height = dot(direction, plane);
+	if (height >= 0.0 && height * height >= raised2)
+		return direction;
+	float3 along = direction - plane * height;
+	return plane * sqrt(raised2) + along * sqrt(max(1.0 - raised2, 0.0) / max(dot(along, along), 1e-8));
+}
+
+// The lookup for the view's reflection `reflected` about `normal` (SurfaceData::SpecularNormal). Both the bump's plane and the face's, `vertexNormal`'s, cut the lobe.
+ImageLobe GetImageLobe(float3 reflected, float3 normal, float3 vertexNormal, float roughness)
+{
+	float alpha = roughness * roughness;
+	float lowest = c_LobeRise * alpha / (1.0 + c_LobeRiseEnd * alpha);
+	float rise = clamp(dot(reflected, normal), 0.0, 1.0);
+	float faceRise = clamp(dot(reflected, vertexNormal), 0.0, 1.0);
+	ImageLobe lobe;
+	lobe.Direction = RaiseReflection(RaiseReflection(reflected, normal, rise, lowest * lowest), vertexNormal, faceRise, lowest * lowest);
+	float flat = 1.0 - min(rise, faceRise);
+	lobe.Roughness = roughness * (1.0 - c_LobeNarrowing * flat * flat);
+	return lobe;
+}
+
+// The light a normal map's bumps get where the face that carries them turns from it. A bump facing a light that stands behind its
+// face is hidden by the face itself, which the shadow maps cannot be asked near its horizon: their normal offset lifts the place
+// they look up out of the face's own shadow. So the light goes out as the face turns from it: over the last of its way, while the
+// face gets less than c_BumpLightStart of what the bump gets, so that a low sun still draws a ground's relief. A surface whose normal
+// is its face's keeps all its light: this is exactly 1 there.
+static const float c_BumpLightStart = 0.25;
+
+// The share of a light that a bump gets, from the cosines between the light's direction and the face's normal (the vertices', without
+// the normal map) and the bump's.
+float GetBumpShare(float faceCosine, float bumpCosine)
+{
+	float share = clamp(faceCosine / (c_BumpLightStart * max(bumpCosine, 1e-4)), 0.0, 1.0);
+	return share * share * (3.0 - 2.0 * share);
 }
 
 struct SurfaceData
 {
 	float3 Position;
 	float3 Normal;
+	float3 VertexNormal; // The vertices', facing the viewer: Normal without the normal map (GetBumpShare)
+	float3 SpecularNormal; // GetReflectingNormal: Normal, but where that would reflect what lies under the face
 	float3 View;        // Surface to camera, normalized
 	float3 Albedo;
 	float Alpha;
@@ -155,21 +221,23 @@ float3 EvaluateLightWeighted(SurfaceData surface, float3 lightDirection, float3 
 {
 	float3 H = normalize(surface.View + lightDirection);
 	float NoL = clamp(dot(surface.Normal, lightDirection), 0.0, 1.0);
-	if (NoL <= 0.0)
+	float specularNoL = clamp(dot(surface.SpecularNormal, lightDirection), 0.0, 1.0);
+	if (NoL <= 0.0 && specularNoL <= 0.0)
 		return float3(0.0);
-	float NoV = max(dot(surface.Normal, surface.View), 1e-4);
-	float NoH = clamp(dot(surface.Normal, H), 0.0, 1.0);
+	float NoV = max(dot(surface.SpecularNormal, surface.View), 1e-4);
+	float NoH = clamp(dot(surface.SpecularNormal, H), 0.0, 1.0);
 	float VoH = clamp(dot(surface.View, H), 0.0, 1.0);
 
 	float roughness = max(surface.Roughness, c_MinRoughness);
 	float alpha = roughness * roughness;
 
 	float3 F = FresnelSchlick(surface.F0, VoH);
-	float3 specular = DistributionHiddenSlopes(NoH, GetLobeAlpha(alpha, sourceAlpha2), surface.HiddenSlopes) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * F * surface.SpecularEnergy;
+	float3 specular = DistributionHiddenSlopes(NoH, GetLobeAlpha(alpha, sourceAlpha2), surface.HiddenSlopes) * VisibilitySmithGGXCorrelated(NoV, specularNoL, alpha) * F * surface.SpecularEnergy;
 	// Diffuse keeps 1 - F: the compensated light leaves a dielectric's specular under 0.5% brighter, below what the diffuse
 	// lobe's approximation already is off by.
 	float3 diffuse = (1.0 - F) * (1.0 - surface.Metallic) * surface.Albedo * INV_PI * diffuseWeight;
-	return (diffuse + specular * specularWeight) * radiance * NoL;
+	float faceCosine = dot(surface.VertexNormal, lightDirection);
+	return radiance * (diffuse * (NoL * GetBumpShare(faceCosine, NoL)) + specular * (specularWeight * specularNoL * GetBumpShare(faceCosine, specularNoL)));
 }
 
 // Radiance reflected toward the viewer from light arriving along `lightDirection` (surface to light) with the
@@ -200,8 +268,8 @@ float ClearcoatFresnel(ClearcoatData coat, float cosine)
 
 // Radiance the coat reflects toward the viewer (`view`, surface to camera) from light arriving along `lightDirection`; with
 // `baseWeight` what of that light passes the coat to the base (1 - the coat's Fresnel at the half vector). `sourceAlpha2` widens
-// the coat's highlight for the source's size, as EvaluateLightWeighted's.
-float3 EvaluateClearcoat(ClearcoatData coat, float3 view, float3 lightDirection, float3 radiance, float sourceAlpha2, out float baseWeight)
+// the coat's highlight for the source's size, as EvaluateLightWeighted's; `vertexNormal` is the surface's (SurfaceData::VertexNormal).
+float3 EvaluateClearcoat(ClearcoatData coat, float3 vertexNormal, float3 view, float3 lightDirection, float3 radiance, float sourceAlpha2, out float baseWeight)
 {
 	float3 H = normalize(view + lightDirection);
 	float fresnel = ClearcoatFresnel(coat, dot(view, H));
@@ -213,7 +281,8 @@ float3 EvaluateClearcoat(ClearcoatData coat, float3 view, float3 lightDirection,
 	float NoH = clamp(dot(coat.Normal, H), 0.0, 1.0);
 	float roughness = max(coat.Roughness, c_MinRoughness);
 	float alpha = roughness * roughness;
-	return DistributionGGX(NoH, GetLobeAlpha(alpha, sourceAlpha2)) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * fresnel * coat.SpecularEnergy * radiance * NoL;
+	return DistributionGGX(NoH, GetLobeAlpha(alpha, sourceAlpha2)) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * fresnel * coat.SpecularEnergy * radiance * NoL
+		* GetBumpShare(dot(vertexNormal, lightDirection), NoL);
 }
 
 // Smooth distance falloff for punctual lights: inverse square, windowed to reach zero at the range.

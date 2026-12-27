@@ -312,6 +312,27 @@ AreaLight LoadAreaLight(LightData light, LightShape shape)
 	return area;
 }
 
+// Of a rect light over the plane through `position` with the given normal: x the height of the middle of what stands over it, y the share that does.
+float2 GetPartOver(float3 position, float3 normal, AreaLight light)
+{
+	float center = dot(light.Center - position, normal);
+	float extent = abs(dot(light.AxisX, normal)) + abs(dot(light.AxisY, normal));
+	float highest = center + extent;
+	float lowest = center - extent;
+	if (highest <= 0.0)
+		return float2(0.0);
+	return lowest >= 0.0 ? float2(center, 1.0) : float2(0.5 * highest, highest / (highest - lowest));
+}
+
+// GetBumpShare for a rect light: by how high its parts over the face's plane and over the bump's stand, less what the face hides of the part the
+// bump sees (the light's form factor knows the bump's plane alone).
+float GetAreaBumpShare(float3 position, float3 vertexNormal, float3 normal, AreaLight light)
+{
+	float2 overFace = GetPartOver(position, vertexNormal, light);
+	float2 overBump = GetPartOver(position, normal, light);
+	return GetBumpShare(overFace.x, overBump.x) * (overFace.y >= overBump.y ? 1.0 : overFace.y / overBump.y);
+}
+
 // The radiance a surface reflects toward the viewer from the light, unshadowed, faded by the light's range (AreaLights::Shade):
 // 0 behind a one-sided light, on its plane and out of its range. Diffuse gets what the specular lobe reflects not (as image
 // light's), the highlight is the lobe's covered share times its reflectance and compensation, and a clear coat covers both by
@@ -326,18 +347,22 @@ float3 ShadeAreaLight(SurfaceData surface, ClearcoatData coat, float2 coatDFG, f
 
 	float3 reflectance = surface.F0 * dfg.x + dfg.y;
 	float formFactor = AreaLightFormFactorClipped(surface.Position, surface.Normal, light);
-	float3 result = surface.Albedo * ((1.0 - surface.Metallic) * formFactor * diffuseWeight) * (float3(1.0) - reflectance);
+	float3 result = surface.Albedo * ((1.0 - surface.Metallic) * formFactor * diffuseWeight
+		* GetAreaBumpShare(surface.Position, surface.VertexNormal, surface.Normal, light)) * (float3(1.0) - reflectance);
 	if (specularWeight > 0.0)
 	{
-		float fraction = AreaSpecularFraction(surface.Position, surface.Normal, surface.View, surface.Roughness, light);
-		result += reflectance * surface.SpecularEnergy * (fraction * specularWeight);
+		float fraction = AreaSpecularFraction(surface.Position, surface.SpecularNormal, surface.View, surface.Roughness, light);
+		result += reflectance * surface.SpecularEnergy * (fraction * specularWeight * GetAreaBumpShare(surface.Position, surface.VertexNormal, surface.SpecularNormal, light));
 	}
 	if (coat.Strength > 0.0)
 	{
 		float coatReflectance = coat.Strength * (c_ClearcoatF0 * coatDFG.x + coatDFG.y) * coat.SpecularEnergy;
 		result *= 1.0 - coatReflectance;
 		if (specularWeight > 0.0)
-			result += float3(AreaSpecularFraction(surface.Position, coat.Normal, surface.View, coat.Roughness, light) * coatReflectance * specularWeight);
+		{
+			result += float3(AreaSpecularFraction(surface.Position, coat.Normal, surface.View, coat.Roughness, light) * coatReflectance * specularWeight
+				* GetAreaBumpShare(surface.Position, surface.VertexNormal, coat.Normal, light));
+		}
 	}
 	return light.Radiance * (result * window);
 }

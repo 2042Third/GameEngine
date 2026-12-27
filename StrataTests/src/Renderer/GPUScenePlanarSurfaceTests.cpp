@@ -499,6 +499,56 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Every level of a plane's blurred picture is written, however smooth the surfaces are that it takes")
+	{
+		// What a rough surface reads is bounded neither by MaxRoughness nor, in an orthographic view, by the picture's size: a level left
+		// out would show it what the memory held before.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		Entity ceiling = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(glm::vec4(1.0f))), glm::vec3(0.0f, 10.5f, 0.0f), "Ceiling");
+		ceiling.GetComponent<TransformComponent>().Scale = glm::vec3(400.0f, 1.0f, 400.0f);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(20.0f));
+		mirror.GetComponent<PlanarReflectionComponent>().MaxRoughness = 0.05f;
+		AddMirrorSurface(assets, scene, glm::vec3(0.0f), c_Flat, glm::vec2(20.0f));
+		const SceneCamera orthographic = OrthographicLookAt(glm::vec3(0.0f, 8.0f, 0.001f), glm::vec3(0.0f), 8.0f);
+		const SceneCamera perspective = LookAt(glm::vec3(0.0f, 8.0f, 0.001f), glm::vec3(0.0f));
+		for (const SceneCamera& camera : { orthographic, perspective })
+		{
+			CAPTURE(camera.Orthographic);
+			SceneRenderer renderer(MirrorSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			SceneRenderOptions options;
+			options.PreExposure = 1.0f;
+			REQUIRE(renderer.Render(scene, camera, nullptr, options));
+			const PlanarReflection& reflection = FindReflection(renderer, mirror);
+			REQUIRE(reflection.State == PlanarState::Drawn);
+			REQUIRE(reflection.Blurred);
+			REQUIRE(reflection.Nearness);
+			const uint32_t levels = reflection.Blurred->getDesc().mipLevels;
+			CHECK(levels >= 6);
+			for (uint32_t level = 0; level < levels; level++)
+			{
+				CAPTURE(level);
+				ReadbackImage light;
+				ReadbackImage nearness;
+				REQUIRE(Renderer::ReadTexture(reflection.Blurred, light, level));
+				REQUIRE(Renderer::ReadTexture(reflection.Nearness, nearness, level));
+				// The white ceiling, all of which belongs to the mirror.
+				const glm::vec4 middle = ReadHalfTexel(light, light.Width / 2, light.Height / 2);
+				CHECK(middle.x == doctest::Approx(1.0f).epsilon(0.002));
+				CHECK(middle.w == doctest::Approx(1.0f).epsilon(0.002));
+				CHECK(ReadHalfTexel(nearness, nearness.Width / 2, nearness.Height / 2).w == doctest::Approx(1.0f).epsilon(0.002));
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A thing is as dark at its foot in the mirror as beside it: the mirror's surface occludes though its view leaves it out")
 	{
 		GPUContext gpu;

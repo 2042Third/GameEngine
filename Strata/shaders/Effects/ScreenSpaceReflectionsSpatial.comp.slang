@@ -258,6 +258,12 @@ float4 TraceReflection(int2 pixel, int2 size)
 		{
 			candidate = true;
 			hitAlong = RefineCrossing(ray, previous, current, size);
+			// The floor the ray runs along, met by a pixel's one depth, is no candidate and does not count as one.
+			if (hitAlong >= 0.0 && IsRayGround(ray, clamp(int2((ray.Start + ray.Delta * hitAlong).xy * u_Frame.ViewportSize.xy), int2(0), size - 1)))
+			{
+				candidate = false;
+				hitAlong = -1.0;
+			}
 		}
 		else if (previous.SceneDistance < c_SkyDistance && previous.RayDistance <= previous.SceneDistance
 			&& current.RayDistance > previous.SceneDistance - GetThickness(previous.SceneDistance))

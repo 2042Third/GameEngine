@@ -532,4 +532,35 @@ TEST_SUITE("Core.JobSystem")
 		CHECK(counter.load() == 128);
 		CHECK_FALSE(JobSystem::IsInitialized());
 	}
+
+	TEST_CASE("Shutdown runs what the other pools' jobs submit while a pool's threads end")
+	{
+		// The I/O pool stops first, while jobs of the workers may still hand it work: what comes between its last thread's end and the
+		// moment the pool counts as stopped has nobody left to run it but the thread that shuts it down.
+		for (int round = 0; round < 200; round++)
+		{
+			CAPTURE(round);
+			std::atomic<int> submitted = 0;
+			std::atomic<int> ran = 0;
+			{
+				ScopedJobSystem jobSystem(1, 1);
+				JobSystem::Submit([&]()
+				{
+					const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(3);
+					while (std::chrono::steady_clock::now() < end)
+					{
+						submitted.fetch_add(1);
+						JobSystem::SubmitIO([&]() { ran.fetch_add(1); });
+						// The I/O thread keeps up, so it finds its queues empty and ends while this goes on.
+						const auto next = std::chrono::steady_clock::now() + std::chrono::microseconds(10);
+						while (std::chrono::steady_clock::now() < next)
+							std::this_thread::yield();
+					}
+				});
+				while (submitted.load() == 0)
+					std::this_thread::yield();
+			}
+			REQUIRE(ran.load() == submitted.load());
+		}
+	}
 }

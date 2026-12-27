@@ -172,7 +172,7 @@ struct FrameConstants
 	// the scene's GI intensity; w: the alpha^2 the directional light's disk adds to its highlight's lobe
 	// (RenderData::GetSunLobeAlpha2; Include/PBR.slang).
 	float4 ReflectionParams;
-	// x: what a capture turned off (ST_CAPTURE_*: SceneRendererSpecification's SpecularEnergyCompensation and HorizonFade) and a
+	// x: what a capture turned off (ST_CAPTURE_*: SceneRendererSpecification's SpecularEnergyCompensation, HorizonFade and HorizonCut) and a
 	// mirrored view leaves out (the faces of its lights, SceneRenderOptions::LightSources); 0 in every other frame
 	uint4 CaptureSwitches;
 	// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane): what lies on its negative side is cut off. xyz: its unit
@@ -184,6 +184,7 @@ struct FrameConstants
 #define ST_CAPTURE_NO_SPECULAR_ENERGY 1u
 #define ST_CAPTURE_NO_HORIZON_FADE    2u
 #define ST_CAPTURE_NO_LIGHT_FACES     4u
+#define ST_CAPTURE_NO_HORIZON_CUT     8u
 
 ConstantBuffer<FrameConstants> u_Frame : register(b0);
 

@@ -100,6 +100,7 @@ namespace
 		bool DitherOutput = false;
 		bool SpecularEnergyCompensation = false;
 		bool HorizonFade = false;
+		bool HorizonCut = false;
 		bool SpatialReflectionResolve = false;
 		bool AmbientOcclusionDepthLevels = false;
 		float BounceGain = 0.0f;
@@ -121,6 +122,7 @@ namespace
 		fields.DitherOutput = specification.DitherOutput;
 		fields.SpecularEnergyCompensation = specification.SpecularEnergyCompensation;
 		fields.HorizonFade = specification.HorizonFade;
+		fields.HorizonCut = specification.HorizonCut;
 		fields.SpatialReflectionResolve = specification.SpatialReflectionResolve;
 		fields.AmbientOcclusionDepthLevels = specification.AmbientOcclusionDepthLevels;
 		fields.BounceGain = specification.GlobalIllumination.BounceGain;
@@ -407,6 +409,7 @@ TEST_SUITE("Editor.Viewport")
 			{ { { "SpecularEnergyCompensation", !defaults.SpecularEnergyCompensation } },
 				[](Fields& fields) { fields.SpecularEnergyCompensation = !fields.SpecularEnergyCompensation; } },
 			{ { { "HorizonFade", !defaults.HorizonFade } }, [](Fields& fields) { fields.HorizonFade = !fields.HorizonFade; } },
+			{ { { "HorizonCut", !defaults.HorizonCut } }, [](Fields& fields) { fields.HorizonCut = !fields.HorizonCut; } },
 			{ { { "SpatialReflectionResolve", !defaults.SpatialReflectionResolve } },
 				[](Fields& fields) { fields.SpatialReflectionResolve = !fields.SpatialReflectionResolve; } },
 			{ { { "AmbientOcclusionDepthLevels", !defaults.AmbientOcclusionDepthLevels } },

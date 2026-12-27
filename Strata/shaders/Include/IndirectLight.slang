@@ -19,16 +19,15 @@ struct IndirectInputs
 	uint Form;                    // ST_INDIRECT_*
 	bool Environment;             // EnvironmentParams.w > 0: the sky's image light; else the constant ambient
 	float3 SpecularColor;         // The split sum's reflectance, f0 dfg.x + dfg.y, compensated for multiple scattering
-	float3 Reflected;             // The view reflected about the shading normal
 	float3 GeometricNormal;       // The primitive's normal, facing the viewer
 	float DiffuseOcclusion;       // Material occlusion x screen-space occlusion
 	float3 DiffuseOcclusionColor; // With the multi-bounce of AOParams.y
-	float SpecularOcclusion;      // From DiffuseOcclusion (Lagarde), with the horizon fade; 1 in the ambient form
+	float SpecularOcclusion;      // From DiffuseOcclusion (Lagarde); 1 in the ambient form
 	ProbeLight Probes;            // The reflection probes at the surface (Weight 0 without probes)
 	float4 ScreenReflection;      // rgb the reflected luminance x confidence, unexposed; a the confidence (0: none)
 	float Sky;                    // 1 - Probes.Weight: the sky's (or the constant ambient's) share
 	float3 SkyIrradiance;         // The sky's irradiance at the shading normal (0 without the environment)
-	float3 SkyRadiance;           // The sky's prefiltered radiance along Reflected at the surface's roughness (0 without)
+	float3 SkyRadiance;           // The sky's prefiltered radiance over the surface (PBR.slang's GetImageLobe; 0 without)
 	float DiffuseWeight;          // The share of its diffuse light the surface scatters (glass: 1 - transmission)
 	float ScreenReflectionOcclusion; // From the material's occlusion alone (Lagarde): what screen-space reflections keep
 	// Global illumination joined (ReflectionParams.y; Include/GIField.slang): the field's weight at the surface (0 outside it, in
@@ -88,7 +87,7 @@ float3 GatherIndirectDiffuse(IndirectInputs inputs, SurfaceData surface)
 // The base's specular indirect light, by its reflectance and occlusion (reflections' region). Screen-space reflections replace
 // the probes' and the sky's light by their confidence (the scene's luminance as the previous frame showed it, which no
 // intensity of the sky scales). What a screen-space ray found is visible light: the specular occlusion, which holds the
-// screen's ambient occlusion and the horizon fade, darkens only the fallback it replaces (the trace saw what blocks the ray at
+// screen's ambient occlusion, darkens only the fallback it replaces (the trace saw what blocks the ray at
 // the screen's scale, and refuses rays below the geometric surface); the material's own occlusion (crevices below a pixel)
 // still darkens what the ray found. Pixels without a screen reflection keep the expression of the forms before (bit for bit).
 float3 GatherIndirectSpecular(IndirectInputs inputs)

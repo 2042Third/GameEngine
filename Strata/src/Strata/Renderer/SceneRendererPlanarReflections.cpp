@@ -347,12 +347,6 @@ namespace Strata
 		{
 			reflection.Blurred = planarView.Blurred;
 			reflection.Nearness = planarView.Nearness;
-			// As many as the widest lobe reads that takes the plane's reflection (Effects/PlanarSurfaces.comp's GetSpread, of the sky).
-			const float roughness = std::isfinite(component.MaxRoughness) ? std::clamp(component.MaxRoughness, 0.0f, 1.0f) : 1.0f;
-			const float texels = 2.0f * roughness * roughness * 0.5f * std::abs(camera.Projection[1][1]) * static_cast<float>(reflection.Size.y);
-			constexpr float c_WidestTap = 2.0f;
-			const float levels = std::ceil(std::log2(std::max(c_WidestTap * texels, 2.0f)));
-			reflection.BlurredLevels = std::min(static_cast<uint32_t>(levels), planarView.Blurred->getDesc().mipLevels);
 		}
 		reflection.Motion = renderer.GetStats().MotionHistory ? renderer.m_VelocityTexture.Get() : nullptr;
 		reflection.PreviousPlane = planarView.Plane;
