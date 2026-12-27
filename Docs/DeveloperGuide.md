@@ -1074,7 +1074,8 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   current time on POSIX).
 - A test that holds a job back (a gate) shares the gate's state with the job (`Tests::BackgroundGate`): a failed `REQUIRE`
   ends the case and its variables while the job still waits, and a job that reads a gate which is gone waits for ever, with the
-  process that joins it. It opens the gate before it fails.
+  process that joins it. It opens the gate before it fails. A flag of the test's own that jobs read is declared before the job
+  system that runs them.
 - **A run that hangs says where**: with `STRATA_TEST_STACKS_AFTER=<seconds>` StrataTests, still running that long after it began,
   writes the test case it is in, every other thread's stack (Windows x64; `Symbolizer::CaptureThreadStacks`: first as modules and
   offsets, then by name, which can hang itself where the hang is in the loader) and what doctest had to say, once, and goes on. CI sets it a minute below CTest's limit.

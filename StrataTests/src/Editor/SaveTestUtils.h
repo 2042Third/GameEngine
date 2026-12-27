@@ -6,11 +6,11 @@
 
 #include <Strata/Core/JobSystem.h>
 
-#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <thread>
+#include <vector>
 
 // Helpers of the tests of background saves (DocumentSaver, scene.save): a job system whose background pool is one thread,
 // and a gate that holds that thread, so that a save submitted meanwhile stays in flight across frames until the test opens
@@ -19,7 +19,6 @@
 namespace Strata::Tests
 {
 	constexpr uint32_t c_GatedIOThreads = 2;
-
 
 	struct GatedJobSystem
 	{
@@ -95,11 +94,12 @@ namespace Strata::Tests
 	class IOGate
 	{
 	public:
-		explicit IOGate(std::chrono::milliseconds patience = c_GatePatience)
+		// `threads`: how many I/O threads the job system has.
+		explicit IOGate(uint32_t threads = c_GatedIOThreads, std::chrono::milliseconds patience = c_GatePatience)
 		{
-			for (JobHandle& job : m_Jobs)
-				job = JobSystem::SubmitIO([state = m_State]() { state->Hold(); });
-			if (!WaitUntil([this]() { return m_State->Started.load() == c_GatedIOThreads; }, patience))
+			for (uint32_t thread = 0; thread < threads; thread++)
+				m_Jobs.push_back(JobSystem::SubmitIO([state = m_State]() { state->Hold(); }));
+			if (!WaitUntil([this, threads]() { return m_State->Started.load() == threads; }, patience))
 			{
 				m_State->Open.store(true);
 				FAIL("The I/O threads did not take the gate's jobs in time");
@@ -117,12 +117,12 @@ namespace Strata::Tests
 		void Open()
 		{
 			m_State->Open.store(true);
-			for (JobHandle& job : m_Jobs)
+			for (const JobHandle& job : m_Jobs)
 				job.Wait();
 		}
 	private:
 		Ref<GateState> m_State = CreateRef<GateState>();
-		std::array<JobHandle, c_GatedIOThreads> m_Jobs;
+		std::vector<JobHandle> m_Jobs;
 	};
 
 }

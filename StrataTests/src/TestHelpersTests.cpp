@@ -24,8 +24,8 @@ TEST_SUITE("TestHelpers")
 	// system waited for the thread: the likely end of a run of Editor.Scan that sat until its time was up.
 	TEST_CASE("A gate whose thread comes too late fails its test and lets the thread go" * doctest::should_fail())
 	{
+		std::atomic<bool> release = false; // Outlives the job system, whose thread reads it to the end
 		Tests::GatedJobSystem jobs;
-		std::atomic<bool> release = false;
 		const JobHandle busy = JobSystem::Submit([&release]()
 		{
 			while (!release.load())

@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Asset/AssetTestUtils.h"
+#include "Editor/SaveTestUtils.h"
 #include "Strata/Asset/AssetDependencies.h"
 #include "Strata/Asset/AssetPackWriter.h"
 #include "Strata/Asset/EditorAssetManager.h"
@@ -420,16 +421,7 @@ TEST_SUITE("Asset.Dependencies")
 		};
 
 		// The I/O thread is held: the search a re-import queues waits until after the save.
-		std::atomic<bool> release = false;
-		std::atomic<bool> holding = false;
-		const JobHandle hold = JobSystem::SubmitIO([&]()
-		{
-			holding = true;
-			while (!release.load())
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		});
-		while (!holding.load())
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		IOGate gate(1);
 		REQUIRE(manager->ReimportAsset(UUID(0x5011)));
 		MaterialProperties properties;
 		properties.EmissiveMap = UUID(0x9012);
@@ -439,9 +431,7 @@ TEST_SUITE("Asset.Dependencies")
 		// The save wrote the record of what it saved. A search the save overtook is applied by nobody, and so writes nothing
 		// (it could describe the file before the save): the file holds no more records afterwards.
 		const auto linesAfterSave = countLines();
-		release = true;
-		while (!hold.IsComplete())
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		gate.Open();
 		manager->WaitForImports();
 		CHECK(countLines() == linesAfterSave);
 		CHECK(manager->GetDependencies(UUID(0x5011)) == Handles({ 0x9012 }));
