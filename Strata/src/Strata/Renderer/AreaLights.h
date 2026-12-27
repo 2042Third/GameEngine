@@ -161,6 +161,10 @@ namespace Strata::AreaLights
 	// window local lights fade with, without the inverse square: the form factor holds the distance already).
 	float GetRangeWindow(const glm::vec3& position, const AreaLight& light);
 
+	// The normal a specular lobe stands on (Include/PBR.slang's GetReflectingNormal): `normal`, but where the view's reflection about it would
+	// run under the surface whose normal is `vertexNormal`; there it is turned back until the reflection runs along that surface.
+	glm::vec3 GetReflectingNormal(const glm::vec3& normal, const glm::vec3& vertexNormal, const glm::vec3& view);
+
 	// The share of the light a normal map's bump gets where the surface that carries it turns from the light, by how high the
 	// light's highest corner stands over the surface's plane and over the bump's (Include/PBR.slang's GetBumpShare): 0 for a light
 	// wholly under the surface's horizon, 1 for a bump whose normal is the surface's.
@@ -195,7 +199,8 @@ namespace Strata::AreaLights
 	//   Specular: SpecularFraction * Es * SpecularEnergy * specularWeight.
 	//   Under a coat the two lose what the coat reflects, Strength * (c_ClearcoatF0 coatDFG.x + coatDFG.y) * its
 	//   SpecularEnergy, and the coat adds its own lobe's share times that reflectance and specularWeight.
-	//   What the surface and the coat get each is multiplied by GetBumpShare for its own normal.
+	//   The two lobes stand on GetReflectingNormal of the surface's normal and the coat's, and what the surface's diffuse and each lobe
+	//   get is multiplied by GetBumpShare for its own normal.
 	// A `specularWeight` of 0 (a reflection probe's capture) evaluates no specular lobe.
 	glm::vec3 Shade(const Surface& surface, const Coat& coat, const glm::vec2& coatDFG, const glm::vec2& dfg, float diffuseWeight, const AreaLight& light,
 		float specularWeight);

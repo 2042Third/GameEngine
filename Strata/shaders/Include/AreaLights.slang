@@ -335,13 +335,13 @@ float3 ShadeAreaLight(SurfaceData surface, ClearcoatData coat, float2 coatDFG, f
 
 	float3 reflectance = surface.F0 * dfg.x + dfg.y;
 	float formFactor = AreaLightFormFactorClipped(surface.Position, surface.Normal, light);
-	float3 result = surface.Albedo * ((1.0 - surface.Metallic) * formFactor * diffuseWeight) * (float3(1.0) - reflectance);
+	float3 result = surface.Albedo * ((1.0 - surface.Metallic) * formFactor * diffuseWeight
+		* GetAreaBumpShare(surface.Position, surface.VertexNormal, surface.Normal, light)) * (float3(1.0) - reflectance);
 	if (specularWeight > 0.0)
 	{
-		float fraction = AreaSpecularFraction(surface.Position, surface.Normal, surface.View, surface.Roughness, light);
-		result += reflectance * surface.SpecularEnergy * (fraction * specularWeight);
+		float fraction = AreaSpecularFraction(surface.Position, surface.SpecularNormal, surface.View, surface.Roughness, light);
+		result += reflectance * surface.SpecularEnergy * (fraction * specularWeight * GetAreaBumpShare(surface.Position, surface.VertexNormal, surface.SpecularNormal, light));
 	}
-	result *= GetAreaBumpShare(surface.Position, surface.VertexNormal, surface.Normal, light);
 	if (coat.Strength > 0.0)
 	{
 		float coatReflectance = coat.Strength * (c_ClearcoatF0 * coatDFG.x + coatDFG.y) * coat.SpecularEnergy;

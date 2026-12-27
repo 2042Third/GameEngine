@@ -9,9 +9,9 @@
 #include <cstring>
 #include <vector>
 
-// Specular that holds at 4K (Include/PBR.slang's WidenRoughness and GetHorizonFade, RendererQualitySettings::EnvironmentResolution):
+// Specular that holds at 4K (Include/PBR.slang's WidenRoughness and GetReflectingNormal, RendererQualitySettings::EnvironmentResolution):
 // specular anti-aliasing calms a bumpy highlight and keeps its light, the prepass's surface target holds the roughness the
-// forward pass shades, reflections a normal map turns into the surface fade out, and the prefiltered sky's size follows the
+// forward pass shades, normals a map turns into the surface reflect along it, and the prefiltered sky's size follows the
 // quality.
 
 using namespace Strata;
@@ -63,10 +63,11 @@ namespace
 
 	// A mirror-like metal plane under a sky bright only below the horizon (4 nits), its normal map (with normalMap) tilting
 	// every normal 60 degrees away from GetHorizonFadeCamera's camera, 70 degrees up: the reflected direction points 50 degrees
-	// below the plane. Without the normal map the plane reflects the black sky above it.
-	void AddHorizonFadeScene(SceneTestAssets& assets, Scene& scene, bool normalMap)
+	// below the plane. Without the normal map the plane reflects the black sky above it. With `brightBelow` false the sky is bright above
+	// instead.
+	void AddHorizonFadeScene(SceneTestAssets& assets, Scene& scene, bool normalMap, bool brightBelow = true)
 	{
-		const AssetHandle sky = assets.Add(CreateEnvironmentTexture(glm::vec3(0.0f), glm::vec3(4.0f)), "Sky");
+		const AssetHandle sky = assets.Add(CreateEnvironmentTexture(glm::vec3(brightBelow ? 0.0f : 4.0f), glm::vec3(brightBelow ? 4.0f : 0.0f)), "Sky");
 		AddNeutralPostProcess(scene);
 		SkyLightComponent& skyLight = scene.CreateEntity("Sky").AddComponent<SkyLightComponent>();
 		skyLight.EnvironmentMap = sky;
@@ -317,30 +318,37 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Normal-mapped reflections fade below the geometric surface")
+	TEST_CASE("A normal map's reflections below the geometric surface run along it")
 	{
-		// The pixel's reflection points 50 degrees below the plane (AddHorizonFadeScene). Without the fade it would reflect the
-		// sky's light there, the bottom's 4 nits times the metal's reflectance (above 0.9); with it, at most 0.3 of that.
+		// The pixel's reflection points 50 degrees below the plane (AddHorizonFadeScene): it would show the bottom's 4 nits times the
+		// metal's reflectance (above 0.9) and nothing of the sky's. Turned back to the plane's horizon it shows about half of each.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		LoadMeshes(assets);
-		Scene scene;
-		AddHorizonFadeScene(assets, scene, true);
-		SceneRenderer renderer = CreateSpecularRenderer("HorizonFade", true);
-		renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
-		RenderSettled(gpu, renderer, scene, GetHorizonFadeCamera(), true);
-		const std::vector<glm::vec3> image = ReadHDR(renderer.GetHDRTexture());
-		const glm::vec3 center = image[static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2];
-		CAPTURE(center);
-		CHECK(Luminance(center) <= 0.3f * 4.0f * 0.9f);
+		const auto render = [&](bool brightBelow)
+		{
+			Scene scene;
+			AddHorizonFadeScene(assets, scene, true, brightBelow);
+			SceneRenderer renderer = CreateSpecularRenderer("HorizonFade", true);
+			renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
+			RenderSettled(gpu, renderer, scene, GetHorizonFadeCamera(), true);
+			return Luminance(ReadHDR(renderer.GetHDRTexture())[static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2]);
+		};
+		const float below = render(true);
+		const float above = render(false);
+		CAPTURE(below);
+		CAPTURE(above);
+		CHECK(below <= 0.6f * 4.0f);
+		CHECK(above >= 0.4f * 4.0f);
+		CHECK(above + below == doctest::Approx(4.0f).epsilon(0.1));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Without the horizon fade a normal map's reflection below the surface shows, and a plain surface is unchanged")
+	TEST_CASE("Where it is switched off a normal map's reflection below the surface shows, and a plain surface is unchanged")
 	{
-		// SceneRendererSpecification::HorizonFade off (viewport.capture's renderer switch): the reflection the fade holds below
-		// 0.3 of the sky's light comes through. A plane without a normal map reflects only above its surface, so the switch
+		// SceneRendererSpecification::HorizonFade off (viewport.capture's renderer switch): the reflection shows only what lies below.
+		// A plane without a normal map reflects only above its surface, so the switch
 		// changes none of its pixels.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());

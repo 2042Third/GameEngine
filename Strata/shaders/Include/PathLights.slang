@@ -85,29 +85,30 @@ float GetShareOfWays(float density, float other)
 	return square / max(square + other * other, 1e-30);
 }
 
-// How densely TracePath's bounces go toward `next`, per steradian: off the specular lobe with `specularShare`, else off the diffuse one.
-float GetBounceDensity(float3 normal, float3 view, float3 next, float alpha, float specularShare)
-{
-	float NoL = dot(normal, next);
-	float NoV = dot(normal, view);
-	if (NoL <= 0.0 || NoV <= 0.0)
-		return 0.0;
-	float alpha2 = alpha * alpha;
-	float NoH = clamp(dot(normal, normalize(view + next)), 0.0, 1.0);
-	// The density of the normals seen from the view (SampleVisibleNormal), mirrored.
-	float seen = 2.0 / (1.0 + sqrt(alpha2 + (1.0 - alpha2) * NoV * NoV) / NoV);
-	float specular = seen * DistributionGGX(NoH, alpha) / (4.0 * NoV);
-	return lerp(NoL * INV_PI, specular, specularShare);
-}
-
 // What the paths' bounce at a hit is made of, for the light both it and a drawn point of a rect light may find.
 struct PathBounce
 {
-	float3 Normal;
+	float3 Normal;        // The specular lobe's (GetReflectingNormal)
+	float3 DiffuseNormal; // The diffuse one's
 	float3 View;
 	float Alpha;
 	float SpecularShare;
 };
+
+// How densely TracePath's bounces go toward `next`, per steradian: off the specular lobe with `specularShare`, else off the diffuse one.
+float GetBounceDensity(PathBounce bounce, float3 next)
+{
+	float diffuse = max(dot(bounce.DiffuseNormal, next), 0.0) * INV_PI * (1.0 - bounce.SpecularShare);
+	float NoV = dot(bounce.Normal, bounce.View);
+	if (dot(bounce.Normal, next) <= 0.0 || NoV <= 0.0)
+		return diffuse;
+	float alpha2 = bounce.Alpha * bounce.Alpha;
+	float NoH = clamp(dot(bounce.Normal, normalize(bounce.View + next)), 0.0, 1.0);
+	// The density of the normals seen from the view (SampleVisibleNormal), mirrored.
+	float seen = 2.0 / (1.0 + sqrt(alpha2 + (1.0 - alpha2) * NoV * NoV) / NoV);
+	float specular = seen * DistributionGGX(NoH, bounce.Alpha) / (4.0 * NoV);
+	return diffuse + specular * bounce.SpecularShare;
+}
 
 // The light of one light of the scene at a hit, for all of them. `total` returns what the draw was made from (0: none lights it),
 // which GetRectLampsAlong needs.
@@ -176,10 +177,10 @@ float3 GatherPathLamps(PathHit hit, HitLighting lighting, PathBounce bounce, out
 	float density = chosenWeight / total * distanceSquared / (size * facing);
 	float3 radiance = area.Radiance * GetAreaLightRangeWindow(hit.Surface.Position, area);
 	HitShading shading = hit.Exact;
-	shading.Surface.Normal = bounce.Normal;
+	shading.Surface.SpecularNormal = bounce.Normal;
 	float3 light = ShadeDirection(shading, next, radiance / density, 0.0);
 	if (!chosenOfAll)
-		light *= GetShareOfWays(density, GetBounceDensity(bounce.Normal, bounce.View, next, bounce.Alpha, bounce.SpecularShare));
+		light *= GetShareOfWays(density, GetBounceDensity(bounce, next));
 	return any(light > float3(0.0)) && IsLampSeen(hit.Surface, record, target, lighting) ? light : float3(0.0);
 }
 
@@ -216,7 +217,7 @@ float3 GetRectLampsAlong(PathHit hit, HitLighting lighting, PathBounce bounce, f
 			continue;
 		float size = 4.0 * length(area.AxisX) * length(area.AxisY);
 		float density = weight / total * distance * distance / (size * abs(facing));
-		luminance += area.Radiance * (window * GetShareOfWays(GetBounceDensity(bounce.Normal, bounce.View, next, bounce.Alpha, bounce.SpecularShare), density));
+		luminance += area.Radiance * (window * GetShareOfWays(GetBounceDensity(bounce, next), density));
 	}
 	return luminance;
 }

@@ -8621,8 +8621,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   from the table fetch the surface setup of `ShadeLitSurface` makes, and multiplies direct light's specular term
   (`EvaluateLightWeighted`, `EvaluateClearcoat`), image light's split sum (`IndirectInputs::SpecularColor`), the coat's
   reflectance, and what glass reflects in `TransmitLight` (what passes through is what it does not reflect); the forward pass
-  reads it through `GetFrameSpecularEnergy`, as `GetHorizonFade` through `GetFrameHorizonFade`, which return 1 where a
-  capture turned them off (`SceneRendererSpecification::SpecularEnergyCompensation`, `HorizonFade`: the bits of
+  reads it through `GetFrameSpecularEnergy`, as `GetReflectingNormal` through `GetFrameReflectingNormal`, which return 1
+  and the map's own normal where a capture turned them off (`SceneRendererSpecification::SpecularEnergyCompensation`, `HorizonFade`: the bits of
   `FrameConstants::CaptureSwitches`, 0 in every other frame, a uniform branch). Image light's
   diffuse keeps `1 - SpecularColor` (diffuse gets what specular leaves); direct light's keeps `1 - F`, as the compensation
   adds under 0.5% to a dielectric's reflection. A white metal in a white furnace reflects the whole sky at every roughness
@@ -8700,11 +8700,15 @@ lights, Post Process and the sky), and never a resolution below the output's.
   radius (a lantern 0.03 to 0.06 m, a fire pit's flames 0.2 to 0.3 m), never more: a larger value widens and dims the
   highlight. "A point light's source radius..." checks a mirror plane's half-peak area against the bulb's mirror image,
   the light kept on a distant bulb, a matte surface and the shadow atlas unchanged (at Medium's fixed filter).
-- **The horizon fade** (`GetHorizonFade`): a normal map can turn the reflected vector into the surface, where image light
-  would show the surface's own underside. Image light (probes, sky, screen-space reflections, through the specular
-  occlusion) is multiplied by `clamp(1 + R . Ng / 0.25, 0, 1)^2` with Ng the geometric normal (facing the viewer), reaching
-  0 about 15 degrees below the surface; the coat takes its own. Direct light has its own `NoL`. Smooth surfaces without a
-  normal map reflect above their surface and are unchanged.
+- **Bumps seen at a flat angle reflect what lies over the ground** (`PBR.slang`'s `GetReflectingNormal`): there a normal map
+  turns many normals so far from the viewer that they would mirror what is under the face, or are seen from behind. Those
+  bumps are hidden behind the ones before them; shaded as they are they were black pits in every ground (until 0.11.0 image
+  light faded out for them). Their normal is turned back to where the view's reflection runs along the face of the vertices'
+  normal, for the specular lobe alone: `SurfaceData::SpecularNormal`, with which direct light's highlight, image light, the
+  split sum's `NoV`, rect lights (`AreaLights::GetReflectingNormal`), the coat (its own normal), `ShadeHit` and the path
+  tracer's specular bounces work. Diffuse light keeps the map's normal, or the relief would flatten. Every other normal
+  stays as it is to the bit, a surface without a normal map everywhere. The prepass writes this normal into the surface
+  target, so screen-space, traced and planar reflections look where the lobe does (`GPUSceneFlatAngleTests.cpp`).
 - **The indirect light's seam** (`Include/IndirectLight.slang`): the forward pass fills `IndirectInputs` once per pixel
   (`GetIndirectInputs` in `Scene/Forward.frag.slang`: the split sum's reflectance, the reflected direction, the geometric
   normal, the occlusions, the probes, the screen-space reflection, the sky's share and its two cube reads), and the base's
@@ -11227,7 +11231,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   split-sum BRDF, as `radiance * (1 - a) + rgb`: premultiplied, a texel that found nothing adds no black to the pixels
   beside a reflection (`GPU.SceneRenderer.SSR`'s edge case); without a sky the constant ambient still lights the diffuse
   part. What a ray found is visible light, so the specular occlusion (the screen's ambient occlusion with Lagarde's
-  formula and the horizon fade) darkens only the fallback it replaces, `(fallback * occlusion * (1 - a) + rgb *
+  formula) darkens only the fallback it replaces, `(fallback * occlusion * (1 - a) + rgb *
   materialOcclusion) * reflectance` (`GatherIndirectSpecular`); the material's own occlusion map stays on what the ray
   found (`IndirectInputs::ScreenReflectionOcclusion`, Lagarde's formula on it alone: exactly 1 without a map), since no
   screen-space ray sees crevices below a pixel. Pixels without a screen reflection keep the expression bit for bit

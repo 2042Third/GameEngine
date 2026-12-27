@@ -304,6 +304,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	surface.Position = hit.Position;
 	surface.Normal = hit.Normal;
 	surface.VertexNormal = hit.VertexNormal;
+	surface.SpecularNormal = GetReflectingNormal(hit.Normal, hit.VertexNormal, hit.View);
 	surface.View = hit.View;
 	surface.Albedo = hit.Albedo;
 	surface.Alpha = 1.0;
@@ -313,7 +314,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	surface.Occlusion = hit.Occlusion;
 	surface.Emissive = hit.Emission;
 	surface.F0 = lerp(float3(hit.F0), hit.Albedo, hit.Metallic);
-	shading.NoV = max(dot(surface.Normal, surface.View), 1e-4);
+	shading.NoV = max(dot(surface.SpecularNormal, surface.View), 1e-4);
 	shading.DFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(shading.NoV, surface.Roughness), 0.0).rg;
 	surface.SpecularEnergy = GetSpecularEnergy(surface.F0, shading.DFG);
 	shading.Surface = surface;
@@ -322,6 +323,7 @@ HitShading MakeHitShading(HitSurface hit, bool specular)
 	shading.CoatDFG = float2(1.0, 0.0);
 	if (shading.Coat.Strength > 0.0)
 	{
+		shading.Coat.Normal = GetReflectingNormal(hit.Coat.Normal, hit.VertexNormal, hit.View);
 		shading.CoatNoV = max(dot(shading.Coat.Normal, surface.View), 1e-4);
 		shading.CoatDFG = u_BRDFLut.SampleLevel(u_LinearClampSampler, float2(shading.CoatNoV, shading.Coat.Roughness), 0.0).rg;
 		shading.Coat.SpecularEnergy = GetSpecularEnergy(float3(c_ClearcoatF0), shading.CoatDFG).x;
@@ -494,7 +496,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			: float3(surface.Occlusion);
 		inputs.DiffuseWeight = diffuseWeight;
 		inputs.GeometricNormal = hit.VertexNormal;
-		inputs.Reflected = reflect(-surface.View, surface.Normal);
+		inputs.Reflected = reflect(-surface.View, surface.SpecularNormal);
 		inputs.SpecularColor = (surface.F0 * dfg.x + dfg.y) * surface.SpecularEnergy;
 		inputs.Probes.Irradiance = float3(0.0);
 		inputs.Probes.Radiance = float3(0.0);
@@ -515,8 +517,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 		}
 		inputs.Form = inputs.Probes.Weight > 0.0 ? ST_INDIRECT_PROBES : inputs.Environment ? ST_INDIRECT_SKY : ST_INDIRECT_AMBIENT;
 		inputs.SpecularOcclusion = inputs.Form == ST_INDIRECT_AMBIENT ? 1.0
-			: clamp(pow(NoV + surface.Occlusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0)
-			* GetHorizonFade(inputs.Reflected, hit.VertexNormal);
+			: clamp(pow(NoV + surface.Occlusion, exp2(-16.0 * surface.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0);
 		inputs.FieldWeight = 0.0;
 		inputs.FieldIrradiance = float3(0.0);
 		inputs.FieldOpen = 1.0;
@@ -553,8 +554,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 				probes.Weight = 0.0;
 				if (u_ProbeCounts.x > 0u)
 					probes = EvaluateReflectionProbes(surface.Position, coat.Normal, coatReflected, coat.Roughness);
-				float coatOcclusion = clamp(pow(coatNoV + surface.Occlusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0)
-					* GetHorizonFade(coatReflected, hit.VertexNormal);
+				float coatOcclusion = clamp(pow(coatNoV + surface.Occlusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0);
 				indirect += (probes.Radiance + GetSkyRadiance(coatReflected, coat.Roughness) * (1.0 - probes.Weight)) * coatReflectance * coatOcclusion;
 			}
 		}

@@ -114,15 +114,20 @@ float AddHiddenSlopes(float perceptualRoughness, float hidden)
 	return sqrt(sqrt(min(alpha * alpha + hidden, 1.0)));
 }
 
-// How far below the geometric surface image light may still be reflected: a normal map can turn the reflected vector into
-// the surface, where it would see the surface itself; the fade reaches 0 about 15 degrees below it.
-static const float c_HorizonFadeWidth = 0.25;
-
-// The share of image light a reflection along `reflected` keeps against the surface's `geometricNormal` (both unit).
-float GetHorizonFade(float3 reflected, float3 geometricNormal)
+// The normal a surface's specular lobe stands on. Seen at a flat angle a normal map turns many normals so far from the viewer that
+// they would mirror what lies under the face that carries them, or be seen from behind. There is no light down there: such bumps are
+// hidden behind the ones before them, and what the eye meets reflects what lies over the ground. So their normal is turned back to where the
+// view's reflection runs along the face; every other normal stays as it is, to the bit. `vertexNormal` is the face's
+// (SurfaceData::VertexNormal). Diffuse light keeps the map's own normal. AreaLights::GetReflectingNormal is the same.
+float3 GetReflectingNormal(float3 normal, float3 vertexNormal, float3 view)
 {
-	float fade = clamp(1.0 + dot(reflected, geometricNormal) / c_HorizonFadeWidth, 0.0, 1.0);
-	return fade * fade;
+	float3 reflected = reflect(-view, normal);
+	float below = dot(reflected, vertexNormal);
+	if (below >= 0.0 || dot(view, vertexNormal) <= 0.0)
+		return normal;
+	float3 along = reflected - vertexNormal * below;
+	float length2 = dot(along, along);
+	return length2 > 1e-8 ? normalize(view + along / sqrt(length2)) : vertexNormal;
 }
 
 // The light a normal map's bumps get where the face that carries them turns from it. A bump facing a light that stands behind its
@@ -145,6 +150,7 @@ struct SurfaceData
 	float3 Position;
 	float3 Normal;
 	float3 VertexNormal; // The vertices', facing the viewer: Normal without the normal map (GetBumpShare)
+	float3 SpecularNormal; // GetReflectingNormal: Normal, but where that would reflect what lies under the face
 	float3 View;        // Surface to camera, normalized
 	float3 Albedo;
 	float Alpha;
@@ -171,21 +177,23 @@ float3 EvaluateLightWeighted(SurfaceData surface, float3 lightDirection, float3 
 {
 	float3 H = normalize(surface.View + lightDirection);
 	float NoL = clamp(dot(surface.Normal, lightDirection), 0.0, 1.0);
-	if (NoL <= 0.0)
+	float specularNoL = clamp(dot(surface.SpecularNormal, lightDirection), 0.0, 1.0);
+	if (NoL <= 0.0 && specularNoL <= 0.0)
 		return float3(0.0);
-	float NoV = max(dot(surface.Normal, surface.View), 1e-4);
-	float NoH = clamp(dot(surface.Normal, H), 0.0, 1.0);
+	float NoV = max(dot(surface.SpecularNormal, surface.View), 1e-4);
+	float NoH = clamp(dot(surface.SpecularNormal, H), 0.0, 1.0);
 	float VoH = clamp(dot(surface.View, H), 0.0, 1.0);
 
 	float roughness = max(surface.Roughness, c_MinRoughness);
 	float alpha = roughness * roughness;
 
 	float3 F = FresnelSchlick(surface.F0, VoH);
-	float3 specular = DistributionHiddenSlopes(NoH, GetLobeAlpha(alpha, sourceAlpha2), surface.HiddenSlopes) * VisibilitySmithGGXCorrelated(NoV, NoL, alpha) * F * surface.SpecularEnergy;
+	float3 specular = DistributionHiddenSlopes(NoH, GetLobeAlpha(alpha, sourceAlpha2), surface.HiddenSlopes) * VisibilitySmithGGXCorrelated(NoV, specularNoL, alpha) * F * surface.SpecularEnergy;
 	// Diffuse keeps 1 - F: the compensated light leaves a dielectric's specular under 0.5% brighter, below what the diffuse
 	// lobe's approximation already is off by.
 	float3 diffuse = (1.0 - F) * (1.0 - surface.Metallic) * surface.Albedo * INV_PI * diffuseWeight;
-	return (diffuse + specular * specularWeight) * radiance * NoL * GetBumpShare(dot(surface.VertexNormal, lightDirection), NoL);
+	float faceCosine = dot(surface.VertexNormal, lightDirection);
+	return radiance * (diffuse * (NoL * GetBumpShare(faceCosine, NoL)) + specular * (specularWeight * specularNoL * GetBumpShare(faceCosine, specularNoL)));
 }
 
 // Radiance reflected toward the viewer from light arriving along `lightDirection` (surface to light) with the

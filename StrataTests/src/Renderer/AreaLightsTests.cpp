@@ -2405,6 +2405,46 @@ namespace
 
 TEST_SUITE("Renderer.AreaLights")
 {
+	TEST_CASE("A bump that would reflect what lies under its face is turned back to the face's horizon, and no other is changed")
+	{
+		const glm::vec3 up(0.0f, 1.0f, 0.0f);
+		uint32_t turned = 0;
+		for (float viewAngle = 3.0f; viewAngle < 90.0f; viewAngle += 8.0f)
+		{
+			const glm::vec3 view(std::cos(glm::radians(viewAngle)), std::sin(glm::radians(viewAngle)), 0.0f);
+			for (float tilt = 0.0f; tilt < 80.0f; tilt += 10.0f)
+			{
+				for (float turn = 0.0f; turn < 360.0f; turn += 30.0f)
+				{
+					CAPTURE(viewAngle);
+					CAPTURE(tilt);
+					CAPTURE(turn);
+					const float side = std::sin(glm::radians(tilt));
+					const glm::vec3 bump(side * std::cos(glm::radians(turn)), std::cos(glm::radians(tilt)), side * std::sin(glm::radians(turn)));
+					const glm::vec3 normal = AreaLights::GetReflectingNormal(bump, up, view);
+					const float rise = glm::dot(glm::reflect(-view, bump), up);
+					if (rise >= 0.0f)
+					{
+						CHECK(normal == bump);
+						continue;
+					}
+					turned++;
+					CHECK(glm::length(normal) == doctest::Approx(1.0f));
+					CHECK(std::abs(glm::dot(glm::reflect(-view, normal), up)) < 1e-4f);
+					CHECK(glm::dot(normal, view) > 0.0f);
+					// About the smallest turn that does it: a bump at the limit stays where it is.
+					if (rise > -0.01f)
+						CHECK(glm::dot(normal, bump) > 0.99f);
+				}
+			}
+		}
+		CHECK(turned > 100);
+		// Straight down through the face: the face's own normal. A view from behind the face is left alone.
+		CHECK(AreaLights::GetReflectingNormal(glm::vec3(1.0f, 0.0f, 0.0f), up, up) == up);
+		const glm::vec3 bump = glm::normalize(glm::vec3(1.0f, 0.2f, 0.0f));
+		CHECK(AreaLights::GetReflectingNormal(bump, up, glm::normalize(glm::vec3(-1.0f, -0.5f, 0.0f))) == bump);
+	}
+
 	TEST_CASE("A light wholly under the receiver's horizon gives it no highlight and no diffuse light")
 	{
 		// GGX reflects nothing from under the surface, nor does a Lambertian surface, so a face whose corners all lie under the
