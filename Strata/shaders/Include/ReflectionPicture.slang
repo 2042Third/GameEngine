@@ -121,14 +121,14 @@ struct MissingRay
 
 uint4 PackMissingRay(MissingRay ray)
 {
-	return uint4(PackPictureLight(ray.Light), f32tof16(ray.End.x) | (f32tof16(ray.End.y) << 16), f32tof16(ray.End.z), asuint(ray.Density));
+	return uint4(PackPictureLight(ray.Light), PackHalf2x16(ray.End.xy), PackHalf2x16(float2(ray.End.z, 0.0)), asuint(ray.Density));
 }
 
 MissingRay UnpackMissingRay(uint4 packed)
 {
 	MissingRay ray;
 	ray.Light = UnpackPictureLight(packed.x);
-	ray.End = float3(f16tof32(packed.y), f16tof32(packed.y >> 16), f16tof32(packed.z));
+	ray.End = float3(UnpackHalf2x16(packed.y), UnpackHalf2x16(packed.z).x);
 	ray.Density = asfloat(packed.w);
 	return ray;
 }

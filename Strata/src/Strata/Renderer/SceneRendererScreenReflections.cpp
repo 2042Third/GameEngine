@@ -576,7 +576,7 @@ namespace Strata
 		};
 		nvrhi::TextureHandle traced = makeTarget(".TracedReflections");
 		nvrhi::TextureHandle rays = makeTarget(".ReflectionRays", nvrhi::Format::R32_UINT);
-		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections", nvrhi::Format::RG32_UINT);
+		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections", nvrhi::Format::RGBA16_UINT);
 		nvrhi::TextureHandle resolved = makeTarget(".ScreenReflections");
 		nvrhi::TextureDesc pictureDesc;
 		const RendererQuality::ReflectionPictureSize pictureSize = RendererQuality::GetReflectionPictureSize(m_ViewportSize);

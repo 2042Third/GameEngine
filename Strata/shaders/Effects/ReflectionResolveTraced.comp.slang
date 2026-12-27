@@ -14,7 +14,7 @@
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
-Texture2D<uint2> u_Gathered : register(t25);
+Texture2D<uint4> u_Gathered : register(t25);
 Texture2D<float4> u_Normals : register(t26); // The triangles' view-space normals (octahedral)
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_Resolved : register(u0);
 

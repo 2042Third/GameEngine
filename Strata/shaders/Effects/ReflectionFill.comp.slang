@@ -30,7 +30,7 @@ Texture2D<float4> u_Traced : register(t25);
 Texture2D<float4> u_Normals : register(t26);
 Texture2D<uint> u_Rays : register(t27);
 Texture2D<uint4> u_PictureLevels : register(t28);
-[vk::image_format("rgba32ui")] RWTexture2D<uint4> o_Tiles : register(u0);   // How many are listed, all rays' weight, their mean alpha, the listed ones' luminance
+[vk::image_format("rgba32ui")] RWTexture2D<uint4> o_Tiles : register(u0);   // How many are listed, all rays' weight and mean alpha (halves), 0, the listed ones' luminance
 [vk::image_format("rgba32ui")] RWTexture2D<uint4> o_Missing : register(u1); // PackMissingRay, a tile's in rows from its corner on
 
 static const float c_SameDistance = 0.7; // Of the distance a ray reached: what the picture shows nearer than that hides it
@@ -106,13 +106,13 @@ void main(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID, uint gro
 	{
 		uint4 rays = u_Tiles.Load(int3(at, 0));
 		PictureTexel other = UnpackPictureTexel(u_PictureLevels.Load(int3(at, level)));
-		around.All = other.Share > 0.0 ? f16tof32(rays.y) : 0.0;
+		around.All = other.Share > 0.0 ? UnpackHalf2x16(rays.y).x : 0.0;
 		if (around.All > 0.0)
 		{
 			float kernel = saturate(1.0 - dot(float2(offset), float2(offset)) / float((c_Reach + 1) * (c_Reach + 1)));
 			float weight = kernel * kernel * GetPlaneAgreement(center, normal, GetTileCenter(at, other.Plane), other.Plane.Normal);
 			around.Weight = weight > 0.001 ? weight : 0.0;
-			around.Alphas = around.All * f16tof32(rays.z);
+			around.Alphas = around.All * UnpackHalf2x16(rays.y).y;
 			around.Luminance = asfloat(rays.w);
 			missingRays = around.Weight > 0.0 ? rays.x : 0u;
 		}
@@ -214,6 +214,6 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		luminance += GetReflectedLuminance(missing.Light) * weight;
 		count++;
 	}
-	o_Tiles[tile] = uint4(count, f32tof16(all), f32tof16(alphas / max(all, 1.0e-6)), asuint(luminance));
+	o_Tiles[tile] = uint4(count, PackHalf2x16(float2(all, alphas / max(all, 1.0e-6))), 0u, asuint(luminance));
 }
 #endif

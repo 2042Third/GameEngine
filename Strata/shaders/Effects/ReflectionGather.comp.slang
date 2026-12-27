@@ -24,7 +24,7 @@ Texture2D<float4> u_Normals : register(t26); // The triangles' view-space normal
 Texture2D<uint> u_Rays : register(t27);      // PackReflectionRay
 Texture2D<uint4> u_Picture : register(t28);  // Effects/ReflectionPicture.comp
 Texture2D<float4> u_Fill : register(t32);    // Effects/ReflectionFill.comp
-[vk::image_format("rg32ui")] RWTexture2D<uint2> o_Gathered : register(u0);
+[vk::image_format("rgba16ui")] RWTexture2D<uint4> o_Gathered : register(u0);
 [[vk::push_constant]] ConstantBuffer<TracedReflectionParameters> u_Reflections;
 
 static const uint c_Taps = 16u;
@@ -487,13 +487,13 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float4 center = u_Traced.Load(int3(pixel, 0));
 	if (center.a == 0.0)
 	{
-		o_Gathered[pixel] = uint2(0u);
+		o_Gathered[pixel] = uint4(0u);
 		return;
 	}
 	uint ray = center.a > 0.0 ? u_Rays.Load(int3(pixel, 0)) : 0u;
 	if (IsCoveredRay(ray))
 	{
-		o_Gathered[pixel] = uint2(0u);
+		o_Gathered[pixel] = uint4(0u);
 		return;
 	}
 	Gather(pixel, size, center, u_Surface.Load(int3(pixel, 0)), center.a == c_ServedByPicture || (center.a > 0.0 && (IsPictureRay(ray) || IsFillRay(ray))));

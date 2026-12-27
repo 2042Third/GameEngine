@@ -204,19 +204,20 @@ struct GatheredReflection
 	float Width;  // 0: the pixel reflects nothing here, below 0: no ray serves it, else how many pixels wide the lobe is (c_PictureWidth)
 };
 
-uint2 PackGatheredReflection(GatheredReflection gathered)
+// Four numbers of 16 bits: a format that every device can write, unlike two of 32.
+uint4 PackGatheredReflection(GatheredReflection gathered)
 {
 	uint width = gathered.Width == 0.0 ? 0u : gathered.Width < 0.0 ? 1u : uint(clamp(gathered.Width * 512.0, 2.0, 65535.0));
-	return uint2(PackPictureLight(gathered.Light), f32tof16(gathered.Weight) | (width << 16));
+	uint light = PackPictureLight(gathered.Light);
+	return uint4(light & 65535u, light >> 16, PackHalf2x16(float2(gathered.Weight, 0.0)), width);
 }
 
-GatheredReflection UnpackGatheredReflection(uint2 packed)
+GatheredReflection UnpackGatheredReflection(uint4 packed)
 {
-	uint width = packed.y >> 16;
 	GatheredReflection gathered;
-	gathered.Light = UnpackPictureLight(packed.x);
-	gathered.Weight = f16tof32(packed.y);
-	gathered.Width = width == 1u ? -1.0 : float(width) / 512.0;
+	gathered.Light = UnpackPictureLight(packed.x | (packed.y << 16));
+	gathered.Weight = UnpackHalf2x16(packed.z).x;
+	gathered.Width = packed.w == 1u ? -1.0 : float(packed.w) / 512.0;
 	return gathered;
 }
 
