@@ -85,16 +85,24 @@ what each one costs:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
 - **Traced reflections** (the **Reflections** row's **Traced** and **TracedHigh**, set by hand or with the button below: no
   preset's) send rays through the scene instead of across the screen: wet ground, polished floors and metal then also show
-  what is behind the camera, above the view or hidden behind something else, and nothing ends at the screen's edge. Traced
-  reflects surfaces up to roughness 0.5, TracedHigh every surface. They need a graphics card with ray tracing; on others the
-  same choice draws as Every pixel (TracedHigh: with longer rays). They take about 1.4 ms at 3840 x 2160 (TracedHigh 1.6 to 1.8)
-  and 0.4 ms at 1920 x 1080 outdoors, against 1.0 to 1.2 and 0.3 ms for Every pixel, and 0.1 to 0.3 ms more for keeping the
-  scene ready for rays. In a room of rough concrete TracedHigh takes 2.6 ms, and with global illumination Traced 2.8 ms.
-  Memory is 71 MiB at 1920 x 1080 and 285 MiB at 3840 x 2160, and the scene's ray tracing structures on top. What is not in
-  them: haze and fog between a surface and what it reflects, particles, decals, the ripples of water, what lies behind glass, and reflections in
-  reflections (a mirror in a mirror shows the reflection probes and the sky). The brightest small things, a bare bulb or the
-  sun's glint on metal, are dimmer in rough floors than they would be, so that they leave no dots, and so is a bright
-  window's wide sheen on a rough floor: a room of rough concrete can look closer to life with Every pixel.
+  what is behind the camera, above the view or hidden behind something else, and nothing ends at the screen's edge. Lamps and
+  bright windows leave soft pools of light on rough flat floors. Traced reflects surfaces up to roughness 0.5, TracedHigh
+  every surface. They need a graphics card with ray tracing; on others the same choice draws as Every pixel (TracedHigh: with
+  longer rays).
+  - **What they cost**, on a current high-end card: Traced takes 1.4 to 1.8 ms at 3840 x 2160, 0.8 to 1.0 at 2560 x 1440 and
+    0.5 to 0.6 at 1920 x 1080, against 0.8 to 1.2, 0.3 to 0.5 and 0.2 to 0.3 for Every pixel, and 0.1 to 0.3 ms more for
+    keeping the scene ready for rays. In a room with global illumination it takes 2.4 ms at 3840 x 2160. TracedHigh takes
+    about 2 ms outdoors, 3.3 in a room and 5 in a room with global illumination. Memory is 84 MiB at 1920 x 1080 and 335 MiB
+    at 3840 x 2160, about 100 MiB more than Every pixel's there, and the scene's ray tracing structures on top.
+  - **What they do not show:** haze and fog between a surface and what it reflects, particles, decals, the ripples of water,
+    what lies behind glass, and reflections in reflections (a mirror in a mirror shows the reflection probes and the sky). On
+    ground that is not flat (terrain, a sagging road) and on round things lamps hardly show, so that they leave no dots; a
+    thin post before a lamp leaves no dark line in its light, and on rather smooth floors (roughness 0.15) a pool of light
+    ends where a wide post hides the lamp.
+  - **A room looks darker than before?** Rays show the walls as dark as the engine lights them; without rays a floor shows the
+    room's reflection probe instead, which is often brighter. Set Reflections to Every pixel (Spatial) and back to compare,
+    and press **F9** in the Scene view for the path-traced picture, which shows how the light should lie. A lamp in the dark
+    part helps.
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
   about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and about 5.2-5.3 ms of GPU time at 3840 x 2160
@@ -191,8 +199,8 @@ have.
    HighTraced takes about 3 ms less than High.
 2. **Ambient occlusion samples**: 1.1 ms at Medium, 1.8 at High and 3.0 at Ultra at 3840 x 2160, less on smaller
    displays.
-3. **Reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase; traced ones 1.4 and more on a card with
-   ray tracing.
+3. **Reflections**, in scenes that use them: 1.1 ms at High at 3840 x 2160 in the Showcase; traced ones 1.4 to 1.8,
+   up to 5 with TracedHigh and global illumination in a room, on a card with ray tracing.
 4. **Sun shadow resolution** (with the number of cascades): 0.5 to 0.7 ms at High at 3840 x 2160 while the camera moves,
    and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 

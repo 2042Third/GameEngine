@@ -20,19 +20,13 @@
 // around its own. Writes the texture the forward pass reads at SRV 18 (rgb times the confidence, a the confidence);
 // background pixels write 0.
 //
-// Effects/ReflectionResolveTraced.comp (ST_TRACED_REFLECTIONS) resolves what Effects/ReflectionGather.comp made of traced reflections: rgb
-// the light alone and a how many pixels wide the lobe is. Pixels without a ray (a planar reflection's, too rough ones) do not
-// count, so the light keeps its strength beside them, and bright light is held back in the average (HoldBrightBack). It writes the same
-// two for Effects/ReflectionSpread.comp, which gives the light back.
+// Effects/ReflectionResolveTraced.comp resolves traced reflections with the same kernel and weights.
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
 Texture2D<float4> u_Traced : register(t25);
 Texture2D<float4> u_Normals : register(t26); // The prepass's geometric view-space normals (octahedral)
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_Reflections : register(u0);
-#ifdef ST_TRACED_REFLECTIONS
-#include "Include/TracedReflections.slang"
-#endif
 
 static const int c_Group = 8;
 static const int c_Tile = c_Group + 4;
@@ -57,9 +51,6 @@ void st_Main()
 		int2 pixel = clamp(tileOrigin + int2(int(index) % c_Tile, int(index) / c_Tile), int2(0), size - 1);
 		float depth = u_Depth.Load(int3(pixel, 0)).r;
 		s_Traced[index] = u_Traced.Load(int3(pixel, 0));
-#ifdef ST_TRACED_REFLECTIONS
-		s_Traced[index].rgb = HoldBrightBack(s_Traced[index].rgb);
-#endif
 		if (depth <= 0.0)
 		{
 			s_NormalAlpha[index] = float4(0.0);
@@ -89,11 +80,7 @@ void st_Main()
 	int2 center = int2(st_LocalInvocationID.xy) + 2;
 	int centerIndex = center.y * c_Tile + center.x;
 	float4 centerNormalAlpha = s_NormalAlpha[centerIndex];
-#ifdef ST_TRACED_REFLECTIONS
-	if (centerNormalAlpha.w <= 0.0 || s_Traced[centerIndex].a == 0.0)
-#else
 	if (centerNormalAlpha.w <= 0.0)
-#endif
 	{
 		o_Reflections[pixel] = float4(0.0);
 		return;
@@ -107,13 +94,6 @@ void st_Main()
 	float3 view = -reflect(s_DirectionDepth[centerIndex].xyz, centerNormal);
 	float4 sum = s_Traced[centerIndex];
 	float weightSum = 1.0;
-#ifdef ST_TRACED_REFLECTIONS
-	if (sum.a < 0.0) // No ray serves it: its neighbors' light may
-	{
-		sum = float4(0.0);
-		weightSum = 0.0;
-	}
-#endif
 	for (int y = -2; y <= 2; y++)
 	{
 		for (int x = -2; x <= 2; x++)
@@ -124,10 +104,6 @@ void st_Main()
 			float4 normalAlpha = s_NormalAlpha[sampleIndex];
 			if (normalAlpha.w <= 0.0)
 				continue;
-#ifdef ST_TRACED_REFLECTIONS
-			if (s_Traced[sampleIndex].a <= 0.0)
-				continue;
-#endif
 			float4 directionDepth = s_DirectionDepth[sampleIndex];
 			float planeDistance = abs(dot(s_Position[sampleIndex].xyz - centerPosition, centerGeometric));
 			float planeWeight = exp(-c_PlaneSharpness * planeDistance / centerDepth);
@@ -142,17 +118,7 @@ void st_Main()
 			weightSum += weight;
 		}
 	}
-#ifdef ST_TRACED_REFLECTIONS
-	if (weightSum <= 1.0e-4)
-	{
-		o_Reflections[pixel] = float4(0.0);
-		return;
-	}
-	sum /= weightSum;
-	o_Reflections[pixel] = sum;
-#else
 	o_Reflections[pixel] = sum / weightSum;
-#endif
 }
 
 // --- Entry point ---

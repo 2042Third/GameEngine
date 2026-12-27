@@ -1,7 +1,7 @@
 #ifndef STRATA_TRACED_REFLECTIONS_SLANG
 #define STRATA_TRACED_REFLECTIONS_SLANG
 
-// What the traced reflections' passes share (Effects/TracedReflections.comp, ReflectionGather.comp, ReflectionResolve.comp and
+// What the traced reflections' passes share (Effects/ReflectionRays.comp, TracedReflections.comp, ReflectionGather.comp, ReflectionResolveTraced.comp and
 // ReflectionSpread.comp): which way a pixel's ray goes. It depends on the pixel's place and surface alone, never on the frame.
 // Everything is in view space.
 
@@ -18,6 +18,17 @@ static const float c_MinReflectionRoughness = 0.045; // PBR.slang's lower bound 
 // Rays stay this far above the triangle they leave (the sine of the angle): a normal map or the lobe may turn them into it.
 static const float c_LowestReflection = 0.01;
 
+static const float c_ServedByPicture = -2.0; // In place of a ray's distance: the pixel sent none, the mirror's picture serves it
+// What the gather adds to how many pixels wide the lobe is where the mirror's picture made it, whose light is even: nothing is held back.
+// Widths are written up to c_MostWidth, beyond which no pass tells them apart, so that both together keep a sixteenth of a pixel.
+static const float c_PictureWidth = 64.0;
+static const float c_MostWidth = 60.0;
+
+bool IsPictureWidth(float width)
+{
+	return width >= c_PictureWidth;
+}
+
 struct TracedReflectionParameters
 {
 	float Intensity;     // The confidence's scale
@@ -27,6 +38,7 @@ struct TracedReflectionParameters
 	uint LightFlags;     // ST_HIT_LIGHT_* of the hits
 	uint MaxLamps;       // Lamps that light a hit (HitLighting), and how many of them with a shadow
 	uint ShadowedLamps;
+	float LevelError;    // How far the level of detail that rays meet may lie off the drawn surface (meters)
 };
 
 // The share of a surface's reflection that is traced.
@@ -57,6 +69,46 @@ bool SendsLobeRay(int2 pixel)
 	return ((pixel.x + pixel.y) & 1) == 0;
 }
 
+// Of a flat surface's pixels one in sixteen sends a ray of its lobe instead of the picture's, to find what the picture does not hold
+// (Effects/ReflectionFill.comp), from the roughness on where a lobe is wide enough to see past what stands before a lamp.
+static const int c_FillSpacing = 4;
+static const float c_FillRoughness = 0.1;
+
+bool HasFillRays(float roughness)
+{
+	return roughness > c_FillRoughness;
+}
+
+// From this many rows on a view has pixels to spare: fewer places of the picture, and half as many of the lobe's rays, serve each.
+// (StrataTests' "Where a view has rows enough..." compares both sides of this and of c_SparseLobe.)
+static const float c_FinePictureHeight = 1600.0;
+
+bool HasFinePicture()
+{
+	return u_Frame.ViewportSize.y >= c_FinePictureHeight;
+}
+
+// A rough flat surface needs no more than a ray per 2x2 pixels where its lobe is this many pixels wide (what is far away seen in it: alpha
+// times the view's rows): the lobe blurs them all. A lamp no larger than a pixel would fall between the rays, and with it the whole pool of
+// light that the gather makes of it, from one frame to the next, so small views and narrow lobes keep every pixel's.
+static const float c_SparseLobe = 64.0;
+
+bool HasSparsePicture(float roughness)
+{
+	return roughness * roughness * u_Frame.ViewportSize.y >= c_SparseLobe;
+}
+
+bool SendsFillRay(int2 pixel)
+{
+	return all((pixel & (c_FillSpacing - 1)) == 1) && (!HasFinePicture() || SendsLobeRay(pixel / c_FillSpacing));
+}
+
+// The level of the picture whose texels are the fill's tiles: as large a part of the view, with as many rays, at every size.
+uint GetFillLevel()
+{
+	return HasFinePicture() && u_Frame.ViewportSize.x >= 64.0 ? 5u : 4u;
+}
+
 // The chessboard's pixels in a grid of their own, turned by 45 degrees, and back.
 int2 ToRayCell(int2 pixel)
 {
@@ -75,12 +127,17 @@ uint GetReflectionStratum(int2 cell)
 	return c_Order[(uint(cell.y) & 3u) * 4u + (uint(cell.x) & 3u)];
 }
 
-// One of a pattern's sixteen places in the lobe (0 to 1, by the radius' square and around it). Sixteen patterns cover it evenly together:
-// each takes another ring of every sixteenth, turned by the golden ratio's share of a circle. The lobe's far tail stays out: its few rays
-// lie far apart, and each would stand as a blot of its own.
-float2 GetReflectionPlace(uint part, uint pattern)
+// One of a pattern's places in the lobe (0 to 1, by the radius' square and around it), of which it has as many as parts. Sixteen patterns
+// cover it evenly together: each takes another ring of every part's, turned by the golden ratio's share of a circle. The lobe's far tail
+// stays out: its few rays lie far apart, and each would stand as a blot of its own.
+float2 GetReflectionPlace(uint part, uint pattern, uint parts = 16u)
 {
-	return float2(c_LobeShareTaken * (float(part) + (float(pattern) + 0.5) / 16.0) / 16.0, frac(ReflectionRadicalInverse(part) + float(pattern) * 0.61803399));
+	return float2(c_LobeShareTaken * (float(part) + (float(pattern) + 0.5) / 16.0) / float(parts), frac(ReflectionRadicalInverse(part) + float(pattern) * 0.61803399));
+}
+
+int2 ToFillCell(int2 pixel)
+{
+	return HasFinePicture() ? ToRayCell(pixel / c_FillSpacing) : pixel / c_FillSpacing;
 }
 
 // Which of the lobe's sixteen parts a cell takes: any 4x4 cells with one left out between them hold each once, and so do 4x4 side by
@@ -102,6 +159,68 @@ float GetLobeShare(float cosine, float alpha)
 	return alpha2 * alpha2 / max(denominator * denominator, 1.0e-20);
 }
 
+// How much of the light from a direction the surface's own roughness lets through (Smith's masking): grazing light hardly leaves a rough
+// surface, so the lobe's low directions count for little. The directions are drawn without it.
+float GetLightMasking(float nDotL, float alpha)
+{
+	float alpha2 = alpha * alpha;
+	return 2.0 * nDotL / max(nDotL + sqrt(alpha2 + (1.0 - alpha2) * nDotL * nDotL), 1.0e-6);
+}
+
+// How densely rays of a lobe are drawn around a direction, whose half vector's cosine with the normal is given, over a constant: the visible
+// normals' density, one over the whole lobe whatever its roughness and the view's angle.
+float GetRayDensity(float cosine, float nDotV, float alpha)
+{
+	float alpha2 = alpha * alpha;
+	return GetLobeShare(cosine, alpha) / (alpha2 * max(nDotV + sqrt(alpha2 + (1.0 - alpha2) * nDotV * nDotV), 1.0e-6));
+}
+
+// Three floats with a common exponent (E5B9G9R9): up to 65408.
+uint PackPictureLight(float3 light)
+{
+	light = clamp(light, 0.0, 65408.0);
+	float most = max(max(light.r, light.g), max(light.b, 1.0e-8));
+	int exponent = max(int(floor(log2(most))), -16) + 1;
+	float scale = exp2(float(9 - exponent));
+	if (uint(floor(most * scale + 0.5)) >= 512u)
+	{
+		exponent++;
+		scale *= 0.5;
+	}
+	uint3 mantissa = uint3(floor(light * scale + 0.5));
+	return mantissa.r | (mantissa.g << 9) | (mantissa.b << 18) | (uint(exponent + 15) << 27);
+}
+
+float3 UnpackPictureLight(uint packed)
+{
+	return float3(float(packed & 511u), float((packed >> 9) & 511u), float((packed >> 18) & 511u)) * asfloat(((packed >> 27) + 103u) << 23); // 2^(exponent - 24)
+}
+
+// What the gather makes of a pixel, for the resolve.
+struct GatheredReflection
+{
+	float3 Light; // Times the weight
+	float Weight; // How much of the lobe the pixel's places held: the resolve divides by what its pixels' held together
+	float Width;  // 0: the pixel reflects nothing here, below 0: no ray serves it, else how many pixels wide the lobe is (c_PictureWidth)
+};
+
+// Four numbers of 16 bits: a format that every device can write, unlike two of 32.
+uint4 PackGatheredReflection(GatheredReflection gathered)
+{
+	uint width = gathered.Width == 0.0 ? 0u : gathered.Width < 0.0 ? 1u : uint(clamp(gathered.Width * 512.0, 2.0, 65535.0));
+	uint light = PackPictureLight(gathered.Light);
+	return uint4(light & 65535u, light >> 16, PackHalf2x16(float2(gathered.Weight, 0.0)), width);
+}
+
+GatheredReflection UnpackGatheredReflection(uint4 packed)
+{
+	GatheredReflection gathered;
+	gathered.Light = UnpackPictureLight(packed.x | (packed.y << 16));
+	gathered.Weight = UnpackHalf2x16(packed.z).x;
+	gathered.Width = packed.w == 1u ? -1.0 : float(packed.w) / 512.0;
+	return gathered;
+}
+
 float GetReflectedLuminance(float3 color)
 {
 	return dot(color, float3(0.2126, 0.7152, 0.0722));
@@ -119,11 +238,49 @@ float3 GiveBrightBack(float3 color)
 	return color / max(1.0 - GetReflectedLuminance(color) / c_ReflectionKnee, 1.0e-4);
 }
 
+static const float c_FillDensity = 0.98437;    // What PackReflectionRay makes 254 of
+static const float c_CoveredDensity = 2.4e-10; // And 1
+static const float c_CoveredFillDensity = 3.8e-9; // And 2
+
+static const float c_SkyDistance = 1000.0; // What a ray that meets nothing reaches
+
+// How far off its surface a ray starts: the drawn one lies as far beside the one that rays meet as the depth's rounding, the pixel's size and
+// the level of detail allow.
+float GetRayStartOffset(float distance, float pixelWidth, float levelError)
+{
+	return distance * 4.0e-6 + pixelWidth + levelError;
+}
+
 // Which way a ray went (view space) and how densely such rays are drawn, over the most: in 32 bits.
 uint PackReflectionRay(float3 direction, float density)
 {
 	uint2 encoded = uint2(clamp(OctahedralEncode(direction) * 0.5 + 0.5, 0.0, 1.0) * 4095.0 + 0.5);
 	return encoded.x | (encoded.y << 12) | (uint(sqrt(sqrt(saturate(density))) * 255.0 + 0.5) << 24);
+}
+
+// Whether a ray was sent from a surface that planar reflections cover, for the picture and the fill of what lies beside: the pixel shows
+// none of it.
+bool IsCoveredRay(uint packed)
+{
+	return packed >> 24 == 1u || packed >> 24 == 2u;
+}
+
+// Whether a ray is one of a flat surface's mirror picture (its density is written as the most, or as that: a lobe's never is either).
+bool IsPictureRay(uint packed)
+{
+	return packed >> 24 == 255u || packed >> 24 == 1u;
+}
+
+// Whether it is the mirror's: one of the picture's, or of a smooth surface that is not flat.
+bool IsMirrorRay(uint packed)
+{
+	return IsPictureRay(packed) || packed >> 24 == 0u;
+}
+
+// Or one that a flat surface sent where its lobe leaves that picture.
+bool IsFillRay(uint packed)
+{
+	return packed >> 24 == 254u || packed >> 24 == 2u;
 }
 
 float3 UnpackReflectionRay(uint packed, out float density)

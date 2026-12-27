@@ -4,14 +4,14 @@
 #include "Include/TracedReflections.slang"
 
 // The last pass of the traced reflections (SceneRenderer::TraceReflections), after Effects/ReflectionResolveTraced.comp: where a surface's
-// lobe is many pixels wide, sixteen rays and the pixels right around do not fill it, and the light of small bright things would stand in
-// blots. Eight neighbors a few pixels away, by how wide the lobe is, level them. What is reflected sharply stays as it is.
+// lobe is many pixels wide, the gather's few rays or directions and the pixels right around do not fill it, and the light of small bright
+// things would stand in blots. Eight neighbors a few pixels away, by how wide the lobe is, level them. What is reflected sharply stays as it is.
 //
 // Writes the texture the forward pass reads at SRV 18: rgb the reflected light times its confidence, a the confidence.
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
-Texture2D<float4> u_Resolved : register(t25); // rgb: the light, held back (HoldBrightBack), a: how many pixels wide the lobe is (0 and below: none)
+Texture2D<float4> u_Resolved : register(t25); // ReflectionResolveTraced.comp's
 Texture2D<float4> u_Normals : register(t26);
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_Reflections : register(u0);
 [[vk::push_constant]] ConstantBuffer<TracedReflectionParameters> u_Reflections;
@@ -43,9 +43,12 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float confidence = GetTracedShare(roughness, u_Reflections) * u_Reflections.Intensity;
 	// Farther apart the wider the lobe is. Where it is wide the gather's rays cover eleven pixels: at most eight apart, nine gathers leave
 	// no holes between them.
-	float amount = center.a * 0.5;
-	int step = int(clamp(amount * 0.45 + 0.5, 1.0, 8.0));
+	bool picture = IsPictureWidth(center.a);
+	float amount = (picture ? center.a - c_PictureWidth : center.a) * 0.5;
+	int step = int(clamp(amount * 0.45 + 0.5, 1.0, picture ? 4.0 : 8.0));
 	float ring = saturate(amount / 3.0);
+	if (picture) // Even already but for the gather's patterns: at four pixels the kernel gives each of its four blocks the same weight
+		ring = step > 1 || amount * 0.45 >= 1.0 ? 1.0 : 0.0;
 	if (ring > 0.05)
 	{
 		float alpha = roughness * roughness;
@@ -60,13 +63,21 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			if (index == 4 || any(other < 0) || any(other >= size))
 				continue;
 			float4 resolved = u_Resolved.Load(int3(other, 0));
-			if (resolved.a <= 0.0)
+			if (resolved.a <= 0.0 || IsPictureWidth(resolved.a) != picture)
 				continue;
-			float weight = ring * exp(-c_PlaneSharpness * abs(dot(GetViewPosition(other) - position, geometricNormal)) / max(-position.z, 1.0e-4));
-			weight *= GetLobeShare(saturate(dot(normal, OctahedralDecode(u_Surface.Load(int3(other, 0)).xy))), alpha);
+			float weight = ring * (picture ? 1.0 / float(1 << (abs(offset.x) + abs(offset.y))) : 1.0);
+			float3 otherSurface = u_Surface.Load(int3(other, 0)).xyz;
+			if (picture)
+			{
+				// Only as far as its own lobe is wide and as rough as it is: a sharp thing's edge or a puddle's glint would stand here again.
+				float otherAlpha = max(otherSurface.z, c_MinReflectionRoughness) * max(otherSurface.z, c_MinReflectionRoughness);
+				weight *= saturate(2.0 * (resolved.a - c_PictureWidth) / (float(step) * length(float2(offset))) - 0.5) * min(otherAlpha * otherAlpha / (alpha * alpha), 1.0);
+			}
+			weight *= exp(-c_PlaneSharpness * abs(dot(GetViewPosition(other) - position, geometricNormal)) / max(-position.z, 1.0e-4));
+			weight *= GetLobeShare(saturate(dot(normal, OctahedralDecode(otherSurface.xy))), alpha);
 			sum += float4(resolved.rgb, 1.0) * weight;
 		}
 		center.rgb = sum.rgb / sum.a;
 	}
-	o_Reflections[pixel] = float4(SanitizeHDR(GiveBrightBack(center.rgb)) * confidence, confidence);
+	o_Reflections[pixel] = float4(SanitizeHDR(picture ? center.rgb : GiveBrightBack(center.rgb)) * confidence, confidence);
 }

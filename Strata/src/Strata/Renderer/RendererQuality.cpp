@@ -152,9 +152,17 @@ namespace Strata
 				}
 				case ReflectionsQuality::Traced:
 				case ReflectionsQuality::TracedHigh:
-					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved
-					// reflections. The scene's structures, which grow with the scene, are not counted.
-					return pixels * (8 * 4 + 4);
+				{
+					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved reflections, the
+					// levels of the mirror's picture (16 bytes a texel, from half the size on) and its fill (for every 16x16 pixels RGBA32 for
+					// each of sixteen rays and for their number, and RGBA16F).
+					// The scene's structures, which grow with the scene, are not counted.
+					const RendererQuality::ReflectionPictureSize picture = RendererQuality::GetReflectionPictureSize(output);
+					uint64_t pictureTexels = 0;
+					for (uint32_t level = 0; level < picture.Levels; level++)
+						pictureTexels += static_cast<uint64_t>(std::max(1u, picture.Size.x >> level)) * std::max(1u, picture.Size.y >> level);
+					return pixels * (8 * 4 + 4) + pictureTexels * 16 + static_cast<uint64_t>(picture.Tiles.x) * picture.Tiles.y * (16 * 16 + 16 + 8);
+				}
 				default:
 					return 0;
 			}
@@ -881,6 +889,19 @@ namespace Strata
 			return quality == ReflectionsQuality::TracedHigh ? ReflectionsQuality::SpatialHigh : quality;
 		}
 
+		ReflectionPictureSize GetReflectionPictureSize(glm::uvec2 view)
+		{
+			constexpr uint32_t c_LeastSize = 8;   // Include/ReflectionPicture.slang's c_LeastPictureSize: four levels fit
+			constexpr uint32_t c_LeastLevels = 4; // The tiles are the texels of the fourth
+			ReflectionPictureSize picture;
+			picture.Size = glm::max((view + 1u) / 2u, glm::uvec2(c_LeastSize));
+			picture.Tiles = glm::max((view + 15u) / 16u, glm::uvec2(1));
+			picture.Levels = c_LeastLevels;
+			while ((2u << picture.Levels) <= view.y / 2 && std::min(picture.Size.x, picture.Size.y) >> picture.Levels > 0)
+				picture.Levels++;
+			return picture;
+		}
+
 		bool UsesRays(const RendererQualitySettings& settings)
 		{
 			return IsTracedReflections(settings.Reflections) || IsTracedGlobalIllumination(settings.GlobalIllumination);
@@ -991,8 +1012,9 @@ namespace Strata
 				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
 				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
 				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
-				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all. They need a graphics card that traces rays (others show Spatial "
-				"and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
+				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all, for about 100 MiB more than Spatial at 3840x2160 and the "
+				"scene's ray tracing structures. Rough floors in rooms can come out darker with them. They need a graphics card that traces rays "
+				"(others show Spatial and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
 			section.Fields.push_back(EnumField("MotionBlurQuality", "Motion blur samples", "Samples per pixel of the motion blur, in scenes that "
 				"use it: more samples show less streak noise where things move fast, for more GPU time (Off: no motion blur).",
 				EnumOptions(c_MotionBlurSamplesNames), MotionBlurSamplesToString(high.MotionBlurQuality)));

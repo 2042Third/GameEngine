@@ -2331,7 +2331,8 @@ TEST_SUITE("PerfGPU.Renderer")
 		if (!Perf::MeasuresGPU())
 			return;
 		{
-			// The scene and view of SSRSpatial4K, every pixel rough: rays of the lobe from every other one, their hits lit by the sun.
+			// The scene and view of SSRSpatial4K, every pixel rough and flat: the mirror's rays from one in four, their hits lit by the sun, and the
+			// gather of their picture.
 			constexpr size_t c_Count = 100'000;
 			const float halfExtent = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing * 0.5f;
 			Scene scene("TracedReflectionCubes4K");

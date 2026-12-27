@@ -174,7 +174,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 						owned++;
 						if (!temporal && x > -1.75f && x < -1.25f && std::abs(z) < 1.4f)
 						{
-							// And nothing is traced where nothing could show, here or in the pixels around, whose resolve reads this one.
+							// And no traced light stands where none could show, here or in the pixels around, whose spread reads this one.
 							CHECK(at(traces[1]).w == 0.0f);
 							skipped += at(traces[0]).w > 0.0f ? 1 : 0;
 						}
@@ -218,7 +218,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 
 	TEST_CASE("Beside a plane that ends at once, traced reflections go on as without it")
 	{
-		// The plane's own pixels send no rays, so what gathers rays beside its edge finds fewer: no seam may show there.
+		// The plane's own pixels show nothing of what their rays meet, which is there for the picture beside the edge: no seam may show there.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		if (SkipWithoutClipDistances(gpu) || !HasRayQueries(gpu))
@@ -268,7 +268,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 					const glm::vec3 difference = glm::abs(glm::vec3(ReadHalfTexel(both, pixel->x, pixel->y) - ReadHalfTexel(alone, pixel->x, pixel->y)));
 					const float largest = std::max({ difference.x, difference.y, difference.z });
 					worst = std::max(worst, largest);
-					(x < 0.3f ? beside : apart) += largest > (x < 0.3f ? 0.1f : 0.002f) ? 1 : 0;
+					(x < 0.3f ? beside : apart) += largest > (x < 0.3f ? 0.03f : 0.002f) ? 1 : 0;
 				}
 			}
 			MESSAGE("roughness ", roughness, ": beside the edge at most ", worst, " differs");

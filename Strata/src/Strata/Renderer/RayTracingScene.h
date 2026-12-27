@@ -133,6 +133,8 @@ namespace Strata
 		// what traces keeps its way without rays. Meshes and characters that come later do not take it back; those that cannot
 		// be traced (failed, without triangles, characters beyond the nearest) do not hold it up.
 		bool IsReady() const { return m_Ready; }
+		// How far what rays meet may lie off what is drawn in the latest Update's frame (meters; 0: every mesh was met at its full detail).
+		float GetLevelError() const { return m_LevelErrorMet; }
 		// Whether it was for this render scene, or the one it is a clone of: before the frame's Update.
 		bool IsReadyFor(const RenderScene& scene) const;
 		// Changes with every change of the triangles rays meet of any mesh (another level of detail, one that arrived or went)
@@ -260,6 +262,7 @@ namespace Strata
 		std::vector<uint32_t> m_SkinnedMeshes; // Slots
 		uint32_t m_NextMesh = 0;     // Whose structures are asked for again next
 		uint32_t m_LevelsMet = 0;    // Mesh slots met at a level above the full one
+		float m_LevelErrorMet = 0.0f;
 		uint32_t m_MeshesWaiting = 0;
 		uint32_t m_MaterialsWaiting = 0;
 		bool m_WaitingTexturesChanged = false;

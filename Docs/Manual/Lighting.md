@@ -450,8 +450,8 @@ page ([Graphics.md](Graphics.md#ray-tracing)). Rays then find what the screen do
 backs of things in front of a mirror, lit by the sun and the four strongest lamps there with their shadows, and rougher surfaces blur it as
 their material says. They go up to roughness 0.5, fading out at 0.65 (TracedHigh: to any), whatever the Max Roughness above says; the
 Intensity applies. Haze, fog, particles, decals and what lies behind glass are not in them, and a mirror in a mirror shows the probes and the
-sky. A bare bulb or the sun's glint on metal is dimmer in a rough floor than in life: give a lamp a point or spot light too, whose highlight
-the floor shows whole. Where a Planar Reflection covers a surface whole, it alone shows;
+sky. A glowing bulb leaves its pool of light on a rough floor that is flat; on ground that rolls and on round things it hardly shows: there, give the
+lamp a point or spot light too, whose highlight every surface shows. Where a Planar Reflection covers a surface whole, it alone shows;
 where it fades out, rays fill in, so no line shows between them.
 
 ## Planar reflections

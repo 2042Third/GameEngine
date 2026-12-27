@@ -397,15 +397,27 @@ namespace Strata
 		PipelineCache& pipelines = Renderer::GetPipelines();
 		if (!m_ReflectionGatherLayout)
 		{
+			nvrhi::BindingLayoutDesc raysLayout;
+			raysLayout.visibility = nvrhi::ShaderType::Compute;
+			raysLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(1),
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			m_ReflectionRaysLayout = pipelines.GetBindingLayout(raysLayout);
 			nvrhi::BindingLayoutDesc traceLayout;
 			traceLayout.visibility = nvrhi::ShaderType::Compute;
 			traceLayout.bindings = {
 				nvrhi::BindingLayoutItem::Texture_SRV(91),
 				nvrhi::BindingLayoutItem::Texture_SRV(92),
 				nvrhi::BindingLayoutItem::Texture_SRV(93),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(94),
+				nvrhi::BindingLayoutItem::Texture_SRV(94),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::Texture_UAV(1),
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
 			};
 			m_TraceReflectionLayout = pipelines.GetBindingLayout(traceLayout);
@@ -418,6 +430,8 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(25),
 				nvrhi::BindingLayoutItem::Texture_SRV(26),
 				nvrhi::BindingLayoutItem::Texture_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_SRV(32),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
 			};
@@ -434,7 +448,47 @@ namespace Strata
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
 			};
 			m_ReflectionFilterLayout = pipelines.GetBindingLayout(filterLayout);
-			ST_CORE_VERIFY(m_TraceReflectionLayout && m_ReflectionGatherLayout && m_ReflectionFilterLayout,
+			nvrhi::BindingLayoutDesc pictureLayout;
+			pictureLayout.visibility = nvrhi::ShaderType::Compute;
+			pictureLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(25),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::Texture_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(uint32_t))
+			};
+			m_ReflectionPictureLayouts[0] = pipelines.GetBindingLayout(pictureLayout);
+			pictureLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(uint32_t))
+			};
+			m_ReflectionPictureLayouts[1] = pipelines.GetBindingLayout(pictureLayout);
+			pictureLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(22),
+				nvrhi::BindingLayoutItem::Texture_SRV(23),
+				nvrhi::BindingLayoutItem::Texture_SRV(25),
+				nvrhi::BindingLayoutItem::Texture_SRV(26),
+				nvrhi::BindingLayoutItem::Texture_SRV(27),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(1)
+			};
+			m_ReflectionPictureLayouts[2] = pipelines.GetBindingLayout(pictureLayout);
+			pictureLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_SRV(32),
+				nvrhi::BindingLayoutItem::Texture_SRV(33),
+				nvrhi::BindingLayoutItem::Texture_UAV(0)
+			};
+			m_ReflectionPictureLayouts[3] = pipelines.GetBindingLayout(pictureLayout);
+			const bool pictures = m_ReflectionPictureLayouts[0] && m_ReflectionPictureLayouts[1] && m_ReflectionPictureLayouts[2] && m_ReflectionPictureLayouts[3];
+			ST_CORE_VERIFY(pictures && m_ReflectionRaysLayout && m_TraceReflectionLayout && m_ReflectionGatherLayout && m_ReflectionFilterLayout,
 				"SceneRenderer: failed to create the traced reflections' binding layouts");
 		}
 		if (m_TraceReflectionPipelines[0] && m_ReflectionFilterPipelines.back())
@@ -449,12 +503,28 @@ namespace Strata
 			ST_CORE_VERIFY(shader, "SceneRenderer: shader {} is missing", c_Filters[index]);
 			filters[index].setComputeShader(shader).addBindingLayout(index == 0 ? m_ReflectionGatherLayout : m_ReflectionFilterLayout);
 		}
+		nvrhi::ShaderHandle raysShader = Renderer::GetShaderLibrary().Get("Effects/ReflectionRays.comp");
+		ST_CORE_VERIFY(raysShader, "SceneRenderer: shader Effects/ReflectionRays.comp is missing");
+		nvrhi::ComputePipelineDesc chooseRays;
+		chooseRays.setComputeShader(raysShader).addBindingLayout(m_ReflectionRaysLayout);
+		constexpr const char* c_Pictures[] = { "Effects/ReflectionPicture.comp", "Effects/ReflectionPictureDownsample.comp", "Effects/ReflectionFill.comp",
+			"Effects/ReflectionFillSpread.comp" };
+		std::array<nvrhi::ComputePipelineDesc, 4> pictures;
+		for (size_t index = 0; index < pictures.size(); index++)
+		{
+			nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get(c_Pictures[index]);
+			ST_CORE_VERIFY(shader, "SceneRenderer: shader {} is missing", c_Pictures[index]);
+			pictures[index].setComputeShader(shader).addBindingLayout(m_ReflectionPictureLayouts[index]);
+		}
 		if (m_Specification.SpreadLightingUpdates)
 		{
 			// The form the frames so far would take with them: a frame that joins global illumination's field takes the first until then.
 			bool ready = pipelines.PrepareComputePipeline(GetTraceReflectionDesc(0));
+			ready = pipelines.PrepareComputePipeline(chooseRays) && ready;
 			for (const nvrhi::ComputePipelineDesc& filter : filters)
 				ready = pipelines.PrepareComputePipeline(filter) && ready;
+			for (const nvrhi::ComputePipelineDesc& picture : pictures)
+				ready = pipelines.PrepareComputePipeline(picture) && ready;
 			if (m_FieldFrame)
 				ready = pipelines.PrepareComputePipeline(GetTraceReflectionDesc(m_NearFieldFrame ? 2 : 1)) && ready;
 			// The planes that show join them in another form.
@@ -464,7 +534,13 @@ namespace Strata
 				return false;
 		}
 		m_TraceReflectionPipelines[0] = pipelines.GetComputePipeline(GetTraceReflectionDesc(0));
-		bool made = m_TraceReflectionPipelines[0] != nullptr;
+		m_ReflectionRaysPipeline = pipelines.GetComputePipeline(chooseRays);
+		bool made = m_TraceReflectionPipelines[0] && m_ReflectionRaysPipeline;
+		for (size_t index = 0; made && index < pictures.size(); index++)
+		{
+			m_ReflectionPicturePipelines[index] = pipelines.GetComputePipeline(pictures[index]);
+			made = m_ReflectionPicturePipelines[index] != nullptr;
+		}
 		for (size_t index = 0; made && index < filters.size(); index++)
 		{
 			m_ReflectionFilterPipelines[index] = pipelines.GetComputePipeline(filters[index]);
@@ -500,20 +576,59 @@ namespace Strata
 		};
 		nvrhi::TextureHandle traced = makeTarget(".TracedReflections");
 		nvrhi::TextureHandle rays = makeTarget(".ReflectionRays", nvrhi::Format::R32_UINT);
-		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections");
+		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections", nvrhi::Format::RGBA16_UINT);
 		nvrhi::TextureHandle resolved = makeTarget(".ScreenReflections");
+		nvrhi::TextureDesc pictureDesc;
+		const RendererQuality::ReflectionPictureSize pictureSize = RendererQuality::GetReflectionPictureSize(m_ViewportSize);
+		pictureDesc.width = pictureSize.Size.x;
+		pictureDesc.height = pictureSize.Size.y;
+		pictureDesc.mipLevels = pictureSize.Levels;
+		pictureDesc.format = nvrhi::Format::RGBA32_UINT;
+		pictureDesc.isUAV = true;
+		pictureDesc.debugName = m_Specification.DebugName + ".ReflectionPicture";
+		pictureDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+		pictureDesc.keepInitialState = true;
+		nvrhi::TextureHandle picture = m_Device->createTexture(pictureDesc);
+		nvrhi::TextureDesc fillDesc = pictureDesc;
+		fillDesc.width = pictureSize.Tiles.x;
+		fillDesc.height = pictureSize.Tiles.y;
+		fillDesc.mipLevels = 1;
+		fillDesc.debugName = m_Specification.DebugName + ".ReflectionFillTiles";
+		nvrhi::TextureHandle fillTiles = m_Device->createTexture(fillDesc);
+		nvrhi::TextureDesc missingDesc = fillDesc;
+		missingDesc.width *= 4; // A texel for every ray that a tile may send
+		missingDesc.height *= 4;
+		missingDesc.debugName = m_Specification.DebugName + ".ReflectionMissingRays";
+		nvrhi::TextureHandle missing = m_Device->createTexture(missingDesc);
+		fillDesc.format = c_ScreenReflectionFormat;
+		fillDesc.debugName = m_Specification.DebugName + ".ReflectionFill";
+		nvrhi::TextureHandle fill = m_Device->createTexture(fillDesc);
+		std::array<nvrhi::BindingSetHandle, 2> fillSets;
+		std::vector<nvrhi::BindingSetHandle> pictureSets;
+		nvrhi::BindingSetHandle raysSet;
 		nvrhi::BindingSetHandle traceSet;
 		std::array<nvrhi::BindingSetHandle, 3> filterSets;
-		if (EnsureSurfaceTarget(m_MotionFrame) && EnsurePlanarSurfaceBuffer() && traced && rays && gathered && resolved)
+		if (EnsureSurfaceTarget(m_MotionFrame) && EnsurePlanarSurfaceBuffer() && traced && rays && gathered && resolved && picture && fillTiles && missing && fill)
 		{
+			nvrhi::BindingSetDesc choose;
+			choose.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+				nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
+				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+				nvrhi::BindingSetItem::StructuredBuffer_SRV(27, m_PlanarSurfaceBuffer),
+				nvrhi::BindingSetItem::Texture_UAV(0, traced),
+				nvrhi::BindingSetItem::Texture_UAV(1, rays),
+				nvrhi::BindingSetItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
+			};
+			raysSet = m_Device->createBindingSet(choose, m_ReflectionRaysLayout);
 			nvrhi::BindingSetDesc trace;
 			trace.bindings = {
 				nvrhi::BindingSetItem::Texture_SRV(91, m_DepthTexture),
 				nvrhi::BindingSetItem::Texture_SRV(92, m_SurfaceTexture),
 				nvrhi::BindingSetItem::Texture_SRV(93, m_NormalTexture),
-				nvrhi::BindingSetItem::StructuredBuffer_SRV(94, m_PlanarSurfaceBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(94, rays),
 				nvrhi::BindingSetItem::Texture_UAV(0, traced),
-				nvrhi::BindingSetItem::Texture_UAV(1, rays),
 				nvrhi::BindingSetItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
 			};
 			traceSet = m_Device->createBindingSet(trace, m_TraceReflectionLayout);
@@ -525,10 +640,54 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(25, traced),
 				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
 				nvrhi::BindingSetItem::Texture_SRV(27, rays),
+				nvrhi::BindingSetItem::Texture_SRV(28, picture),
+				nvrhi::BindingSetItem::Texture_SRV(32, fill),
 				nvrhi::BindingSetItem::Texture_UAV(0, gathered),
 				nvrhi::BindingSetItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
 			};
 			filterSets[0] = m_Device->createBindingSet(gather, m_ReflectionGatherLayout);
+			const auto level = [](uint32_t index) { return nvrhi::TextureSubresourceSet(index, 1, 0, 1); };
+			for (uint32_t index = 0; index < pictureDesc.mipLevels; index++)
+			{
+				nvrhi::BindingSetDesc set;
+				set.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer));
+				if (index == 0)
+				{
+					set.addItem(nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture));
+					set.addItem(nvrhi::BindingSetItem::Texture_SRV(25, traced));
+					set.addItem(nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture));
+					set.addItem(nvrhi::BindingSetItem::Texture_SRV(27, rays));
+				}
+				else
+				{
+					set.addItem(nvrhi::BindingSetItem::Texture_SRV(28, picture, nvrhi::Format::UNKNOWN, level(index - 1)));
+				}
+				set.addItem(nvrhi::BindingSetItem::Texture_UAV(0, picture, nvrhi::Format::UNKNOWN, level(index)));
+				set.addItem(nvrhi::BindingSetItem::PushConstants(5, sizeof(uint32_t)));
+				if (nvrhi::BindingSetHandle created = m_Device->createBindingSet(set, m_ReflectionPictureLayouts[index == 0 ? 0 : 1]))
+					pictureSets.push_back(std::move(created));
+			}
+			nvrhi::BindingSetDesc fillSetDesc;
+			fillSetDesc.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+				nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
+				nvrhi::BindingSetItem::Texture_SRV(25, traced),
+				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+				nvrhi::BindingSetItem::Texture_SRV(27, rays),
+				nvrhi::BindingSetItem::Texture_SRV(28, picture),
+				nvrhi::BindingSetItem::Texture_UAV(0, fillTiles),
+				nvrhi::BindingSetItem::Texture_UAV(1, missing)
+			};
+			fillSets[0] = m_Device->createBindingSet(fillSetDesc, m_ReflectionPictureLayouts[2]);
+			fillSetDesc.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(28, picture),
+				nvrhi::BindingSetItem::Texture_SRV(32, fillTiles),
+				nvrhi::BindingSetItem::Texture_SRV(33, missing),
+				nvrhi::BindingSetItem::Texture_UAV(0, fill)
+			};
+			fillSets[1] = m_Device->createBindingSet(fillSetDesc, m_ReflectionPictureLayouts[3]);
 			// The rays' light served the gather: its texture takes what the next pass makes of that.
 			const auto makeFilterSet = [this](nvrhi::ITexture* source, nvrhi::ITexture* target)
 			{
@@ -547,7 +706,7 @@ namespace Strata
 			filterSets[1] = makeFilterSet(gathered, traced);
 			filterSets[2] = makeFilterSet(traced, resolved);
 		}
-		if (!traceSet || !filterSets[0] || !filterSets[1] || !filterSets[2])
+		if (!raysSet || !traceSet || !fillSets[0] || !fillSets[1] || pictureSets.size() != pictureDesc.mipLevels || !filterSets[0] || !filterSets[1] || !filterSets[2])
 		{
 			m_Errors.Report(fmt::format("failed to create the traced reflections' targets for a {}x{} viewport; rendering without them", m_ViewportSize.x, m_ViewportSize.y));
 			return false;
@@ -555,6 +714,13 @@ namespace Strata
 		m_TracedReflectionTexture = std::move(traced);
 		m_ReflectionRayTexture = std::move(rays);
 		m_GatheredReflectionTexture = std::move(gathered);
+		m_ReflectionRaysSet = std::move(raysSet);
+		m_ReflectionPictureTexture = std::move(picture);
+		m_ReflectionFillTilesTexture = std::move(fillTiles);
+		m_ReflectionMissingTexture = std::move(missing);
+		m_ReflectionFillTexture = std::move(fill);
+		m_ReflectionFillSets = std::move(fillSets);
+		m_ReflectionPictureSets = std::move(pictureSets);
 		m_ScreenReflectionTexture = std::move(resolved);
 		m_TraceReflectionSet = std::move(traceSet);
 		m_ReflectionFilterSets = std::move(filterSets);
@@ -583,6 +749,7 @@ namespace Strata
 			| RenderData::c_HitLightSpecular;
 		parameters.MaxLamps = c_TracedReflectionLamps;
 		parameters.ShadowedLamps = c_TracedReflectionLamps;
+		parameters.LevelError = m_RayTracingScene->GetLevelError();
 		// Hits read global illumination's field where the frame joins it, once that form's pipeline is there.
 		size_t form = m_NearFieldFrame ? 2 : m_FieldFrame ? 1 : 0;
 		if (!m_TraceReflectionPipelines[form])
@@ -596,13 +763,46 @@ namespace Strata
 		}
 		const uint32_t groupsX = (m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize;
 		const uint32_t groupsY = (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize;
+		nvrhi::ComputeState choose;
+		choose.pipeline = m_ReflectionRaysPipeline;
+		choose.bindings = { m_ReflectionRaysSet };
+		commandList->setComputeState(choose);
+		commandList->setPushConstants(&parameters, sizeof(parameters));
+		commandList->dispatch((groupsX + 1) / 2, (groupsY + 1) / 2, 1); // 2x2 pixels a thread, as the next
 		nvrhi::ComputeState state;
 		state.pipeline = m_TraceReflectionPipelines[form];
 		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable(), m_RayTracingScene->GetBindingSet(), m_TraceReflectionSet };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
-		commandList->dispatch((groupsX + 1) / 2, groupsY, 1); // Two pixels a thread
+		commandList->dispatch((groupsX + 1) / 2, (groupsY + 1) / 2, 1);
 
+		const auto dispatchOver = [commandList](uint32_t width, uint32_t height)
+		{
+			commandList->dispatch((width + c_GroupSize - 1) / c_GroupSize, (height + c_GroupSize - 1) / c_GroupSize, 1);
+		};
+		const nvrhi::TextureDesc& pictureDesc = m_ReflectionPictureTexture->getDesc();
+		for (uint32_t index = 0; index < pictureDesc.mipLevels; index++)
+		{
+			nvrhi::ComputeState picture;
+			picture.pipeline = m_ReflectionPicturePipelines[index == 0 ? 0 : 1];
+			picture.bindings = { m_ReflectionPictureSets[index] };
+			commandList->setComputeState(picture);
+			const uint32_t level = index + 1;
+			commandList->setPushConstants(&level, sizeof(level));
+			dispatchOver(std::max(1u, pictureDesc.width >> index), std::max(1u, pictureDesc.height >> index));
+		}
+		for (size_t index = 0; index < m_ReflectionFillSets.size(); index++)
+		{
+			nvrhi::ComputeState fill;
+			fill.pipeline = m_ReflectionPicturePipelines[2 + index];
+			fill.bindings = { m_ReflectionFillSets[index] };
+			commandList->setComputeState(fill);
+			const nvrhi::TextureDesc& tiles = m_ReflectionFillTexture->getDesc();
+			if (index == 0)
+				dispatchOver(tiles.width, tiles.height);
+			else
+				commandList->dispatch(tiles.width, tiles.height, 1); // A group for each: the tiles around it are its threads
+		}
 		for (size_t index = 0; index < m_ReflectionFilterPipelines.size(); index++)
 		{
 			nvrhi::ComputeState filter;
@@ -645,7 +845,17 @@ namespace Strata
 		m_ReflectionColorRender = 0;
 		release(m_ReflectionRayTexture);
 		release(m_GatheredReflectionTexture);
+		release(m_ReflectionRaysSet);
 		release(m_TraceReflectionSet);
+		release(m_ReflectionPictureTexture);
+		release(m_ReflectionFillTilesTexture);
+		release(m_ReflectionMissingTexture);
+		release(m_ReflectionFillTexture);
+		for (nvrhi::BindingSetHandle& set : m_ReflectionFillSets)
+			release(set);
+		for (nvrhi::BindingSetHandle& set : m_ReflectionPictureSets)
+			release(set);
+		m_ReflectionPictureSets.clear();
 		for (nvrhi::BindingSetHandle& set : m_ReflectionFilterSets)
 			release(set);
 		m_TracedReflectionResources = false;

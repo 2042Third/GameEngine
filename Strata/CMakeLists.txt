@@ -130,8 +130,12 @@ strata_add_shaders(Strata_Renderer
 		Effects/ScreenSpaceReflections.comp
 		Effects/ScreenSpaceReflectionsSpatial.comp
 		Effects/ReflectionResolve.comp
+		Effects/ReflectionRays.comp
 		Effects/TracedReflections.comp
 		Effects/ReflectionGather.comp
+		Effects/ReflectionFill.comp
+		Effects/ReflectionResolveTraced.comp
+		Effects/ReflectionPicture.comp
 		Effects/ReflectionSpread.comp
 		Effects/SceneColorCopy.comp
 		Effects/PlanarPicture.comp
@@ -251,7 +255,6 @@ strata_add_shaders(Strata_Renderer
 		"Debug/ShadeRays.comp|Debug/ShadeRaysField.comp|ST_RAY_HIT_FIELD"
 		"Debug/ShadeRays.comp|Debug/ShadeRaysFieldNear.comp|ST_RAY_HIT_FIELD,ST_GI_FIELD_NEAR_PROBES"
 		"Effects/PlanarSurfacesMerge.comp|Effects/PlanarSurfacesMergeTraced.comp|ST_TRACED_REFLECTIONS"
-		"Effects/ReflectionResolve.comp|Effects/ReflectionResolveTraced.comp|ST_TRACED_REFLECTIONS"
 		"Effects/TracedReflections.comp|Effects/TracedReflectionsField.comp|ST_RAY_HIT_FIELD"
 		"Effects/TracedReflections.comp|Effects/TracedReflectionsFieldNear.comp|ST_RAY_HIT_FIELD,ST_GI_FIELD_NEAR_PROBES"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDs.frag|ST_NO_ENTITY_IDS"
@@ -262,6 +265,8 @@ strata_add_shaders(Strata_Renderer
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurface.frag|ST_NO_ENTITY_IDS,ST_VELOCITY,ST_PREPASS_SURFACE"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassSurfaceStill.frag|ST_PREPASS_SURFACE"
 		"Effects/PlanarPicture.comp|Effects/PlanarPictureDownsample.comp|ST_DOWNSAMPLE"
+		"Effects/ReflectionPicture.comp|Effects/ReflectionPictureDownsample.comp|ST_DOWNSAMPLE"
+		"Effects/ReflectionFill.comp|Effects/ReflectionFillSpread.comp|ST_SPREAD"
 		"Effects/PlanarSurfaces.comp|Effects/PlanarSurfacesMotion.comp|ST_PLANAR_MOTION"
 		"PostProcess/TAA.comp|PostProcess/TAAPlanar.comp|ST_PLANAR_REFLECTIONS"
 		"Scene/DepthPrepass.frag|Scene/DepthPrepassNoEntityIDsSurfaceStill.frag|ST_NO_ENTITY_IDS,ST_PREPASS_SURFACE"

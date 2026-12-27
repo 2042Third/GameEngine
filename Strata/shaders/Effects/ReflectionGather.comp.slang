@@ -1,26 +1,30 @@
 #include "Include/Common.slang"
 
 #include "Include/Scene.slang"
+#include "Include/ReflectionPicture.slang"
 #include "Include/TracedReflections.slang"
 
-// The lobe of a surface's reflection from its neighbors' rays (Effects/TracedReflections.comp), without a history: sixteen
-// neighbors, each weighed by how much light the center's lobe takes from where that neighbor's ray ended (the direction from the
-// center to that very place, not the neighbor's own) over how densely such rays were drawn, and the center's own ray.
+// The lobe of a surface's reflection from its neighbors' rays (Effects/TracedReflections.comp), without a history.
 //
-// Which neighbors: a center whose rays are the mirror's takes sixteen directions of its lobe and looks for the pixels whose rays
-// went there: the ray to a place behind its mirror image, which a curved surface draws nearer. One whose rays are the lobe's own takes
-// 4x4 of the chessboard's pixels, which hold all sixteen parts of the lobe once: every other one where the lobe is wide enough, whose
-// two interleaved lattices the resolve's kernel levels exactly.
+// Flat surfaces read places of the picture that their mirror rays make together, each weighed by how much light the lobe takes from what
+// was met there (GatherPicture), and add what the picture does not hold. On the others sixteen neighbors are each weighed by how much light
+// the center's lobe takes from where that neighbor's ray ended (the direction from the center to that very place, not the neighbor's own)
+// over how densely such rays were drawn, and the center's own ray. Which neighbors: a center whose rays are the mirror's takes sixteen
+// directions of its lobe and looks for the pixels whose rays went there: the ray to a place behind its mirror image, which a curved surface
+// draws nearer. One whose rays are the lobe's own takes 4x4 of the chessboard's pixels, which hold all sixteen parts of the lobe once:
+// every other one where the lobe is wide enough, whose two interleaved lattices the resolve's kernel levels exactly.
 //
-// Writes rgb the reflected light and a how many pixels wide the lobe is there (0: the pixel reflects nothing here, below 0: no ray
-// serves it), for Effects/ReflectionResolveTraced.comp and ReflectionSpread.comp.
+// Writes a GatheredReflection for Effects/ReflectionResolveTraced.comp: the light times its weight, the weight, and how many pixels wide the
+// lobe is there, over c_PictureWidth where the picture made it (0: the pixel reflects nothing here, below 0: no ray serves it).
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
-Texture2D<float4> u_Traced : register(t25);  // rgb: the light, a: the distance it came from (0: none, below 0: the neighbors' serves)
+Texture2D<float4> u_Traced : register(t25);  // rgb: the light, a: the distance it came from (0: none, below 0: the neighbors' serve)
 Texture2D<float4> u_Normals : register(t26); // The triangles' view-space normals (octahedral)
 Texture2D<uint> u_Rays : register(t27);      // PackReflectionRay
-[vk::image_format("rgba16f")] RWTexture2D<float4> o_Gathered : register(u0);
+Texture2D<uint4> u_Picture : register(t28);  // Effects/ReflectionPicture.comp
+Texture2D<float4> u_Fill : register(t32);    // Effects/ReflectionFill.comp
+[vk::image_format("rgba16ui")] RWTexture2D<uint4> o_Gathered : register(u0);
 [[vk::push_constant]] ConstantBuffer<TracedReflectionParameters> u_Reflections;
 
 static const uint c_Taps = 16u;
@@ -38,6 +42,10 @@ static const float c_LowestLobeKnee = 0.25;
 static const float c_LowestMirrorKnee = 4.0;
 // The averages are taken with these knees side by side (each eight times the one before), and read between them.
 static const float4 c_Knees = float4(0.25, 2.0, 16.0, 128.0);
+static const float c_LobeReach = 3.4;    // Tangents of the lobe's alpha up to which places are taken (c_LobeShareTaken of its light)
+static const float c_BlockWidth = 18.0; // From how many pixels' width of the lobe on ReflectionSpread.comp's neighbors lie four pixels apart
+static const float c_PlaceOverlap = 2.5; // How many texels' areas a place stands for, of those that sixteen pixels take together
+static const float c_LeastPictureShare = 0.5; // Of the texels around a pixel that must show its surface, or finer ones are asked
 static const float c_NormalRounding = 0.002; // Stored normals are half floats: smaller turns are no curvature
 
 float3 GetViewPosition(int2 pixel, float depth)
@@ -109,20 +117,255 @@ float3 GetLight(HeldLight held, float weights, float knee)
 	return float3(dot(held.Red, shares), dot(held.Green, shares), dot(held.Blue, shares));
 }
 
-[numthreads(8, 8, 1)]
-void main(uint3 dispatchID : SV_DispatchThreadID)
+// What the mirror's picture holds at a place.
+struct PictureLook
 {
-	int2 pixel = int2(dispatchID.xy);
-	int2 size = int2(u_Frame.ViewportSize.xy);
-	if (any(pixel >= size))
+	float3 Light;
+	float Nearness; // 1 / the distance the light came from
+	float Around;   // 1 / the distance of all of it
+	float Nearest;  // The larger of both, evenly between texels: beside a lamp's texel Nearness jumps to the lamp's
+	float Bright;   // How large a part of it the bright is
+	float Share;    // How far what is there belongs to the center's plane (0: nothing does)
+	float Inside;   // How much of the place lies in the picture
+};
+
+// Adds a texel as far as it shows the center's plane: by how far off that lies at the view's place, and how much it is turned.
+// The nearnesses stay the logarithms that UnpackNearness takes until all are together.
+void AddTexel(inout PictureLook look, inout float lit, inout float squares, int2 texel, uint level, float weight, PicturePlane plane, float scale)
+{
+	uint4 packed = u_Picture.Load(int3(texel, int(level) - 1));
+	uint share = packed.w & 255u;
+	if (share == 0u)
 		return;
-	float4 center = u_Traced.Load(int3(pixel, 0));
-	if (center.a == 0.0)
+	float part;
+	float3 turned = UnpackPictureNormal(packed.y, part) - plane.Normal;
+	float off = abs(plane.Offset - asfloat(packed.z)) / scale;
+	weight *= min(float(share) * (2.0 / 255.0), 1.0) * exp(-c_PicturePlaneSharpness * off - 62.0 * dot(turned, turned)); // GetPlaneAgreement's
+	float3 light = UnpackPictureLight(packed.x);
+	look.Light += light * weight;
+	float bright = weight * GetNearnessWeight(light);
+	look.Nearness += float((packed.w >> 8) & 4095u) * bright;
+	lit += bright;
+	look.Around += float(packed.w >> 20) * weight;
+	look.Nearest += float(max(packed.w >> 20, (packed.w >> 8) & 4095u)) * weight;
+	float luminance = GetReflectedLuminance(light);
+	squares += luminance * luminance / part * weight;
+	look.Share += weight;
+}
+
+// At a pixel's place of the picture: the ray itself on level 0, else what lies between the four texels around.
+PictureLook LookAtPicture(float2 place, uint level, PicturePlane plane, float3 at, float scale)
+{
+	PictureLook look;
+	look.Light = float3(0.0);
+	look.Nearness = 0.0;
+	look.Around = 0.0;
+	look.Nearest = 0.0;
+	look.Bright = 1.0;
+	look.Share = 0.0;
+	look.Inside = 1.0;
+	float lit = 0.0;
+	float squares = 0.0;
+	if (level == 0u)
 	{
-		o_Gathered[pixel] = float4(0.0);
-		return;
+		int2 pixel = int2(floor(place));
+		float4 traced = u_Traced.Load(int3(pixel, 0));
+		if (traced.a <= 0.0 || !IsPictureRay(u_Rays.Load(int3(pixel, 0))))
+			return look;
+		look.Light = traced.rgb;
+		look.Nearness = 1.0 / traced.a;
+		look.Around = look.Nearness;
+		look.Nearest = look.Nearness;
+		look.Share = GetPlaneAgreement(at, plane.Normal, GetViewPosition(pixel), OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg));
+		return look;
 	}
-	float4 surface = u_Surface.Load(int3(pixel, 0));
+	float2 texel = place / float(1u << level) - 0.5;
+	int2 first = int2(floor(texel));
+	float2 f = texel - float2(first);
+	int2 last = GetLastPictureTexel(level);
+	int2 low = clamp(first, int2(0), last);
+	int2 high = clamp(first + 1, int2(0), last);
+	float2 ofLow = select(first == low, 1.0 - f, float2(0.0)); // Past the picture's edge there is nothing: what is found there counts for less
+	float2 ofHigh = select(first + 1 == high, f, float2(0.0));
+	look.Inside = (ofLow.x + ofHigh.x) * (ofLow.y + ofHigh.y);
+	AddTexel(look, lit, squares, low, level, ofLow.x * ofLow.y, plane, scale);
+	AddTexel(look, lit, squares, int2(high.x, low.y), level, ofHigh.x * ofLow.y, plane, scale);
+	AddTexel(look, lit, squares, int2(low.x, high.y), level, ofLow.x * ofHigh.y, plane, scale);
+	AddTexel(look, lit, squares, high, level, ofHigh.x * ofHigh.y, plane, scale);
+	if (look.Share > 1.0e-4)
+	{
+		look.Light /= look.Share;
+		look.Nearness = GetNearness(look.Nearness / max(lit, 1.0e-12));
+		look.Around = GetNearness(look.Around / look.Share);
+		look.Nearest = GetNearness(look.Nearest / look.Share);
+		look.Bright = GetBrightShare(GetReflectedLuminance(look.Light), squares / look.Share);
+	}
+	else
+		look.Share = 0.0;
+	return look;
+}
+
+// The light that the lobe takes from what the picture does not hold (Effects/ReflectionFill.comp), and in w how much of the lobe that is
+// (below 0: no ray knows).
+float4 GetFill(int2 pixel, float3 position, float3 geometricNormal, float viewDistance)
+{
+	uint level = GetFillLevel();
+	float2 place = (float2(pixel) + 0.5) / float(1u << level) - 0.5;
+	int2 first = int2(floor(place));
+	float2 f = place - float2(first);
+	int2 last = GetLastPictureTexel(level); // Whose texels are the fill's tiles
+	float4 sum = float4(0.0);
+	float weights = 0.0;
+	for (uint corner = 0u; corner < 4u; corner++)
+	{
+		int2 offset = int2(corner & 1u, corner >> 1);
+		int2 tile = clamp(first + offset, int2(0), last);
+		float4 fill = u_Fill.Load(int3(tile, 0));
+		if (fill.a < 0.0)
+			continue;
+		PicturePlane plane = UnpackPictureTexel(u_Picture.Load(int3(tile, int(level) - 1))).Plane;
+		float weight = (offset.x != 0 ? f.x : 1.0 - f.x) * (offset.y != 0 ? f.y : 1.0 - f.y);
+		weight *= exp(-c_PicturePlaneSharpness * abs(dot(plane.Normal, position) - plane.Offset) / viewDistance);
+		weight *= exp2(-180.0 * max(1.0 - dot(plane.Normal, geometricNormal), 0.0)); // At a wall's foot a floor lies on the wall's plane too
+		sum += fill * weight;
+		weights += weight;
+	}
+	return weights > 1.0e-4 ? sum / weights : float4(0.0, 0.0, 0.0, -1.0);
+}
+
+// How much of a pixel's lobe a place of the picture takes, over its size in the view, where the rays from there went so far.
+float GetPlaceShare(float3 at, float3 position, float3 ray, float3 normal, float3 geometricNormal, float3 view, float alpha, bool orthographic)
+{
+	float3 toEnd = at - position + ray;
+	float reached = max(dot(toEnd, toEnd), 1.0e-12);
+	toEnd /= sqrt(reached);
+	float cosine = dot(toEnd, normal);
+	if (cosine <= 0.0 || dot(toEnd, geometricNormal) <= 0.0)
+		return 0.0;
+	// Its solid angle from the camera, to which the mirror image lies as far behind the surface as the light before it, seen from the pixel.
+	float viewDistance = length(at);
+	float slant = -at.z / viewDistance;
+	float way = orthographic ? 1.0 : (viewDistance + length(ray)) * slant * sqrt(slant);
+	return GetLightMasking(cosine, alpha) * GetLobeShare(saturate(dot(normal, normalize(view + toEnd))), alpha) * way * way / reached;
+}
+
+// The lobe of a flat surface from the mirror's picture: places around the pixel, each weighed by how much light the lobe takes from where
+// the rays there ended, seen from this pixel, and by how large that is there. How far away things are needs no search, as each place brings
+// its own: a post's foot counts right beside the pixel, a far lamp where the lobe is wide. The places lie the denser the nearer to the
+// pixel, down to the lobe's width for the nearest thing around, and each takes the level whose texels are as wide as the gaps, so that
+// nothing small falls between them. Any 4x4 pixels hold sixteen patterns of places, which the resolve's kernel levels exactly, and where
+// the lobe is wide four blocks of them hold sixty-four, which the spread's levels exactly.
+bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricNormal, float3 view, float roughness, bool orthographic, out GatheredReflection gathered)
+{
+	float alpha = roughness * roughness;
+	bool rough = HasLobeRays(roughness);
+	uint taps = HasFinePicture() ? (rough ? 8u : 6u) : 12u;
+	uint pattern = GetReflectionStratum(pixel);
+	uint levels, columns, rows;
+	u_Picture.GetDimensions(0, columns, rows, levels);
+	float pixelSize = 2.0 / (abs(u_Frame.Projection[1][1]) * u_Frame.ViewportSize.y);
+	float viewDistance = max(-position.z, 1.0e-4);
+	PicturePlane plane;
+	plane.Normal = geometricNormal;
+	plane.Offset = dot(geometricNormal, position);
+	// How far away what the lobe meets is, the near and the bright first: over as many pixels as the lobe of something far is wide, then of
+	// what is there.
+	float nearness = 1.0e-3;
+	float nearest = 1.0e-3;
+	for (uint round = 0u; round < 2u; round++)
+	{
+		float across = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
+		uint level = uint(clamp(log2(max(across, 2.0)) + (float(pattern) + 0.5) / 16.0, 1.0, float(levels)));
+		PictureLook look = LookAtPicture(float2(pixel) + 0.5, level, plane, position, viewDistance);
+		// Beside another surface the wide texels are that one's, or what is left of them lies farther off: the finer ones know what is near here.
+		while (look.Share < c_LeastPictureShare * look.Inside && level > 1u)
+		{
+			level = max(level, 3u) - 2u;
+			look = LookAtPicture(float2(pixel) + 0.5, level, plane, position, viewDistance);
+		}
+		if (look.Share > 0.01)
+		{
+			nearness = look.Nearest;
+			nearest = max(nearest, nearness);
+		}
+	}
+	float width = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
+	// The lobe lies around the pixel, beside it where a normal map turns it; it is narrower across the plane of the view than along it.
+	float3 center = reflect(-view, normal);
+	center -= 2.0 * dot(center, geometricNormal) * geometricNormal;
+	float4 clip = mul(u_Frame.Projection, float4(position + center / nearness, 1.0));
+	if (clip.w <= 1.0e-4)
+		clip = mul(u_Frame.Projection, float4(position, 1.0));
+	// Rough surfaces' rays leave without temporal anti-aliasing's offset.
+	float2 middle = NDCToUV(clip.xy / clip.w - (rough ? u_Frame.JitterParams.xy : float2(0.0))) * u_Frame.ViewportSize.xy;
+	float nDotV = saturate(dot(normal, view));
+	float2 along = float2(geometricNormal.x, -geometricNormal.y) - (orthographic ? 0.0 : geometricNormal.z) * float2(position.x, -position.y) / position.z;
+	along = dot(along, along) > 1.0e-8 ? normalize(along) : float2(0.0, 1.0);
+	float narrow = clamp(sqrt(nDotV * nDotV + alpha * alpha), 0.1, 1.0);
+	float core = max(2.0 * alpha / (nearest * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearest)), 0.7);
+	float farthest = orthographic ? 1.0 / (nearness * pixelSize) : 1.0 / pixelSize;
+	float extent = max(c_LobeReach * 2.0 * alpha * farthest, 2.0 * core);
+	float octaves = log(1.0 + extent * extent / (core * core));
+	float whole = 2.0 * PI * alpha * alpha * (nDotV + sqrt(alpha * alpha + (1.0 - alpha * alpha) * nDotV * nDotV)); // All that the lobe takes
+	// Where the spread's kernel takes blocks of 4x4 pixels side by side, four of them hold patterns of their own between the sixteen.
+	bool blocks = rough && width > c_BlockWidth;
+	float turn = float(pattern) + (blocks ? (float((pixel.x >> 2) & 1) + 2.0 * float((pixel.y >> 2) & 1)) * 0.25 + 0.125 : 0.5);
+	// How large a texel may be over the lobe's middle: small ones keep a streak narrow, but show the places where few lie together.
+	float finest = rough ? lerp(0.6, HasFinePicture() ? 0.2 : 0.15, saturate(core / 8.0 - 1.0)) : 0.6;
+	float lowest = rough ? 1.0 : saturate(core - 1.5); // The rays themselves only where the lobe is no wider than a pixel or two
+	float3 ahead = position / viewDistance; // Through the pixel, as far as one meter along the view
+	float3 sum = float3(0.0);
+	float weights = 0.0;
+	for (uint tap = 0u; tap < taps; tap++)
+	{
+		float index = float(tap * 16u + pattern) + 0.5;
+		float radiusSquared = core * core * (exp(octaves * (float(tap) + turn / 16.0) / float(taps)) - 1.0);
+		float angle = TWO_PI * frac(ReflectionRadicalInverse(tap) + turn * (blocks ? 4.0 : 1.0) * 0.61803399);
+		float2 offset = sqrt(radiusSquared) * (cos(angle) * along + sin(angle) * narrow * float2(-along.y, along.x));
+		float area = PI * octaves * (radiusSquared + core * core) * narrow; // In pixels, that all of a pixel's places would have at this one's density
+		float texels = 0.5 * log2(min(area * c_PlaceOverlap / (16.0 * float(taps)), finest * narrow * narrow * (radiusSquared + core * core)));
+		uint level = uint(clamp(max(texels, lowest) + frac(index * 0.5497004779), lowest, float(levels)));
+		float2 place = middle + offset;
+		if (any(place < 0.0) || any(place >= u_Frame.ViewportSize.xy))
+			continue;
+		float2 aside = (place - float2(pixel) - 0.5) * u_Frame.ViewportSize.zw * float2(2.0, -2.0) / float2(u_Frame.Projection[0][0], u_Frame.Projection[1][1]);
+		float3 at = orthographic ? position + float3(aside, -dot(geometricNormal.xy, aside) / max(geometricNormal.z, 1.0e-4)) : ahead + float3(aside, 0.0);
+		if (!orthographic)
+		{
+			float facing = dot(geometricNormal, at);
+			if (facing * plane.Offset <= 0.0) // Past the plane's horizon
+				continue;
+			at *= plane.Offset / facing;
+		}
+		PictureLook look = LookAtPicture(place, level, plane, at, viewDistance + length(at - position));
+		if (look.Share <= 0.001)
+			continue;
+		// How much of the lobe the place holds, by how far away things there are; its light comes from the bright of them, which may be nearer.
+		float3 mirrored = reflect(orthographic ? float3(0.0, 0.0, -1.0) : normalize(at), geometricNormal);
+		float size = look.Share * area * pixelSize * pixelSize / (float(taps) * whole);
+		float ofBright = size * GetPlaceShare(at, position, mirrored / look.Nearness, normal, geometricNormal, view, alpha, orthographic);
+		float ofAll = ofBright;
+		if (look.Bright < 0.95 && abs(look.Around - look.Nearness) > 0.02 * look.Nearness)
+			ofAll = size * GetPlaceShare(at, position, mirrored / look.Around, normal, geometricNormal, view, alpha, orthographic);
+		sum += look.Light * ofBright;
+		weights += lerp(ofAll, ofBright, look.Bright);
+	}
+	float4 fill = HasFillRays(roughness) ? GetFill(pixel, position, geometricNormal, viewDistance) : float4(0.0);
+	gathered.Width = c_PictureWidth + (rough ? min(width, c_MostWidth) : 0.0);
+	if (weights <= 1.0e-3)
+	{
+		gathered.Light = fill.rgb / max(fill.a, 1.0e-4) * 1.0e-3;
+		gathered.Weight = 1.0e-3;
+		return fill.a > 0.01;
+	}
+	float most = min(1.0, c_MostWeight / weights);
+	gathered.Weight = weights * most;
+	gathered.Light = SanitizeHDR(sum * most * (1.0 - max(fill.a, 0.0)) + max(fill.rgb, 0.0) * gathered.Weight);
+	return true;
+}
+
+void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
+{
 	float roughness = max(surface.z, c_MinReflectionRoughness);
 	float3 position = GetViewPosition(pixel);
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
@@ -132,6 +375,17 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float alpha = roughness * roughness;
 	bool lobeRays = HasLobeRays(roughness);
 	float viewDistance = max(-position.z, 1.0e-4);
+	GatheredReflection gathered;
+	gathered.Light = float3(0.0);
+	gathered.Weight = 1.0;
+	gathered.Width = -1.0;
+	if (picture)
+	{
+		if (!GatherPicture(pixel, position, normal, geometricNormal, view, roughness, orthographic, gathered))
+			gathered.Width = -1.0;
+		o_Gathered[pixel] = PackGatheredReflection(gathered);
+		return;
+	}
 	uint pattern = GetReflectionStratum(pixel); // Which of sixteen patterns of taps the pixel takes: the resolve averages them
 	int2 cell = int2(0);
 	float reach = 0.0;
@@ -188,14 +442,17 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		if (traced.a <= 0.0)
 			continue;
 		float density;
-		float3 ray = UnpackReflectionRay(u_Rays.Load(int3(other, 0)), density);
+		uint packed = u_Rays.Load(int3(other, 0));
+		float3 ray = UnpackReflectionRay(packed, density);
+		if (IsMirrorRay(packed)) // Drawn from no lobe: a smooth neighbor's
+			density = 1.0;
 		float3 fromCenter = GetViewPosition(other) - position;
 		float3 toEnd = normalize(fromCenter + ray * traced.a);
 		if (dot(toEnd, normal) <= 0.0)
 			continue;
 		float share = GetLobeShare(saturate(dot(normal, normalize(view + toEnd))), alpha);
 		float weight = lobeRays ? min(share / density, c_MostWeight) : min(share / wanted, 1.0);
-		weight *= exp(-c_PlaneSharpness * abs(dot(fromCenter, geometricNormal)) / viewDistance);
+		weight *= exp(-c_PlaneSharpness * abs(dot(fromCenter, geometricNormal)) / viewDistance) * GetLightMasking(dot(toEnd, normal), alpha);
 		AddLight(held, traced.rgb, weight);
 		weights += weight;
 		inverseLuminance += weight / (GetReflectedLuminance(traced.rgb) + 0.001);
@@ -203,7 +460,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	}
 	if (weights <= 1.0e-4)
 	{
-		o_Gathered[pixel] = float4(0.0, 0.0, 0.0, -1.0);
+		o_Gathered[pixel] = PackGatheredReflection(gathered);
 		return;
 	}
 	// How many pixels wide the surface's lobe is where its rays end, seen through the surface.
@@ -215,5 +472,29 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float knee = max(c_KneeOverSurroundings * weights / inverseLuminance, lobeRays ? c_LowestLobeKnee : c_LowestMirrorKnee) * dense;
 	float3 light = GetLight(held, weights, knee);
 	light = GetLight(held, weights, max(knee, c_KneeOverAverage * GetReflectedLuminance(light)));
-	o_Gathered[pixel] = float4(SanitizeHDR(light), clamp(width, 1.0e-3, 1.0e3));
+	gathered.Light = SanitizeHDR(light);
+	gathered.Width = clamp(width, 1.0e-3, c_MostWidth);
+	o_Gathered[pixel] = PackGatheredReflection(gathered);
+}
+
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchID : SV_DispatchThreadID)
+{
+	int2 pixel = int2(dispatchID.xy);
+	int2 size = int2(u_Frame.ViewportSize.xy);
+	if (any(pixel >= size))
+		return;
+	float4 center = u_Traced.Load(int3(pixel, 0));
+	if (center.a == 0.0)
+	{
+		o_Gathered[pixel] = uint4(0u);
+		return;
+	}
+	uint ray = center.a > 0.0 ? u_Rays.Load(int3(pixel, 0)) : 0u;
+	if (IsCoveredRay(ray))
+	{
+		o_Gathered[pixel] = uint4(0u);
+		return;
+	}
+	Gather(pixel, size, center, u_Surface.Load(int3(pixel, 0)), center.a == c_ServedByPicture || (center.a > 0.0 && (IsPictureRay(ray) || IsFillRay(ray))));
 }

@@ -1022,8 +1022,9 @@ namespace Strata
 			outError = "failed to create the binding set of the ray tracing light grid";
 			return false;
 		}
+		m_LevelErrorMet = m_LevelsMet > 0 || m_Characters.HasLevels() ? settings.LevelError : 0.0f;
 		RenderData::RaySceneConstants constants;
-		constants.Reach = glm::vec4(settings.Reach, m_LevelsMet > 0 || m_Characters.HasLevels() ? settings.LevelError : 0.0f, m_LightGridBuilt ? 1.0f : 0.0f, 0.0f);
+		constants.Reach = glm::vec4(settings.Reach, m_LevelErrorMet, m_LightGridBuilt ? 1.0f : 0.0f, 0.0f);
 		if (m_LightGridBuilt)
 		{
 			constants.LightAnchor = glm::vec4(frame.Camera->Position - glm::vec3(m_LightGridPlace.Anchor), 0.0f);
