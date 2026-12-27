@@ -1012,8 +1012,9 @@ namespace Strata
 				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
 				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
 				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
-				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all, for about 330 MiB at 3840x2160. They need a graphics card that traces rays (others show Spatial "
-				"and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
+				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all, for about 100 MiB more than Spatial at 3840x2160 and the "
+				"scene's ray tracing structures. Rough floors in rooms can come out darker with them. They need a graphics card that traces rays "
+				"(others show Spatial and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
 			section.Fields.push_back(EnumField("MotionBlurQuality", "Motion blur samples", "Samples per pixel of the motion blur, in scenes that "
 				"use it: more samples show less streak noise where things move fast, for more GPU time (Off: no motion blur).",
 				EnumOptions(c_MotionBlurSamplesNames), MotionBlurSamplesToString(high.MotionBlurQuality)));

@@ -7539,7 +7539,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
 | Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
-| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 82 MiB, 327 MiB at 2160 rows, without the scene's structures) | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
+| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 84 MiB, 335 MiB at 2160 rows, without the scene's structures) | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Planar reflections per view (scenes with as many planes; estimate) | 70 MiB, 197 MiB at 2160 rows | 122 MiB, 249 MiB at 2160 rows | 253 MiB, 435 MiB at 2160 rows | 363 MiB, 878 MiB at 2160 rows |
@@ -11313,19 +11313,23 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     change less. No pixel that a planar reflection covers shows any (as the planes do, water is judged by its material's own roughness,
     `GetMaterialRoughness`, not by the waves a pixel cannot show), an unlit surface or a light's own panel (the prepass writes
     `c_SurfaceUnlitMarker` and `c_SurfaceLightMarker` as their metalness).
-  - **Which ray** (`Effects/ReflectionRays.comp`, `Include/TracedReflections.slang`): a flat surface's pixels send the mirror's,
-    whatever its roughness: together they make a sharp picture of what lies behind it. Flat is where the triangles' normals 9
-    pixels away (at 1080 rows) are the pixel's own (`IsFlatAround`); bumps of a normal map do not count. Above roughness 0.2
-    (`c_MirrorRayRoughness`) one pixel in sixteen sends a ray of its lobe instead where that ray leaves the picture, past the
-    screen's edge or behind another thing (`SendsFillRay`), and from 1,600 rows on (`c_FinePictureHeight`) one pixel of 2x2 sends
-    the mirror's, and one in 32 the lobe's: drawn at 3840x2160 and compared at half that size the errors are those of every
-    pixel's ray. Such rays leave from the pixel's middle without TAA's offset: a lamp as small as a pixel would come and go with
-    it. Curved surfaces send the mirror's ray up to roughness 0.2 and above it one drawn from the lobe, from every other pixel (a
-    chessboard), at one of sixteen parts of the lobe by the pixel's place and one of sixteen patterns by its block's. The lobe's
-    last 8% (`c_LobeShareTaken`) stay out: its few rays lie far apart. What planar reflections cover sends the picture's rays too,
-    so that the picture has no hole for the surface beside it; `IsCoveredRay` keeps them out of that pixel. A ray's start moves
-    off the wall that a floor ends at (`GetFootOffset`): the level of detail that rays meet may stand in front of the drawn one,
-    and from inside it the ray would leave through the wall's back, a line of sky along its foot.
+  - **Which ray** (`Effects/ReflectionRays.comp`, `Include/TracedReflections.slang`): a flat surface's pixels send the
+    mirror's, whatever its roughness: together they make a sharp picture of what lies behind it. A pixel is flat where the
+    triangles' normals 9 pixels away (at 1080 rows) are its own on at least one side of each pair of opposite ones
+    (`IsFlatAround`): a floor stays flat up to a crease, a wall or a low-poly edge, a ball is nowhere. Bumps of a normal map
+    do not count above roughness 0.2 (`c_MirrorRayRoughness`), where the rays leave the triangle and the bumps turn the
+    gather's lobe; below it a pixel whose bumps turn it leaves the picture and sends its own bent ray, which the gather of
+    curved surfaces serves: ripples and wet normal maps. Above roughness 0.1 (`c_FillRoughness`) one pixel in sixteen (one in
+    32 from 1,600 rows on) sends a ray of its lobe instead, to find what the picture does not hold (`SendsFillRay`). Where the
+    lobe of something far is at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of rough
+    floors leave from a lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels wide
+    then meets as many of them wherever it lies, and does not blink as the camera moves. Curved surfaces send the mirror's ray
+    up to roughness 0.2 and above it one drawn from the lobe, from every other pixel (a chessboard), at one of sixteen parts
+    of the lobe by the pixel's place and one of sixteen patterns by its block's. The lobe's last 8% (`c_LobeShareTaken`) stay
+    out: its few rays lie far apart. What planar reflections cover sends rays too, for the surface beside it (`IsCoveredRay`
+    keeps them out of that pixel). A ray's start moves off the wall that a floor ends at (`GetFootOffset`), as far as the
+    levels of detail that rays met this frame may lie off the drawn ones (`RayTracingScene::GetLevelError`): from inside the
+    wall the ray would leave through its back, a line of sky along its foot.
   - **The trace** (`Effects/TracedReflections.comp`) only sends them and lights what they meet. A thread takes 2x2 pixels, so that few
     wait idle for the others' rays. Keep it small: with the choice of the rays in the same shader its form with global illumination's
     field took 1.0 ms more or less at 3840x2160 by a few lines that did not run, and with an array of rays around the ray
@@ -11334,48 +11338,61 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   - **What a hit shows** is `ShadeHit`'s ("Light at a hit"): the sun and its shadow, up to four lamps each with its
     shadow (`c_TracedReflectionLamps`), rect lights, emission, and the light around it, from global illumination's field in
     frames that join it (`TracedReflectionsField.comp`).
-  - **The mirror's picture** (`Effects/ReflectionPicture.comp`, `Include/ReflectionPicture.slang`): levels of the flat surfaces'
-    mirror rays, each half the size of the one before, down to texels half the view's height wide. A texel holds the light, the
-    plane it lies on (most of its pixels', so that no other surface's light shines in), how far away its bright light and its near
-    things are, and how much of it belongs to that plane: 16 bytes, so that one read fetches all. `Effects/ReflectionFill.comp`
-    averages the rays that left the picture, 64 or 72 for every 16x16 pixels, without those that met something that the picture
-    holds after all.
-  - **The gather** (`Effects/ReflectionGather.comp`) of a flat surface (`GatherPicture`) looks directions of the lobe up in the
-    picture's levels: four a pixel (sixteen up to roughness 0.2; half as many from 1,600 rows on), each where it meets what is
-    there and in the level whose texels are as wide as its part of the lobe, a sixteenth however many are asked. Texels past the
-    picture's edge count nothing: the edge's own in their place left flakes. Where that is takes two looks: near things first,
-    then where the direction meets what the first look found. All the light of a part counts, so a bulb leaves a pool of light
-    instead of a dot or nothing. Directions that leave the picture take the fill's light. On curved surfaces it weighs sixteen
-    neighbors by how much light the center's lobe takes from the very place a neighbor's ray hit over how densely such rays were
-    drawn, times the plane weight of the screen-space resolve; the mirror's taps are looked for where its bent image puts them.
-    Its alpha is how many pixels wide the lobe is, 2,048 more where the picture made it (`c_PictureWidth`).
-  - **The two passes after it** make the lobe smooth: the resolve (`Effects/ReflectionResolveTraced.comp`) averages 4x4 pixels,
-    whose patterns differ, and `Effects/ReflectionSpread.comp` eight neighbors 1 to 8 pixels away, farther the wider the lobe is:
-    a mirror passes both as it is. The rays' places in the lobe, the gather's patterns and steps and the resolve's kernel belong
-    together: a change of `GetReflectionSample`, `GetReflectionPlace` or the number of patterns alone leaves a weave or squares.
-  - **What decides the picture's look**, each found by a picture that went wrong: the first look reaches as far as the near and
-    the bright things around are, over the lobe's width in the levels and never by the pixel's own ray (a window's edge in the
-    picture would show as a straight line in the sheen); light found beside the direction asked for counts by what the lobe takes
-    from there; the fill, not the picture's edge, stands for what lies outside (the edge's light was 14% off in a room and 70% at
-    the Outpost); at a crease the wide texels and the fill's tiles may be the other surface's, so the first look asks finer levels
-    until half of what it finds is the pixel's own (`c_LeastPictureShare`), and a tile counts by its normal too: in `TracedHigh`,
-    whose walls have pictures of their own, floors shone along their feet without either. `StrataTests`' lamps, tube and strafe
-    cases catch the rest.
+  - **The mirror's picture** (`Effects/ReflectionPicture.comp`, `Include/ReflectionPicture.slang`): levels of the flat
+    surfaces' mirror rays, each half the size of the one before, down to texels half the view's height wide
+    (`RendererQuality::GetReflectionPictureSize`, which the memory estimate uses too). A texel holds the light, the plane it
+    lies on (most of its pixels', so that no other surface's light shines in), how far away its bright light and all of it
+    are, and how much of it belongs to that plane: 16 bytes, so that one read fetches all.
+  - **What the picture does not hold** (`Effects/ReflectionFill.comp`): it knows the scene as one mirror image, so what lies
+    past the view's edge or behind a thing that stands on the floor is missing. The first dispatch lists, for tiles of 16x16
+    pixels (32x32 from 1,600 rows on), the lobe's rays that met such things. The second (`ReflectionFillSpread.comp`, a group
+    for each tile, a thread for each of the 81 tiles around it) weighs them for the tile that asks, by how much light its own
+    lobe takes from where a ray ended over how densely such rays were drawn: a lamp that a few of hundreds of rays met stands
+    as its soft glow. None counts for more than a sixth of what is missing around (`c_LeastHits`): a lamp that a single ray
+    met would come and go.
+  - **The gather** (`Effects/ReflectionGather.comp`) of a flat surface (`GatherPicture`) reads places of the picture around
+    the pixel: twelve, from 1,600 rows on eight (six up to roughness 0.2). They lie the denser the nearer to the pixel, each
+    in the level whose texels are as wide as the gaps between them, so that nothing small falls through, and each is weighed
+    by how much light the lobe takes from where the rays *there* ended, times how large that is seen from the pixel. No
+    direction is searched for: a post's foot counts beside the pixel, a far lamp where the lobe is wide, and both at once. The
+    fill's light and share of the lobe come on top. It writes light and weight apart (`GatheredReflection`), as the resolve
+    must add both up before it divides: one pattern's places miss what another's find. On curved surfaces the gather weighs
+    sixteen neighbors by how much light the center's lobe takes from the very place a neighbor's ray hit over how densely such
+    rays were drawn, times the plane weight of the screen-space resolve; the mirror's taps are looked for where its bent image
+    puts them. Beside the light goes how many pixels wide the lobe is, 64 more where the picture made it (`c_PictureWidth`).
+  - **The two passes after it** make the lobe smooth: the resolve (`Effects/ReflectionResolveTraced.comp`) levels 4x4 pixels,
+    whose sixteen patterns differ, and `Effects/ReflectionSpread.comp` eight neighbors 1 to 8 pixels away, farther the wider
+    the lobe is, none farther than its own lobe is wide or of another roughness (else a puddle's glint or a lamp's foot leaves
+    copies 8 pixels off): a mirror passes both as it is. Where the lobe is wide, four blocks of 4x4 pixels take patterns of
+    their own, which the spread's kernel at four pixels levels exactly. The rays' places in the lobe, the gather's patterns,
+    the resolve's kernel and the spread's steps belong together: a change of `GetReflectionSample`, `GetReflectionPlace` or
+    the number of patterns alone leaves a weave or squares.
+  - **What decides the picture's look**, each found by a picture that went wrong: nothing may switch between neighboring
+    texels. How near things are around the pixel (`PictureLook::Nearest`) is read evenly between texels, never by their
+    brightness, or a rectangle stands in every glow at 3840x2160. Texels stay small over the lobe's middle (`finest`), or a
+    tube's streak is twice as wide, but not too small, or the sixty-four patterns show as arcs. What a place holds counts by
+    how far away all of it is, its light by how far away the bright of it is. A place outside the view counts nothing, and the
+    fill stands for it, not the picture's edge. At a crease the wide texels may be the other surface's, so the first look asks
+    finer levels until half of what it finds is the pixel's own (`c_LeastPictureShare`). Lobes are the visible-normal ones,
+    `GetRayDensity` with its factor of the view's angle: without it the fill's light at roughness 0.45 was an eighth short.
+    Judge a change with posts and boxes standing *between* the floor and the lamp, at the view's edges, and at 720, 900, 1080
+    and 2160 rows, not on an empty floor at one size.
   - **On curved surfaces bright things are held back** (`c_KneeOverSurroundings`): the gather and the resolve average a color c as
     c / (1 + luminance / knee) and undo it afterwards, the knee 16 times what most of the sixteen rays bring (at least 0.25, for
     mirror rays 4, of the white that is displayed). A second look, with the knee 18 times that first average (`c_KneeOverAverage`),
     gives what several rays met its light back. Without it a bulb that one ray of sixteen meets stands as a blot, and dots come and
     go as the camera moves. It is the price of no history, and it only ever takes light.
-  - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.045 to 0.048
-    (screen-space 0.0654), at its bus 0.054 (0.0730), and drawn at 3840x2160 at 0.034 and 0.049 (0.050 and 0.071). Sixty-four lobe
-    rays at every pixel without any filter reach 0.0442 at the apron. Bulbs of 8 cm keep 56% to 83% of their light in floors of
-    roughness 0.1 to 0.45, a glowing tube's streak is 0.52 to 0.69 times as bright as the path tracer's. In First Person's
-    concrete room the window's sheen on the floor is there, which the screen's reflections leave out, but the whole picture's
-    error is larger than theirs (0.246 against 0.228, with global illumination 0.47 against 0.393), and the sixty-four rays' is no
-    smaller (0.247 and 0.469): what they meet, the raster picture's walls, is darker than the path tracer's, and the probe's flat
-    light that stays without them happens to lie nearer. Judge a change on strips of floor from roughness 0 to 0.5 under a tube of
-    1,000 and a sunlit window, still and strafing, at the picture's real pre-exposure: a scene exposed for night (its pre-exposure
-    near 1) hides what a sunny one's shows.
+  - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.044
+    (screen-space 0.067), at its bus 0.050 (0.073). In First Person's concrete room by day 0.229 (0.228), with global
+    illumination 0.434 (0.393), at night 0.956 (1.065) and with global illumination 0.152 (0.120): the sheen of its window is
+    there, which the screen's reflections leave out, but what the rays meet otherwise, the raster picture's walls, is darker
+    than the path tracer's, and the probe's flat light that stays without rays happens to lie nearer. In the suite's scenes a
+    tube's streak in floors of roughness 0.15 to 0.5 is 0.69 to 0.85 times as bright as the path tracer's and 1.1 to 1.2 times
+    as wide, bulbs keep 85% to 105% of their light at roughness 0.1 to 0.45. **Known limits:** at roughness 0.15 a glow breaks
+    off behind a post wider than the lamp, and a lamp beside the view is met by too few rays below roughness 0.35 (dim, not
+    broken); the dark reflection of a thin post before a lamp is missing; the floor before a ramp's edge is a third too dark.
+    Judge a change at the picture's real pre-exposure: a scene exposed for night (its pre-exposure near 1) hides what a sunny
+    one's shows.
   - **While there are no rays** (the scene's structures or the pipelines are still being made, a card without ray tracing,
     `--no-ray-tracing`), `Traced` draws as `Spatial` and `TracedHigh` as `SpatialHigh`, bit for bit
     (`RendererQuality::GetReflectionsWithoutRays`), with the same prepass, so that nothing is compiled when the rays take
@@ -11387,12 +11404,21 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     hit, the ripples of water a ray meets, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
     meet"), and reflections in reflections: a mirror seen in a mirror shows the probes and the sky. Characters and foliage are
     there, in their pose.
-  - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against the direct
-    view of the same place (in a room also with global illumination), rough floors and curved metal against the path tracer, the
-    fade, lamps, a tube and the sun's glint without flakes, still and strafing, and with how much of their light is kept, the
-    tube's streak against the path tracer's, a wall's foot, a corner, 1,600 rows against 1,599, and the way without rays or when
-    they fail; the planes' composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU`
-    (target 1.8 ms) and `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space, target 2 ms) are provisional.
+  - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against the
+    direct view of the same place (in a room also with global illumination), and against the path tracer rough floors, curved
+    metal, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform, ramps,
+    bumps and ripples, a wall's foot, a corner and views with enough rows for fewer rays (1,024 at roughness 0.25, 1,600); the
+    fade, lamps, a tube and the sun's glint without flakes, still and strafing, at 160 and 1,600 rows, and with how much of
+    their light is kept; a puddle that leaves no copies; a view without perspective; and the way without rays or when they
+    fail. The planes' composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU`
+    (1.19 ms, target 1.8) and `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.07 ms, target 2) are
+    provisional.
+  - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures take 0.07
+    to 0.13 on top): at the Outpost's apron 1.79 / 0.96 / 0.60 (`TracedHigh` 1.94 / 1.05 / 0.61, screen-space 1.16 / 0.51 /
+    0.28), in First Person's room 1.44 / 0.80 / 0.49 (3.34 / 1.71 / 1.01, screen-space 0.76 / 0.34 / 0.20) and with global
+    illumination, whose field every hit reads, 2.37 / 1.39 / 0.79 (5.13 / 2.82 / 1.65). Under a planar reflection rays still
+    go out for the surface beside it. What costs most is what a thread waits for: the fill's second dispatch took 0.6 ms as
+    one thread per tile and takes 0.05 as a group per tile.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
   `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
   SRV 89 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)
