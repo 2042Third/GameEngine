@@ -1123,24 +1123,24 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		MESSAGE(fmt::format("Beside a glowing post's foot, shown/traced by pixels away:{}; the most from one to the next {:.2f}", text, most));
 		CHECK(most < 1.5);
 
-		// A smooth patch of 1.25 m, as a puddle, in the same plane shows a lamp sharply: the rough floor beyond it is what it is without.
-		post.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 1.0f, -3.0f);
-		post.GetComponent<TransformComponent>().Scale = glm::vec3(0.06f, 0.2f, 0.06f);
+		// A smooth patch of 1.25 m, as a puddle, in the same plane shows a lamp sharply, across its edge: the rough floor beyond is what it is without.
+		post.GetComponent<TransformComponent>().Translation = glm::vec3(1.25f, 1.0f, -3.0f);
+		post.GetComponent<TransformComponent>().Scale = glm::vec3(0.2f, 0.3f, 0.2f);
 		post.MarkModified<TransformComponent>();
 		const SceneCamera above = LookAt(glm::vec3(0.0f, 1.0f, 3.0f), glm::vec3(0.0f, 0.0f, 0.0f), 1.0f, 40.0f);
 		std::array<std::vector<glm::vec3>, 2> shown;
 		std::vector<FloorRay> places;
 		for (const bool puddle : { false, true })
 		{
+			constexpr int c_Texels = 256; // Of 7.8 cm
 			std::vector<uint8_t> pixels;
-			for (int texel = 0; texel < 64 * 64; texel++)
+			for (int texel = 0; texel < c_Texels * c_Texels; texel++)
 			{
-				const int x = texel % 64;
-				const int y = texel / 64;
-				const uint8_t value = puddle && x >= 30 && x < 34 && y >= 30 && y < 34 ? 38 : 255;
+				const int away = std::max(std::abs(2 * (texel % c_Texels) + 1 - c_Texels), std::abs(2 * (texel / c_Texels) + 1 - c_Texels));
+				const uint8_t value = puddle && away < 16 ? 38 : 255;
 				pixels.insert(pixels.end(), { value, value, value, 255 });
 			}
-			scene.Mirror.RoughnessMap = assets.AddTexture(64, 64, pixels, TextureFormat::RGBA8);
+			scene.Mirror.RoughnessMap = assets.AddTexture(c_Texels, c_Texels, pixels, TextureFormat::RGBA8);
 			SetRoughness(assets, scene, 0.35f);
 			SceneRenderer view(ReflectionSpecification("Puddle", ReflectionsQuality::Traced));
 			view.SetViewportSize(c_ViewSize, c_ViewSize);
@@ -1155,13 +1155,13 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			const float without = GetLuminance(shown[0], place.Pixel.x, place.Pixel.y);
 			const float with = GetLuminance(shown[1], place.Pixel.x, place.Pixel.y);
 			const float away = std::max(std::abs(place.Origin.x), std::abs(place.Origin.z));
-			if (away > 1.1f) // A texel of the map is 31 cm
+			if (away > 0.7f)
 				changed = std::max({ changed, with / without, without / with });
-			inside += away < 0.5f && with > 5.0f * without ? 1 : 0;
+			inside += away < 0.6f && with > 5.0f * without ? 1 : 0;
 		}
 		MESSAGE(fmt::format("A puddle shows the lamp at {} pixels; beyond it a pixel is at most {:.2f} times as bright as without, or as dark", inside, changed));
 		CHECK(inside > 5);
-		CHECK(changed < 1.7f);
+		CHECK(changed < 1.3f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
