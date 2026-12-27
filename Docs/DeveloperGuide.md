@@ -6238,7 +6238,7 @@ editor, previewed in the Scene view while the scene is edited.
   `RigidBody`; the "Mesh only" submenu (probes `Create.MeshOnly.<Mesh>`) makes them without.
 - **Placing content** (`Editor/SceneRaycast`, `Editor/EditorPlacement`): new top-level entities from the create menus
   appear under the view's pivot, resting on the surface there (`EditorPlacement::FindPivotSurface`, `RestOn` with the
-  mesh's bounds; on the grid where the scene has nothing there), with the translation sent through `entity.create`; Add to
+  mesh's bounds; where the scene has nothing there, on the grid if the view shows it there), with the translation sent through `entity.create`; Add to
   Scene and drops on the Hierarchy's empty space put a prefab or model under the pivot by the bounds of what it draws
   (`EditorActions::InstantiatePrefab`, `GetPlacementBounds`), and `entity.dropToGround {entities}` (End) moves entities down onto what is below them, one
   undo step. Rays hit the mesh renderers through the render scene's spatial index and the loaded meshes' triangles,
