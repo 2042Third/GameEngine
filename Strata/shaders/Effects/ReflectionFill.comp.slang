@@ -72,100 +72,96 @@ float3 GetTileCenter(int2 tile, PicturePlane plane)
 }
 
 #ifdef ST_SPREAD
-// The tiles that a group's own reach.
-static const int c_Group = 8;
-static const int c_Cached = c_Group + 2 * c_Reach;
-struct FillTile
+// A group makes one tile's light, a thread for each tile around: one thread alone would read hundreds of rays one after another.
+static const int c_Side = 2 * c_Reach + 1;
+static const int c_Around = c_Side * c_Side;
+struct AroundTile
 {
-	float3 Normal;
-	float All;       // The weight of its rays (0: it has none)
-	float3 Center;
+	float Weight;    // Of the tile for the group's (0: another surface, or it has no rays)
+	float All;       // The weight of its rays
+	float Alphas;    // Of their lobes, times that
 	float Luminance; // Of its missing rays, times their weight
-	uint Missing;    // How many
-	float Alpha;     // Of its lobes
 };
-groupshared FillTile s_Tiles[c_Cached * c_Cached];
+groupshared AroundTile s_Around[c_Around];
+groupshared float4 s_Light[c_Around];
 
-[numthreads(c_Group, c_Group, 1)]
-void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThreadID, uint3 groupID : SV_GroupID, uint groupIndex : SV_GroupIndex)
+[numthreads(c_Side, c_Side, 1)]
+void main(uint3 groupID : SV_GroupID, uint3 localID : SV_GroupThreadID, uint groupIndex : SV_GroupIndex)
 {
 	int2 last = GetLastPictureTexel(GetFillLevel());
-	int2 origin = int2(groupID.xy) * c_Group - c_Reach;
-	for (uint index = groupIndex; index < uint(c_Cached * c_Cached); index += uint(c_Group * c_Group))
-	{
-		int2 at = origin + int2(int(index) % c_Cached, int(index) / c_Cached);
-		FillTile tile;
-		tile.Normal = tile.Center = float3(0.0);
-		tile.All = tile.Luminance = tile.Alpha = 0.0;
-		tile.Missing = 0u;
-		if (all(at >= 0) && all(at <= last))
-		{
-			uint4 rays = u_Tiles.Load(int3(at, 0));
-			PictureTexel texel = UnpackPictureTexel(u_PictureLevels.Load(int3(at, int(GetFillLevel()) - 1)));
-			tile.Normal = texel.Share > 0.0 ? texel.Plane.Normal : float3(0.0);
-			tile.Center = texel.Share > 0.0 ? GetTileCenter(at, texel.Plane) : float3(0.0);
-			tile.All = texel.Share > 0.0 ? f16tof32(rays.y) : 0.0;
-			tile.Luminance = asfloat(rays.w);
-			tile.Missing = rays.x;
-			tile.Alpha = f16tof32(rays.z);
-		}
-		s_Tiles[index] = tile;
-	}
-	GroupMemoryBarrierWithGroupSync();
-
-	int2 tile = int2(dispatchID.xy);
+	int2 tile = int2(groupID.xy);
 	if (any(tile > last)) // Nor does the gather ask for the last row and column of a view that its tiles do not divide
 		return;
-	int middle = (int(localID.y) + c_Reach) * c_Cached + int(localID.x) + c_Reach;
-	float3 normal = s_Tiles[middle].Normal;
-	float3 center = s_Tiles[middle].Center;
-	int cells = GetTileCells();
-	float weights[(2 * c_Reach + 1) * (2 * c_Reach + 1)];
+	int level = int(GetFillLevel()) - 1;
+	PictureTexel texel = UnpackPictureTexel(u_PictureLevels.Load(int3(tile, level)));
+	float3 normal = texel.Plane.Normal;
+	float3 center = texel.Share > 0.0 ? GetTileCenter(tile, texel.Plane) : float3(0.0);
+
+	int2 offset = int2(localID.xy) - c_Reach;
+	int2 at = tile + offset;
+	uint missingRays = 0u;
+	AroundTile around;
+	around.Weight = around.All = around.Alphas = around.Luminance = 0.0;
+	if (texel.Share > 0.0 && all(at >= 0) && all(at <= last))
+	{
+		uint4 rays = u_Tiles.Load(int3(at, 0));
+		PictureTexel other = UnpackPictureTexel(u_PictureLevels.Load(int3(at, level)));
+		around.All = other.Share > 0.0 ? f16tof32(rays.y) : 0.0;
+		if (around.All > 0.0)
+		{
+			float kernel = saturate(1.0 - dot(float2(offset), float2(offset)) / float((c_Reach + 1) * (c_Reach + 1)));
+			float weight = kernel * kernel * GetPlaneAgreement(center, normal, GetTileCenter(at, other.Plane), other.Plane.Normal);
+			around.Weight = weight > 0.001 ? weight : 0.0;
+			around.Alphas = around.All * f16tof32(rays.z);
+			around.Luminance = asfloat(rays.w);
+			missingRays = around.Weight > 0.0 ? rays.x : 0u;
+		}
+	}
+	s_Around[groupIndex] = around;
+	GroupMemoryBarrierWithGroupSync();
+
 	float all = 0.0;
 	float alphas = 0.0;
 	float mean = 0.0;
-	for (int index = 0; index < (2 * c_Reach + 1) * (2 * c_Reach + 1); index++)
+	for (int index = 0; index < c_Around; index++)
 	{
-		int2 offset = int2(index % (2 * c_Reach + 1), index / (2 * c_Reach + 1)) - c_Reach;
-		int other = middle + offset.y * c_Cached + offset.x;
-		weights[index] = 0.0;
-		if (s_Tiles[other].All <= 0.0)
-			continue;
-		float kernel = saturate(1.0 - dot(float2(offset), float2(offset)) / float((c_Reach + 1) * (c_Reach + 1)));
-		float weight = kernel * kernel * GetPlaneAgreement(center, normal, s_Tiles[other].Center, s_Tiles[other].Normal);
-		weights[index] = weight > 0.001 ? weight : 0.0;
-		all += weight * s_Tiles[other].All;
-		alphas += weight * s_Tiles[other].All * s_Tiles[other].Alpha;
-		mean += weight * s_Tiles[other].Luminance;
+		all += s_Around[index].Weight * s_Around[index].All;
+		alphas += s_Around[index].Weight * s_Around[index].Alphas;
+		mean += s_Around[index].Weight * s_Around[index].Luminance;
 	}
-	if (all <= 0.01 || dot(normal, normal) < 0.5)
+	AroundTile middle = s_Around[c_Around / 2];
+	float alpha = middle.Alphas > 0.0 ? middle.Alphas / middle.All : alphas / max(all, 1.0e-6);
+	float3 view = u_Frame.CameraForward.w > 0.5 ? float3(0.0, 0.0, 1.0) : -normalize(center);
+	int cells = GetTileCells();
+	float4 light = float4(0.0);
+	for (uint ray = 0u; ray < missingRays; ray++)
+	{
+		MissingRay missing = UnpackMissingRay(u_Missing.Load(int3(at * cells + int2(int(ray) % cells, int(ray) / cells), 0)));
+		float3 toEnd = missing.End - center;
+		float distanceSquared = max(dot(toEnd, toEnd), 1.0e-6);
+		toEnd /= sqrt(distanceSquared);
+		float cosine = dot(toEnd, normal);
+		if (cosine <= 0.0)
+			continue;
+		float share = GetRayDensity(saturate(dot(normal, normalize(view + toEnd))), saturate(dot(normal, view)), alpha);
+		float weight = around.Weight * min(share / max(missing.Density * distanceSquared, 1.0e-12), c_MostWeight) * GetLightMasking(cosine, alpha);
+		// None counts for more than its part of all that is missing around: in place of the rest stands what the picture shows.
+		weight *= min(1.0, mean / (c_LeastHits * max(GetReflectedLuminance(missing.Light) * weight, 1.0e-12)));
+		light += float4(missing.Light, 1.0) * weight;
+	}
+	s_Light[groupIndex] = light;
+	GroupMemoryBarrierWithGroupSync();
+
+	if (groupIndex != 0u)
+		return;
+	if (all <= 0.01)
 	{
 		o_Fill[tile] = float4(0.0, 0.0, 0.0, -1.0);
 		return;
 	}
-	float alpha = s_Tiles[middle].Alpha > 0.0 ? s_Tiles[middle].Alpha : alphas / all;
-	float3 view = u_Frame.CameraForward.w > 0.5 ? float3(0.0, 0.0, 1.0) : -normalize(center);
 	float4 sum = float4(0.0);
-	for (int index = 0; index < (2 * c_Reach + 1) * (2 * c_Reach + 1); index++)
-	{
-		int2 offset = int2(index % (2 * c_Reach + 1), index / (2 * c_Reach + 1)) - c_Reach;
-		uint count = weights[index] > 0.0 ? s_Tiles[middle + offset.y * c_Cached + offset.x].Missing : 0u;
-		for (uint ray = 0u; ray < count; ray++)
-		{
-			MissingRay missing = UnpackMissingRay(u_Missing.Load(int3((tile + offset) * cells + int2(int(ray) % cells, int(ray) / cells), 0)));
-			float3 toEnd = missing.End - center;
-			float distanceSquared = max(dot(toEnd, toEnd), 1.0e-6);
-			toEnd /= sqrt(distanceSquared);
-			float cosine = dot(toEnd, normal);
-			if (cosine <= 0.0)
-				continue;
-			float share = GetRayDensity(saturate(dot(normal, normalize(view + toEnd))), saturate(dot(normal, view)), alpha);
-			float weight = weights[index] * min(share / max(missing.Density * distanceSquared, 1.0e-12), c_MostWeight) * GetLightMasking(cosine, alpha);
-			// None counts for more than its part of all that is missing around: in place of the rest stands what the picture shows.
-			weight *= min(1.0, mean / (c_LeastHits * max(GetReflectedLuminance(missing.Light) * weight, 1.0e-12)));
-			sum += float4(missing.Light, 1.0) * weight;
-		}
-	}
+	for (int index = 0; index < c_Around; index++)
+		sum += s_Light[index];
 	sum /= max(all, sum.a);
 	o_Fill[tile] = float4(SanitizeHDR(sum.rgb), sum.a);
 }

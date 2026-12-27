@@ -797,7 +797,11 @@ namespace Strata
 			fill.pipeline = m_ReflectionPicturePipelines[2 + index];
 			fill.bindings = { m_ReflectionFillSets[index] };
 			commandList->setComputeState(fill);
-			dispatchOver(m_ReflectionFillTexture->getDesc().width, m_ReflectionFillTexture->getDesc().height);
+			const nvrhi::TextureDesc& tiles = m_ReflectionFillTexture->getDesc();
+			if (index == 0)
+				dispatchOver(tiles.width, tiles.height);
+			else
+				commandList->dispatch(tiles.width, tiles.height, 1); // A group for each: the tiles around it are its threads
 		}
 		for (size_t index = 0; index < m_ReflectionFilterPipelines.size(); index++)
 		{
