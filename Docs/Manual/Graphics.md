@@ -87,14 +87,17 @@ what each one costs:
   preset's) send rays through the scene instead of across the screen: wet ground, polished floors and metal then also show
   what is behind the camera, above the view or hidden behind something else, and nothing ends at the screen's edge. Traced
   reflects surfaces up to roughness 0.5, TracedHigh every surface. They need a graphics card with ray tracing; on others the
-  same choice draws as Every pixel (TracedHigh: with longer rays). They take about 1.4 ms at 3840 x 2160 (TracedHigh 1.6 to 1.8)
-  and 0.4 ms at 1920 x 1080 outdoors, against 1.0 to 1.2 and 0.3 ms for Every pixel, and 0.1 to 0.3 ms more for keeping the
-  scene ready for rays. In a room of rough concrete TracedHigh takes 2.6 ms, and with global illumination Traced 2.8 ms.
-  Memory is 71 MiB at 1920 x 1080 and 285 MiB at 3840 x 2160, and the scene's ray tracing structures on top. What is not in
+  same choice draws as Every pixel (TracedHigh: with longer rays). They take about 1.5 ms at 3840 x 2160 (TracedHigh 1.6 to 2.1)
+  and 0.6 ms at 1920 x 1080 outdoors, against 1.0 to 1.2 and 0.3 ms for Every pixel, and 0.1 to 0.3 ms more for keeping the
+  scene ready for rays. In a room of rough concrete Traced takes 1.2 ms and TracedHigh 2.9 ms, and with global illumination Traced
+  2.1 ms. Memory is 82 MiB at 1920 x 1080 and 327 MiB at 3840 x 2160, and the scene's ray tracing structures on top. What is not in
   them: haze and fog between a surface and what it reflects, particles, decals, the ripples of water, what lies behind glass, and reflections in
-  reflections (a mirror in a mirror shows the reflection probes and the sky). The brightest small things, a bare bulb or the
-  sun's glint on metal, are dimmer in rough floors than they would be, so that they leave no dots, and so is a bright
-  window's wide sheen on a rough floor: a room of rough concrete can look closer to life with Every pixel.
+  reflections (a mirror in a mirror shows the reflection probes and the sky). Lamps and bright windows leave
+  their pools of light on rough flat floors, a bare bulb's at half to four fifths of its strength; on curved surfaces the brightest
+  small things, a bulb or the sun's glint, are dimmer than they would be, so that they leave no dots. In a room, rough floors show
+  the sheen of its windows, but they can come out a little darker than in life, most with global illumination: they reflect the
+  walls as the engine lights them, not the light that Every pixel makes up where it finds nothing. If a room looks too dark, compare
+  the two.
 - **Global illumination** (experimental) applies only to scenes whose Post Process turns it on (it is off by default, and
   in the template and the samples). The Low and Medium presets draw none; set to Low, it traces a coarser, shorter field for
   about 39 MiB of GPU memory per view, High a finer one for about 233 MiB and about 5.2-5.3 ms of GPU time at 3840 x 2160

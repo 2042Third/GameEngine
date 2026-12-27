@@ -1298,18 +1298,20 @@ pages named):
   `RuntimePeakPrivateMemoryAllInView` was at 658 to 668, `PerfGPU.Streaming.RuntimePeakPrivateMemory` went from 652 to 670
   to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the failing run
   peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known. No memory metric covers a game
-  that asks for rays (the driver's 76 MB, and 285 MiB of targets at 3840x2160 with traced reflections).
+  that asks for rays (the driver's 76 MB, and 327 MiB of targets at 3840x2160 with traced reflections).
 - Open from wave 11's traced reflections (Docs/DeveloperGuide.md, "Traced reflections"; medians of a pixel's error against
   the path tracer):
-  - What is far brighter than its surroundings is held back, so that sixteen rays leave no dots. The price: at the wet apron
-    they keep 0.048 to 0.050 against the study's 0.0453 for two thirds of the possible gain (screen-space 0.0654; the bus,
-    0.0571 of 0.0587, keeps them), and bulbs keep 2% to 18% of their light in floors of roughness 0.1 to 0.45. In the First
-    Person room by day a daylight window's sheen on rough concrete is nearly lost: the picture's median error is 0.267
-    against screen-space's 0.228, and 0.511 against 0.393 with global illumination.
-  - Over the 1.8 ms of a 3840x2160 frame: TracedHigh in that room (2.6 ms) and Traced there with global illumination (2.8).
-    The structures' stage reads 0.13 or 0.33 ms for one still view; what it waits for is not known.
-  - A crevice between two things shows a few pixels of sky, because the ray starts past the neighboring face: start it at
-    the surface, offset along the triangle's normal by no more than the depth's error.
+  - In a room the whole picture stays farther from the path tracer's than with screen-space reflections: First Person's by day 0.246
+    against 0.228, with global illumination 0.47 against 0.39, at night 0.95 against 1.06 and with global illumination 0.155 against
+    0.120. No filter closes that: sixty-four rays at every pixel reach 0.247 and 0.469. The rays meet walls whose diffuse light is
+    darker than the path tracer's, and the probe's flat light, which screen-space reflections leave there, happens to lie nearer.
+    The window's sheen on the floor is right. It is the diffuse light's work, and until then distance fields should not serve
+    reflections in rooms.
+  - On curved surfaces what is far brighter than its surroundings is still held back, so that sixteen rays leave no dots. On flat ones
+    small bulbs keep 56% to 83% of their light in floors of roughness 0.1 to 0.45 and a glowing tube 52% to 69%.
+    The faint far ends of a very bright lamp's streak have soft steps there, seen only at an exposure that clips the streak itself.
+  - Over the 1.8 ms of a 3840x2160 frame: TracedHigh in that room (2.9 ms) and at the Outpost's bus (2.2), and Traced in the room with
+    global illumination (2.2). The structures' stage reads 0.13 or 0.33 ms for one still view; what it waits for is not known.
   - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
     and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,
     with the preset's own mode as the way without, would end both.

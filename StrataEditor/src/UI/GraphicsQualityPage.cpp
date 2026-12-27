@@ -544,7 +544,7 @@ namespace Strata
 		else
 		{
 			data.RaysTooltip = "Sets Reflections to Traced, and Global illumination to its traced level where it is on, as Custom values. Every player then "
-				"starts with these values, also on slow graphics cards. Traced reflections take 0.4 to 0.7 ms more of a fast graphics card's time at "
+				"starts with these values, also on slow graphics cards. Traced reflections take 0.5 to 0.7 ms more of a fast graphics card's time at "
 				"3840 x 2160, with global illumination more";
 			if (data.Effective.Reflections == ReflectionsQuality::Off || data.Effective.Reflections == ReflectionsQuality::Checkerboard)
 				data.RaysTooltip += ". Players without ray tracing then draw High's screen-space reflections, which cost more than these";
