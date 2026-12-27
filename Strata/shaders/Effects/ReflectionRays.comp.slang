@@ -7,8 +7,9 @@
 
 // Which rays the traced reflections send (SceneRenderer::TraceReflections, before Effects/TracedReflections.comp), from the prepass's depth and
 // surface target. Flat surfaces send the mirror's ray, whatever their roughness: a picture without noise, which the gather blurs by the
-// lobe, and a few of the lobe's where it leaves that picture. Curved ones send the mirror's where they are smooth, else one of their lobe
-// from every other pixel (Include/TracedReflections.slang). The same in every frame: no history, no random numbers by the frame.
+// lobe, and a few of the lobe's, which find what that picture does not hold. Curved ones, and smooth ones with bumps, whose rays make no
+// picture, send the mirror's where they are smooth, else one of their lobe from every other pixel (Include/TracedReflections.slang). The
+// same in every frame: no history, no random numbers by the frame.
 //
 // A pass of its own, so that the one that traces holds little while its rays are under way.
 //
@@ -36,29 +37,55 @@ float3 GetViewPosition(int2 pixel, float depth)
 	return position.xyz / position.w;
 }
 
-// Whether the surface goes on flat around a pixel: its mirror rays then make a picture without a grain, which the gather blurs.
+// Whether a smooth surface's normal map turns its mirror's ray by more than its lobe hides (stored normals are half floats).
+bool IsBent(float4 surface, float3 normal)
+{
+	float roughness = max(surface.z, c_MinReflectionRoughness);
+	return !HasLobeRays(roughness) && length(OctahedralDecode(surface.xy) - normal) > 0.002 + 0.1 * roughness * roughness;
+}
+
+// Whether the surface goes on flat around a pixel: its mirror rays then make a picture without a grain, which the gather blurs. It may end
+// or break at one side of the pixel, as a ramp does at a floor: only a surface that turns at both sides bends through it.
 bool IsFlatAround(int2 pixel, float depth)
 {
-	static const int2 c_Around[4] = { int2(9, 3), int2(-3, 9), int2(-9, -3), int2(3, -9) };
+	static const int2 c_Around[4] = { int2(9, 3), int2(-9, -3), int2(-3, 9), int2(3, -9) }; // Opposite ones side by side
 	float3 normal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
+	if (IsBent(u_Surface.Load(int3(pixel, 0)), normal))
+		return false;
 	float scale = max(u_Frame.ViewportSize.y / 1080.0, 0.25);
+	bool goesOn = false;
+	bool turns = false;
 	for (uint index = 0u; index < 4u; index++)
 	{
+		if (index == 2u)
+		{
+			if (turns && !goesOn)
+				return false;
+			goesOn = false;
+			turns = false;
+		}
 		int2 other = pixel + int2(round(float2(c_Around[index]) * scale));
 		if (any(other < 0) || any(other >= int2(u_Frame.ViewportSize.xy)))
 			continue;
-		float turn = length(normal - OctahedralDecode(u_Normals.Load(int3(other, 0)).rg));
-		if (turn < 0.008 || turn > 0.7)
+		float3 otherNormal = OctahedralDecode(u_Normals.Load(int3(other, 0)).rg);
+		float turn = length(normal - otherNormal);
+		if (turn > 0.7)
 			continue;
 		float otherDepth = u_Depth.Load(int3(other, 0)).r;
 		if (otherDepth <= 0.0)
 			continue;
 		// Turned a little and not far off its plane: the same surface, bent. Another one is no matter.
 		float3 between = GetViewPosition(other, otherDepth) - GetViewPosition(pixel, depth);
-		if (abs(dot(between, normal)) < 0.5 * length(between))
+		if (abs(dot(between, normal)) >= 0.5 * length(between))
+			continue;
+		if (turn >= 0.008)
+			turns = true;
+		else if (IsBent(u_Surface.Load(int3(other, 0)), otherNormal))
 			return false;
+		else
+			goesOn = true;
 	}
-	return true;
+	return goesOn || !turns;
 }
 
 // How far a ray's start is moved off the thing that the surface ends at (view space). The ray tracing scene's levels of detail lie a little off
@@ -93,13 +120,16 @@ bool IsCovered(int2 pixel, float depth, float4 surface)
 	return GetPlanesLeave(u_PlanarSurfaces[0], GetRelativePosition(pixel, depth), geometricNormal, GetMaterialRoughness(surface)) <= 0.0;
 }
 
-bool SendsRay(int2 pixel, float roughness, bool flat)
+bool SendsRay(int2 pixel, float roughness, bool flat, bool covered)
 {
+	bool sparse = HasSparsePicture(roughness);
+	if (covered) // Only wide lobes beside it reach far in
+		return !(sparse || HasFinePicture()) || all((pixel & 1) == 0) || (HasFillRays(roughness) && SendsFillRay(pixel));
 	if (!HasLobeRays(roughness))
 		return true;
 	if (!flat)
 		return SendsLobeRay(pixel);
-	return !HasFinePicture() || all((pixel & 1) == 0) || SendsFillRay(pixel);
+	return !sparse || all((pixel & 1) == 0) || SendsFillRay(pixel);
 }
 
 // A thread takes 2x2 pixels, which mostly lie on one flat surface or none: the first one's flatness is that of the others on its plane.
@@ -122,7 +152,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float4 surface = u_Surface.Load(int3(pixel, 0));
 		bool reflects = depth > 0.0 && surface.w >= 0.0 && GetTracedShare(surface.z, u_Reflections) > 0.0;
 		bool covered = reflects && IsCovered(pixel, depth, surface);
-		if (!reflects || (covered && HasFinePicture() && any((pixel & 1) != 0)))
+		float roughness = max(surface.z, c_MinReflectionRoughness);
+		if (!reflects || (covered && !SendsRay(pixel, roughness, true, true)))
 		{
 			o_Traced[pixel] = float4(0.0);
 			continue;
@@ -143,9 +174,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			o_Traced[pixel] = float4(0.0);
 			continue;
 		}
-		float roughness = max(surface.z, c_MinReflectionRoughness);
 		bool lobe = HasLobeRays(roughness);
-		if (!SendsRay(pixel, roughness, flat))
+		if (!SendsRay(pixel, roughness, flat, covered))
 		{
 			o_Traced[pixel] = float4(0.0, 0.0, 0.0, flat ? c_ServedByPicture : -1.0);
 			continue;
@@ -158,28 +188,26 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			PicturePlane plane;
 			plane.Normal = geometricNormal;
 			plane.Offset = dot(geometricNormal, position);
-			start = GetPicturePosition((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw + float2(0.5, -0.5) * u_Frame.JitterParams.xy, plane);
+			// Each is moved a little by its row and column: a lamp two pixels wide meets then as many of a grid's rays wherever it lies, instead
+			// of two columns or three. Not upward, where the floor may end at a wall.
+			int spacing = HasSparsePicture(roughness) ? 2 : 1;
+			float2 aside = float(spacing) * frac(float2((pixel / spacing).yx) * 0.61803399) - float2(0.5, 0.0);
+			start = GetPicturePosition((float2(pixel) + 0.5 + aside) * u_Frame.ViewportSize.zw + float2(0.5, -0.5) * u_Frame.JitterParams.xy, plane);
 		}
 		float3 normal = OctahedralDecode(surface.xy);
 		float3 view = orthographic ? float3(0.0, 0.0, 1.0) : -normalize(start);
 		float alpha = roughness * roughness;
 		float rayAlpha = flat ? 0.0 : GetRayAlpha(roughness);
-		int2 cell = !lobe ? pixel : flat ? ToFillCell(pixel) : ToRayCell(pixel);
-		if (flat && lobe && !covered && SendsFillRay(pixel))
+		int2 cell = flat ? ToFillCell(pixel) : ToRayCell(pixel);
+		if (flat && HasFillRays(roughness) && SendsFillRay(pixel))
 		{
+			// One that the bumps turn into the surface is not sent (GetLightMasking counts it for nothing either).
 			float3 leaving = reflect(-view, GetReflectionHalfVector(GetReflectionSample(cell), normal, view, alpha));
-			int2 place;
-			bool seen = GetImagePixel(position, geometricNormal, leaving, c_SkyDistance, place);
-			if (seen)
-			{
-				float placeDepth = u_Depth.Load(int3(place, 0)).r;
-				seen = placeDepth > 0.0 && GetPlaneAgreement(position, geometricNormal, GetViewPosition(place, placeDepth), OctahedralDecode(u_Normals.Load(int3(place, 0)).rg)) > c_SamePlane;
-			}
-			if (dot(leaving, geometricNormal) > c_LowestReflection && !seen)
+			if (dot(leaving, geometricNormal) > c_LowestReflection)
 				rayAlpha = alpha;
-			else if (HasFinePicture())
+			else if (lobe && HasSparsePicture(roughness))
 			{
-				o_Traced[pixel] = float4(0.0, 0.0, 0.0, c_ServedByPicture);
+				o_Traced[pixel] = float4(0.0, 0.0, 0.0, covered ? 0.0 : c_ServedByPicture);
 				continue;
 			}
 		}
@@ -192,6 +220,13 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float pixelWidth = orthographic ? pixelSize : distance * pixelSize;
 		start += GetFootOffset(pixel, position, direction, GetRayStartOffset(distance, pixelWidth, u_Reflections.LevelError), pixelWidth);
 		o_Traced[pixel] = float4(mul(toWorld, start - position), 1.0);
-		o_Rays[pixel] = PackReflectionRay(direction, picture ? (covered ? c_CoveredDensity : 1.0) : flat ? c_FillDensity : rayAlpha > 0.0 ? min(GetLobeShare(saturate(dot(normal, halfVector)), rayAlpha), 0.97) : 0.0);
+		float density = 0.0;
+		if (picture)
+			density = covered ? c_CoveredDensity : 1.0;
+		else if (flat)
+			density = covered ? c_CoveredFillDensity : c_FillDensity;
+		else if (rayAlpha > 0.0)
+			density = min(GetLobeShare(saturate(dot(normal, halfVector)), rayAlpha), 0.97);
+		o_Rays[pixel] = PackReflectionRay(direction, density);
 	}
 }

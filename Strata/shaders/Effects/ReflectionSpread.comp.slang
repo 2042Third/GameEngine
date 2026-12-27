@@ -45,9 +45,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	// no holes between them.
 	bool picture = IsPictureWidth(center.a);
 	float amount = (picture ? center.a - c_PictureWidth : center.a) * 0.5;
-	int step = int(clamp(amount * 0.45 + 0.5, 1.0, 8.0));
+	int step = int(clamp(amount * 0.45 + 0.5, 1.0, picture ? 4.0 : 8.0));
 	float ring = saturate(amount / 3.0);
-	if (picture) // Even already, but for the few directions that the gather asks: between nine there lies as much as each covers
+	if (picture) // Even already but for the gather's patterns: at four pixels the kernel gives each of its four blocks the same weight
 		ring = step > 1 || amount * 0.45 >= 1.0 ? 1.0 : 0.0;
 	if (ring > 0.05)
 	{
@@ -66,8 +66,15 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			if (resolved.a <= 0.0 || IsPictureWidth(resolved.a) != picture)
 				continue;
 			float weight = ring * (picture ? 1.0 / float(1 << (abs(offset.x) + abs(offset.y))) : 1.0);
+			float3 otherSurface = u_Surface.Load(int3(other, 0)).xyz;
+			if (picture)
+			{
+				// Only as far as its own lobe is wide and as rough as it is: a sharp thing's edge or a puddle's glint would stand here again.
+				float otherAlpha = max(otherSurface.z, c_MinReflectionRoughness) * max(otherSurface.z, c_MinReflectionRoughness);
+				weight *= saturate(2.0 * (resolved.a - c_PictureWidth) / (float(step) * length(float2(offset))) - 0.5) * min(otherAlpha * otherAlpha / (alpha * alpha), 1.0);
+			}
 			weight *= exp(-c_PlaneSharpness * abs(dot(GetViewPosition(other) - position, geometricNormal)) / max(-position.z, 1.0e-4));
-			weight *= GetLobeShare(saturate(dot(normal, OctahedralDecode(u_Surface.Load(int3(other, 0)).xy))), alpha);
+			weight *= GetLobeShare(saturate(dot(normal, OctahedralDecode(otherSurface.xy))), alpha);
 			sum += float4(resolved.rgb, 1.0) * weight;
 		}
 		center.rgb = sum.rgb / sum.a;

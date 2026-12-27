@@ -154,14 +154,14 @@ namespace Strata
 				case ReflectionsQuality::TracedHigh:
 				{
 					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved reflections, the
-					// levels of the mirror's picture (16 bytes a texel, from half the size on) and its fill (RGBA16F for every 16x16 pixels).
+					// levels of the mirror's picture (16 bytes a texel, from half the size on) and its fill (for every 16x16 pixels RGBA32 for
+					// each of sixteen rays and for their number, and RGBA16F).
 					// The scene's structures, which grow with the scene, are not counted.
-					const uint32_t halfWidth = std::max(8u, (output.x + 1) / 2);
-					const uint32_t halfHeight = std::max(8u, (output.y + 1) / 2);
+					const RendererQuality::ReflectionPictureSize picture = RendererQuality::GetReflectionPictureSize(output);
 					uint64_t pictureTexels = 0;
-					for (uint32_t level = 0; level < 4 || ((2u << level) <= output.y / 2 && std::min(halfWidth, halfHeight) >> level > 0); level++)
-						pictureTexels += static_cast<uint64_t>(std::max(1u, halfWidth >> level)) * std::max(1u, halfHeight >> level);
-					return pixels * (8 * 4 + 4) + pictureTexels * 16 + static_cast<uint64_t>((output.x + 15) / 16) * ((output.y + 15) / 16) * 8;
+					for (uint32_t level = 0; level < picture.Levels; level++)
+						pictureTexels += static_cast<uint64_t>(std::max(1u, picture.Size.x >> level)) * std::max(1u, picture.Size.y >> level);
+					return pixels * (8 * 4 + 4) + pictureTexels * 16 + static_cast<uint64_t>(picture.Tiles.x) * picture.Tiles.y * (16 * 16 + 16 + 8);
 				}
 				default:
 					return 0;
@@ -887,6 +887,19 @@ namespace Strata
 			if (quality == ReflectionsQuality::Traced)
 				return ReflectionsQuality::Spatial;
 			return quality == ReflectionsQuality::TracedHigh ? ReflectionsQuality::SpatialHigh : quality;
+		}
+
+		ReflectionPictureSize GetReflectionPictureSize(glm::uvec2 view)
+		{
+			constexpr uint32_t c_LeastSize = 8;   // Include/ReflectionPicture.slang's c_LeastPictureSize: four levels fit
+			constexpr uint32_t c_LeastLevels = 4; // The tiles are the texels of the fourth
+			ReflectionPictureSize picture;
+			picture.Size = glm::max((view + 1u) / 2u, glm::uvec2(c_LeastSize));
+			picture.Tiles = glm::max((view + 15u) / 16u, glm::uvec2(1));
+			picture.Levels = c_LeastLevels;
+			while ((2u << picture.Levels) <= view.y / 2 && std::min(picture.Size.x, picture.Size.y) >> picture.Levels > 0)
+				picture.Levels++;
+			return picture;
 		}
 
 		bool UsesRays(const RendererQualitySettings& settings)

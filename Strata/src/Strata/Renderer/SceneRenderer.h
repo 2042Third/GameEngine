@@ -3889,14 +3889,16 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_ReflectionRaysLayout;
 		nvrhi::ComputePipelineHandle m_ReflectionRaysPipeline;
 		nvrhi::BindingSetHandle m_ReflectionRaysSet;
-		// What the gather looks up on flat surfaces: the levels of the picture that their mirror rays make, and the light of the rays that
-		// leave it (Effects/ReflectionPicture.comp, ReflectionFill.comp).
+		// What the gather looks up on flat surfaces: the levels of the picture that their mirror rays make, and the light that it does not
+		// hold (Effects/ReflectionPicture.comp, ReflectionFill.comp: a list of rays per tile of pixels, how long each is, and its light).
 		nvrhi::TextureHandle m_ReflectionPictureTexture;
+		nvrhi::TextureHandle m_ReflectionMissingTexture;
+		nvrhi::TextureHandle m_ReflectionFillTilesTexture;
 		nvrhi::TextureHandle m_ReflectionFillTexture;
-		std::array<nvrhi::BindingLayoutHandle, 3> m_ReflectionPictureLayouts; // The first level's, made of the rays, the others' and the fill's
-		std::array<nvrhi::ComputePipelineHandle, 3> m_ReflectionPicturePipelines;
+		std::array<nvrhi::BindingLayoutHandle, 4> m_ReflectionPictureLayouts; // The first level's, made of the rays, the others' and the fill's two
+		std::array<nvrhi::ComputePipelineHandle, 4> m_ReflectionPicturePipelines;
 		std::vector<nvrhi::BindingSetHandle> m_ReflectionPictureSets; // A level each
-		nvrhi::BindingSetHandle m_ReflectionFillSet;
+		std::array<nvrhi::BindingSetHandle, 2> m_ReflectionFillSets;
 		uint64_t m_ReflectionColorRender = 0;
 		uint64_t m_ReflectionColorSceneId = 0;
 		float m_ReflectionColorPreExposure = 1.0f;

@@ -291,6 +291,15 @@ namespace Strata
 		// SpatialHigh; every other mode itself).
 		bool IsTracedReflections(ReflectionsQuality quality);
 		ReflectionsQuality GetReflectionsWithoutRays(ReflectionsQuality quality);
+		// The picture of the mirror's rays that a traced mode's rough surfaces blur (Effects/ReflectionPicture.comp): its first level, half
+		// the view, as many levels as it takes for texels half the view high, and the tiles of 16x16 pixels that its fill has.
+		struct ReflectionPictureSize
+		{
+			glm::uvec2 Size { 0 };
+			uint32_t Levels = 0;
+			glm::uvec2 Tiles { 0 };
+		};
+		ReflectionPictureSize GetReflectionPictureSize(glm::uvec2 view);
 		// Whether any row asks for rays (a traced Reflections or GlobalIllumination): what a device is made with ray queries for in an
 		// exported game (GameGraphicsService::AsksForRays). A new row that can ask joins here and in WithRays and WithoutRays.
 		bool UsesRays(const RendererQualitySettings& settings);

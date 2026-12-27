@@ -54,7 +54,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		positions[corner] = position.xyz / position.w;
 		texels[corner].Light = traced.rgb;
 		texels[corner].Nearness = 1.0 / traced.a;
-		texels[corner].Nearest = 1.0 / traced.a;
+		texels[corner].Around = 1.0 / traced.a;
+		texels[corner].Bright = 1.0;
 		texels[corner].Share = 1.0;
 		texels[corner].Plane.Normal = OctahedralDecode(u_Normals.Load(int3(at, 0)).rg);
 		texels[corner].Plane.Offset = dot(texels[corner].Plane.Normal, positions[corner]);
@@ -86,7 +87,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	PictureTexel mean;
 	mean.Light = float3(0.0);
 	mean.Nearness = 0.0;
-	mean.Nearest = 0.0;
+	mean.Around = 0.0;
 	mean.Plane = texels[chosen].Plane;
 #ifdef ST_DOWNSAMPLE
 	mean.Share = best * 0.25;
@@ -94,6 +95,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	mean.Share = best / found; // Pixels without a ray of their own say nothing
 #endif
 	float lit = 0.0;
+	float squares = 0.0;
 	for (uint index = 0u; index < 4u; index++)
 	{
 		if (texels[index].Share <= 0.0)
@@ -103,10 +105,13 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float bright = weight * GetNearnessWeight(texels[index].Light);
 		mean.Nearness += texels[index].Nearness * bright;
 		lit += bright;
-		mean.Nearest += pow(texels[index].Nearest, 4.0) * weight;
+		mean.Around += texels[index].Around * texels[index].Around * weight;
+		float luminance = dot(texels[index].Light, float3(0.2126, 0.7152, 0.0722));
+		squares += luminance * luminance / texels[index].Bright * weight;
 	}
 	mean.Light /= best;
 	mean.Nearness /= max(lit, 1.0e-12);
-	mean.Nearest = pow(mean.Nearest / best, 0.25);
+	mean.Around = sqrt(mean.Around / best);
+	mean.Bright = GetBrightShare(dot(mean.Light, float3(0.2126, 0.7152, 0.0722)), squares / best);
 	o_Picture[texel] = PackPictureTexel(mean);
 }

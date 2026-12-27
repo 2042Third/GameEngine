@@ -6,6 +6,7 @@
 
 #include "Include/Common.slang"
 #include "Include/Scene.slang"
+#include "Include/TracedReflections.slang"
 
 static const float c_PicturePlaneSharpness = 50.0; // As ReflectionResolve.comp's
 static const int c_LeastPictureSize = 8;           // Of the first level (SceneRenderer::EnsureTracedReflectionResources): the fourth has a texel at least
@@ -44,49 +45,16 @@ float GetPlaneAgreement(float3 position, float3 normal, float3 otherPosition, fl
 
 static const float c_SamePlane = 0.05; // GetPlaneAgreement of what one flat surface shows
 
-// The pixel through which the view sees what lies in a direction from a flat surface, this far away, behind it: its mirror image. False:
-// none, it is past the view's edge. Where that pixel shows the same surface, the mirror's picture holds what lies there.
-bool GetImagePixel(float3 position, float3 geometricNormal, float3 direction, float reached, out int2 pixel)
-{
-	float3 image = direction - 2.0 * max(dot(direction, geometricNormal), 0.0) * geometricNormal;
-	float4 clip = mul(u_Frame.Projection, float4(position + image * reached, 1.0));
-	pixel = int2(0);
-	if (clip.w <= 0.0 || any(abs(clip.xy) >= clip.w))
-		return false;
-	pixel = min(int2(NDCToUV(clip.xy / clip.w) * u_Frame.ViewportSize.xy), int2(u_Frame.ViewportSize.xy) - 1);
-	return true;
-}
-
 // A texel of a level: 16 bytes, so that one read fetches all of it.
 struct PictureTexel
 {
 	float3 Light;
 	float Nearness; // 1 / the distance the light came from (the brighter, the more it counts)
-	float Nearest;  // 1 / the distance of what is near in it (the mean of the fourth powers)
+	float Around;   // 1 / the distance of all of it, the near a little more (the mean of the squares)
+	float Bright;   // How large a part of it the bright is that most of the light comes from (GetBrightShare)
 	float Share;    // How much of it belongs to its plane; 0: it holds nothing
 	PicturePlane Plane;
 };
-
-// Three floats with a common exponent (E5B9G9R9): up to 65408.
-uint PackPictureLight(float3 light)
-{
-	light = clamp(light, 0.0, 65408.0);
-	float most = max(max(light.r, light.g), max(light.b, 1.0e-8));
-	int exponent = max(int(floor(log2(most))), -16) + 1;
-	float scale = exp2(float(9 - exponent));
-	if (uint(floor(most * scale + 0.5)) >= 512u)
-	{
-		exponent++;
-		scale *= 0.5;
-	}
-	uint3 mantissa = uint3(floor(light * scale + 0.5));
-	return mantissa.r | (mantissa.g << 9) | (mantissa.b << 18) | (uint(exponent + 15) << 27);
-}
-
-float3 UnpackPictureLight(uint packed)
-{
-	return float3(float(packed & 511u), float((packed >> 9) & 511u), float((packed >> 18) & 511u)) * asfloat(((packed >> 27) + 103u) << 23); // 2^(exponent - 24)
-}
 
 uint PackNearness(float nearness)
 {
@@ -104,24 +72,65 @@ float UnpackNearness(uint packed)
 	return GetNearness(float(packed & 4095u));
 }
 
+// How large a part of a place the bright in it is: all of it where it is even, little where a lamp stands in the dark.
+float GetBrightShare(float meanLuminance, float meanSquare)
+{
+	return meanSquare > 1.0e-12 ? saturate(meanLuminance * meanLuminance / meanSquare) : 1.0;
+}
+
+// A normal and a part of 0 to 1 (GetBrightShare) in 32 bits: finer the smaller it is, never 0.
+uint PackPictureNormal(float3 normal, float share)
+{
+	uint2 packed = uint2(clamp(OctahedralEncode(normal) * 0.5 + 0.5, 0.0, 1.0) * 8191.0 + 0.5);
+	return packed.x | (packed.y << 13) | (uint(clamp(sqrt(share) * 63.0 + 0.5, 1.0, 63.0)) << 26);
+}
+
+float3 UnpackPictureNormal(uint packed, out float share)
+{
+	float root = float(packed >> 26) / 63.0;
+	share = root * root;
+	return OctahedralDecode(float2(float(packed & 8191u), float((packed >> 13) & 8191u)) / 8191.0 * 2.0 - 1.0);
+}
+
 uint4 PackPictureTexel(PictureTexel texel)
 {
-	uint2 normal = uint2(clamp(OctahedralEncode(texel.Plane.Normal) * 0.5 + 0.5, 0.0, 1.0) * 65535.0 + 0.5);
 	uint share = uint(clamp(texel.Share, 0.0, 1.0) * 254.0 + 0.5) + 1u;
-	return uint4(PackPictureLight(texel.Light), normal.x | (normal.y << 16), asuint(texel.Plane.Offset), share | (PackNearness(texel.Nearness) << 8) | (PackNearness(texel.Nearest) << 20));
+	return uint4(PackPictureLight(texel.Light), PackPictureNormal(texel.Plane.Normal, texel.Bright), asuint(texel.Plane.Offset), share | (PackNearness(texel.Nearness) << 8) | (PackNearness(texel.Around) << 20));
 }
 
 PictureTexel UnpackPictureTexel(uint4 packed)
 {
 	PictureTexel texel;
 	texel.Light = UnpackPictureLight(packed.x);
-	texel.Plane.Normal = OctahedralDecode(float2(float(packed.y & 65535u), float(packed.y >> 16)) / 65535.0 * 2.0 - 1.0);
+	texel.Plane.Normal = UnpackPictureNormal(packed.y, texel.Bright);
 	texel.Plane.Offset = asfloat(packed.z);
 	uint share = packed.w & 255u;
 	texel.Share = share > 0u ? max(float(share - 1u), 1.0) / 254.0 : 0.0;
 	texel.Nearness = UnpackNearness(packed.w >> 8);
-	texel.Nearest = UnpackNearness(packed.w >> 20);
+	texel.Around = UnpackNearness(packed.w >> 20);
 	return texel;
+}
+
+// A ray of a surface's lobe that met something the picture does not hold (Effects/ReflectionFill.comp).
+struct MissingRay
+{
+	float3 Light;
+	float3 End;    // Where, in view space
+	float Density; // How densely such rays are drawn toward it: the lobe's share there over alpha^2 and the distance's square
+};
+
+uint4 PackMissingRay(MissingRay ray)
+{
+	return uint4(PackPictureLight(ray.Light), f32tof16(ray.End.x) | (f32tof16(ray.End.y) << 16), f32tof16(ray.End.z), asuint(ray.Density));
+}
+
+MissingRay UnpackMissingRay(uint4 packed)
+{
+	MissingRay ray;
+	ray.Light = UnpackPictureLight(packed.x);
+	ray.End = float3(f16tof32(packed.y), f16tof32(packed.y >> 16), f16tof32(packed.z));
+	ray.Density = asfloat(packed.w);
+	return ray;
 }
 
 // How much a light's distance counts in a mean of several.

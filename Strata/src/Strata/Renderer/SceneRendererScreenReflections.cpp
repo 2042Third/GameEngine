@@ -36,10 +36,6 @@ namespace Strata
 		// the sky hold takes over. Wet asphalt and worn metal, which end near 0.55, lie below: a limit of 0.35 cut through both.
 		constexpr float c_TracedReflectionRoughness = 0.5f;
 		constexpr float c_TracedReflectionFade = 0.15f;
-		// The coarsest texels are at least this share of the picture's height, as wide as rough lobes are in it whatever its size.
-		constexpr uint32_t c_ReflectionPictureShare = 2;
-		constexpr uint32_t c_LeastReflectionPictureLevels = 4; // The fill's texels are those of the fourth
-		constexpr uint32_t c_LeastReflectionPictureSize = 8;   // Include/ReflectionPicture.slang's c_LeastPictureSize: four levels fit
 		constexpr uint32_t c_TracedReflectionLamps = 4; // The strongest at each hit, each with its shadow: without it they light through walls
 
 	}
@@ -479,10 +475,19 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(26),
 				nvrhi::BindingLayoutItem::Texture_SRV(27),
 				nvrhi::BindingLayoutItem::Texture_SRV(28),
-				nvrhi::BindingLayoutItem::Texture_UAV(0)
+				nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::Texture_UAV(1)
 			};
 			m_ReflectionPictureLayouts[2] = pipelines.GetBindingLayout(pictureLayout);
-			const bool pictures = m_ReflectionPictureLayouts[0] && m_ReflectionPictureLayouts[1] && m_ReflectionPictureLayouts[2];
+			pictureLayout.bindings = {
+				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+				nvrhi::BindingLayoutItem::Texture_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_SRV(32),
+				nvrhi::BindingLayoutItem::Texture_SRV(33),
+				nvrhi::BindingLayoutItem::Texture_UAV(0)
+			};
+			m_ReflectionPictureLayouts[3] = pipelines.GetBindingLayout(pictureLayout);
+			const bool pictures = m_ReflectionPictureLayouts[0] && m_ReflectionPictureLayouts[1] && m_ReflectionPictureLayouts[2] && m_ReflectionPictureLayouts[3];
 			ST_CORE_VERIFY(pictures && m_ReflectionRaysLayout && m_TraceReflectionLayout && m_ReflectionGatherLayout && m_ReflectionFilterLayout,
 				"SceneRenderer: failed to create the traced reflections' binding layouts");
 		}
@@ -502,8 +507,9 @@ namespace Strata
 		ST_CORE_VERIFY(raysShader, "SceneRenderer: shader Effects/ReflectionRays.comp is missing");
 		nvrhi::ComputePipelineDesc chooseRays;
 		chooseRays.setComputeShader(raysShader).addBindingLayout(m_ReflectionRaysLayout);
-		constexpr const char* c_Pictures[] = { "Effects/ReflectionPicture.comp", "Effects/ReflectionPictureDownsample.comp", "Effects/ReflectionFill.comp" };
-		std::array<nvrhi::ComputePipelineDesc, 3> pictures;
+		constexpr const char* c_Pictures[] = { "Effects/ReflectionPicture.comp", "Effects/ReflectionPictureDownsample.comp", "Effects/ReflectionFill.comp",
+			"Effects/ReflectionFillSpread.comp" };
+		std::array<nvrhi::ComputePipelineDesc, 4> pictures;
 		for (size_t index = 0; index < pictures.size(); index++)
 		{
 			nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get(c_Pictures[index]);
@@ -570,14 +576,13 @@ namespace Strata
 		};
 		nvrhi::TextureHandle traced = makeTarget(".TracedReflections");
 		nvrhi::TextureHandle rays = makeTarget(".ReflectionRays", nvrhi::Format::R32_UINT);
-		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections");
+		nvrhi::TextureHandle gathered = makeTarget(".GatheredReflections", nvrhi::Format::RG32_UINT);
 		nvrhi::TextureHandle resolved = makeTarget(".ScreenReflections");
 		nvrhi::TextureDesc pictureDesc;
-		pictureDesc.width = std::max(c_LeastReflectionPictureSize, (m_ViewportSize.x + 1) / 2);
-		pictureDesc.height = std::max(c_LeastReflectionPictureSize, (m_ViewportSize.y + 1) / 2);
-		pictureDesc.mipLevels = c_LeastReflectionPictureLevels;
-		while ((2u << pictureDesc.mipLevels) <= m_ViewportSize.y / c_ReflectionPictureShare && std::min(pictureDesc.width, pictureDesc.height) >> pictureDesc.mipLevels > 0)
-			pictureDesc.mipLevels++;
+		const RendererQuality::ReflectionPictureSize pictureSize = RendererQuality::GetReflectionPictureSize(m_ViewportSize);
+		pictureDesc.width = pictureSize.Size.x;
+		pictureDesc.height = pictureSize.Size.y;
+		pictureDesc.mipLevels = pictureSize.Levels;
 		pictureDesc.format = nvrhi::Format::RGBA32_UINT;
 		pictureDesc.isUAV = true;
 		pictureDesc.debugName = m_Specification.DebugName + ".ReflectionPicture";
@@ -585,18 +590,25 @@ namespace Strata
 		pictureDesc.keepInitialState = true;
 		nvrhi::TextureHandle picture = m_Device->createTexture(pictureDesc);
 		nvrhi::TextureDesc fillDesc = pictureDesc;
-		fillDesc.width = std::max(1u, (m_ViewportSize.x + 15) / 16);
-		fillDesc.height = std::max(1u, (m_ViewportSize.y + 15) / 16);
+		fillDesc.width = pictureSize.Tiles.x;
+		fillDesc.height = pictureSize.Tiles.y;
 		fillDesc.mipLevels = 1;
+		fillDesc.debugName = m_Specification.DebugName + ".ReflectionFillTiles";
+		nvrhi::TextureHandle fillTiles = m_Device->createTexture(fillDesc);
+		nvrhi::TextureDesc missingDesc = fillDesc;
+		missingDesc.width *= 4; // A texel for every ray that a tile may send
+		missingDesc.height *= 4;
+		missingDesc.debugName = m_Specification.DebugName + ".ReflectionMissingRays";
+		nvrhi::TextureHandle missing = m_Device->createTexture(missingDesc);
 		fillDesc.format = c_ScreenReflectionFormat;
 		fillDesc.debugName = m_Specification.DebugName + ".ReflectionFill";
 		nvrhi::TextureHandle fill = m_Device->createTexture(fillDesc);
-		nvrhi::BindingSetHandle fillSet;
+		std::array<nvrhi::BindingSetHandle, 2> fillSets;
 		std::vector<nvrhi::BindingSetHandle> pictureSets;
 		nvrhi::BindingSetHandle raysSet;
 		nvrhi::BindingSetHandle traceSet;
 		std::array<nvrhi::BindingSetHandle, 3> filterSets;
-		if (EnsureSurfaceTarget(m_MotionFrame) && EnsurePlanarSurfaceBuffer() && traced && rays && gathered && resolved && picture && fill)
+		if (EnsureSurfaceTarget(m_MotionFrame) && EnsurePlanarSurfaceBuffer() && traced && rays && gathered && resolved && picture && fillTiles && missing && fill)
 		{
 			nvrhi::BindingSetDesc choose;
 			choose.bindings = {
@@ -664,9 +676,18 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
 				nvrhi::BindingSetItem::Texture_SRV(27, rays),
 				nvrhi::BindingSetItem::Texture_SRV(28, picture),
+				nvrhi::BindingSetItem::Texture_UAV(0, fillTiles),
+				nvrhi::BindingSetItem::Texture_UAV(1, missing)
+			};
+			fillSets[0] = m_Device->createBindingSet(fillSetDesc, m_ReflectionPictureLayouts[2]);
+			fillSetDesc.bindings = {
+				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(28, picture),
+				nvrhi::BindingSetItem::Texture_SRV(32, fillTiles),
+				nvrhi::BindingSetItem::Texture_SRV(33, missing),
 				nvrhi::BindingSetItem::Texture_UAV(0, fill)
 			};
-			fillSet = m_Device->createBindingSet(fillSetDesc, m_ReflectionPictureLayouts[2]);
+			fillSets[1] = m_Device->createBindingSet(fillSetDesc, m_ReflectionPictureLayouts[3]);
 			// The rays' light served the gather: its texture takes what the next pass makes of that.
 			const auto makeFilterSet = [this](nvrhi::ITexture* source, nvrhi::ITexture* target)
 			{
@@ -685,7 +706,7 @@ namespace Strata
 			filterSets[1] = makeFilterSet(gathered, traced);
 			filterSets[2] = makeFilterSet(traced, resolved);
 		}
-		if (!raysSet || !traceSet || !fillSet || pictureSets.size() != pictureDesc.mipLevels || !filterSets[0] || !filterSets[1] || !filterSets[2])
+		if (!raysSet || !traceSet || !fillSets[0] || !fillSets[1] || pictureSets.size() != pictureDesc.mipLevels || !filterSets[0] || !filterSets[1] || !filterSets[2])
 		{
 			m_Errors.Report(fmt::format("failed to create the traced reflections' targets for a {}x{} viewport; rendering without them", m_ViewportSize.x, m_ViewportSize.y));
 			return false;
@@ -695,8 +716,10 @@ namespace Strata
 		m_GatheredReflectionTexture = std::move(gathered);
 		m_ReflectionRaysSet = std::move(raysSet);
 		m_ReflectionPictureTexture = std::move(picture);
+		m_ReflectionFillTilesTexture = std::move(fillTiles);
+		m_ReflectionMissingTexture = std::move(missing);
 		m_ReflectionFillTexture = std::move(fill);
-		m_ReflectionFillSet = std::move(fillSet);
+		m_ReflectionFillSets = std::move(fillSets);
 		m_ReflectionPictureSets = std::move(pictureSets);
 		m_ScreenReflectionTexture = std::move(resolved);
 		m_TraceReflectionSet = std::move(traceSet);
@@ -726,7 +749,7 @@ namespace Strata
 			| RenderData::c_HitLightSpecular;
 		parameters.MaxLamps = c_TracedReflectionLamps;
 		parameters.ShadowedLamps = c_TracedReflectionLamps;
-		parameters.LevelError = RaySceneSettings().LevelError;
+		parameters.LevelError = m_RayTracingScene->GetLevelError();
 		// Hits read global illumination's field where the frame joins it, once that form's pipeline is there.
 		size_t form = m_NearFieldFrame ? 2 : m_FieldFrame ? 1 : 0;
 		if (!m_TraceReflectionPipelines[form])
@@ -768,11 +791,14 @@ namespace Strata
 			commandList->setPushConstants(&level, sizeof(level));
 			dispatchOver(std::max(1u, pictureDesc.width >> index), std::max(1u, pictureDesc.height >> index));
 		}
-		nvrhi::ComputeState fill;
-		fill.pipeline = m_ReflectionPicturePipelines[2];
-		fill.bindings = { m_ReflectionFillSet };
-		commandList->setComputeState(fill);
-		dispatchOver(m_ReflectionFillTexture->getDesc().width, m_ReflectionFillTexture->getDesc().height);
+		for (size_t index = 0; index < m_ReflectionFillSets.size(); index++)
+		{
+			nvrhi::ComputeState fill;
+			fill.pipeline = m_ReflectionPicturePipelines[2 + index];
+			fill.bindings = { m_ReflectionFillSets[index] };
+			commandList->setComputeState(fill);
+			dispatchOver(m_ReflectionFillTexture->getDesc().width, m_ReflectionFillTexture->getDesc().height);
+		}
 		for (size_t index = 0; index < m_ReflectionFilterPipelines.size(); index++)
 		{
 			nvrhi::ComputeState filter;
@@ -818,8 +844,11 @@ namespace Strata
 		release(m_ReflectionRaysSet);
 		release(m_TraceReflectionSet);
 		release(m_ReflectionPictureTexture);
+		release(m_ReflectionFillTilesTexture);
+		release(m_ReflectionMissingTexture);
 		release(m_ReflectionFillTexture);
-		release(m_ReflectionFillSet);
+		for (nvrhi::BindingSetHandle& set : m_ReflectionFillSets)
+			release(set);
 		for (nvrhi::BindingSetHandle& set : m_ReflectionPictureSets)
 			release(set);
 		m_ReflectionPictureSets.clear();

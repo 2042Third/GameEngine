@@ -7,13 +7,14 @@
 // it under the kernel, the lobe's weight and the plane and normal weights of Effects/ReflectionResolve.comp, which says why they are what
 // they are. Any 4x4 pixels hold the gather's sixteen patterns once, and the kernel gives each the same weight.
 //
-// Reads and writes rgb the light and a how many pixels wide the lobe is. Pixels that no ray serves (a planar reflection's, too rough ones)
-// do not count, so the light keeps its strength beside them. Bright light is held back in the average (HoldBrightBack) and given back by
+// Reads GatheredReflections, whose light and weights it adds up before it divides: what one pattern's places missed another's found. Writes
+// rgb the light and a how many pixels wide the lobe is. Pixels that no ray serves (a planar reflection's, too rough ones) do not count, so
+// the light keeps its strength beside them. Bright light is held back in the average (HoldBrightBack) and given back by
 // Effects/ReflectionSpread.comp, but for the mirror's picture's, which is even already.
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
-Texture2D<float4> u_Gathered : register(t25);
+Texture2D<uint2> u_Gathered : register(t25);
 Texture2D<float4> u_Normals : register(t26); // The triangles' view-space normals (octahedral)
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_Resolved : register(u0);
 
@@ -23,7 +24,8 @@ static const float c_Kernel[5] = { 0.5, 1.0, 1.0, 1.0, 0.5 };
 static const float c_PlaneSharpness = 50.0; // As ReflectionResolve.comp's, and the next
 static const float c_NormalPower = 8.0;
 
-groupshared float4 s_Gathered[c_Tile * c_Tile];
+groupshared float4 s_Gathered[c_Tile * c_Tile];        // rgb: the light times its weight, a: how many pixels wide the lobe is
+groupshared float s_Weight[c_Tile * c_Tile];
 groupshared float4 s_DirectionAlpha[c_Tile * c_Tile];  // xyz: the view-space mirror direction, w: alpha^2 (0: the pixel serves none)
 groupshared uint4 s_PositionNormal[c_Tile * c_Tile];   // xyz: the view-space position, w: the triangle's normal (PackNormal)
 
@@ -53,11 +55,12 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThread
 	for (uint index = groupIndex; index < uint(c_Tile * c_Tile); index += uint(c_Group * c_Group))
 	{
 		int2 at = clamp(tileOrigin + int2(int(index) % c_Tile, int(index) / c_Tile), int2(0), size - 1);
-		float4 gathered = u_Gathered.Load(int3(at, 0));
-		s_Gathered[index] = gathered;
+		GatheredReflection gathered = UnpackGatheredReflection(u_Gathered.Load(int3(at, 0)));
+		s_Gathered[index] = float4(gathered.Light, gathered.Width);
+		s_Weight[index] = gathered.Weight;
 		s_DirectionAlpha[index] = float4(0.0);
 		s_PositionNormal[index] = uint4(0u);
-		if (gathered.a <= 0.0)
+		if (gathered.Width <= 0.0)
 			continue;
 		float4 surface = u_Surface.Load(int3(at, 0));
 		float roughness = max(surface.z, c_MinReflectionRoughness);
@@ -85,14 +88,16 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThread
 	float3 position = GetViewPosition(pixel);
 	float3 geometricNormal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
 	float3 view = orthographic ? float3(0.0, 0.0, 1.0) : -normalize(position);
-	bool holds = !IsPictureWidth(sum.a) && sum.a != c_ServedByPicture;
+	bool holds = !IsPictureWidth(sum.a);
 	float weights = 1.0;
+	float lit = s_Weight[center.y * c_Tile + center.x];
 	if (holds)
 		sum.rgb = HoldBrightBack(sum.rgb);
 	if (sum.a < 0.0) // No ray serves it: its neighbors' light may
 	{
 		sum = float4(0.0);
 		weights = 0.0;
+		lit = 0.0;
 	}
 	for (int y = -2; y <= 2; y++)
 	{
@@ -110,16 +115,18 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThread
 			weight *= pow(max(dot(UnpackNormal(positionNormal.w), geometricNormal), 0.0), c_NormalPower);
 			float4 gathered = s_Gathered[index];
 			if (holds)
-				gathered = float4(HoldBrightBack(gathered.rgb), IsPictureWidth(gathered.a) ? gathered.a - c_PictureWidth : gathered.a);
+				gathered.rgb = HoldBrightBack(gathered.rgb);
+			if (holds == IsPictureWidth(gathered.a)) // The width alone, marked as the center's
+				gathered.a += holds ? -c_PictureWidth : c_PictureWidth;
 			sum += gathered * weight;
 			weights += weight;
+			lit += s_Weight[index] * weight;
 		}
 	}
-	if (weights <= 1.0e-4)
+	if (lit <= 1.0e-7)
 	{
 		o_Resolved[pixel] = float4(0.0);
 		return;
 	}
-	sum /= weights;
-	o_Resolved[pixel] = float4(sum.rgb, max(sum.a, holds ? 1.0e-3 : c_PictureWidth));
+	o_Resolved[pixel] = float4(SanitizeHDR(sum.rgb / lit), max(sum.a / weights, holds ? 1.0e-3 : c_PictureWidth));
 }

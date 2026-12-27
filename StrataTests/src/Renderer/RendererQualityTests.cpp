@@ -987,9 +987,9 @@ TEST_SUITE("Renderer.Quality")
 			uint64_t picture = 0;
 			for (uint32_t level = 0; level < 10; level++)
 				picture += (1920ull >> level) * (1080 >> level);
-			CHECK(MemoryBytes(traced, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 36 + picture * 16 + 240 * 135 * 8);
-			CHECK(MemoryMiB(traced, { 3840, 2160 }, "Reflections") == 327);
-			CHECK(MemoryBytes(traced, { 16, 16 }, "Reflections") == 256 * 36 + (64 + 16 + 4 + 1) * 16 + 8);
+			CHECK(MemoryBytes(traced, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 36 + picture * 16 + 240 * 135 * 280);
+			CHECK(MemoryMiB(traced, { 3840, 2160 }, "Reflections") == 335);
+			CHECK(MemoryBytes(traced, { 16, 16 }, "Reflections") == 256 * 36 + (64 + 16 + 4 + 1) * 16 + 280);
 		}
 		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
 		// output's size rounded up to 16 pixels and two halvings of it; none below, nor in a view of fewer than 523 rows, whose
