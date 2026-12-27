@@ -1,6 +1,7 @@
 {
-	"Handle": "7282B3789DBE12D6",
+	"Handle": "087ECDB89B157B0E",
 	"ImportSettings": {
+		"Alpha": "Image",
 		"Compression": "Auto",
 		"Filter": "Linear",
 		"FlipGreen": false,

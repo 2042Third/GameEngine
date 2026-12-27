@@ -1,6 +1,7 @@
 {
-	"Handle": "A9054CEE106AA86B",
+	"Handle": "C0EBAC47F98B7EFF",
 	"ImportSettings": {
+		"Alpha": "Image",
 		"Compression": "Auto",
 		"Filter": "Linear",
 		"FlipGreen": false,
