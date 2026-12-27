@@ -81,7 +81,10 @@ namespace Strata
 			const Ray view(camera.GetPosition(), camera.GetForward());
 			if (const std::optional<SceneRayHit> hit = SceneRaycast::Cast(scene, view, camera.GetFar(), ignore, MakeHiddenFilter()))
 				return ToSurface(*hit);
-			return Surface { camera.GetTarget(), glm::vec3(0.0f, 1.0f, 0.0f), false };
+			// Nothing there: the grid is the ground, as for a drop (Place), unless the view is about something far over or under it.
+			const glm::vec3& target = camera.GetTarget();
+			const bool nearGrid = std::abs(target.y) <= camera.GetDistance();
+			return Surface { nearGrid ? glm::vec3(target.x, 0.0f, target.z) : target, glm::vec3(0.0f, 1.0f, 0.0f), false };
 		}
 
 		const char* PlacementSourceToString(PlacementSource source)

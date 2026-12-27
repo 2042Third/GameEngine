@@ -706,8 +706,16 @@ TEST_SUITE("Editor.Placement")
 		const EditorPlacement::Surface under = EditorPlacement::FindPivotSurface(harness.GetScene(), camera);
 		CHECK(under.Hit);
 		CHECK(under.Point.y == doctest::Approx(0.0f).epsilon(1e-3));
-		// Nothing anywhere: the target itself.
+		// Nothing anywhere: the grid, under a target above it (where a drop would land too) and over one below; a view about something far
+		// from the grid keeps its target.
 		Scene empty;
+		EditorCamera low;
+		low.LookAt(glm::vec3(4.0f, 5.0f, 10.0f), glm::vec3(1.0f, 1.5f, -2.0f));
+		const EditorPlacement::Surface grid = EditorPlacement::FindPivotSurface(empty, low);
+		CHECK_FALSE(grid.Hit);
+		CHECK(grid.Point == glm::vec3(low.GetTarget().x, 0.0f, low.GetTarget().z));
+		low.LookAt(glm::vec3(4.0f, 5.0f, 10.0f), glm::vec3(1.0f, -1.5f, -2.0f));
+		CHECK(EditorPlacement::FindPivotSurface(empty, low).Point.y == 0.0f);
 		const EditorPlacement::Surface nothing = EditorPlacement::FindPivotSurface(empty, camera);
 		CHECK_FALSE(nothing.Hit);
 		CHECK(nothing.Point == camera.GetTarget());

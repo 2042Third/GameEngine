@@ -33,7 +33,7 @@ namespace Strata
 		{
 			glm::vec3 Point = glm::vec3(0.0f);
 			glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f);
-			bool Hit = false; // A surface of the scene was found (false: Point is the camera's target)
+			bool Hit = false; // A surface of the scene was found (false: Point is on the grid or the camera's target)
 		};
 
 		// Where an asset placed along a ray landed (Place).
@@ -105,7 +105,8 @@ namespace Strata
 		std::optional<Placement> Place(Scene& scene, const PlacementRequest& request, const AABB& bounds);
 
 		// The surface under the view's pivot (the camera's target, which the view orbits): what a ray straight down from just
-		// above the target hits; else what a ray from the camera through the view's center hits; else the target itself.
+		// above the target hits; else what a ray from the camera through the view's center hits; else the grid under or over the target; else (the
+		// target farther from the grid than from the camera) the target itself.
 		Surface FindPivotSurface(Scene& scene, const EditorCamera& camera, std::span<const Entity> ignore = {});
 
 		// The translation that rests a box (an entity's bounds at its origin, unrotated and unscaled) on the surface: the box
