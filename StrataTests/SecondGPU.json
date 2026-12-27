@@ -79,7 +79,7 @@
 			]
 		},
 		{
-			"Reason": "Beside a plane, screen-space reflections are read through one filtered fetch more. At a texel's center the driver still blends in a trace of its neighbors, where hardware reads the texel alone: 47 of some 5,000 places are one step of a half float off, and the case wants them equal.",
+			"Reason": "The case wants the screen-space reflections beside a plane equal to those of a frame without one, to the bit: 47 of its checks are one step of a half float off here, none on the reference machine. Where the step comes from is not settled: with a load in place of the merge's filtered fetch the pictures still differed.",
 			"Cases": [
 				"GPU.SceneRenderer.PlanarReflections.Composition / The plane owns the pixels it shows whole, and what it leaves goes to screen-space reflections, then to the probes and the sky"
 			]
