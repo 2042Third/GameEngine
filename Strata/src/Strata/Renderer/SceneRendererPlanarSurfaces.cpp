@@ -247,7 +247,11 @@ namespace Strata
 		data.Limits = glm::vec4(finiteIn(component.BlendDistance, 0.0f, reach, 0.0f), finiteIn(component.Thickness, 0.0001f, 1.0e6f, 0.05f),
 			finiteIn(component.MaxRoughness, c_Smoothest, 1.0f, 0.5f), finiteIn(component.Distortion, 0.0f, 10.0f, 1.0f));
 		data.Size = glm::vec4(glm::vec2(reflection.Size), 1.0f / glm::vec2(reflection.Size));
-		data.Shown = glm::vec4(reflection.Fade, reflection.Motion ? 1.0f : 0.0f, static_cast<float>(reflection.BlurredLevels), 0.0f);
+		// All of the levels, whatever MaxRoughness: how wide a lobe a surface reads is not bounded by it (waves too small to see make water
+		// rougher than its material, which its weight goes by), nor by the picture's size where the view is orthographic, and what no
+		// dispatch wrote holds anything.
+		const uint32_t levels = reflection.Blurred ? reflection.Blurred->getDesc().mipLevels : 0;
+		data.Shown = glm::vec4(reflection.Fade, reflection.Motion ? 1.0f : 0.0f, static_cast<float>(levels), 0.0f);
 		// The previous frame as the plane had it: its view of what moved with the plane since.
 		const auto stand = [](const PlanarReflectionOrder::Plane& at)
 		{

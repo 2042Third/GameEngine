@@ -705,12 +705,11 @@ namespace Strata
 		glm::uvec2 Size = glm::uvec2(0);
 		nvrhi::ITexture* Color = nullptr;
 		nvrhi::ITexture* Depth = nullptr;
-		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), BlurredLevels levels of each
-		// from half the picture's size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is.
+		// What rough surfaces read (null when there is no memory for it: they then show the picture sharp), from half the picture's
+		// size on (Effects/PlanarPicture.comp): the light of what belongs to the mirror, and how near it is, in every level they have.
 		// They are written as the frame shows the plane.
 		nvrhi::ITexture* Blurred = nullptr;
 		nvrhi::ITexture* Nearness = nullptr;
-		uint32_t BlurredLevels = 0;
 		// Where the picture has motion vectors, how far each texel's surface moved in it since the previous frame (UV units, as the
 		// velocity target); null otherwise. PreviousPlane is where the plane was then.
 		nvrhi::ITexture* Motion = nullptr;

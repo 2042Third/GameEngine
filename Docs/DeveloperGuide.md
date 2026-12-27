@@ -12062,7 +12062,9 @@ samples}` and `viewport.comparePathTraced` are its only users.
   (`PlanarReflection::Nearness`: 1 on the plane, 0 for the sky; the means of its sixth and seventh powers and of itself), both with the share of the
   texel that counts. The sixth power lets a near thing count before a far one, and the seventh tells its nearness from its share of the place
   (`GetWideNearness`). Where a ray's wide place holds near and far things the ray looks at the near ones first, and at the far ones as far as the picture
-  shows nothing near there and nothing near hides them: a box in a wide lake so leaves no rectangle of its own on the water behind it. As many levels are written as `MaxRoughness` can read. Under half a texel of blur one
+  shows nothing near there and nothing near hides them: a box in a wide lake so leaves no rectangle of its own on the water behind it. Every level the textures have is written each frame, whatever `MaxRoughness`:
+  what a surface reads is not bounded by it (`GetMaterialRoughness` leaves the waves water cannot show out of its weight, and a lobe in an orthographic
+  view reaches as far as the scene does), and a level nobody wrote holds what the memory held before. Under half a texel of blur one
   sharp read is all. Against the integral of the microfacets over a hard edge the error is at most 0.055 (rms, of 1) up to roughness 0.35;
   against a path-traced picture a lit streak is within about a tenth of its peak and the contrast of slats within 0.07 up to 0.4.
 - **The mirror's own surface occludes** what stands on it, though the mirrored view leaves it out: `AODenoise`'s form for views with a clip
