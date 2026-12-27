@@ -41,18 +41,37 @@ namespace Strata::Tests
 		GatedJobSystem& operator=(const GatedJobSystem&) = delete;
 	};
 
+	// How long a gate waits for the threads it holds.
+	constexpr std::chrono::milliseconds c_GatePatience = std::chrono::seconds(60);
+
+	// What a gate shares with the jobs that hold its threads. The jobs keep it alive: a gate whose threads did not come in time is gone
+	// before its jobs run, and one that then looked for the opened gate in its place would hold its thread, and the process, for ever.
+	struct GateState
+	{
+		std::atomic<uint32_t> Started = 0;
+		std::atomic<bool> Open = false;
+
+		void Hold()
+		{
+			Started.fetch_add(1);
+			while (!Open.load())
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+	};
+
 	class BackgroundGate
 	{
 	public:
-		BackgroundGate()
+		// The background thread runs below the normal priority: on a machine whose processors are all busy it may take seconds to come.
+		explicit BackgroundGate(std::chrono::milliseconds patience = c_GatePatience)
 		{
-			m_Job = JobSystem::Submit([this]()
+			m_Job = JobSystem::Submit([state = m_State]() { state->Hold(); }, JobPriority::Background);
+			if (!WaitUntil([this]() { return m_State->Started.load() == 1; }, patience))
 			{
-				m_Started.store(true);
-				while (!m_Open.load())
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
-			}, JobPriority::Background);
-			REQUIRE(WaitUntil([this]() { return m_Started.load(); }));
+				// The job may still come: it finds the gate open.
+				m_State->Open.store(true);
+				FAIL("The background thread did not take the gate's job in time");
+			}
 		}
 
 		~BackgroundGate()
@@ -65,30 +84,26 @@ namespace Strata::Tests
 
 		void Open()
 		{
-			m_Open.store(true);
+			m_State->Open.store(true);
 			m_Job.Wait();
 		}
 	private:
-		std::atomic<bool> m_Started = false;
-		std::atomic<bool> m_Open = false;
+		Ref<GateState> m_State = CreateRef<GateState>();
 		JobHandle m_Job;
 	};
 
 	class IOGate
 	{
 	public:
-		IOGate()
+		explicit IOGate(std::chrono::milliseconds patience = c_GatePatience)
 		{
 			for (JobHandle& job : m_Jobs)
+				job = JobSystem::SubmitIO([state = m_State]() { state->Hold(); });
+			if (!WaitUntil([this]() { return m_State->Started.load() == c_GatedIOThreads; }, patience))
 			{
-				job = JobSystem::SubmitIO([this]()
-				{
-					m_Started.fetch_add(1);
-					while (!m_Open.load())
-						std::this_thread::sleep_for(std::chrono::milliseconds(1));
-				});
+				m_State->Open.store(true);
+				FAIL("The I/O threads did not take the gate's jobs in time");
 			}
-			REQUIRE(WaitUntil([this]() { return m_Started.load() == c_GatedIOThreads; }));
 		}
 
 		~IOGate()
@@ -101,13 +116,12 @@ namespace Strata::Tests
 
 		void Open()
 		{
-			m_Open.store(true);
+			m_State->Open.store(true);
 			for (JobHandle& job : m_Jobs)
 				job.Wait();
 		}
 	private:
-		std::atomic<uint32_t> m_Started = 0;
-		std::atomic<bool> m_Open = false;
+		Ref<GateState> m_State = CreateRef<GateState>();
 		std::array<JobHandle, c_GatedIOThreads> m_Jobs;
 	};
 
