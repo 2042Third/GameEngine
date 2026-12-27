@@ -159,7 +159,7 @@ editor started with `--no-gpu` (use `--headless`):
   succeeds when one runs out: check `complete` (true when the picture lacks nothing), else `incomplete` lists the JSON
   pointers of the fields that say what it lacks (`"/pendingAssets"`, `"/preExposureSettled"`, `"/temporalFrames"`,
   `"/previewLighting"`, `"/notice"`, ...). `renderer: {...}` switches techniques for that one picture to show what they
-  do (`SpecularAntiAliasing`, `SpecularEnergyCompensation`, `DitherOutput`, `HorizonFade`, `SpatialReflectionResolve`,
+  do (`SpecularAntiAliasing`, `SpecularEnergyCompensation`, `DitherOutput`, `HorizonFade`, `HorizonCut`, `SpatialReflectionResolve`,
   `AmbientOcclusionDepthLevels`, `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
   booleans; `GlobalIlluminationBounceGain` 0 for one bounce; `FXAASubpixel` 0.25 or 0.75); the editor's views and the game
   never draw with them, and the result's `renderer` echoes them. Automatic exposure meters each capture alone, so a switch

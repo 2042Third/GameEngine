@@ -140,6 +140,19 @@ float3 GetFrameReflectingNormal(float3 normal, float3 vertexNormal, float3 view)
 	return GetReflectingNormal(normal, vertexNormal, view);
 }
 
+ImageLobe GetFrameImageLobe(float3 reflected, float3 normal, float3 vertexNormal, float roughness)
+{
+	if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_CUT) != 0u)
+	{
+		ImageLobe lobe;
+		lobe.Direction = reflected;
+		lobe.Roughness = roughness;
+		return lobe;
+	}
+	// Without the normals turned back a reflection may lie under the face: it shows what is there.
+	return GetImageLobe(reflected, normal, (u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) != 0u ? normal : vertexNormal, roughness);
+}
+
 // The views whose values are not light (occlusion, albedo, the clusters' lights): written unexposed, without fog or what glass
 // transmits.
 bool IsLightingValueView(uint view)
@@ -196,16 +209,16 @@ float3 LightSurface(SurfaceData surface, ClearcoatData coat, float diffuseWeight
 	return light;
 }
 
-// The specular light arriving along `reflected` at a surface of `roughness` (the clear coat's): the reflection probes' whose
+// The specular light arriving at a surface through `lobe` (the clear coat's): the reflection probes' whose
 // boxes hold it, and the sky's (prefiltered) where they leave room, or without a sky the constant ambient as a uniform sky.
-float3 SampleSpecularLight(float3 relativePosition, float3 normal, float3 reflected, float roughness, bool environment)
+float3 SampleSpecularLight(float3 relativePosition, float3 normal, ImageLobe lobe, bool environment)
 {
 	ProbeLight probes;
 	probes.Radiance = float3(0.0);
 	probes.Weight = 0.0;
 	if (u_ProbeCounts.x > 0u)
-		probes = EvaluateReflectionProbes(relativePosition, normal, reflected, roughness);
-	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(reflected), roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
+		probes = EvaluateReflectionProbes(relativePosition, normal, lobe.Direction, lobe.Roughness);
+	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction), lobe.Roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
 	return probes.Radiance + sky * (1.0 - probes.Weight);
 }
 
@@ -235,7 +248,7 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	inputs.DiffuseOcclusionColor = diffuseOcclusionColor;
 	inputs.DiffuseWeight = diffuseWeight;
 	inputs.GeometricNormal = geometricNormal;
-	inputs.Reflected = reflect(-surface.View, surface.SpecularNormal);
+	ImageLobe lobe = GetFrameImageLobe(reflect(-surface.View, surface.SpecularNormal), surface.SpecularNormal, geometricNormal, surface.Roughness);
 	// Image-based lighting: diffuse irradiance plus split-sum specular (prefiltered radiance x environment BRDF, compensated
 	// for multiple scattering); diffuse gets what specular leaves.
 	inputs.SpecularColor = (f0 * dfg.x + dfg.y) * surface.SpecularEnergy;
@@ -245,7 +258,7 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	inputs.Probes.Radiance = float3(0.0);
 	inputs.Probes.Weight = 0.0;
 	if (u_ProbeCounts.x > 0u)
-		inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, inputs.Reflected, surface.Roughness);
+		inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, lobe.Direction, lobe.Roughness);
 	inputs.Sky = 1.0 - inputs.Probes.Weight;
 	// Screen-space reflections replace the probes' and the sky's specular light by their confidence.
 	inputs.ScreenReflection = float4(0.0);
@@ -262,8 +275,8 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	if (inputs.Environment)
 	{
 		inputs.SkyIrradiance = u_IrradianceMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(surface.Normal), 0.0).rgb;
-		inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(inputs.Reflected),
-			surface.Roughness * u_Frame.EnvironmentParams.z).rgb;
+		inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction),
+			lobe.Roughness * u_Frame.EnvironmentParams.z).rgb;
 	}
 	// Strata 0.7.0's branch order: probes first, then screen-space reflections, then the sky, else the constant ambient.
 	inputs.Form = inputs.Probes.Weight > 0.0 ? ST_INDIRECT_PROBES : inputs.ScreenReflection.a > 0.0 ? ST_INDIRECT_SCREEN
@@ -523,8 +536,8 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 		// The coat reflects the probes', the sky's or the ambient light by its prefiltered Fresnel (split sum, as the base), and
 		// the light under it, the base's and the emission, loses what it reflects.
 		float coatReflectance = coat.Strength * (c_ClearcoatF0 * coatDFG.x + coatDFG.y) * coat.SpecularEnergy;
-		float3 coatReflected = reflect(-surface.View, coat.Normal);
-		float3 coatRadiance = SampleSpecularLight(surface.Position, coat.Normal, coatReflected, coat.Roughness, indirectInputs.Environment);
+		ImageLobe coatLobe = GetFrameImageLobe(reflect(-surface.View, coat.Normal), coat.Normal, surface.VertexNormal, coat.Roughness);
+		float3 coatRadiance = SampleSpecularLight(surface.Position, coat.Normal, coatLobe, indirectInputs.Environment);
 		float coatOcclusion = clamp(pow(coatNoV + diffuseOcclusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + diffuseOcclusion, 0.0, 1.0);
 		if (lightingView == ST_LIGHTING_VIEW_DIFFUSE)
 			indirect = indirect * (1.0 - coatReflectance);

@@ -3979,6 +3979,7 @@ namespace Strata
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.
 		frame.CaptureSwitches = glm::uvec4((m_Specification.SpecularEnergyCompensation ? 0u : RenderData::c_CaptureNoSpecularEnergy)
 			| (m_Specification.HorizonFade ? 0u : RenderData::c_CaptureNoHorizonFade)
+			| (m_Specification.HorizonCut ? 0u : RenderData::c_CaptureNoHorizonCut)
 			| (options.LightSources ? 0u : RenderData::c_CaptureNoLightFaces), 0u, 0u, 0u);
 		frame.ClipPlane = m_ClipPlane.value_or(glm::vec4(0.0f));
 

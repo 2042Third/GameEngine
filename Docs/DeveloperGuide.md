@@ -6705,7 +6705,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `CaptureRendererSwitches` in `ViewportRenderer.h`) turn techniques on or off for one picture, to show what they do:
   `SceneRendererSpecification`'s `FadeLevelsOfDetail`, `GPUDriven` (false: the CPU path), `BatchAcrossMaterials`,
   `TextureStreaming`, `SpecularAntiAliasing`, `VisibilityFeedback`, `OcclusionCulling`, `DitherOutput`, and the capture-only
-  fields `SpecularEnergyCompensation`, `HorizonFade`, `SpatialReflectionResolve` (false: the forward pass reads each pixel's
+  fields `SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut` (false: image light is read as if nothing lay under the horizon),
+  `SpatialReflectionResolve` (false: the forward pass reads each pixel's
   traced reflection, copied over the resolved target), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
   occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
@@ -8627,9 +8628,9 @@ lights, Post Process and the sky), and never a resolution below the output's.
   from the table fetch the surface setup of `ShadeLitSurface` makes, and multiplies direct light's specular term
   (`EvaluateLightWeighted`, `EvaluateClearcoat`), image light's split sum (`IndirectInputs::SpecularColor`), the coat's
   reflectance, and what glass reflects in `TransmitLight` (what passes through is what it does not reflect); the forward pass
-  reads it through `GetFrameSpecularEnergy`, as `GetReflectingNormal` through `GetFrameReflectingNormal`, which return 1
-  and the map's own normal where a capture turned them off (`SceneRendererSpecification::SpecularEnergyCompensation`, `HorizonFade`: the bits of
-  `FrameConstants::CaptureSwitches`, 0 in every other frame, a uniform branch). Image light's
+  reads it through `GetFrameSpecularEnergy`, as `GetReflectingNormal` through `GetFrameReflectingNormal` and `GetImageLobe`
+  through `GetFrameImageLobe`, which return 1, the map's own normal and the mirror direction where a capture turned them off
+  (`SceneRendererSpecification::SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut`: the bits of `FrameConstants::CaptureSwitches`, 0 in every other frame, a uniform branch). Image light's
   diffuse keeps `1 - SpecularColor` (diffuse gets what specular leaves); direct light's keeps `1 - F`, as the compensation
   adds under 0.5% to a dielectric's reflection. A white metal in a white furnace reflects the whole sky at every roughness
   (0.31 of it at roughness 1 before; `GPU.SceneRenderer.Lighting`'s furnace cases): check every shading change with them,
@@ -8720,8 +8721,18 @@ lights, Post Process and the sky), and never a resolution below the output's.
   or take a rounding, so whoever starts a ray from the target lifts it off the surface (`BeginScreenRay`'s `c_LowestScreenRise`,
   `c_LowestReflection`) instead of asking whether it points in or out: half of them would be refused, pixel by pixel. The screen's
   march also passes over the ground such a ray runs along (`IsRayGround`): a pixel holds one depth, so the ray seems to sink into it.
+- **Image light stops at the horizon** (`PBR.slang`'s `GetImageLobe`): the prefiltered cubes are blurred round every direction
+  alike, as if the surface faced it (the split sum's N = V = R). At a flat angle up to half of that blur lies under the surface,
+  where its lobe cannot reach, and the BRDF table already counts only what is over it: a rough wet ground showed the
+  sky's own ground, or a probe's picture of the yard, instead of more sky, at half its light and brown. So the sky and the
+  probes are looked up in a raised direction (the middle of what the bump's plane and the face's leave of the lobe) and at a smaller
+  roughness (its width). The three constants are fitted to the lobe's integral over six skies that change with the height: the
+  mean error is 0.12 where it was 0.21, and a sky over black ground is read to within 0.18 where it was 0.50; what is left
+  comes from a round blur standing for a long lobe. Straight on, for a mirror and under an even sky nothing changes. The forward pass's base and
+  coat and `ShadeHit` use it; screen-space and traced rays keep the mirror direction and cut their lobes themselves. A new reader of
+  the prefiltered cubes for a surface's specular light goes through it (`GPUSceneFlatAngleTests.cpp`).
 - **The indirect light's seam** (`Include/IndirectLight.slang`): the forward pass fills `IndirectInputs` once per pixel
-  (`GetIndirectInputs` in `Scene/Forward.frag.slang`: the split sum's reflectance, the reflected direction, the geometric
+  (`GetIndirectInputs` in `Scene/Forward.frag.slang`: the split sum's reflectance, the geometric
   normal, the occlusions, the probes, the screen-space reflection, the sky's share and its two cube reads), and the base's
   indirect light is `ComposeIndirect(GatherIndirectDiffuse, GatherIndirectSpecular)`, keeping 0.7.0's four forms
   (`ST_INDIRECT_PROBES`, `SCREEN`, `SKY`, `AMBIENT`) bit for bit; the clear coat follows. Streams add fields at the end of

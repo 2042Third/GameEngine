@@ -19,7 +19,6 @@ struct IndirectInputs
 	uint Form;                    // ST_INDIRECT_*
 	bool Environment;             // EnvironmentParams.w > 0: the sky's image light; else the constant ambient
 	float3 SpecularColor;         // The split sum's reflectance, f0 dfg.x + dfg.y, compensated for multiple scattering
-	float3 Reflected;             // The view reflected about the shading normal
 	float3 GeometricNormal;       // The primitive's normal, facing the viewer
 	float DiffuseOcclusion;       // Material occlusion x screen-space occlusion
 	float3 DiffuseOcclusionColor; // With the multi-bounce of AOParams.y
@@ -28,7 +27,7 @@ struct IndirectInputs
 	float4 ScreenReflection;      // rgb the reflected luminance x confidence, unexposed; a the confidence (0: none)
 	float Sky;                    // 1 - Probes.Weight: the sky's (or the constant ambient's) share
 	float3 SkyIrradiance;         // The sky's irradiance at the shading normal (0 without the environment)
-	float3 SkyRadiance;           // The sky's prefiltered radiance along Reflected at the surface's roughness (0 without)
+	float3 SkyRadiance;           // The sky's prefiltered radiance over the surface (PBR.slang's GetImageLobe; 0 without)
 	float DiffuseWeight;          // The share of its diffuse light the surface scatters (glass: 1 - transmission)
 	float ScreenReflectionOcclusion; // From the material's occlusion alone (Lagarde): what screen-space reflections keep
 	// Global illumination joined (ReflectionParams.y; Include/GIField.slang): the field's weight at the surface (0 outside it, in

@@ -128,8 +128,8 @@ namespace Strata
 			// (the scene asked, the field is used: b3 and SRV 35), z: the scene's GI intensity (0 to 4); w: the alpha^2 the
 			// directional light's disk adds to its highlight's lobe (GetSunLobeAlpha2; 0 without a directional light).
 			glm::vec4 ReflectionParams;
-			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation and
-			// HorizonFade) and a mirrored view leaves out (SceneRenderOptions::LightSources); 0 in every other frame
+			// x: what a capture turned off (c_Capture* bits: SceneRendererSpecification's SpecularEnergyCompensation,
+			// HorizonFade and HorizonCut) and a mirrored view leaves out (SceneRenderOptions::LightSources); 0 in every other frame
 			glm::uvec4 CaptureSwitches;
 			// The plane a mirrored view starts at (SceneRenderOptions::ClipPlane), camera-relative: xyz its unit normal, w the camera's
 			// signed distance from it. The ST_CLIP_PLANE vertex shaders cut at it and the outdoor air begins at it
@@ -141,6 +141,7 @@ namespace Strata
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;
 		constexpr uint32_t c_CaptureNoLightFaces = 4u;
+		constexpr uint32_t c_CaptureNoHorizonCut = 8u;
 
 		// The alpha^2 the forward pass adds to a directional light's specular lobe for its disk (ReflectionParams.w): a disk of
 		// angular diameter `degrees` spans the half maximum of a GGX lobe of alpha tan(radius) / c_LobeHalfMaximum (the reflected

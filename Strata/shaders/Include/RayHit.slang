@@ -500,13 +500,13 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			: float3(surface.Occlusion);
 		inputs.DiffuseWeight = diffuseWeight;
 		inputs.GeometricNormal = hit.VertexNormal;
-		inputs.Reflected = reflect(-surface.View, surface.SpecularNormal);
+		ImageLobe lobe = GetImageLobe(reflect(-surface.View, surface.SpecularNormal), surface.SpecularNormal, surface.VertexNormal, surface.Roughness);
 		inputs.SpecularColor = (surface.F0 * dfg.x + dfg.y) * surface.SpecularEnergy;
 		inputs.Probes.Irradiance = float3(0.0);
 		inputs.Probes.Radiance = float3(0.0);
 		inputs.Probes.Weight = 0.0;
 		if (u_ProbeCounts.x > 0u)
-			inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, inputs.Reflected, surface.Roughness);
+			inputs.Probes = EvaluateReflectionProbes(surface.Position, surface.Normal, lobe.Direction, lobe.Roughness);
 		inputs.Sky = 1.0 - inputs.Probes.Weight;
 		inputs.ScreenReflection = float4(0.0);
 		inputs.ScreenReflectionOcclusion = 1.0;
@@ -516,8 +516,8 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 		if (inputs.Environment)
 		{
 			inputs.SkyIrradiance = u_IrradianceMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(surface.Normal), 0.0).rgb;
-			inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(inputs.Reflected),
-				surface.Roughness * u_Frame.EnvironmentParams.z).rgb;
+			inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction),
+				lobe.Roughness * u_Frame.EnvironmentParams.z).rgb;
 		}
 		inputs.Form = inputs.Probes.Weight > 0.0 ? ST_INDIRECT_PROBES : inputs.Environment ? ST_INDIRECT_SKY : ST_INDIRECT_AMBIENT;
 		inputs.SpecularOcclusion = inputs.Form == ST_INDIRECT_AMBIENT ? 1.0
@@ -551,15 +551,15 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			indirect *= 1.0 - coatReflectance;
 			if (specularWeight > 0.0)
 			{
-				float3 coatReflected = reflect(-surface.View, coat.Normal);
+				ImageLobe coatLobe = GetImageLobe(reflect(-surface.View, coat.Normal), coat.Normal, surface.VertexNormal, coat.Roughness);
 				ProbeLight probes;
 				probes.Irradiance = float3(0.0);
 				probes.Radiance = float3(0.0);
 				probes.Weight = 0.0;
 				if (u_ProbeCounts.x > 0u)
-					probes = EvaluateReflectionProbes(surface.Position, coat.Normal, coatReflected, coat.Roughness);
+					probes = EvaluateReflectionProbes(surface.Position, coat.Normal, coatLobe.Direction, coatLobe.Roughness);
 				float coatOcclusion = clamp(pow(coatNoV + surface.Occlusion, exp2(-16.0 * coat.Roughness - 1.0)) - 1.0 + surface.Occlusion, 0.0, 1.0);
-				indirect += (probes.Radiance + GetSkyRadiance(coatReflected, coat.Roughness) * (1.0 - probes.Weight)) * coatReflectance * coatOcclusion;
+				indirect += (probes.Radiance + GetSkyRadiance(coatLobe.Direction, coatLobe.Roughness) * (1.0 - probes.Weight)) * coatReflectance * coatOcclusion;
 			}
 		}
 		color += indirect;

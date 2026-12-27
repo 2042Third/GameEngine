@@ -306,12 +306,14 @@ namespace Strata
 		// renderer keeps them on, and its frames are as without them, to the bit. SpecularEnergyCompensation: the forward pass
 		// scales specular light by GetSpecularEnergy (Include/PBR.slang), which restores what single scattering loses on rough
 		// surfaces; off, the specular light is the single-scattering lobe's. HorizonFade: normals a normal map turns so far that
-		// they would reflect what lies under the surface are turned back (GetReflectingNormal); off, they are not. Both reach the
+		// they would reflect what lies under the surface are turned back (GetReflectingNormal); off, they are not. HorizonCut: image light
+		// is read from where a lobe reaches over its surface (GetImageLobe); off, as wide round the mirror direction as the cubes are blurred. The three reach the
 		// forward pass as FrameConstants::CaptureSwitches bits (a uniform branch, nothing while 0). SpatialReflectionResolve: the
 		// spatial screen-space reflections' 5x5 resolve (Effects/ReflectionResolve.comp); off, the forward pass reads each pixel's
 		// traced reflection as the march found it.
 		bool SpecularEnergyCompensation = true;
 		bool HorizonFade = true;
+		bool HorizonCut = true;
 		bool SpatialReflectionResolve = true;
 		// FXAA's sub-pixel aliasing removal: 0.25, or 0.75 (PostProcess/FXAAWideSubpixel.frag, a variant compiled with it:
 		// the default's shader is unchanged); other values draw at 0.25. Only captures change it.
