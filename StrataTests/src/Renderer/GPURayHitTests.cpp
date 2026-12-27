@@ -520,6 +520,45 @@ TEST_SUITE("GPU.SceneRenderer.RayTracing")
 		}
 	}
 
+	TEST_CASE("A lamp behind the face takes no place among the few a hit is lit by")
+	{
+		// The normal map leans every normal toward a bright lamp under the floor's plane. It lights nothing (GetBumpShare), and the dimmer
+		// one above does, also where a hit is lit by one lamp only.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.0f);
+		std::vector<uint8_t> leaning;
+		for (uint32_t texel = 0; texel < 4; texel++)
+			AppendPixel(leaning, 218, 128, 218, 255);
+		MaterialProperties floor;
+		floor.Roughness = 0.8f;
+		floor.NormalMap = assets.AddTexture(2, 2, leaning, TextureFormat::RGBA8);
+		AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(floor), glm::vec3(0.0f), "Floor").GetComponent<TransformComponent>().Scale = glm::vec3(4.0f);
+		AddPointLight(scene, glm::vec3(2.0f, -0.2f, 0.0f), glm::vec3(1.0f), 5000.0f, 10.0f);
+		AddPointLight(scene, glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f), 500.0f, 10.0f);
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_RayImageSize, c_RayImageSize);
+		const glm::vec3 eye(0.1f, 1.5f, 0.2f);
+		std::vector<RenderData::RayQueryInput> rays;
+		for (const uint32_t lamps : { 1u, 2u })
+		{
+			RenderData::RayQueryInput ray = MakeQuery(glm::vec3(0.0f), -eye);
+			ray.MaxLamps = lamps;
+			rays.push_back(ray);
+		}
+		const std::vector<RenderData::RayQueryResult> hits = Trace(gpu, renderer, scene, LookAt(eye, glm::vec3(0.0f)), rays);
+		REQUIRE(hits[0].IsHit());
+		INFO(ToText(hits[0].Radiance), ToText(hits[1].Radiance));
+		CHECK(hits[1].Radiance.g > 1.0f);
+		CHECK(hits[0].Radiance == hits[1].Radiance);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A hit is lit by the shares its caller asks for, with the shadows it asks for")
 	{
 		GPUContext gpu;

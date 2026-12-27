@@ -75,7 +75,7 @@ float GetPathLampWeight(PathHit hit, LightRecord record)
 {
 	if (!IsRectLamp(record))
 		return GetLargest(ShadeUnhiddenLamp(hit.Blurred, record));
-	return GetLargest(ShadeUnhiddenLamp(hit.Exact, record)) + 0.01 * GetRayLightWeight(record, hit.Surface.Position, hit.Surface.Normal, false);
+	return GetLargest(ShadeUnhiddenLamp(hit.Exact, record)) + 0.01 * GetRayLightWeight(record, hit.Exact.Surface, false);
 }
 
 // The weight two ways of finding the same light have in their sum: the first's (the power heuristic).

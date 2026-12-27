@@ -259,9 +259,11 @@ AreaLight LoadRayAreaLight(LightRecord record)
 	return LoadAreaLight(LoadRayLight(record), shape);
 }
 
-// How much a light sends to a point facing `normal` (0: nothing), to rank the lights of a cell there.
-float GetRayLightWeight(LightRecord record, float3 position, float3 normal, bool coated)
+// How much a light sends to a hit's surface (0: nothing), to rank the lights of a cell there: what stands behind the face lights none of its bumps
+// (GetBumpShare), and of the others the lobe that faces the light more counts.
+float GetRayLightWeight(LightRecord record, SurfaceData surface, bool coated)
 {
+	float3 position = surface.Position;
 	LightData light = LoadRayLight(record);
 	float strength = max(light.Color.r, max(light.Color.g, light.Color.b));
 	if (uint(light.DirectionType.w) >= ST_LIGHT_RECT)
@@ -280,7 +282,9 @@ float GetRayLightWeight(LightRecord record, float3 position, float3 normal, bool
 	float attenuation = DistanceAttenuation(distanceSquared, light.Color.w);
 	if (uint(light.DirectionType.w) == ST_LIGHT_SPOT)
 		attenuation *= SpotAttenuation(-toLight, light.DirectionType.xyz, light.SpotAngles.x, light.SpotAngles.y);
-	float facing = dot(normal, toLight) / sqrt(max(distanceSquared, 1e-8));
+	if (dot(surface.VertexNormal, toLight) <= 0.0)
+		return 0.0;
+	float facing = max(dot(surface.Normal, toLight), dot(surface.SpecularNormal, toLight)) / sqrt(max(distanceSquared, 1e-8));
 	return strength * attenuation * (coated ? 1.0 : max(facing, 0.0));
 }
 
@@ -460,7 +464,7 @@ float3 ShadeHit(HitSurface hit, HitLighting lighting)
 			uint index = u_RayLightGrid[list + entry];
 			if (index == ST_RAY_NO_LIGHT)
 				break;
-			float weight = GetRayLightWeight(u_RayLightRecords[index], hit.Position, hit.Normal, coat.Strength > 0.0);
+			float weight = GetRayLightWeight(u_RayLightRecords[index], surface, coat.Strength > 0.0);
 			if (weight > 0.0)
 			{
 				lamps[found] = index;
