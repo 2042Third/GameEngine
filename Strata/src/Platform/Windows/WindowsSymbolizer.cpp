@@ -5,11 +5,13 @@
 
 #include <Windows.h>
 #include <DbgHelp.h>
+#include <TlHelp32.h>
 
 #include <algorithm>
 #include <cctype>
 #include <mutex>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata::Symbolizer
@@ -61,6 +63,40 @@ namespace Strata::Symbolizer
 			}
 			return name;
 		}
+
+		constexpr size_t c_MaxThreadFrames = 64;
+
+#if defined(_M_X64)
+		// The addresses of a stopped thread's calls, by the unwind information of the code it is in. Allocates nothing: the
+		// thread may hold the heap's lock.
+		size_t WalkStack(CONTEXT context, uint64_t (&addresses)[c_MaxThreadFrames])
+		{
+			size_t count = 0;
+			while (count < c_MaxThreadFrames && context.Rip != 0)
+			{
+				addresses[count++] = context.Rip;
+				DWORD64 imageBase = 0;
+				if (PRUNTIME_FUNCTION function = RtlLookupFunctionEntry(context.Rip, &imageBase, nullptr))
+				{
+					void* handlerData = nullptr;
+					DWORD64 establisherFrame = 0;
+					RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, context.Rip, function, &context, &handlerData, &establisherFrame, nullptr);
+				}
+				else
+				{
+					// A leaf function without unwind information: its caller's address is on top of the stack, which may not be
+					// readable where the thread's stack pointer is none (it just began).
+					SIZE_T read = 0;
+					DWORD64 returnAddress = 0;
+					if (!ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(context.Rsp), &returnAddress, sizeof(returnAddress), &read))
+						break;
+					context.Rip = returnAddress;
+					context.Rsp += sizeof(returnAddress);
+				}
+			}
+			return count;
+		}
+#endif
 
 		// A SYMBOL_INFOW with room for the longest name DbgHelp returns.
 		struct SymbolBuffer
@@ -196,6 +232,49 @@ namespace Strata::Symbolizer
 		for (uint64_t base : loadedBases)
 			SymUnloadModule64(session, base);
 		SymCleanup(session);
+	}
+
+	std::vector<ThreadStack> CaptureThreadStacks()
+	{
+		std::vector<ThreadStack> stacks;
+#if defined(_M_X64)
+		const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+		if (snapshot == INVALID_HANDLE_VALUE)
+			return stacks;
+		THREADENTRY32 entry = {};
+		entry.dwSize = sizeof(entry);
+		for (BOOL found = Thread32First(snapshot, &entry); found; found = Thread32Next(snapshot, &entry))
+		{
+			if (entry.th32OwnerProcessID != GetCurrentProcessId() || entry.th32ThreadID == GetCurrentThreadId())
+				continue;
+			const HANDLE thread = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, entry.th32ThreadID);
+			if (!thread)
+				continue; // It ended meanwhile
+			ThreadStack stack;
+			stack.ThreadID = entry.th32ThreadID;
+			PWSTR name = nullptr;
+			if (SUCCEEDED(GetThreadDescription(thread, &name)))
+			{
+				stack.Name = FromWide(name);
+				LocalFree(name);
+			}
+			uint64_t addresses[c_MaxThreadFrames] = {};
+			size_t count = 0;
+			if (SuspendThread(thread) != static_cast<DWORD>(-1))
+			{
+				alignas(16) CONTEXT context = {};
+				context.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+				if (GetThreadContext(thread, &context))
+					count = WalkStack(context, addresses);
+				ResumeThread(thread);
+			}
+			CloseHandle(thread);
+			stack.Addresses.assign(addresses, addresses + count);
+			stacks.push_back(std::move(stack));
+		}
+		CloseHandle(snapshot);
+#endif
+		return stacks;
 	}
 
 }

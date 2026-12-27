@@ -124,4 +124,9 @@ namespace Strata::Symbolizer
 #endif
 	}
 
+	std::vector<ThreadStack> CaptureThreadStacks()
+	{
+		return {};
+	}
+
 }

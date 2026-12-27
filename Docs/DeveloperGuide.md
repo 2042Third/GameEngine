@@ -1072,6 +1072,12 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   test that looks at a scene load under way holds its read there (`Tests::SceneReadGate`), since a starved main thread
   may find it finished at its next update; and file times are not assumed to survive a copy (a copied file gets the
   current time on POSIX).
+- A test that holds a job back (a gate) shares the gate's state with the job (`Tests::BackgroundGate`): a failed `REQUIRE`
+  ends the case and its variables while the job still waits, and a job that reads a gate which is gone waits for ever, with the
+  process that joins it. It opens the gate before it fails.
+- **A run that hangs says where**: with `STRATA_TEST_STACKS_AFTER=<seconds>` StrataTests, still running that long after it began,
+  writes the test case it is in, every other thread's stack (Windows x64; `Symbolizer::CaptureThreadStacks`) and what doctest had
+  to say, once, and goes on. CI sets it a minute below CTest's limit.
 - Tests follow the transform contract (see [Architecture rules](../AGENTS.md#architecture-rules)): a direct write to a
   `TransformComponent` after the scene was updated is followed by `MarkModified<TransformComponent>()` (or
   `Scene::MarkTransformChanged` when the test is about listeners not being signaled), otherwise Debug runs assert.
