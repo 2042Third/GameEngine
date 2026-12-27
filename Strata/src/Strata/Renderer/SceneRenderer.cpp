@@ -4243,6 +4243,10 @@ namespace Strata
 		commandList->clearTextureFloat(m_NormalTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		if (m_EntityIDTexture)
 			commandList->clearTextureUInt(m_EntityIDTexture, nvrhi::AllSubresources, 0);
+		// What memory held before would reach the picture where nothing is drawn: passes read their pixel's neighbors, past an
+		// object's outline too (ReflectionGather.comp).
+		if (IsSurfaceFrame())
+			commandList->clearTextureFloat(m_SurfaceTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		if (m_MotionFrame)
 			commandList->clearTextureFloat(m_VelocityTexture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		// The clear color is a luminance too: pre-exposed like everything drawn over it.

@@ -126,13 +126,10 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 
 #ifdef ST_SSR_LIGHT_SURFACES
 // How many of the four texels a gather at `uv` reads show a light surface (the surface target's metallic factor
-// c_SurfaceLightMarker): a hit whose color's fetches blend one sends no light. Only drawn texels count: the surface target is
-// not cleared, so where nothing was drawn (the depth buffer's 0) it holds nothing meaningful.
+// c_SurfaceLightMarker): a hit whose color's fetches blend one sends no light. Where nothing is drawn the target holds 0.
 float CountLightSurfaceTexels(float2 uv)
 {
-	float4 marked = step(u_Surface.GatherAlpha(u_LinearClampSampler, uv), float4(-0.5));
-	float4 drawn = step(float4(1.0e-7), u_Depth.GatherRed(u_LinearClampSampler, uv));
-	return dot(marked, drawn);
+	return dot(step(u_Surface.GatherAlpha(u_LinearClampSampler, uv), float4(-0.5)), float4(1.0));
 }
 #endif
 

@@ -11209,7 +11209,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   pipelines with `PipelineKey::Surface`, after the velocity target) also writes the surface target: RGBA16F at full
   resolution, the normal-mapped view-space normal (octahedral; `GetShadingNormal` of `Include/MaterialTextures.slang`, as
   the forward pass shades it), the roughness and the metallic factor, the maps sampled before any discard; unlit surfaces
-  write roughness 1. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the probes' conversions) then
+  write roughness 1. It is cleared to 0 first: passes read a pixel's neighbors past an object's outline too, and what the memory held there
+  made single pixels of identical renders differ. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the probes' conversions) then
   traces at half resolution, each texel from one pixel of its 2x2 block (another each frame): the view reflected about
   that normal, cut where it leaves the screen, passes the far plane or (toward the camera) nears the near plane, is
   marched in screen space, where UV and depth change linearly along it, in 24 steps closer together near its start

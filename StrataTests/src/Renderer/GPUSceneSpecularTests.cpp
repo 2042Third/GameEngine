@@ -258,6 +258,37 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The surface target holds nothing where nothing is drawn, whatever was there before")
+	{
+		// What a pixel's neighbors hold past an object's outline is read (a traced reflection's curvature): it may not be the memory's.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadMeshes(assets);
+		Scene scene;
+		AddNeutralPostProcess(scene).ScreenSpaceReflections = true;
+		MaterialProperties metal;
+		metal.Metallic = 1.0f;
+		metal.Roughness = 0.4f;
+		AddMesh(scene, BuiltinAssets::SphereMesh, assets.AddMaterial(metal), glm::vec3(0.0f), "Sphere");
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.Quality.Reflections = ReflectionsQuality::Spatial;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
+		const size_t middle = static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2;
+		const auto readMiddle = [&](const glm::vec3& target)
+		{
+			// They reflect the frame before.
+			for (int frame = 0; frame < 2; frame++)
+				REQUIRE(renderer.Render(scene, LookAt(glm::vec3(0.0f, 0.0f, 3.0f), target)));
+			REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+			return ReadHDRA(renderer.GetSurfaceTexture())[middle];
+		};
+		CHECK(readMiddle(glm::vec3(0.0f)).w == 1.0f);
+		CHECK(readMiddle(glm::vec3(3.0f, 0.0f, 3.0f)) == glm::vec4(0.0f)); // The sphere left the view
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The surface target holds the roughness the forward pass shades")
 	{
 		// Screen-space reflections trace the prepass's surface target: a flat plane keeps its material's roughness (to the
