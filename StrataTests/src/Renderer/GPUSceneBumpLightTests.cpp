@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <vector>
 
 // A normal map's bumps get light only from in front of the face that carries them (Include/PBR.slang's GetBumpShare).
@@ -41,6 +42,33 @@ namespace
 	{
 		const float radians = glm::radians(elevation);
 		return -(glm::normalize(glm::vec3(1.0f, 0.25f, 0.0f)) * std::cos(radians) + glm::vec3(0.0f, 0.0f, std::sin(radians)));
+	}
+
+	// The mean light of each block of 6 x 6 pixels of the wall's picture.
+	std::vector<float> GetBlocks(const std::vector<glm::vec3>& picture)
+	{
+		constexpr uint32_t c_BlockSize = 6;
+		constexpr uint32_t c_BlocksPerRow = c_WallViewSize / c_BlockSize;
+		std::vector<float> blocks(static_cast<size_t>(c_BlocksPerRow) * c_BlocksPerRow, 0.0f);
+		for (uint32_t y = 0; y < c_WallViewSize; y++)
+		{
+			for (uint32_t x = 0; x < c_WallViewSize; x++)
+				blocks[static_cast<size_t>(y / c_BlockSize) * c_BlocksPerRow + x / c_BlockSize] += picture[static_cast<size_t>(y) * c_WallViewSize + x].g / (c_BlockSize * c_BlockSize);
+		}
+		return blocks;
+	}
+
+	// A rect light that looks at the middle of the wall.
+	void AddPanel(Scene& scene, const glm::vec3& position, const glm::vec2& size, float nits)
+	{
+		Entity lamp = scene.CreateEntity("Panel");
+		lamp.GetComponent<TransformComponent>().Translation = position;
+		lamp.GetComponent<TransformComponent>().Rotation = Math::LookRotation(glm::normalize(-position));
+		RectLightComponent& light = lamp.AddComponent<RectLightComponent>();
+		light.Width = size.x;
+		light.Height = size.y;
+		light.Intensity = nits;
+		light.Range = 50.0f;
 	}
 
 	MaterialProperties MakeBumpy(SceneTestAssets& assets)
@@ -208,29 +236,130 @@ TEST_SUITE("GPU.SceneRenderer.Lighting")
 		if (!HasRayQueries(gpu))
 			return;
 		SceneTestAssets assets;
+		struct Kind
+		{
+			const char* Name;
+			float Whole; // How far apart the pictures' light may be, and a block's
+			float Block;
+			std::function<void(Scene&, float elevation)> Add;
+		};
+		const Kind kinds[] = {
+			{ "Sun", 0.01f, 0.04f, [](Scene& scene, float elevation) { AddSun(scene, GetSunOverFace(elevation), c_SunLux); } },
+			{ "Bulb", 0.01f, 0.04f, [](Scene& scene, float elevation) { AddPointLight(scene, GetSunOverFace(elevation) * -3.0f, glm::vec3(1.0f), 9000.0f, 50.0f); } },
+			// The frame asks once for the whole of a rect light how much a bump gets of it, the path-traced picture for every point of it.
+			{ "Panel", 0.1f, 0.15f, [](Scene& scene, float elevation) { AddPanel(scene, GetSunOverFace(elevation) * -3.0f, glm::vec2(0.4f), 20000.0f); } }
+		};
+		SceneRenderer renderer(ExactSpecification()); // One for all: a software driver compiles the path tracer for each
+		renderer.SetViewportSize(c_WallViewSize, c_WallViewSize);
 		// Under a black sky nothing bounces: the light is the sun's, or the lamp's, alone.
 		for (const float elevation : { 2.0f, 5.0f, 30.0f })
 		{
-			for (const bool lamp : { false, true })
+			for (const Kind& kind : kinds)
 			{
 				CAPTURE(elevation);
-				CAPTURE(lamp);
+				CAPTURE(kind.Name);
 				Scene scene;
 				AddWall(scene, assets, MakeBumpy(assets));
-				if (lamp)
-					AddPointLight(scene, GetSunOverFace(elevation) * -3.0f, glm::vec3(1.0f), 9000.0f, 50.0f);
-				else
-					AddSun(scene, GetSunOverFace(elevation), c_SunLux);
+				kind.Add(scene, elevation);
 				const std::vector<glm::vec3> drawn = DrawAveragedPicture(gpu, scene, GetWallCamera(), c_WallViewSize);
-				SceneRenderer renderer(ExactSpecification());
-				renderer.SetViewportSize(c_WallViewSize, c_WallViewSize);
 				const std::vector<glm::vec3> traced = TracePicture(gpu, renderer, scene, GetWallCamera(), PathOptions(256));
 				const PictureDistance apart = ComparePictures(traced, drawn, c_WallViewSize);
-				MESSAGE(fmt::format("{} at {} degrees: {:.2f}% apart, a block at most {:.2f}%", lamp ? "Lamp" : "Sun", elevation, apart.Whole * 100.0f, apart.Block * 100.0f));
-				CHECK(apart.Whole < 0.01f);
-				CHECK(apart.Block < 0.04f);
+				MESSAGE(fmt::format("{} at {} degrees: {:.2f}% apart, a block at most {:.2f}%", kind.Name, elevation, apart.Whole * 100.0f, apart.Block * 100.0f));
+				CHECK(apart.Whole < kind.Whole);
+				CHECK(apart.Block < kind.Block);
 				gpu.ReleaseFinished();
 			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The path-traced picture finds the same light of a panel low over smooth bumps by either of its ways")
+	{
+		// Points drawn on the panel, and bounces that run into it: smooth bumps are lit by the second, rough ones by the first. Both give a bump its
+		// share of the light, or a smooth wall is brighter there than its frame.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_WallViewSize, c_WallViewSize);
+		std::vector<float> ratios;
+		for (const float roughness : { 0.2f, 0.5f })
+		{
+			CAPTURE(roughness);
+			Scene scene;
+			MaterialProperties metal = MakeBumpy(assets);
+			metal.BaseColor = glm::vec4(1.0f);
+			metal.Metallic = 1.0f;
+			metal.Roughness = roughness;
+			AddWall(scene, assets, metal);
+			// Beside the wall, its middle 0.15 m over the face's plane.
+			AddPanel(scene, glm::vec3(2.0f, 0.0f, 0.15f), glm::vec2(0.4f), 20000.0f);
+			const std::vector<glm::vec3> drawn = DrawAveragedPicture(gpu, scene, GetWallCamera(), c_WallViewSize);
+			const std::vector<glm::vec3> traced = TracePicture(gpu, renderer, scene, GetWallCamera(), PathOptions(4096));
+			const float ratio = Measure(traced).Mean / Measure(drawn).Mean;
+			MESSAGE(fmt::format("Roughness {}: {:.3f} of the frame's light", roughness, ratio));
+			CHECK(ratio > 0.8f);
+			CHECK(ratio < 1.05f);
+			ratios.push_back(ratio);
+			gpu.ReleaseFinished();
+		}
+		CHECK(std::abs(ratios[0] / ratios[1] - 1.0f) < 0.05f); // 1.18 while the bounces gave the bumps all of it
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Round things with bumps keep the terminator the path-traced picture gives them, and leaves the light on both sides")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		MaterialProperties leaf = MakeBumpy(assets);
+		leaf.DoubleSided = true;
+		struct Thing
+		{
+			const char* Name;
+			AssetHandle Mesh;
+			MaterialProperties Material;
+			glm::vec3 WayOfSun;
+		};
+		const Thing things[] = {
+			{ "a ball lit from the side", BuiltinAssets::SphereMesh, MakeBumpy(assets), glm::vec3(-1.0f, -0.2f, 0.0f) },
+			{ "a ball lit from behind", BuiltinAssets::SphereMesh, MakeBumpy(assets), glm::vec3(-0.8f, -0.2f, 0.6f) },
+			{ "a leaf's front", BuiltinAssets::QuadMesh, leaf, glm::vec3(-0.6f, 0.0f, -0.8f) },
+			{ "a leaf's back", BuiltinAssets::QuadMesh, leaf, glm::vec3(-0.6f, 0.0f, -0.8f) }
+		};
+		SceneRenderer renderer(ExactSpecification());
+		renderer.SetViewportSize(c_WallViewSize, c_WallViewSize);
+		for (size_t index = 0; index < std::size(things); index++)
+		{
+			const Thing& thing = things[index];
+			CAPTURE(thing.Name);
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			AddDarkSky(scene);
+			Entity entity = AddMesh(scene, thing.Mesh, assets.AddMaterial(thing.Material), glm::vec3(0.0f), "Thing");
+			if (index == 3)
+				entity.GetComponent<TransformComponent>().Rotation = glm::quat(glm::vec3(0.0f, glm::pi<float>(), 0.0f));
+			entity.MarkModified<TransformComponent>();
+			AddSun(scene, glm::normalize(thing.WayOfSun), c_SunLux);
+			const std::vector<glm::vec3> drawn = DrawAveragedPicture(gpu, scene, GetWallCamera(), c_WallViewSize);
+			const std::vector<glm::vec3> traced = TracePicture(gpu, renderer, scene, GetWallCamera(), PathOptions(1024));
+			REQUIRE(Measure(drawn).Mean > 0.0f);
+			// The blocks' differences against the brightest block: along the terminator hardly any light is left to compare with.
+			const std::vector<float> tracedBlocks = GetBlocks(traced);
+			const std::vector<float> drawnBlocks = GetBlocks(drawn);
+			const float brightest = *std::max_element(tracedBlocks.begin(), tracedBlocks.end());
+			float furthest = 0.0f;
+			for (size_t block = 0; block < tracedBlocks.size(); block++)
+				furthest = std::max(furthest, std::abs(tracedBlocks[block] - drawnBlocks[block]) / brightest);
+			const float whole = Measure(traced).Mean / Measure(drawn).Mean - 1.0f;
+			MESSAGE(fmt::format("{}: {:+.2f}% of the light apart, a block at most {:.2f}% of the brightest", thing.Name, whole * 100.0f, furthest * 100.0f));
+			CHECK(std::abs(whole) < 0.01f);
+			CHECK(furthest < 0.02f);
+			gpu.ReleaseFinished();
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

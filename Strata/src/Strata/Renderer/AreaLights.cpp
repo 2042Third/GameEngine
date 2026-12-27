@@ -408,12 +408,21 @@ namespace Strata::AreaLights
 
 	float GetBumpShare(const glm::vec3& position, const glm::vec3& vertexNormal, const glm::vec3& normal, const AreaLight& light)
 	{
-		const auto getReach = [&](const glm::vec3& axis)
+		// x: the height of the middle of what of the light stands over the plane with the normal `axis`, y: the share that does.
+		const auto getPartOver = [&](const glm::vec3& axis)
 		{
-			return glm::dot(light.Center - position, axis) + std::abs(glm::dot(light.AxisX, axis)) + std::abs(glm::dot(light.AxisY, axis));
+			const float center = glm::dot(light.Center - position, axis);
+			const float extent = std::abs(glm::dot(light.AxisX, axis)) + std::abs(glm::dot(light.AxisY, axis));
+			const float highest = center + extent;
+			const float lowest = center - extent;
+			if (highest <= 0.0f)
+				return glm::vec2(0.0f);
+			return lowest >= 0.0f ? glm::vec2(center, 1.0f) : glm::vec2(0.5f * highest, highest / (highest - lowest));
 		};
-		const float share = std::clamp(getReach(vertexNormal) / (c_BumpLightStart * std::max(getReach(normal), 1e-4f)), 0.0f, 1.0f);
-		return share * share * (3.0f - 2.0f * share);
+		const glm::vec2 overFace = getPartOver(vertexNormal);
+		const glm::vec2 overBump = getPartOver(normal);
+		const float share = std::clamp(overFace.x / (c_BumpLightStart * std::max(overBump.x, 1e-4f)), 0.0f, 1.0f);
+		return share * share * (3.0f - 2.0f * share) * (overFace.y >= overBump.y ? 1.0f : overFace.y / overBump.y);
 	}
 
 	glm::vec3 Shade(const Surface& surface, const Coat& coat, const glm::vec2& coatDFG, const glm::vec2& dfg, float diffuseWeight, const AreaLight& light,

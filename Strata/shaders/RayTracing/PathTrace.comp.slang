@@ -329,7 +329,11 @@ float3 TracePath(int2 pixel, uint sampleNumber)
 		if (dot(next, surface.GeometricNormal) <= 0.0)
 			break;
 		if (u_Parameters.LampCount > 0u)
-			light += throughput * GetRectLampsAlong(lit, lighting, lobes, next, lampTotal);
+		{
+			// With the share GatherPathLamps' light has (ShadeDirection), or the two ways to the same light would not agree.
+			light += throughput * GetRectLampsAlong(lit, lighting, lobes, next, lampTotal)
+				* GetBumpShare(dot(surface.VertexNormal, next), dot(lobeNormal, next));
+		}
 		if (bounce + 1u >= c_PathSureBounces)
 		{
 			float survival = clamp(GetLargest(throughput), 0.05, 0.95);

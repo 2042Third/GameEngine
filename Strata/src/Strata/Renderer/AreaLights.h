@@ -166,8 +166,8 @@ namespace Strata::AreaLights
 	glm::vec3 GetReflectingNormal(const glm::vec3& normal, const glm::vec3& vertexNormal, const glm::vec3& view);
 
 	// The share of the light a normal map's bump gets where the surface that carries it turns from the light, by how high the
-	// light's highest corner stands over the surface's plane and over the bump's (Include/PBR.slang's GetBumpShare): 0 for a light
-	// wholly under the surface's horizon, 1 for a bump whose normal is the surface's.
+	// parts of the light over the surface's plane and over the bump's stand (Include/PBR.slang's GetBumpShare), less what the surface hides
+	// of the part the bump sees: 0 for a light wholly under the surface's horizon, 1 for a bump whose normal is the surface's.
 	float GetBumpShare(const glm::vec3& position, const glm::vec3& vertexNormal, const glm::vec3& normal, const AreaLight& light);
 
 	// What the shading reads of a surface (the shaders' SurfaceData) and of its clear coat (ClearcoatData).

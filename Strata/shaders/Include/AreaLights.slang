@@ -312,13 +312,25 @@ AreaLight LoadAreaLight(LightData light, LightShape shape)
 	return area;
 }
 
-// GetBumpShare for a rect light: by how high its highest corner stands over the face's plane and over the bump's.
+// Of a rect light over the plane through `position` with the given normal: x the height of the middle of what stands over it, y the share that does.
+float2 GetPartOver(float3 position, float3 normal, AreaLight light)
+{
+	float center = dot(light.Center - position, normal);
+	float extent = abs(dot(light.AxisX, normal)) + abs(dot(light.AxisY, normal));
+	float highest = center + extent;
+	float lowest = center - extent;
+	if (highest <= 0.0)
+		return float2(0.0);
+	return lowest >= 0.0 ? float2(center, 1.0) : float2(0.5 * highest, highest / (highest - lowest));
+}
+
+// GetBumpShare for a rect light: by how high its parts over the face's plane and over the bump's stand, less what the face hides of the part the
+// bump sees (the light's form factor knows the bump's plane alone).
 float GetAreaBumpShare(float3 position, float3 vertexNormal, float3 normal, AreaLight light)
 {
-	float3 toCenter = light.Center - position;
-	float overFace = dot(toCenter, vertexNormal) + abs(dot(light.AxisX, vertexNormal)) + abs(dot(light.AxisY, vertexNormal));
-	float overBump = dot(toCenter, normal) + abs(dot(light.AxisX, normal)) + abs(dot(light.AxisY, normal));
-	return GetBumpShare(overFace, overBump);
+	float2 overFace = GetPartOver(position, vertexNormal, light);
+	float2 overBump = GetPartOver(position, normal, light);
+	return GetBumpShare(overFace.x, overBump.x) * (overFace.y >= overBump.y ? 1.0 : overFace.y / overBump.y);
 }
 
 // The radiance a surface reflects toward the viewer from the light, unshadowed, faded by the light's range (AreaLights::Shade):

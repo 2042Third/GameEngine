@@ -8649,7 +8649,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   normal is its vertices' keeps every bit of its light and round things their terminator; two-sided leaves use the normal of the side
   that is seen, as before. `EvaluateLightWeighted` and `EvaluateClearcoat` (with the coat's own normal) hold it, so the sun, point and
   spot lights, blended and glass surfaces and `ShadeHit` (the path-traced view, traced reflections, GI's rays) follow one rule; rect
-  lights take the height of their highest corner over both planes (`GetAreaBumpShare`, `AreaLights::GetBumpShare`). The screen-space
+  lights take the heights of their parts over both planes, less what the face hides of the part the bump sees (`GetAreaBumpShare`,
+  `AreaLights::GetBumpShare`). The screen-space
   sun mask knows no shading normal and stays as it is. `ShadeHit` also keeps its harder test against the triangle's own normal, where
   the vertices' are smoothed. A new light goes through one of these functions, or multiplies by the share itself
   (`GPUSceneBumpLightTests.cpp`).
