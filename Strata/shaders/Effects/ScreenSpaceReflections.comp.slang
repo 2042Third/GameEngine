@@ -90,7 +90,7 @@ float4 TraceReflection(int2 pixel, int2 size)
 		float behind = GetDistanceBehind(point, size, sceneDepth);
 		float rayDistance = GetViewDistance(point.z);
 		float thickness = abs(rayDistance - previousDistance) + max(c_MinThickness, c_ThicknessScale * rayDistance);
-		if (behind > 0.0 && behind < thickness)
+		if (behind > 0.0 && behind < thickness && !IsRayGround(ray, clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1)))
 		{
 			hitStep = along;
 			break;

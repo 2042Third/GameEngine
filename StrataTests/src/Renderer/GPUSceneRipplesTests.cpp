@@ -60,17 +60,6 @@ namespace
 		return glm::dvec2(direction.x, direction.z) * distance;
 	}
 
-	glm::vec3 DecodeOctahedral(const glm::vec2& encoded)
-	{
-		glm::vec3 normal(encoded, 1.0f - std::abs(encoded.x) - std::abs(encoded.y));
-		if (normal.z < 0.0f)
-		{
-			const glm::vec2 folded = (1.0f - glm::abs(glm::vec2(normal.y, normal.x))) * glm::vec2(normal.x >= 0.0f ? 1.0f : -1.0f, normal.y >= 0.0f ? 1.0f : -1.0f);
-			normal = glm::vec3(folded, normal.z);
-		}
-		return glm::normalize(normal);
-	}
-
 	// Looks almost straight down from a few meters, so that every wave is many pixels long.
 	SceneCamera LookDown(const glm::vec3& offset = glm::vec3(0.0f))
 	{

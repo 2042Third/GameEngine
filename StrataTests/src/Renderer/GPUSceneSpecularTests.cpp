@@ -1,6 +1,9 @@
+#include "Renderer/PathTracingTestUtils.h"
 #include "Renderer/TAATestUtils.h"
 
 #include "Strata/Renderer/RendererQuality.h"
+
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <chrono>
@@ -349,6 +352,73 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The surface target's normals reflect nothing from under the ground")
+	{
+		// What screen-space, traced and planar reflections start from: the normal the forward pass's lobe stands on (GetReflectingNormal).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadMeshes(assets);
+		MaterialProperties bumpy;
+		bumpy.Metallic = 1.0f;
+		bumpy.Roughness = 0.3f;
+		bumpy.NormalMap = assets.AddBumpyNormalMap(32);
+		bumpy.UVTiling = glm::vec2(20.0f);
+		const AssetHandle material = assets.AddMaterial(bumpy);
+		for (const float elevation : { 4.0f, 12.0f })
+		{
+			for (const bool turnedBack : { true, false })
+			{
+				CAPTURE(elevation);
+				CAPTURE(turnedBack);
+				Scene scene;
+				AddNeutralPostProcess(scene).ScreenSpaceReflections = true;
+				AddSun(scene, glm::normalize(glm::vec3(0.3f, -1.0f, -0.4f)), 3.0f, false);
+				AddMesh(scene, BuiltinAssets::PlaneMesh, material, glm::vec3(0.0f), "Ground").GetComponent<TransformComponent>().Scale = glm::vec3(10.0f);
+				SceneRendererSpecification specification = CreateSpecularRenderer("Reflecting", false, false, turnedBack).GetSpecification();
+				specification.Quality.Reflections = ReflectionsQuality::Spatial;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_SpecularViewSize, c_SpecularViewSize);
+				const float radians = glm::radians(elevation);
+				const SceneCamera camera = LookAt(glm::vec3(0.0f, std::sin(radians), std::cos(radians)) * 2.5f, glm::vec3(0.0f), 1.0f, 3.0f);
+				for (int frame = 0; frame < 3; frame++)
+				{
+					REQUIRE(renderer.Render(scene, camera));
+					FinishFrame(gpu);
+				}
+				REQUIRE(renderer.GetSurfaceTexture());
+				const std::vector<glm::vec4> surface = ReadHDRA(renderer.GetSurfaceTexture());
+				const glm::mat3 toWorld = glm::transpose(glm::mat3(camera.View));
+				float lowest = 1.0f;
+				uint32_t along = 0;
+				for (uint32_t y = 0; y < c_SpecularViewSize; y++)
+				{
+					for (uint32_t x = 0; x < c_SpecularViewSize; x++)
+					{
+						const glm::vec3 normal = toWorld * DecodeOctahedral(glm::vec2(surface[static_cast<size_t>(y) * c_SpecularViewSize + x]));
+						const glm::vec3 way = GetPixelRay(camera, glm::vec2(x, y) + 0.5f, glm::vec2(c_SpecularViewSize)).Direction;
+						const float rise = glm::reflect(way, normal).y;
+						lowest = std::min(lowest, rise);
+						along += std::abs(rise) < 2e-3f ? 1u : 0u;
+					}
+				}
+				const float share = static_cast<float>(along) / static_cast<float>(c_SpecularViewSize * c_SpecularViewSize);
+				MESSAGE(fmt::format("{} degrees, {}: the lowest reflection rises by {:.4f}, {:.1f}% run along the ground", elevation, turnedBack ? "turned back" : "as mapped",
+					lowest, share * 100.0f));
+				if (turnedBack)
+				{
+					CHECK(lowest > -2e-3f);
+					CHECK(share > 0.1f);
+				}
+				else
+				{
+					CHECK(lowest < -0.2f);
+				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A normal map's reflections below the geometric surface run along it")
 	{
 		// The pixel's reflection points 50 degrees below the plane (AddHorizonFadeScene): it would show the bottom's 4 nits times the
@@ -398,7 +468,7 @@ TEST_SUITE("GPU.SceneRenderer.Materials")
 		const std::vector<glm::vec3> unfaded = render(true, false);
 		const glm::vec3 center = unfaded[static_cast<size_t>(c_SpecularViewSize / 2) * c_SpecularViewSize + c_SpecularViewSize / 2];
 		CAPTURE(center);
-		CHECK(Luminance(center) >= 0.6f * 4.0f * 0.9f);
+		CHECK(Luminance(center) >= 0.9f * 4.0f);
 		const std::vector<glm::vec3> plainFaded = render(false, true);
 		const std::vector<glm::vec3> plainUnfaded = render(false, false);
 		REQUIRE(plainFaded.size() == plainUnfaded.size());

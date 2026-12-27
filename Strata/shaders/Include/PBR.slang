@@ -118,12 +118,13 @@ float AddHiddenSlopes(float perceptualRoughness, float hidden)
 // they would mirror what lies under the face that carries them, or be seen from behind. There is no light down there: such bumps are
 // hidden behind the ones before them, and what the eye meets reflects what lies over the ground. So their normal is turned back to where the
 // view's reflection runs along the face; every other normal stays as it is, to the bit. `vertexNormal` is the face's
-// (SurfaceData::VertexNormal). Diffuse light keeps the map's own normal. AreaLights::GetReflectingNormal is the same.
+// (SurfaceData::VertexNormal). Diffuse light keeps the map's own normal. A surface without a normal map changes only where its smoothed normal faces
+// away from the viewer, at the rim of round things made of flat triangles. AreaLights::GetReflectingNormal is the same.
 float3 GetReflectingNormal(float3 normal, float3 vertexNormal, float3 view)
 {
 	float3 reflected = reflect(-view, normal);
 	float below = dot(reflected, vertexNormal);
-	if (below >= 0.0 || dot(view, vertexNormal) <= 0.0)
+	if (below >= 0.0)
 		return normal;
 	float3 along = reflected - vertexNormal * below;
 	float length2 = dot(along, along);

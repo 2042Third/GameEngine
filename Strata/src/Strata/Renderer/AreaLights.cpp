@@ -399,7 +399,7 @@ namespace Strata::AreaLights
 	{
 		const glm::vec3 reflected = glm::reflect(-view, normal);
 		const float below = glm::dot(reflected, vertexNormal);
-		if (below >= 0.0f || glm::dot(view, vertexNormal) <= 0.0f)
+		if (below >= 0.0f)
 			return normal;
 		const glm::vec3 along = reflected - vertexNormal * below;
 		const float length2 = glm::dot(along, along);

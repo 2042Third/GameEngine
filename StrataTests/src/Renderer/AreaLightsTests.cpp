@@ -2439,10 +2439,20 @@ TEST_SUITE("Renderer.AreaLights")
 			}
 		}
 		CHECK(turned > 100);
-		// Straight down through the face: the face's own normal. A view from behind the face is left alone.
+		// Straight down through the face: the face's own normal. A view from behind the face, which smoothed normals at the rims of round things
+		// have, is held to the same: nothing is reflected from under it.
 		CHECK(AreaLights::GetReflectingNormal(glm::vec3(1.0f, 0.0f, 0.0f), up, up) == up);
-		const glm::vec3 bump = glm::normalize(glm::vec3(1.0f, 0.2f, 0.0f));
-		CHECK(AreaLights::GetReflectingNormal(bump, up, glm::normalize(glm::vec3(-1.0f, -0.5f, 0.0f))) == bump);
+		for (const glm::vec3& bump : { up, glm::normalize(glm::vec3(1.0f, 0.2f, 0.0f)), glm::normalize(glm::vec3(-0.3f, 1.0f, 0.2f)) })
+		{
+			for (const float below : { -0.02f, -0.1f, -0.5f })
+			{
+				CAPTURE(below);
+				const glm::vec3 view = glm::normalize(glm::vec3(-1.0f, below, 0.0f));
+				const glm::vec3 normal = AreaLights::GetReflectingNormal(bump, up, view);
+				CHECK(glm::length(normal) == doctest::Approx(1.0f));
+				CHECK(glm::dot(glm::reflect(-view, normal), up) > -1e-4f);
+			}
+		}
 	}
 
 	TEST_CASE("A light wholly under the receiver's horizon gives it no highlight and no diffuse light")

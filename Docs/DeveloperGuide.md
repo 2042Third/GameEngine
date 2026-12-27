@@ -8708,13 +8708,17 @@ lights, Post Process and the sky), and never a resolution below the output's.
   the light kept on a distant bulb, a matte surface and the shadow atlas unchanged (at Medium's fixed filter).
 - **Bumps seen at a flat angle reflect what lies over the ground** (`PBR.slang`'s `GetReflectingNormal`): there a normal map
   turns many normals so far from the viewer that they would mirror what is under the face, or are seen from behind. Those
-  bumps are hidden behind the ones before them; shaded as they are they were black pits in every ground (until 0.11.0 image
-  light faded out for them). Their normal is turned back to where the view's reflection runs along the face of the vertices'
+  bumps are hidden behind the ones before them; shaded as they are they were black pits wherever little else lights a ground
+  (until 0.11.0 image light faded out for them). Their normal is turned back to where the view's reflection runs along the face of the vertices'
   normal, for the specular lobe alone: `SurfaceData::SpecularNormal`, with which direct light's highlight, image light, the
   split sum's `NoV`, rect lights (`AreaLights::GetReflectingNormal`), the coat (its own normal), `ShadeHit` and the path
   tracer's specular bounces work. Diffuse light keeps the map's normal, or the relief would flatten. Every other normal
-  stays as it is to the bit, a surface without a normal map everywhere. The prepass writes this normal into the surface
-  target, so screen-space, traced and planar reflections look where the lobe does (`GPUSceneFlatAngleTests.cpp`).
+  stays as it is to the bit; a surface without a normal map changes only where its smoothed normal faces away from the viewer,
+  at the rims of round things made of flat triangles. The prepass writes this normal into the surface target, so screen-space,
+  traced and planar reflections look where the lobe does (`GPUSceneSpecularTests.cpp`). Such a reflection runs along the face give
+  or take a rounding, so whoever starts a ray from the target lifts it off the surface (`BeginScreenRay`'s `c_LowestScreenRise`,
+  `c_LowestReflection`) instead of asking whether it points in or out: half of them would be refused, pixel by pixel. The screen's
+  march also passes over the ground such a ray runs along (`IsRayGround`): a pixel holds one depth, so the ray seems to sink into it.
 - **The indirect light's seam** (`Include/IndirectLight.slang`): the forward pass fills `IndirectInputs` once per pixel
   (`GetIndirectInputs` in `Scene/Forward.frag.slang`: the split sum's reflectance, the reflected direction, the geometric
   normal, the occlusions, the probes, the screen-space reflection, the sky's share and its two cube reads), and the base's
