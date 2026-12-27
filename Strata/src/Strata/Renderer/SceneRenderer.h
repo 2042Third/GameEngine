@@ -2008,8 +2008,9 @@ namespace Strata
 		// Traces every pixel against the depth with the previous frame's color copy (Effects/ScreenSpaceReflectionsSpatial.comp)
 		// and resolves the result into the target the forward pass reads (Effects/ReflectionResolve.comp), in GPU.Reflections.
 		void TraceSpatialReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
-		// Traced and TracedHigh (Effects/TracedReflections.comp, ReflectionGather.comp): the same for a ray per pixel through the ray
-		// tracing scene, its light gathered over the surface's lobe, then the resolve and, where the lobe is wide, a second one
+		// Traced and TracedHigh (Effects/ReflectionRays.comp, TracedReflections.comp, ReflectionGather.comp): the same for at most a ray per
+		// pixel through the ray tracing scene, its light gathered over the surface's lobe, on flat ones from the picture that their mirror
+		// rays make together, then the resolve and, where the lobe is wide, a second one
 		// (Effects/ReflectionSpread.comp). Without a color copy. The pipelines are compiled on workers while the scene gets ready (at once
 		// where SceneRendererSpecification::SpreadLightingUpdates is off): true when they are. TraceReflections returns false in a frame
 		// whose structures could not be made after all: it shows the probes and the sky, and the next ones screen-space reflections.
@@ -3884,6 +3885,18 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_ReflectionFilterLayout; // The latter two's
 		std::array<nvrhi::ComputePipelineHandle, 3> m_ReflectionFilterPipelines;
 		std::array<nvrhi::BindingSetHandle, 3> m_ReflectionFilterSets;
+		// Which rays go where (Effects/ReflectionRays.comp).
+		nvrhi::BindingLayoutHandle m_ReflectionRaysLayout;
+		nvrhi::ComputePipelineHandle m_ReflectionRaysPipeline;
+		nvrhi::BindingSetHandle m_ReflectionRaysSet;
+		// What the gather looks up on flat surfaces: the levels of the picture that their mirror rays make, and the light of the rays that
+		// leave it (Effects/ReflectionPicture.comp, ReflectionFill.comp).
+		nvrhi::TextureHandle m_ReflectionPictureTexture;
+		nvrhi::TextureHandle m_ReflectionFillTexture;
+		std::array<nvrhi::BindingLayoutHandle, 3> m_ReflectionPictureLayouts; // The first level's, made of the rays, the others' and the fill's
+		std::array<nvrhi::ComputePipelineHandle, 3> m_ReflectionPicturePipelines;
+		std::vector<nvrhi::BindingSetHandle> m_ReflectionPictureSets; // A level each
+		nvrhi::BindingSetHandle m_ReflectionFillSet;
 		uint64_t m_ReflectionColorRender = 0;
 		uint64_t m_ReflectionColorSceneId = 0;
 		float m_ReflectionColorPreExposure = 1.0f;

@@ -6,14 +6,18 @@
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TAATestUtils.h"
 
+#include "Strata/Renderer/MeshFactory.h"
+
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -279,7 +283,7 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 
 	TEST_CASE("Views of any size are reflected to their last row and column")
 	{
-		// A thread traces two pixels side by side: sizes with an odd number of groups, or part of one, end in a thread of their own.
+		// A thread traces 2x2 pixels: sizes with an odd number of groups, or part of one, end in a thread of their own.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		if (!HasRayQueries(gpu))
@@ -557,7 +561,7 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		}
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.0f, 0.0f));
 		// The least of the bulbs' reflected light that is kept.
-		for (const auto& [roughness, kept] : { std::pair(0.1f, 0.12), std::pair(0.15f, 0.07), std::pair(0.2f, 0.03), std::pair(0.3f, 0.02), std::pair(0.45f, 0.01) })
+		for (const auto& [roughness, kept] : { std::pair(0.1f, 0.6), std::pair(0.15f, 0.45), std::pair(0.2f, 0.4), std::pair(0.3f, 0.5), std::pair(0.45f, 0.5) })
 		{
 			CAPTURE(roughness);
 			SetRoughness(assets, scene, roughness);
@@ -638,6 +642,224 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			CHECK(rows > 20);
 			CHECK(across < 0.1f);
 			CHECK(gap < 0.25f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A glowing tube's streak in a rough floor is as bright and as wide as the path tracer's")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f, glm::vec3(0.02f));
+		scene.AddBox(assets, Glowing(glm::vec3(100.0f)), glm::vec3(0.0f, 1.3f, -2.0f), glm::vec3(0.06f, 1.6f, 0.06f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.0f, 0.9f), 1.0f, 25.0f);
+		for (const float roughness : { 0.15f, 0.25f, 0.35f, 0.5f })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			SceneRenderer renderer(ReflectionSpecification("Streak", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(1024));
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			// Of every row that the streak crosses: the brightest nine pixels together, and how far from the row's middle its light lies.
+			std::vector<float> brightness;
+			std::vector<float> width;
+			for (uint32_t y = 0; y < c_ViewSize; y++)
+			{
+				if (ids[static_cast<size_t>(y) * c_ViewSize + c_ViewSize / 2] != GetID(scene.Floor))
+					continue;
+				const auto measure = [y](const std::vector<glm::vec3>& image)
+				{
+					float middle = 0.0f;
+					for (uint32_t x = c_ViewSize / 2 - 4; x <= c_ViewSize / 2 + 4; x++)
+						middle += GetLuminance(image, x, y) / 9.0f;
+					float light = 0.0f;
+					float spread = 0.0f;
+					for (uint32_t x = 0; x < c_ViewSize; x++)
+					{
+						const float distance = std::abs(static_cast<float>(x) + 0.5f - 0.5f * static_cast<float>(c_ViewSize));
+						light += GetLuminance(image, x, y);
+						spread += GetLuminance(image, x, y) * distance;
+					}
+					return glm::vec2(middle, spread / std::max(light, 1.0e-6f));
+				};
+				const glm::vec2 expected = measure(reference);
+				if (expected.x < 0.1f)
+					continue;
+				const glm::vec2 found = measure(picture);
+				brightness.push_back(found.x / expected.x);
+				width.push_back(found.y / expected.y);
+			}
+			REQUIRE(brightness.size() > 20);
+			const auto median = [](std::vector<float>& values)
+			{
+				std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2), values.end());
+				return values[values.size() / 2];
+			};
+			const float bright = median(brightness);
+			const float wide = median(width);
+			MESSAGE(fmt::format("Roughness {}: over {} rows the streak is {:.3f} times as bright and {:.3f} times as wide", roughness, brightness.size(), bright, wide));
+			CHECK(bright > 0.5f);
+			CHECK(bright < 1.5f);
+			CHECK(wide > 0.8f);
+			CHECK(wide < 1.25f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("At a wall's foot a floor shows the wall, also where the level of detail that rays meet stands in front of the drawn one")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr uint32_t c_Rows = 720; // As many as it takes for the level's error to cover pixels
+		constexpr float c_LevelError = 0.009f; // Within what the reflections' rays may meet (RaySceneSettings::LevelError)
+		SceneTestAssets assets;
+		// A wall beside the camera whose coarser level is a little thicker, before a bright sky.
+		const Ref<Mesh> cube = MeshFactory::CreateCube(1.0f);
+		REQUIRE(cube);
+		const glm::vec3 half(0.2f, 1.5f, 4.5f);
+		std::vector<glm::vec3> positions;
+		std::vector<MeshVertexAttributes> attributes;
+		std::vector<uint32_t> indices;
+		Submesh wall = cube->GetSubmeshes()[0];
+		wall.LODs.clear();
+		for (const float thicker : { 0.0f, c_LevelError })
+		{
+			const uint32_t first = static_cast<uint32_t>(positions.size());
+			wall.LODs.push_back({ static_cast<uint32_t>(indices.size()), static_cast<uint32_t>(cube->GetIndices().size()), thicker });
+			for (const uint32_t index : cube->GetIndices())
+				indices.push_back(first + index);
+			for (const glm::vec3& position : cube->GetPositions())
+				positions.push_back(position * 2.0f * (half + glm::vec3(thicker, 0.0f, 0.0f)));
+			attributes.insert(attributes.end(), cube->GetAttributes().begin(), cube->GetAttributes().end());
+		}
+		wall.VertexCount = static_cast<uint32_t>(positions.size());
+		std::string error;
+		const Ref<Mesh> mesh = Mesh::Create(std::move(positions), std::move(attributes), std::move(indices), { wall }, &error);
+		REQUIRE_MESSAGE(mesh, error);
+		FloorScene scene(assets, 0.0f, glm::vec3(1.0f));
+		AddMesh(scene.Contents, assets.Add(mesh, "Wall"), assets.AddMaterial(Glowing(glm::vec3(0.2f))), glm::vec3(-1.2f, half.y, 0.0f), "Wall");
+		const SceneCamera camera = LookAt(glm::vec3(0.2f, 1.6f, 3.0f), glm::vec3(-0.6f, 0.2f, 0.5f));
+		for (const float roughness : { 0.05f, 0.4f })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			SceneRenderer renderer(ReflectionSpecification("Foot", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_Rows, c_Rows);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			REQUIRE(ids.size() == static_cast<size_t>(c_Rows) * c_Rows);
+			// In every row the floor's two pixels beside the wall, against those from the twelfth on.
+			std::vector<float> foot;
+			for (uint32_t y = 0; y < c_Rows; y++)
+			{
+				const size_t row = static_cast<size_t>(y) * c_Rows;
+				uint32_t x = 1;
+				while (x < c_Rows && (ids[row + x] != GetID(scene.Floor) || ids[row + x - 1] == GetID(scene.Floor)))
+					x++;
+				if (x + 16 < c_Rows)
+				{
+					foot.push_back((GetLuminance(picture[row + x]) + GetLuminance(picture[row + x + 1]))
+						/ (GetLuminance(picture[row + x + 12]) + GetLuminance(picture[row + x + 13])));
+				}
+			}
+			REQUIRE(foot.size() > 200);
+			std::sort(foot.begin(), foot.end());
+			MESSAGE(fmt::format("Roughness {}: in {} rows the floor beside the wall is {:.3f} times as bright as a little farther on, the 95th percentile {:.3f}", roughness, foot.size(),
+				foot[foot.size() / 2], foot[foot.size() * 95 / 100]));
+			CHECK(foot[foot.size() / 2] < 1.05f);
+			CHECK(foot[foot.size() * 95 / 100] < 1.2f); // The others see the wall's far end
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("From 1600 rows on, where rough floors take a ray per 2x2 pixels, they show the same as below")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr uint32_t c_Width = 256;
+		constexpr uint32_t c_Block = 16;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.3f, glm::vec3(0.02f));
+		scene.AddBox(assets, Glowing(glm::vec3(100.0f)), glm::vec3(-0.2f, 1.3f, -2.0f), glm::vec3(0.06f, 1.6f, 0.06f));
+		scene.AddBox(assets, Glowing(glm::vec3(100.0f, 70.0f, 40.0f)), glm::vec3(0.4f, 1.0f, -1.0f), glm::vec3(0.08f));
+		// Straight at the floor's near end: its picture leaves the view at the top and at both sides.
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.0f, 0.9f), 0.16f, 45.0f);
+		for (const float roughness : { 0.25f, 0.45f })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			// What the floor's blocks of pixels show: drawn, and with the last renderer traced.
+			const auto average = [&](const std::vector<glm::vec3>& picture, const std::vector<uint32_t>& ids)
+			{
+				std::vector<float> blocks;
+				for (uint32_t top = 0; top + c_Block <= 1584; top += c_Block)
+				{
+					for (uint32_t left = 0; left < c_Width; left += c_Block)
+					{
+						float light = 0.0f;
+						bool floor = true;
+						for (uint32_t index = 0; index < c_Block * c_Block; index++)
+						{
+							const size_t pixel = static_cast<size_t>(top + index / c_Block) * c_Width + left + index % c_Block;
+							light += GetLuminance(picture[pixel]) / static_cast<float>(c_Block * c_Block);
+							floor = floor && ids[pixel] == GetID(scene.Floor);
+						}
+						blocks.push_back(floor ? light : -1.0f);
+					}
+				}
+				return blocks;
+			};
+			std::array<std::vector<float>, 2> drawn;
+			std::vector<float> traced;
+			for (const uint32_t rows : { 1599u, 1600u })
+			{
+				SceneRenderer renderer(ReflectionSpecification("Rows", ReflectionsQuality::Traced));
+				renderer.SetViewportSize(c_Width, rows);
+				Settle(gpu, renderer, scene.Contents, camera);
+				REQUIRE(renderer.GetStats().TracedReflections);
+				const std::vector<uint32_t> ids = ReadIDs(renderer);
+				REQUIRE(ids.size() == static_cast<size_t>(c_Width) * rows);
+				drawn[rows - 1599] = average(ReadPicture(renderer), ids);
+				if (rows == 1600)
+					traced = average(TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(256)), ids);
+			}
+			std::array<std::vector<float>, 2> off;
+			std::array<double, 2> light {};
+			double expected = 0.0;
+			for (size_t block = 0; block < traced.size(); block++)
+			{
+				if (drawn[0][block] < 0.0f || traced[block] < 0.0f)
+					continue;
+				expected += traced[block];
+				for (size_t rows = 0; rows < 2; rows++)
+				{
+					off[rows].push_back(std::abs(drawn[rows][block] - traced[block]) / std::max(traced[block], 0.02f));
+					light[rows] += drawn[rows][block];
+				}
+			}
+			REQUIRE(off[0].size() > 200);
+			for (std::vector<float>& values : off)
+				std::sort(values.begin(), values.end());
+			const size_t middle = off[0].size() / 2;
+			const size_t most = off[0].size() * 95 / 100;
+			MESSAGE(fmt::format("Roughness {}: over {} blocks of the floor 1599 rows are {:.3f} off traced (95th percentile {:.3f}, {:.3f} times the light), 1600 rows {:.3f} ({:.3f}, {:.3f})",
+				roughness, off[0].size(), off[0][middle], off[0][most], light[0] / expected, off[1][middle], off[1][most], light[1] / expected));
+			CHECK(off[1][middle] < off[0][middle] + 0.05f);
+			CHECK(off[1][most] < off[0][most] + 0.15f);
+			CHECK(light[1] / light[0] == doctest::Approx(1.0).epsilon(0.03));
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

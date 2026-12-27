@@ -727,8 +727,9 @@ namespace Strata
 			uint32_t LightFlags;
 			uint32_t MaxLamps;
 			uint32_t ShadowedLamps;
+			float LevelError;
 		};
-		static_assert(sizeof(TracedReflectionParameters) == 28);
+		static_assert(sizeof(TracedReflectionParameters) == 32);
 
 		// The planes a frame shows on its surfaces (Effects/PlanarSurfaces.comp; Include/PlanarSurfaces.slang mirrors both).
 		constexpr uint32_t c_MaxPlanarSurfaces = 4;

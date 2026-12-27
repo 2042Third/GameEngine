@@ -152,9 +152,17 @@ namespace Strata
 				}
 				case ReflectionsQuality::Traced:
 				case ReflectionsQuality::TracedHigh:
-					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved
-					// reflections. The scene's structures, which grow with the scene, are not counted.
-					return pixels * (8 * 4 + 4);
+				{
+					// The surface target, the rays' light (RGBA16F) and directions (R32), the light gathered and the resolved reflections, the
+					// levels of the mirror's picture (16 bytes a texel, from half the size on) and its fill (RGBA16F for every 16x16 pixels).
+					// The scene's structures, which grow with the scene, are not counted.
+					const uint32_t halfWidth = std::max(8u, (output.x + 1) / 2);
+					const uint32_t halfHeight = std::max(8u, (output.y + 1) / 2);
+					uint64_t pictureTexels = 0;
+					for (uint32_t level = 0; level < 4 || ((2u << level) <= output.y / 2 && std::min(halfWidth, halfHeight) >> level > 0); level++)
+						pictureTexels += static_cast<uint64_t>(std::max(1u, halfWidth >> level)) * std::max(1u, halfHeight >> level);
+					return pixels * (8 * 4 + 4) + pictureTexels * 16 + static_cast<uint64_t>((output.x + 15) / 16) * ((output.y + 15) / 16) * 8;
+				}
 				default:
 					return 0;
 			}
@@ -991,7 +999,7 @@ namespace Strata
 				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
 				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
 				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
-				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all. They need a graphics card that traces rays (others show Spatial "
+				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all, for about 330 MiB at 3840x2160. They need a graphics card that traces rays (others show Spatial "
 				"and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
 			section.Fields.push_back(EnumField("MotionBlurQuality", "Motion blur samples", "Samples per pixel of the motion blur, in scenes that "
 				"use it: more samples show less streak noise where things move fast, for more GPU time (Off: no motion blur).",

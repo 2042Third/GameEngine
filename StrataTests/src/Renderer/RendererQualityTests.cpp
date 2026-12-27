@@ -979,12 +979,17 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "Reflections") == 1920ull * 1080 * 28 + halfCopy1080 * 4);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "Reflections") == 0);
 		// Traced ones: the surface target, the rays' light, the light gathered and the resolved one in RGBA16F and the rays' directions in 32
-		// bits, without a color copy.
+		// bits, without a color copy; the mirror's picture, 16 bytes a texel from half the size down to texels half the view high; its fill.
 		RendererQualitySettings traced = high;
 		for (const ReflectionsQuality mode : { ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh })
 		{
 			traced.Reflections = mode;
-			CHECK(MemoryBytes(traced, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 36);
+			uint64_t picture = 0;
+			for (uint32_t level = 0; level < 10; level++)
+				picture += (1920ull >> level) * (1080 >> level);
+			CHECK(MemoryBytes(traced, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 36 + picture * 16 + 240 * 135 * 8);
+			CHECK(MemoryMiB(traced, { 3840, 2160 }, "Reflections") == 327);
+			CHECK(MemoryBytes(traced, { 16, 16 }, "Reflections") == 256 * 36 + (64 + 16 + 4 + 1) * 16 + 8);
 		}
 		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
 		// output's size rounded up to 16 pixels and two halvings of it; none below, nor in a view of fewer than 523 rows, whose
