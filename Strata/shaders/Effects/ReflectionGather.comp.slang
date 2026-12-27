@@ -43,6 +43,7 @@ static const float c_LowestMirrorKnee = 4.0;
 // The averages are taken with these knees side by side (each eight times the one before), and read between them.
 static const float4 c_Knees = float4(0.25, 2.0, 16.0, 128.0);
 static const uint c_PictureLooks = 2u; // Of a direction into the mirror's picture
+static const float c_LeastPictureShare = 0.5; // Of the texels around a pixel that must show its surface, or finer ones are asked
 static const float c_NormalRounding = 0.002; // Stored normals are half floats: smaller turns are no curvature
 
 float3 GetViewPosition(int2 pixel, float depth)
@@ -121,6 +122,7 @@ struct PictureLook
 	float Nearness; // 1 / the distance the light came from
 	float Nearest;  // 1 / the distance of what is near there
 	float Share;    // How far what is there belongs to the center's plane (0: nothing does)
+	float Inside;   // How much of the place lies in the picture
 };
 
 // What AddTexel compares the texels' packed planes with.
@@ -166,6 +168,7 @@ PictureLook LookAtPicture(float2 place, uint level, PackedPlane plane, float3 at
 	look.Nearness = 0.0;
 	look.Nearest = 0.0;
 	look.Share = 0.0;
+	look.Inside = 1.0;
 	float lit = 0.0;
 	if (level == 0u)
 	{
@@ -187,6 +190,7 @@ PictureLook LookAtPicture(float2 place, uint level, PackedPlane plane, float3 at
 	int2 high = clamp(first + 1, int2(0), last);
 	float2 ofLow = select(first == low, 1.0 - f, float2(0.0)); // Past the picture's edge there is nothing: what is found there counts for less
 	float2 ofHigh = select(first + 1 == high, f, float2(0.0));
+	look.Inside = (ofLow.x + ofHigh.x) * (ofLow.y + ofHigh.y);
 	AddTexel(look, lit, low, level, ofLow.x * ofLow.y, plane, at, scale);
 	AddTexel(look, lit, int2(high.x, low.y), level, ofHigh.x * ofLow.y, plane, at, scale);
 	AddTexel(look, lit, int2(low.x, high.y), level, ofLow.x * ofHigh.y, plane, at, scale);
@@ -204,7 +208,7 @@ PictureLook LookAtPicture(float2 place, uint level, PackedPlane plane, float3 at
 
 // The light of the lobe's directions that leave the picture, from the rays around that were sent for it (Effects/ReflectionFill.comp).
 // w: how much of it was found.
-float4 GetFill(int2 pixel, float3 position, float viewDistance, uint pattern)
+float4 GetFill(int2 pixel, float3 position, float3 geometricNormal, float viewDistance, uint pattern)
 {
 	float2 place = (float2(pixel) + 0.5 + (float2(float(pattern & 1u), float((pattern >> 1) & 1u)) - 0.5) * 8.0) / 16.0 - 0.5;
 	int2 first = int2(floor(place));
@@ -223,6 +227,7 @@ float4 GetFill(int2 pixel, float3 position, float viewDistance, uint pattern)
 			continue;
 		float weight = (offset.x != 0 ? f.x : 1.0 - f.x) * (offset.y != 0 ? f.y : 1.0 - f.y) * fill.a;
 		weight *= exp(-c_PicturePlaneSharpness * abs(dot(texel.Plane.Normal, position) - texel.Plane.Offset) / viewDistance);
+		weight *= exp2(-180.0 * max(1.0 - dot(texel.Plane.Normal, geometricNormal), 0.0)); // At a wall's foot a floor lies on the wall's plane too
 		sum += float4(fill.rgb, 1.0) * weight;
 	}
 	return sum.a > 1.0e-4 ? float4(sum.rgb / sum.a, saturate(sum.a * 8.0)) : float4(0.0);
@@ -256,6 +261,12 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 		float across = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
 		uint level = uint(clamp(log2(max(across, 2.0)) + (float(pattern) + 0.5) / 16.0, 1.0, float(levels)));
 		PictureLook look = LookAtPicture(float2(pixel) + 0.5, level, packed, position, viewDistance);
+		// Beside another surface the wide texels are that one's, or what is left of them lies farther off: the finer ones know what is near here.
+		while (look.Share < c_LeastPictureShare * look.Inside && level > 1u)
+		{
+			level = max(level, 3u) - 2u;
+			look = LookAtPicture(float2(pixel) + 0.5, level, packed, position, viewDistance);
+		}
 		if (look.Share > 0.01)
 		{
 			around = look;
@@ -348,7 +359,7 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 	if (left > 0.0)
 	{
 		// Where no ray was sent for them the edge's own light stands for what lies past it, and the lobe's other light for what is hidden.
-		float4 fill = rough ? GetFill(pixel, position, viewDistance, pattern) : float4(0.0);
+		float4 fill = rough ? GetFill(pixel, position, geometricNormal, viewDistance, pattern) : float4(0.0);
 		sum += lerp(edge, fill.rgb * left, fill.a);
 		weights += lerp(edges, left, fill.a);
 	}

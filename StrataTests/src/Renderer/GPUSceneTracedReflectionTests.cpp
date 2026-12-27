@@ -748,11 +748,13 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		FloorScene scene(assets, 0.0f, glm::vec3(1.0f));
 		AddMesh(scene.Contents, assets.Add(mesh, "Wall"), assets.AddMaterial(Glowing(glm::vec3(0.2f))), glm::vec3(-1.2f, half.y, 0.0f), "Wall");
 		const SceneCamera camera = LookAt(glm::vec3(0.2f, 1.6f, 3.0f), glm::vec3(-0.6f, 0.2f, 0.5f));
-		for (const float roughness : { 0.05f, 0.4f })
+		// TracedHigh's wall sends rays too, up to the sky: none of their light belongs on the floor.
+		for (const auto& [roughness, mode] : { std::pair(0.05f, ReflectionsQuality::Traced), std::pair(0.4f, ReflectionsQuality::Traced), std::pair(0.4f, ReflectionsQuality::TracedHigh) })
 		{
 			CAPTURE(roughness);
+			CAPTURE(RendererQuality::ReflectionsQualityToString(mode));
 			SetRoughness(assets, scene, roughness);
-			SceneRenderer renderer(ReflectionSpecification("Foot", ReflectionsQuality::Traced));
+			SceneRenderer renderer(ReflectionSpecification("Foot", mode));
 			renderer.SetViewportSize(c_Rows, c_Rows);
 			Settle(gpu, renderer, scene.Contents, camera);
 			REQUIRE(renderer.GetStats().TracedReflections);
@@ -775,10 +777,84 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			}
 			REQUIRE(foot.size() > 200);
 			std::sort(foot.begin(), foot.end());
-			MESSAGE(fmt::format("Roughness {}: in {} rows the floor beside the wall is {:.3f} times as bright as a little farther on, the 95th percentile {:.3f}", roughness, foot.size(),
+			MESSAGE(fmt::format("{}, roughness {}: in {} rows the floor beside the wall is {:.3f} times as bright as a little farther on, the 95th percentile {:.3f}",
+				RendererQuality::ReflectionsQualityToString(mode), roughness, foot.size(),
 				foot[foot.size() / 2], foot[foot.size() * 95 / 100]));
 			CHECK(foot[foot.size() / 2] < 1.05f);
 			CHECK(foot[foot.size() * 95 / 100] < 1.2f); // The others see the wall's far end
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("In a corner a floor shows the walls, as well where they send rays of their own")
+	{
+		// Beside TracedHigh's walls the picture's wide texels are theirs, and so is the light of the rays that leave it, up to the bright sky.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr uint32_t c_Rows = 1080;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f, glm::vec3(4.0f));
+		// They glow alike, but nothing leaves the unlit ones.
+		MaterialProperties properties;
+		properties.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		properties.IOR = 1.0f;
+		properties.EmissiveColor = glm::vec3(0.1f);
+		properties.Roughness = 0.9f;
+		const AssetHandle lit = assets.AddMaterial(properties);
+		const AssetHandle unlit = assets.AddMaterial(UnlitColor({ 0.1f, 0.1f, 0.1f, 1.0f }));
+		Entity side = scene.AddBox(assets, properties, glm::vec3(-3.2f, 0.75f, 0.0f), glm::vec3(0.4f, 1.5f, 8.0f));
+		Entity back = scene.AddBox(assets, properties, glm::vec3(0.0f, 0.75f, -1.7f), glm::vec3(8.0f, 1.5f, 0.4f));
+		const SceneCamera camera = LookAt(glm::vec3(2.2f, 1.6f, 2.4f), glm::vec3(-2.4f, 0.9f, -1.5f));
+		for (const float roughness : { 0.45f, 0.65f, 0.9f })
+		{
+			CAPTURE(roughness);
+			SetRoughness(assets, scene, roughness);
+			std::vector<uint32_t> ids;
+			const auto draw = [&](AssetHandle material)
+			{
+				for (Entity* wall : { &side, &back })
+				{
+					wall->GetComponent<MeshRendererComponent>().Material = material;
+					wall->MarkModified<MeshRendererComponent>();
+				}
+				SceneRenderer renderer(ReflectionSpecification("Corner", ReflectionsQuality::TracedHigh));
+				renderer.SetViewportSize(c_Rows, c_Rows);
+				Settle(gpu, renderer, scene.Contents, camera);
+				REQUIRE(renderer.GetStats().TracedReflections);
+				ids = ReadIDs(renderer);
+				return ReadPicture(renderer);
+			};
+			const std::vector<glm::vec3> alone = draw(unlit);
+			const std::vector<glm::vec3> both = draw(lit);
+			REQUIRE(ids.size() == static_cast<size_t>(c_Rows) * c_Rows);
+			// The floor's sixteen pixels below the walls in every column.
+			std::vector<float> off;
+			for (uint32_t x = 0; x < c_Rows; x++)
+			{
+				const auto isFloor = [&](uint32_t row) { return ids[static_cast<size_t>(row) * c_Rows + x] == GetID(scene.Floor); };
+				const auto isWall = [&](uint32_t row)
+				{
+					const uint32_t id = ids[static_cast<size_t>(row) * c_Rows + x];
+					return id == GetID(side) || id == GetID(back);
+				};
+				uint32_t y = 1;
+				while (y < c_Rows && !(isFloor(y) && isWall(y - 1)))
+					y++;
+				for (uint32_t row = y; row < std::min(y + 16, c_Rows) && isFloor(row); row++)
+				{
+					const size_t at = static_cast<size_t>(row) * c_Rows + x;
+					off.push_back(std::abs(GetLuminance(both[at]) / std::max(GetLuminance(alone[at]), 1.0e-4f) - 1.0f));
+				}
+			}
+			REQUIRE(off.size() > 10000);
+			std::sort(off.begin(), off.end());
+			MESSAGE(fmt::format("Roughness {}: over {} pixels the median is {:.3f} off, the 95th percentile {:.3f}", roughness, off.size(), off[off.size() / 2],
+				off[off.size() * 95 / 100]));
+			CHECK(off[off.size() / 2] < 0.05f);
+			if (roughness < 0.7f) // A lobe as wide as half the room still takes in some sky at a few pixels
+				CHECK(off[off.size() * 95 / 100] < 0.3f);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

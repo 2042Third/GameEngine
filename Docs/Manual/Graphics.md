@@ -87,9 +87,9 @@ what each one costs:
   preset's) send rays through the scene instead of across the screen: wet ground, polished floors and metal then also show
   what is behind the camera, above the view or hidden behind something else, and nothing ends at the screen's edge. Traced
   reflects surfaces up to roughness 0.5, TracedHigh every surface. They need a graphics card with ray tracing; on others the
-  same choice draws as Every pixel (TracedHigh: with longer rays). They take about 1.5 ms at 3840 x 2160 (TracedHigh 1.6 to 2.1)
+  same choice draws as Every pixel (TracedHigh: with longer rays). They take about 1.5 ms at 3840 x 2160 (TracedHigh 1.6 to 3)
   and 0.6 ms at 1920 x 1080 outdoors, against 1.0 to 1.2 and 0.3 ms for Every pixel, and 0.1 to 0.3 ms more for keeping the
-  scene ready for rays. In a room of rough concrete Traced takes 1.2 ms and TracedHigh 2.9 ms, and with global illumination Traced
+  scene ready for rays. In a room of rough concrete Traced takes 1.2 ms and TracedHigh 3 ms, and with global illumination Traced
   2.1 ms. Memory is 82 MiB at 1920 x 1080 and 327 MiB at 3840 x 2160, and the scene's ray tracing structures on top. What is not in
   them: haze and fog between a surface and what it reflects, particles, decals, the ripples of water, what lies behind glass, and reflections in
   reflections (a mirror in a mirror shows the reflection probes and the sky). Lamps and bright windows leave
