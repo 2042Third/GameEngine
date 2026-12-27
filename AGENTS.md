@@ -422,8 +422,10 @@ reaches the application only through `EditorHost`. Details:
   comes from the IOR ([Reflections](Docs/DeveloperGuide.md#reflections)); a light's size never changes its diffuse light.
 - Planes own their pixels (`GetPlaneWeight`): a trace skips what `IsOwnedByPlane` says, and the planes' passes run after
   the traces ([Planar reflections](Docs/DeveloperGuide.md#planar-reflections)).
-- Traced reflections keep no history and hold bright light back in every pass: change the rays' strata, the gather, the
-  resolve and the spread together ([Reflections](Docs/DeveloperGuide.md#reflections)).
+- Traced reflections keep no history: change the rays' strata, the gather, the resolve and the spread together. Flat
+  floors read the picture of their mirror's rays, holding nothing back (curved surfaces do): judge a change with things
+  standing between floor and lamp, at the view's edges and at 720 to 2160 rows
+  ([Reflections](Docs/DeveloperGuide.md#reflections)).
 - The surface target's w is read only through `GetSurfaceMetallic` and `GetMaterialRoughness` (rippling pixels hold a mark
   there; below 0: a light's face or an unlit surface) ([Ripples](Docs/DeveloperGuide.md#ripples)).
 - Mirrors are laid and judged through `PlanarReflectionFit`; many points on one surface are looked up with
