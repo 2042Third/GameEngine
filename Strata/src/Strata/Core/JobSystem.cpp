@@ -199,8 +199,17 @@ namespace Strata
 					thread.join();
 				m_Threads.clear();
 
-				std::scoped_lock<std::mutex> lock(m_Mutex);
-				m_Stopped = true;
+				// What another pool's job submitted after the last thread had looked at the queues for the last time: nobody else would
+				// run it, and what waits for its result (not for its handle, which runs it) would wait for ever.
+				std::vector<JobRef> late;
+				{
+					std::scoped_lock<std::mutex> lock(m_Mutex);
+					m_Stopped = true;
+					for (JobRef job; PopLocked(job);)
+						late.push_back(std::move(job));
+				}
+				for (const JobRef& job : late)
+					TryRunJob(*job);
 			}
 
 			void Push(const JobRef& job, JobPriority priority)
