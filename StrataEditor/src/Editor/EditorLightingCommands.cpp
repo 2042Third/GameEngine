@@ -1739,7 +1739,7 @@ namespace Strata
 			"stand in. One undo step; no step when nothing changes. Rooms made by lighting.fitProbe and lighting.addRoomProbe have it already. "
 			"A capture baked before still holds the haze's light: bake them again (lighting.bakeProbes {entities, untilSettled: true}). Fails "
 			"while a mesh around a probe it judges is still loading, or when the scene is edited while it looks; refused while playing. Judging takes a "
-			"few frames, given entities none. Returns {entities: [the probes changed], "
+			"few frames, given entities none; editor.batch refuses it as every command that may (there set Room with component.set). Returns {entities: [the probes changed], "
 			"outdoorAir: {haze, fog} (what the scene has to keep out)}.",
 			ObjectSchema({ { "entities", EntityArraySchema("The probes: entities with a ReflectionProbe component (default: every closed room with Room off)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -1772,22 +1772,30 @@ namespace Strata
 				scene->UpdateWorldTransforms();
 				struct Looking
 				{
-					Ref<Scene> EditScene;
-					uint64_t EditVersion;
+					std::weak_ptr<Scene> EditScene; // Never what keeps a replaced scene alive (Scene::ReleaseInBackground)
+					uint64_t Records;               // With the position what tells an edit, an undo and a redo, and not a save (GetVersion does)
+					size_t Position;
 					RoomHaze::Search Search;
 				};
-				const Ref<Looking> looking(new Looking { scene, context.GetUndoStack().GetVersion(), RoomHaze::Search(*scene) });
+				const UndoStack& steps = context.GetUndoStack();
+				const Ref<Looking> looking(new Looking { scene, steps.GetRecordCount(), steps.GetPosition(), RoomHaze::Search(*scene) });
 				return EditorCommandResult::Defer([looking](EditorContext& pollContext) -> std::optional<EditorCommandResult>
 				{
-					if (pollContext.IsPlaying() || pollContext.GetEditScene() != looking->EditScene || pollContext.GetUndoStack().GetVersion() != looking->EditVersion)
+					std::string readOnly;
+					if (!pollContext.CheckSceneEditable(&readOnly))
+						return EditorCommandResult::Fail(std::move(readOnly));
+					const Ref<Scene> scene = looking->EditScene.lock();
+					const UndoStack& steps = pollContext.GetUndoStack();
+					if (!scene || pollContext.IsPlaying() || pollContext.GetEditScene() != scene || steps.GetRecordCount() != looking->Records
+						|| steps.GetPosition() != looking->Position)
 						return EditorCommandResult::Fail("The scene changed while lighting.keepHazeOut looked for its closed rooms: run it again");
-					if (!looking->Search.Update(*looking->EditScene))
+					if (!looking->Search.Update(*scene))
 						return std::nullopt;
 					if (looking->Search.IsUndecided())
 						return EditorCommandResult::Fail("A mesh around a probe is still loading: try again once it loaded (editor.wait), or pass entities");
 					std::vector<Entity> rooms;
 					for (const UUID id : looking->Search.GetRooms())
-						rooms.push_back(looking->EditScene->GetEntityByUUID(id));
+						rooms.push_back(scene->GetEntityByUUID(id));
 					return KeepHazeOut(pollContext, std::move(rooms));
 				});
 			} }));

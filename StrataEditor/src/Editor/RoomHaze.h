@@ -72,7 +72,8 @@ namespace Strata
 
 		// Looks for the active probes of closed rooms with Room off, over the next frames: a ray through a dense mesh takes
 		// milliseconds, so each probe is judged on a background thread, and what stands around one is gathered a frame. Main
-		// thread. The scene must not change meanwhile: who polls it compares what they know of it (UndoStack::GetVersion).
+		// thread. The scene must not change meanwhile: who polls it compares what they know of it (UndoStack::GetRecordCount and
+		// GetPosition).
 		class Search
 		{
 		public:

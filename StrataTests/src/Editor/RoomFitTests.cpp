@@ -11,6 +11,7 @@
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/MeshFactory.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -21,6 +22,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <deque>
@@ -1089,6 +1091,56 @@ TEST_SUITE("Editor.RoomHaze")
 		CHECK_FALSE(answer->Success);
 		CHECK(answer->Error.find("changed while") != std::string::npos);
 		CHECK(harness.Context.GetUndoStack().GetPosition() == edited);
+
+		// With threads the judging is theirs: while the only one is held, a poll comes back at once, without an answer.
+		{
+			Tests::ScopedJobSystem jobs(1, 1);
+			std::atomic<bool> open = false;
+			std::atomic<bool> held = false;
+			const JobHandle gate = JobSystem::Submit([&open, &held]()
+			{
+				held = true;
+				while (!open)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			});
+			REQUIRE(Tests::WaitUntil([&held]() { return held.load(); }, std::chrono::minutes(1)));
+			const size_t before = harness.Context.GetUndoStack().GetPosition();
+			result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+			bool pending = result.IsPending();
+			for (int poll = 0; poll < 20 && pending; poll++)
+				pending = !result.Pending(harness.Context);
+			CHECK(pending); // Judged on this thread, the 20 polls would have answered
+			CHECK(harness.Context.GetUndoStack().GetPosition() == before);
+			open = true;
+			gate.Wait();
+			answer.reset();
+			REQUIRE(Tests::WaitUntil([&]() { return (answer = result.Pending(harness.Context)).has_value(); }, std::chrono::minutes(1)));
+			REQUIRE_MESSAGE(answer->Success, answer->Error);
+			CHECK(answer->Value["entities"].size() == 3);
+			harness.Run("edit.undo");
+		}
+
+		// A save meanwhile changes nothing it looks at; a scene that is being opened ends it.
+		result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		REQUIRE(result.IsPending());
+		CHECK_FALSE(result.Pending(harness.Context));
+		const EditorCommandResult saved = Tests::CompleteCommand(harness.Context, harness.Commands.Execute(harness.Context, "scene.saveAs", { { "path", "Scenes/Crypts.stscene" } }));
+		REQUIRE_MESSAGE(saved.Success, saved.Error);
+		answer.reset();
+		REQUIRE(Tests::WaitUntil([&]() { return (answer = result.Pending(harness.Context)).has_value(); }, std::chrono::minutes(1)));
+		CHECK_MESSAGE(answer->Success, answer->Error);
+		harness.Run("edit.undo");
+		result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		REQUIRE(result.IsPending());
+		EditorCommandResult opening = harness.Commands.Execute(harness.Context, "scene.open", { { "scene", saved.Value["scene"] }, { "force", true } });
+		REQUIRE_MESSAGE(opening.Success, opening.Error);
+		REQUIRE(opening.IsPending());
+		answer = result.Pending(harness.Context);
+		REQUIRE(answer);
+		CHECK_FALSE(answer->Success);
+		CHECK_MESSAGE(answer->Error.find("being opened") != std::string::npos, answer->Error);
+		opening = Tests::CompleteCommand(harness.Context, std::move(opening));
+		REQUIRE_MESSAGE(opening.Success, opening.Error);
 
 		// Given up on (the client left) with a judgement on its way: the thread is let go before what it reads.
 		{
