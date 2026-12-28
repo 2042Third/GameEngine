@@ -1415,9 +1415,12 @@ TEST_SUITE("Editor.Viewport")
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::PathTraced);
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK(view.ShowsNormalPicture());
+		// Kept across sessions is what is seen: the next one does not start with a picture that was put aside.
+		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::None);
 		view.FlipPathTraced();
 		CHECK_FALSE(view.ShowsNormalPicture());
 		view.FlipPathTraced();

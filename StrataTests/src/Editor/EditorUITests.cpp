@@ -2380,7 +2380,7 @@ TEST_SUITE("Editor.UI")
 		CHECK(UI::ItemProbe::Find("Viewport.Image").has_value());
 	}
 
-	TEST_CASE("The View menu shows the path-traced picture and goes back to the normal one, as F9 does")
+	TEST_CASE("The View menu's Path Traced Picture is ticked while the view shows it, and unticked leaves the view for good")
 	{
 		HarnessEditor editor({}, WithFeatureProject("EditorUIPathTracedMenu"));
 		editor.Frames(2);
@@ -2396,7 +2396,18 @@ TEST_SUITE("Editor.UI")
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK_FALSE(view.ShowsNormalPicture());
 		choose();
-		CHECK(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::None);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		// F9's flip shows the normal picture meanwhile: the entry is unticked, and brings the path-traced one back.
+		choose();
+		editor.Harness.SetKey(ImGuiKey_F9, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_F9, false);
+		editor.Frames(2);
+		REQUIRE(view.ShowsNormalPicture());
+		choose();
+		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 	}
 
 	TEST_CASE("The game view says what the game asked of its window, which play mode does not apply")

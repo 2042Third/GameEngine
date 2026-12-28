@@ -2471,17 +2471,21 @@ namespace Strata
 			if (ImGui::MenuItem("Reset Layout"))
 				m_ResetLayout = true;
 			ImGui::Separator();
-			// As F9: the picture to judge light by, which the Scene view's toolbar keeps at the end of its debug views.
+			// The picture to judge light by, which the Scene view's toolbar keeps at the end of its debug views. The tick turns the
+			// view on and off; F9 flips to the normal picture and keeps the samples.
 			SceneView& activeView = m_Context.GetViewport().GetActiveView();
 			const std::string unavailable = GetPathTracedViewUnavailable();
 			const bool pathTraced = activeView.GetSettings().DebugView == ViewportDebugView::PathTraced && !activeView.ShowsNormalPicture();
 			if (ImGui::MenuItem("Path Traced Picture", KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), pathTraced, unavailable.empty()))
 			{
-				activeView.FlipPathTraced();
+				if (pathTraced)
+					activeView.SetDebugView(ViewportDebugView::None);
+				else
+					activeView.FlipPathTraced();
 				m_Panels.Focus(EditorPanels::c_Viewport);
 			}
 			UI::ItemTooltip(unavailable.empty() ? std::string("The Scene view with light followed as it truly travels: grainy at first, then clearing while nothing "
-				"moves. The normal picture is what the game shows; this is what to compare it with") : unavailable);
+				"moves. The normal picture is what the game shows; this is what to compare it with. The key flips between the two and keeps the samples") : unavailable);
 			UI::ItemProbe::Record("Menu.View.PathTraced", unavailable.empty(), 0, pathTraced ? "Checked" : "");
 			// The Measure tool's rulers stay until cleared: here in every keymap (the Scene view's tool menu has it too).
 			const bool rulers = !m_Context.GetViewport().GetRulers().empty();

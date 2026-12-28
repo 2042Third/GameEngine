@@ -658,9 +658,9 @@ to play a game, and games never contain it.
   16,384 the picture is finished and costs nothing more.
 - It starts again when the camera or anything in the scene moves or changes, and when a texture arrives sharper. The
   note says what it still waits for ("Waiting for 3 textures").
-- **F9** (**View > Path Traced Picture**) opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
+- **F9** opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
   list). The samples are kept meanwhile, so flip back and forth and look at what changes. The exposure is the normal
-  picture's in both. Choose **Lit** in the chip's list to close the view.
+  picture's in both. **View > Path Traced Picture** turns the view on and off; so does **Lit** in the chip's list.
 - It needs a graphics card with ray tracing; without one the entry is gray and its tooltip says why.
 - It holds 16 bytes of graphics memory for every pixel (127 MiB at 4K), besides what rays need of the scene, and lets go
   of all of it when you choose another view.
