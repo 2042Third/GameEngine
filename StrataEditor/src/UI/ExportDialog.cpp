@@ -191,6 +191,22 @@ namespace Strata
 		return m_DirectoryProblem;
 	}
 
+	bool ExportDialog::NeedsSave(const EditorPanelContext& context) const
+	{
+		const EditorContext& editor = context.Context;
+		return editor.IsSceneModified() && editor.GetSceneHandle().IsValid() && !editor.IsPlaying() && !editor.IsEditingPrefab();
+	}
+
+	std::string ExportDialog::GetProblem(EditorPanelContext& context)
+	{
+		const EditorContext& editor = context.Context;
+		if (editor.IsPlaying())
+			return "Stop the game before exporting it.";
+		if (editor.IsSceneModified() && !editor.GetSceneHandle().IsValid() && !editor.IsEditingPrefab())
+			return "The open scene has no file yet, and an export packs files: cancel, save it (File > Save Scene), then export.";
+		return GetDirectoryProblem(context);
+	}
+
 	void ExportDialog::Draw(EditorPanelContext& context)
 	{
 		WatchExports(context);
@@ -252,17 +268,28 @@ namespace Strata
 		}
 		else
 		{
-			const std::string& problem = GetDirectoryProblem(context);
+			const std::string problem = GetProblem(context);
 			const bool editing = ImGui::IsAnyItemActive();
-			PlaceButtons(width, { "Cancel", "Export" });
+			// The export packs the saved files: a scene with changes is saved with it, in the one click a person means.
+			const bool save = NeedsSave(context);
+			const char* exportLabel = save ? "Save and Export" : "Export";
+			PlaceButtons(width, { "Cancel", exportLabel });
 			if (UI::DialogButton("Export.Cancel", "Cancel") || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !editing))
 				open = false;
 			ImGui::SameLine();
-			const bool submit = UI::DialogButton("Export.Export", "Export", true, problem.empty()) || (IsEnterPressed() && !editing && problem.empty());
+			const bool submit = UI::DialogButton("Export.Export", exportLabel, true, problem.empty()) || (IsEnterPressed() && !editing && problem.empty());
 			if (submit && open)
+			{
+				// The export waits for a save under way; one that fails is reported by both.
+				if (save)
+					context.Runner.Run(context.Context, context.Commands, "scene.save", nlohmann::json::object(), {}, CommandOrigin { CommandSource::UI });
 				StartExport(context);
+			}
 		}
 
+		// Nothing is left to decide once the export ended: Escape closes that too, as every dialog.
+		if (m_Finished && !showProgress && ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+			open = false;
 		if (m_CloseRequested)
 		{
 			open = false;
@@ -337,7 +364,7 @@ namespace Strata
 		UI::ItemProbe::Record("Export.Savings", true, 0, m_Savings);
 		ImGui::Spacing();
 
-		const std::string& problem = GetDirectoryProblem(context);
+		const std::string problem = GetProblem(context);
 		if (!m_Outcome.empty() && !m_Succeeded)
 			Caption(m_Outcome, colors.Error, width);
 		else if (!problem.empty())

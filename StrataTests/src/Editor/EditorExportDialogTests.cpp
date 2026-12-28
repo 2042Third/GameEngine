@@ -92,6 +92,46 @@ TEST_SUITE("Editor.ExportDialog")
 		CHECK_FALSE(editor.Layer->GetExportDialog().IsOpen());
 	}
 
+	TEST_CASE("The Export dialog saves a changed scene with the export, says when it cannot, and closes with Escape")
+	{
+		HarnessEditor editor;
+		const std::filesystem::path directory = CreateTemporaryDirectory("EditorExportUnsaved");
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(directory / "Game") }, { "name", "Game" } });
+		editor.Run("scene.saveAs", { { "path", "Scenes/Main.stscene" } });
+		editor.Run("project.setStartScene", { { "scene", "Scenes/Main.stscene" } });
+		editor.Run("scene.new", { { "force", true } });
+		editor.Run("entity.create", { { "name", "Untold" } });
+		editor.Frames(2);
+		REQUIRE(editor.Click("Toolbar.Export"));
+		editor.Frames(2);
+		// A scene that was never saved is in no export: said before anything is pressed.
+		CHECK_FALSE(UI::ItemProbe::Find("Export.Export")->Enabled);
+		REQUIRE(editor.Click("Export.Cancel"));
+		editor.Frames(2);
+
+		editor.RunToCompletion("scene.open", { { "scene", "Scenes/Main.stscene" }, { "force", true } });
+		editor.Run("entity.create", { { "name", "Late Box" } });
+		CHECK(editor.Context().IsSceneModified());
+		REQUIRE(editor.Click("Toolbar.Export"));
+		editor.Frames(2);
+		REQUIRE(editor.ReplaceText("Export.Directory", FileSystem::ToUTF8(directory / "Exported")));
+		REQUIRE(editor.Click("Export.IncludeRuntime"));
+		REQUIRE(UI::ItemProbe::Find("Export.Export")->Enabled);
+		REQUIRE(editor.Click("Export.Export"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Export.OpenFolder").has_value(); }));
+		CHECK_FALSE(editor.Context().IsSceneModified());
+		CHECK(FileSystem::IsRegularFile(directory / "Exported" / "Game.stpak"));
+		const std::optional<std::string> saved = FileSystem::ReadText(directory / "Game" / "Assets" / "Scenes" / "Main.stscene");
+		REQUIRE(saved);
+		CHECK(saved->find("Late Box") != std::string::npos);
+		// Escape closes what is over, as it cancels the form.
+		editor.Harness.SetKey(ImGuiKey_Escape, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_Escape, false);
+		editor.Frames(2);
+		CHECK_FALSE(editor.Layer->GetExportDialog().IsOpen());
+	}
+
 	TEST_CASE("The Export dialog's fields start as project.export's defaults, except that a person's game starts in fullscreen")
 	{
 		HarnessEditor editor;

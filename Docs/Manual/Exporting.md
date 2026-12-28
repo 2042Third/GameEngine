@@ -6,7 +6,8 @@ explains how the engine does it.
 
 ## Before you export
 
-- **Save** the open scene: the export packs the saved files.
+- The export packs the saved files. A scene with changes is saved with it (**Save and Export**); one that was never saved needs
+  a name first (**File > Save Scene**).
 - **Stop** the game if it plays.
 - Choose the **start scene**, the scene the game starts with, in **Project Settings > Game**
   ([Settings.md](Settings.md#project-settings)), and there the game's **Title**, **Version** and **Icon** if you like.

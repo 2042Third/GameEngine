@@ -64,6 +64,10 @@ namespace Strata
 		// changed since the last check and when the dialog opens, not every frame: the check asks the file system, which can
 		// block for a long time on a drive that went away.
 		const std::string& GetDirectoryProblem(EditorPanelContext& context);
+		// Why an export cannot start now, as the person fixes it, or empty.
+		std::string GetProblem(EditorPanelContext& context);
+		// Whether the open scene has changes its file does not: Export saves them first.
+		bool NeedsSave(const EditorPanelContext& context) const;
 	private:
 		bool m_OpenRequested = false;
 		bool m_Open = false;
