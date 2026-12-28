@@ -11081,6 +11081,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     and how it changes the view, files, undo, trash), "The audit rooms with their fitted probes against the triangle tracer"
     (walls, floors and ceilings, and every visible point of spheres in the corners), `Samples` (the samples' baked rooms have
     theirs).
+- **What the forward pass leaves out:** a probe behind one that covers the surface whole, the sky's two lookups where probes leave it no
+  share, and the sun's highlight in full shadow. Each would be multiplied by 0. The sizes of the irradiance cubes and of the rooms' light come
+  in the probe buffer (`ReflectionProbeBuffer::Counts`): asked of the textures they cost a fetch per pixel. Written as constants into the
+  shader they round the lookups differently, which turned a level in up to 3% of a picture's pixels through the exposure: from the buffer
+  the pictures are the same to the byte.
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of

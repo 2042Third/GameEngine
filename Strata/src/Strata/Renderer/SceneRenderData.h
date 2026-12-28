@@ -514,7 +514,8 @@ namespace Strata
 		// The probe buffer (scene set SRV 10): the frame's list, written by the CPU every frame.
 		struct ReflectionProbeBuffer
 		{
-			glm::uvec4 Counts; // x: probes in the list
+			// x: probes in the list, y: the irradiance cubes' texels across, z: the rooms' light's width and (from bit 16) height, w: its depth
+			glm::uvec4 Counts;
 			ReflectionProbeData Probes[c_MaxReflectionProbes];
 		};
 		static_assert(sizeof(ReflectionProbeBuffer) == 16 + c_MaxReflectionProbes * 80);
