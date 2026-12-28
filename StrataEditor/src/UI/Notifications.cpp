@@ -5,8 +5,13 @@
 #include "UI/EditorShell.h"
 #include "UI/Icons.h"
 #include "UI/ItemProbe.h"
+#include "UI/TextFormat.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
+
+#include <Strata/Core/FileSystem.h>
+#include <Strata/Core/Log.h>
+#include <Strata/Core/Platform.h>
 
 #include <spdlog/fmt/fmt.h>
 
@@ -156,6 +161,8 @@ namespace Strata::UI
 			bool showGraph = false;
 			bool showProblems = false;
 			bool showConsole = false;
+			bool openFolder = false;
+			bool showSetting = false;
 			bool bake = false;
 			bool recover = false;
 			if (notification.JournalEntry != 0)
@@ -168,6 +175,10 @@ namespace Strata::UI
 				showProblems = action(key + ".Problems", "Show Problems");
 			if (notification.ShowConsole)
 				showConsole = action(key + ".Console", "Show in Console");
+			if (!notification.Folder.empty())
+				openFolder = action(key + ".Folder", "Open Folder");
+			if (!notification.SettingsPage.empty())
+				showSetting = action(key + ".Setting", "Show the Setting");
 			if (!notification.BakeProbes.empty())
 				bake = action(key + ".Bake", "Bake");
 			if (notification.ShowRecovery)
@@ -202,11 +213,15 @@ namespace Strata::UI
 				shell.ShowPanel(problemsPanel);
 			if (showConsole)
 				shell.ShowPanel(consolePanel);
+			if (openFolder && !Platform::OpenWithDefaultApplication(FileSystem::ToUTF8(notification.Folder)))
+				ST_ERROR("Could not open {}", DisplayPath(notification.Folder));
+			if (showSetting)
+				shell.ShowProjectSettings(notification.SettingsPage, notification.SettingsField);
 			if (bake)
 				shell.BakeProbes(notification.BakeProbes);
 			if (recover)
 				shell.ShowRecoveryDialog();
-			if (close || showActivity || showAsset || showGraph || showProblems || showConsole || bake || recover)
+			if (close || showActivity || showAsset || showGraph || showProblems || showConsole || openFolder || showSetting || bake || recover)
 				notifications.Dismiss(notification.Id);
 		}
 		ImGui::End();
