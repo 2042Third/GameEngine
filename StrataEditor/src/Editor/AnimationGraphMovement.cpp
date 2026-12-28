@@ -594,8 +594,8 @@ namespace Strata
 				for (const ShortStride& stride : m_ShortStrides)
 				{
 					const bool one = stride.Clips.size() == 1;
-					m_Notes.push_back(fmt::format("The {} of {} {} {:.2f} m a second at twice {} own pace: a character that moves faster that way slides. Let it move slower "
-						"there, or make the stride longer", one ? "stride" : "strides", ListNames(stride.Clips), one ? "covers" : "cover", stride.Pace * c_PaceRange, one ? "its" : "their"));
+					m_Notes.push_back(fmt::format("The {} of {} {} {:.2f} m a second at twice {} own pace: a character that moves faster that way slides. Give its script a "
+						"lower speed that way (its fields in the Inspector), or make the step longer: \"Length of its steps\" where Strata drafts the clip, else the clip itself in Blender", one ? "stride" : "strides", ListNames(stride.Clips), one ? "covers" : "cover", stride.Pace * c_PaceRange, one ? "its" : "their"));
 				}
 			}
 

@@ -308,6 +308,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		const AnimationGraphEdit::Result slow = MustUse(graph, clips.Ask({ Short, Right, Back }));
 		CheckPoint(GetPoints(*slow.Data), Short, glm::vec2(-1.0f, 0.0f));
 		CHECK(HasNote(slow.Value, "The stride of 'Short' covers 1.00 m a second at twice its own pace"));
+		CHECK(HasNote(slow.Value, "its fields in the Inspector")); // Where to change it
 		CHECK_FALSE(HasNote(slow.Value, "Nothing steps"));
 	}
 
