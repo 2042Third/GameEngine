@@ -4,11 +4,10 @@
 #include "Editor/PlanarReflectionFit.h"
 #include "Editor/SceneEdit.h"
 
-#include <Strata/Asset/AssetManager.h>
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Math/Math.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
-#include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
@@ -17,7 +16,6 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <cmath>
-#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -40,7 +38,6 @@ namespace Strata
 
 		struct MirrorRequest
 		{
-			std::weak_ptr<Scene> EditScene;
 			glm::vec3 Point = glm::vec3(0.0f);
 			glm::vec3 Direction = glm::vec3(0.0f, 0.0f, 1.0f); // Unit length
 			glm::vec2 Size = c_DefaultSize;
@@ -48,20 +45,10 @@ namespace Strata
 			bool Named = false;
 		};
 
-		// Nullopt while the plate's mesh loads, which the reflection is fitted to.
-		std::optional<EditorCommandResult> PollMirror(EditorContext& context, const MirrorRequest& request)
+		// The reflection is fitted to the plate's mesh, the built-in cube, which every asset manager has from its start: nothing to wait for.
+		EditorCommandResult AddMirror(EditorContext& context, const MirrorRequest& request)
 		{
-			const Ref<Scene> scene = request.EditScene.lock();
-			if (!scene || scene != context.GetEditScene())
-				return EditorCommandResult::Fail("The scene changed before the mirror was added; nothing was changed");
-			if (context.IsPlaying())
-				return EditorCommandResult::Fail("Play started before the mirror was added; nothing was changed (run it again once stopped)");
-			std::string error;
-			if (!context.CheckSceneEditable(&error))
-				return EditorCommandResult::Fail(std::move(error));
-			if (!AssetManager::GetAsset<Mesh>(BuiltinAssets::CubeMesh))
-				return std::nullopt;
-
+			const Ref<Scene>& scene = context.GetEditScene();
 			const std::string full = fmt::format("The scene is full: it holds at most {} entities", Scene::c_MaxEntities);
 			if (scene->GetRegistryEntityCount() + 2 > Scene::c_MaxEntities)
 				return EditorCommandResult::Fail(full);
@@ -83,6 +70,7 @@ namespace Strata
 			surface.Mesh = BuiltinAssets::CubeMesh;
 			surface.Material = BuiltinAssets::MirrorMaterial;
 			plate.AddComponent<MeshRendererComponent>(surface);
+			plate.AddComponent<BoxColliderComponent>(); // As the Create menu's meshes: nobody walks through a mirror
 			Entity reflection = scene->CreateChildEntity(plate, "Planar Reflection");
 			if (!reflection)
 				return RollBackEdit(transaction, full, EditorCommandError::Failed);
@@ -101,9 +89,10 @@ namespace Strata
 
 	void RegisterMirrorCommands(EditorCommandRegistry& registry)
 	{
-		registry.Register(MayDefer({ "lighting.addMirror",
-			"Adds a mirror to hang on a wall (the Scene view's Shift+A > Mirror): a plate 2 cm thick of the built-in Mirror material, 1 x 1.6 m or `size`, its "
-			"back on `point`, with a Planar Reflection as its child that shows the room in it and moves and scales with it. To make a surface that is there "
+		registry.Register({ "lighting.addMirror",
+			"Adds a mirror to hang on a wall (the Scene view's Shift+A > Mirror): a plate 2 cm thick of the built-in Mirror material with a Box Collider, 1 x 1.6 m or `size`, its "
+			"back on `point`, with a Planar Reflection as its child that shows the room in it and moves and scales with it. A view draws only so many at once "
+			"(project.settings: Renderer.Quality's PlanarReflections; two at High, one at Low and Medium). To make a surface that is there "
 			"already reflect (a polished floor) use lighting.addPlanarReflection; for water lighting.addWater. Fails, changing nothing, while playing. One undo "
 			"step. Returns {entity, reflection}.",
 			ObjectSchema({ { "point", Vec3Schema("World position on the wall: the middle of the mirror's back") },
@@ -120,7 +109,6 @@ namespace Strata
 					return EditorCommandResult::Fail(std::move(error));
 				CommandArguments arguments(parameters);
 				MirrorRequest request;
-				request.EditScene = context.GetEditScene();
 				request.Named = parameters.contains("name");
 				request.Name = arguments.GetString("name", "Mirror");
 				if (const std::optional<glm::vec3> point = arguments.Has("point") ? ReadVec3(parameters["point"]) : std::nullopt)
@@ -147,10 +135,8 @@ namespace Strata
 				}
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				if (std::optional<EditorCommandResult> result = PollMirror(context, request))
-					return std::move(*result);
-				return EditorCommandResult::Defer([request = std::move(request)](EditorContext& pollContext) { return PollMirror(pollContext, request); });
-			} }));
+				return AddMirror(context, request);
+			} });
 	}
 
 }

@@ -202,7 +202,7 @@ namespace
 		"editor.quit", "editor.wait",
 		"input.action", "input.click", "input.gamepadAxis", "input.gamepadButton", "input.key", "input.mouseButton", "input.mouseMove", "input.releaseAll",
 		"input.scroll", "input.sequence", "input.type",
-		"lighting.addMirror", "lighting.addPlanarReflection", "lighting.addRoomProbe", "lighting.addWater", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitPlanarReflection",
+		"lighting.addPlanarReflection", "lighting.addRoomProbe", "lighting.addWater", "lighting.bakeProbes", "lighting.extractSun", "lighting.fitPlanarReflection",
 		"lighting.keepHazeOut", "lighting.makeAreaLight",
 		"material.create", "material.get", "material.set",
 		"navigation.bake", "navigation.closestPoint", "navigation.findPath",
