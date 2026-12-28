@@ -30,14 +30,20 @@ Texture2D<float4> u_Fill : register(t32);    // Effects/ReflectionFill.comp
 static const uint c_Taps = 16u;
 static const float c_PlaneSharpness = 50.0; // As ReflectionResolve.comp's
 static const float c_MostWeight = 4.0;
+// Of a neighbor's lobe ray, beside the center's own at one: what a single ray chanced on may not make up most of what a pixel shows, or it
+// comes and goes as the camera moves.
+static const float c_MostLobeWeight = 2.0;
+// Of a curved surface's pixel where the surface breaks (IsAtBreak), in the resolve beside its neighbors, which count whole.
+static const float c_WeightAtBreak = 0.1;
 // The rays are averaged with what is far brighter than its surroundings held back (c / (1 + luminance / knee), undone afterwards):
 // a lamp a thousand times as bright as white that one ray of sixteen meets would stand as a blot. It loses some of a lamp's light where the
 // lobe is wide, evenly, instead. The knee lies this many times over what most rays bring (their harmonic mean) and not below a floor: the
 // lobe's own rays, which chance on small things, need a lower one than the mirror's, which meet them pixel by pixel. What several rays
 // met is no chance: the average taken with that knee, which grows evenly with how many rays a bright thing holds, then lifts it, so that
-// a whole bright wall or window loses little.
-static const float c_KneeOverSurroundings = 16.0;
-static const float c_KneeOverAverage = 18.0;
+// a whole bright wall or window loses little. Both are a balance: at twice these a window seen in a barrel or a crate boils when the camera
+// moves, at half of them rough metal shows it a third too dark.
+static const float c_KneeOverSurroundings = 9.0;
+static const float c_KneeOverAverage = 10.0;
 static const float c_LowestLobeKnee = 0.25;
 static const float c_LowestMirrorKnee = 4.0;
 // The averages are taken with these knees side by side (each eight times the one before), and read between them.
@@ -90,6 +96,25 @@ float GetInverseImageDistance(int2 pixel, int2 size, float3 position, float3 geo
 		curvature = max(curvature, bend - rounding);
 	}
 	return inverse / weights + 2.0 * curvature;
+}
+
+// Whether the surface ends or turns by more than eight degrees beside a pixel, as at a crate's rounded edge: temporal anti-aliasing's offset
+// shows one side of it in some frames and the other in others, few rays serve either, and what one of them meets would come and go over a patch.
+bool IsAtBreak(int2 pixel, int2 size, float3 position, float3 geometricNormal)
+{
+	static const int2 c_Beside[4] = { int2(1, 0), int2(-1, 0), int2(0, 1), int2(0, -1) };
+	for (uint index = 0u; index < 4u; index++)
+	{
+		int2 other = pixel + c_Beside[index];
+		if (any(other < 0) || any(other >= size))
+			continue;
+		if (dot(geometricNormal, OctahedralDecode(u_Normals.Load(int3(other, 0)).rg)) < 0.99)
+			return true;
+		float3 between = GetViewPosition(other) - position;
+		if (abs(dot(between, geometricNormal)) > 0.3 * length(between))
+			return true;
+	}
+	return false;
 }
 
 // Sums of light held back at each of c_Knees.
@@ -451,7 +476,7 @@ void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
 		if (dot(toEnd, normal) <= 0.0)
 			continue;
 		float share = GetLobeShare(saturate(dot(normal, normalize(view + toEnd))), alpha);
-		float weight = lobeRays ? min(share / density, c_MostWeight) : min(share / wanted, 1.0);
+		float weight = lobeRays ? min(share / density, c_MostLobeWeight) : min(share / wanted, 1.0);
 		weight *= exp(-c_PlaneSharpness * abs(dot(fromCenter, geometricNormal)) / viewDistance) * GetLightMasking(dot(toEnd, normal), alpha);
 		AddLight(held, traced.rgb, weight);
 		weights += weight;
@@ -472,7 +497,8 @@ void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
 	float knee = max(c_KneeOverSurroundings * weights / inverseLuminance, lobeRays ? c_LowestLobeKnee : c_LowestMirrorKnee) * dense;
 	float3 light = GetLight(held, weights, knee);
 	light = GetLight(held, weights, max(knee, c_KneeOverAverage * GetReflectedLuminance(light)));
-	gathered.Light = SanitizeHDR(light);
+	gathered.Weight = lobeRays && IsAtBreak(pixel, size, position, geometricNormal) ? c_WeightAtBreak : 1.0;
+	gathered.Light = SanitizeHDR(light) * gathered.Weight;
 	gathered.Width = clamp(width, 1.0e-3, c_MostWidth);
 	o_Gathered[pixel] = PackGatheredReflection(gathered);
 }

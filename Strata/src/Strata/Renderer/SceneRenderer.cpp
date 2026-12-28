@@ -3771,7 +3771,7 @@ namespace Strata
 			if (m_Lent.Temporal)
 				frame.PreviousViewProjection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * frame.PreviousViewProjection;
 		}
-		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, 0.0f);
+		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, m_TracedReflectionFrame && m_TemporalFrame ? 1.0f : 0.0f);
 		frame.ReflectionParams = glm::vec4(m_PlanarFrame ? 2.0f : m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);

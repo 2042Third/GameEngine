@@ -193,14 +193,16 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		PicturePlane plane;
 		plane.Normal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
 		plane.Offset = dot(plane.Normal, position);
+		float4 surface = u_Surface.Load(int3(pixel, 0));
+		float roughness = max(surface.z, c_MinReflectionRoughness);
+		if (HasLobeRays(roughness))
+			position = GetFlatRayStart(pixel, roughness, plane);
 		if (GetPlaneAgreement(center, texel.Plane.Normal, position, plane.Normal) <= c_SamePlane)
 			continue;
 		float ignored;
 		float3 direction = UnpackReflectionRay(ray, ignored);
-		float4 surface = u_Surface.Load(int3(pixel, 0));
-		float3 normal = OctahedralDecode(surface.xy);
-		float alpha = max(surface.z, c_MinReflectionRoughness) * max(surface.z, c_MinReflectionRoughness);
-		float weight = GetLightMasking(saturate(dot(normal, direction)), alpha);
+		float alpha = roughness * roughness;
+		float weight = GetLightMasking(saturate(dot(plane.Normal, direction)), alpha);
 		all += weight;
 		alphas += weight * alpha;
 		if (IsInPicture(position, plane, direction, traced.a))
@@ -209,7 +211,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		MissingRay missing;
 		missing.Light = traced.rgb;
 		missing.End = position + direction * traced.a;
-		missing.Density = GetRayDensity(saturate(dot(normal, normalize(view + direction))), saturate(dot(normal, view)), alpha) / (traced.a * traced.a);
+		missing.Density = GetRayDensity(saturate(dot(plane.Normal, normalize(view + direction))), saturate(dot(plane.Normal, view)), alpha) / (traced.a * traced.a);
 		o_Missing[tile * cells + int2(int(count) % cells, int(count) / cells)] = PackMissingRay(missing);
 		luminance += GetReflectedLuminance(missing.Light) * weight;
 		count++;

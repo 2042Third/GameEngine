@@ -44,13 +44,45 @@ bool IsBent(float4 surface, float3 normal)
 	return !HasLobeRays(roughness) && length(OctahedralDecode(surface.xy) - normal) > 0.002 + 0.1 * roughness * roughness;
 }
 
+// Whether a flat surface reaches far enough across the view, both ways, for its mirror rays to make a picture worth reading: a crate's board
+// or a door's panel mirrors a few pixels of the room, so nearly all of its light would come from the few rays that look for what the picture
+// misses, and one of them that meets a window or not would show as a patch that jumps. Such things send rays as curved ones do.
+bool IsWideAround(int2 pixel, float depth, float3 normal, float scale)
+{
+	static const int2 c_Ways[2] = { int2(96, 32), int2(-32, 96) };
+	static const float c_Reaches[4] = { 1.0, -1.0, 0.6, -0.6 };
+	float3 position = GetViewPosition(pixel, depth);
+	for (uint way = 0u; way < 2u; way++)
+	{
+		bool reaches = false;
+		for (uint index = 0u; index < 4u && !reaches; index++)
+		{
+			int2 other = pixel + int2(round(float2(c_Ways[way]) * (scale * c_Reaches[index])));
+			if (any(other < 0) || any(other >= int2(u_Frame.ViewportSize.xy)))
+			{
+				reaches = true; // Past the view's edge nobody knows
+				break;
+			}
+			float otherDepth = u_Depth.Load(int3(other, 0)).r;
+			if (otherDepth <= 0.0 || length(normal - OctahedralDecode(u_Normals.Load(int3(other, 0)).rg)) > 0.02)
+				continue;
+			float3 between = GetViewPosition(other, otherDepth) - position;
+			reaches = abs(dot(between, normal)) < 0.02 * length(between);
+		}
+		if (!reaches)
+			return false;
+	}
+	return true;
+}
+
 // Whether the surface goes on flat around a pixel: its mirror rays then make a picture without a grain, which the gather blurs. It may end
 // or break at one side of the pixel, as a ramp does at a floor: only a surface that turns at both sides bends through it.
 bool IsFlatAround(int2 pixel, float depth)
 {
 	static const int2 c_Around[4] = { int2(9, 3), int2(-9, -3), int2(-3, 9), int2(3, -9) }; // Opposite ones side by side
 	float3 normal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
-	if (IsBent(u_Surface.Load(int3(pixel, 0)), normal))
+	float4 surface = u_Surface.Load(int3(pixel, 0));
+	if (IsBent(surface, normal))
 		return false;
 	float scale = max(u_Frame.ViewportSize.y / 1080.0, 0.25);
 	bool goesOn = false;
@@ -85,7 +117,7 @@ bool IsFlatAround(int2 pixel, float depth)
 		else
 			goesOn = true;
 	}
-	return goesOn || !turns;
+	return (goesOn || !turns) && (!HasLobeRays(surface.z) || IsWideAround(pixel, depth, normal, scale));
 }
 
 // How far a ray's start is moved off the thing that the surface ends at (view space). The ray tracing scene's levels of detail lie a little off
@@ -183,16 +215,10 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float3 start = position;
 		if (flat && lobe)
 		{
-			// From the pixel's middle whatever temporal anti-aliasing's offset is: a lamp that is no larger than a pixel would else come and go
-			// with it, and the pool of light that the gather makes of it would flicker.
 			PicturePlane plane;
 			plane.Normal = geometricNormal;
 			plane.Offset = dot(geometricNormal, position);
-			// Each is moved a little by its row and column: a lamp two pixels wide meets then as many of a grid's rays wherever it lies, instead
-			// of two columns or three. Not upward, where the floor may end at a wall.
-			int spacing = HasSparsePicture(roughness) ? 2 : 1;
-			float2 aside = float(spacing) * frac(float2((pixel / spacing).yx) * 0.61803399) - float2(0.5, 0.0);
-			start = GetPicturePosition((float2(pixel) + 0.5 + aside) * u_Frame.ViewportSize.zw + float2(0.5, -0.5) * u_Frame.JitterParams.xy, plane);
+			start = GetFlatRayStart(pixel, roughness, plane);
 		}
 		float3 normal = OctahedralDecode(surface.xy);
 		float3 view = orthographic ? float3(0.0, 0.0, 1.0) : -normalize(start);
@@ -201,7 +227,10 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		int2 cell = flat ? ToFillCell(pixel) : ToRayCell(pixel);
 		if (flat && HasFillRays(roughness) && SendsFillRay(pixel))
 		{
-			// One that the bumps turn into the surface is not sent (GetLightMasking counts it for nothing either).
+			// About the triangle's normal, as the tile that gathers them has no other: about the bumps' they would leave another way wherever
+			// the camera moves, and on a rough wall what they find would boil. One that goes into the surface is not sent (GetLightMasking
+			// counts it for nothing either).
+			normal = geometricNormal;
 			float3 leaving = reflect(-view, GetReflectionHalfVector(GetReflectionSample(cell), normal, view, alpha));
 			if (dot(leaving, geometricNormal) > c_LowestReflection)
 				rayAlpha = alpha;

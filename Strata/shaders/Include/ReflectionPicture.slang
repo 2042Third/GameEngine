@@ -35,6 +35,18 @@ float3 GetPicturePosition(float2 uv, PicturePlane plane)
 	return from + along * ((plane.Offset - dot(plane.Normal, from)) / (abs(facing) > 1.0e-8 ? facing : 1.0e-8));
 }
 
+// Where the ray of a rough flat surface's pixel leaves: from the pixel's middle whatever temporal anti-aliasing's offset is. A lamp that is
+// no larger than a pixel would else come and go with it, and the pool of light that the gather makes of it would flicker.
+//
+// Each is moved a little by its row and column: a lamp two pixels wide meets then as many of a grid's rays wherever it lies, instead of two
+// columns or three. Not upward, where the floor may end at a wall.
+float3 GetFlatRayStart(int2 pixel, float roughness, PicturePlane plane)
+{
+	int spacing = HasSparsePicture(roughness) ? 2 : 1;
+	float2 aside = float(spacing) * frac(float2((pixel / spacing).yx) * 0.61803399) - float2(0.5, 0.0);
+	return GetPicturePosition((float2(pixel) + 0.5 + aside) * u_Frame.ViewportSize.zw + float2(0.5, -0.5) * u_Frame.JitterParams.xy, plane);
+}
+
 // How far two places belong to one flat surface: by the distance of one from the other's plane and by their normals.
 float GetPlaneAgreement(float3 position, float3 normal, float3 otherPosition, float3 otherNormal)
 {
