@@ -11327,7 +11327,12 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `PerfGPU.Renderer.SSRSpatial4KStageGPU`, within its 1.2 ms target (so its separable form was not built). With the
   validated crossings the stage measures 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
   on `lookdev.sheet` and `tp.scene` at 4K about 2.1 and 2.3 times the base build's `GPU.Reflections` as a share of
-  `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). It writes the full-resolution target the
+  `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). A group of the resolve whose 12x12 pixels traced nothing (the sky, matte
+  surfaces, a wet floor that mirrors what is off the screen) ends after loading those traces and writes 0, what the whole sum gives: the
+  Showcase's pictures stay the same to the byte, and at 4K High it takes 0.12 to 0.4 ms off the stage where the screen shows few reflections
+  (0.58 to 0.29 ms, 0.57 to 0.17; the Third-Person sample 0.41 to 0.15) and 0.02 to 0.2 where it is full of them. Tried beside it and not
+  kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing). It
+  writes the full-resolution target the
   forward pass reads at SRV 18 (the same premultiplied lookup). Memory at 3840x2160: the surface target 63 MiB (as
   Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), the full-resolution copy 32 MiB (B10G11R11; 63 MiB in
   the RGBA16F fallback), beside the scene-color copy (11 MiB): about 150 MiB more than Checkerboard,

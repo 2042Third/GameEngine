@@ -821,6 +821,90 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The resolve fills beside every find and leaves the rest empty, also across its groups")
+	{
+		// Effects/ReflectionResolve.comp leaves an 8x8 group early when nothing in the 12x12 pixels it reads was found. What each
+		// pixel must hold follows from the traces alone, which a renderer without the resolve shows: a pixel keeps a share of its own
+		// find, and one without any find in its 5x5 neighborhood holds exactly nothing. On the flat floor a pixel beside a find takes
+		// a share of it, also where the find belongs to another group and its own found nothing. A viewport that is no multiple of the
+		// groups has them cut at its edges.
+		constexpr uint32_t c_Width = 203;
+		constexpr uint32_t c_Height = 157;
+		constexpr int32_t c_GroupSize = 8;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.0f);
+		GetPostProcess(scene.Contents).AntiAliasing = false;
+		const auto render = [&](const char* name, bool resolve)
+		{
+			SceneRendererSpecification specification;
+			specification.TextureStreaming = false;
+			specification.DebugName = name;
+			specification.Quality.Reflections = ReflectionsQuality::Spatial;
+			specification.SpatialReflectionResolve = resolve;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Width, c_Height);
+			WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+			RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
+			REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetScreenReflectionTexture(), image));
+			REQUIRE(image.Width == c_Width);
+			REQUIRE(image.Height == c_Height);
+			return image;
+		};
+		const ReadbackImage traced = render("Traced", false);
+		const ReadbackImage resolved = render("Resolved", true);
+		const auto isFound = [&traced](int32_t x, int32_t y) { return ReadHalfTexel(traced, static_cast<uint32_t>(x), static_cast<uint32_t>(y)).a > 0.0f; };
+		uint32_t finds = 0;
+		uint32_t lost = 0;         // Finds the resolve dropped
+		uint32_t made = 0;         // Reflections without a find in reach
+		uint32_t emptyGroups = 0;
+		uint32_t acrossGroups = 0; // Reflections in groups without a find of their own
+		for (int32_t groupY = 0; groupY < static_cast<int32_t>(c_Height); groupY += c_GroupSize)
+		{
+			for (int32_t groupX = 0; groupX < static_cast<int32_t>(c_Width); groupX += c_GroupSize)
+			{
+				const int32_t endX = std::min(groupX + c_GroupSize, static_cast<int32_t>(c_Width));
+				const int32_t endY = std::min(groupY + c_GroupSize, static_cast<int32_t>(c_Height));
+				bool groupFinds = false;
+				for (int32_t y = groupY; y < endY; y++)
+				{
+					for (int32_t x = groupX; x < endX; x++)
+						groupFinds = groupFinds || isFound(x, y);
+				}
+				emptyGroups += groupFinds ? 0 : 1;
+				for (int32_t y = groupY; y < endY; y++)
+				{
+					for (int32_t x = groupX; x < endX; x++)
+					{
+						bool beside = false;
+						for (int32_t v = std::max(y - 2, 0); v <= std::min(y + 2, static_cast<int32_t>(c_Height) - 1); v++)
+						{
+							for (int32_t u = std::max(x - 2, 0); u <= std::min(x + 2, static_cast<int32_t>(c_Width) - 1); u++)
+								beside = beside || isFound(u, v);
+						}
+						const glm::vec4 texel = ReadHalfTexel(resolved, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+						const bool holds = texel != glm::vec4(0.0f);
+						finds += isFound(x, y) ? 1 : 0;
+						lost += isFound(x, y) && !holds ? 1 : 0;
+						made += holds && !beside ? 1 : 0;
+						acrossGroups += holds && !groupFinds ? 1 : 0;
+					}
+				}
+			}
+		}
+		MESSAGE(fmt::format("{} finds, {} groups without one, {} pixels lit across a group's edge", finds, emptyGroups, acrossGroups));
+		CHECK(finds > 500u);
+		CHECK(lost == 0u);
+		CHECK(made == 0u);
+		CHECK(emptyGroups > 100u);
+		CHECK(acrossGroups > 20u);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Spatial reflections of a wall across a grazing mirror floor are whole")
 	{
 		// From low over a mirror floor, the rays from the floor travel hundreds of pixels toward a red wall, just above floor
