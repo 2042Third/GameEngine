@@ -7,13 +7,9 @@
 // octahedral), u_Surface (its surface target) and Include/Scene.slang's frame constants and samplers first.
 
 #include "Include/PlanarSurfaces.slang"
+#include "Include/ScreenReflectionDepth.slang"
 
 static const float c_FarDistance = 10000.0; // How far rays away from the camera reach before the screen's edges cut them
-// How far behind a surface a ray may be at the first point behind it and still hit it: what the ray's depth changed by
-// since its previous point (it crossed the surface in between), plus the larger of these margins (the surface's own depth
-// changes between the two points' pixels) in meters and as a fraction of the ray's distance.
-static const float c_MinThickness = 0.05;
-static const float c_ThicknessScale = 0.02;
 // A hit whose ray would have gone on beyond the screen's edge fades over the last this fraction of the screen's smaller side
 // the ray has left to its exit: what it would have met there is unknown.
 static const float c_EdgeFade = 0.1;
@@ -55,14 +51,6 @@ bool IsOwnedByPlane(int2 pixel, int2 size, int reach)
 			return false;
 	}
 	return true;
-}
-
-// The view distance (along the camera's forward axis) of a depth: the inverse projection's z and w rows do not depend on x and
-// y (the jitter only offsets them). Only for depths in front of the far plane (above 0, reversed-Z).
-float GetViewDistance(float depth)
-{
-	float4x4 inverse = u_Frame.InverseProjection;
-	return -(transpose(inverse)[2].z * depth + transpose(inverse)[3].z) / (transpose(inverse)[2].w * depth + transpose(inverse)[3].w);
 }
 
 // A reflected ray in screen space: UV and depth at its start and their change to its end (the screen's edge, the far plane

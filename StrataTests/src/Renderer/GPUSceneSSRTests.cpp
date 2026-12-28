@@ -821,6 +821,73 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A march that skips what lies clear of the nearest depths around it finds what one that looks at every pixel finds")
+	{
+		// The march asks Effects/ReflectionNearestDepth.comp's cells first and fetches a step's own depth only where something could be
+		// crossed. A cell that missed a pixel would lose thin things and edges: rows of posts and cubes stand near and far, some a pixel wide,
+		// over a mirror floor, in a viewport whose last cells are cut.
+		constexpr uint32_t c_Width = 317;
+		constexpr uint32_t c_Height = 203;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.0f);
+		GetPostProcess(scene.Contents).AntiAliasing = false;
+		const AssetHandle white = assets.AddMaterial(UnlitColor({ 1.0f, 1.0f, 1.0f, 1.0f }));
+		for (int32_t row = 0; row < 6; row++)
+		{
+			for (int32_t column = -5; column <= 5; column++)
+			{
+				const float depth = 2.5f - 1.7f * static_cast<float>(row * row) * 0.5f;
+				const bool post = (row + column) % 2 == 0;
+				const float height = post ? 1.5f + 0.4f * static_cast<float>(row) : 0.3f;
+				Entity thing = AddMesh(scene.Contents, BuiltinAssets::CubeMesh, white,
+					glm::vec3((0.55f + 0.35f * static_cast<float>(row)) * (static_cast<float>(column) + 0.3f), 0.5f * height, depth), "Thing");
+				thing.GetComponent<TransformComponent>().Scale = post ? glm::vec3(0.02f, height, 0.02f) : glm::vec3(height);
+				thing.GetComponent<TransformComponent>().Rotation = glm::angleAxis(0.7f * static_cast<float>(column + row), glm::vec3(0.0f, 1.0f, 0.0f));
+			}
+		}
+		for (const ReflectionsQuality quality : { ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh })
+		{
+			CAPTURE(static_cast<int>(quality));
+			const auto render = [&](const char* name, bool skips)
+			{
+				SceneRendererSpecification specification;
+				specification.TextureStreaming = false;
+				specification.DebugName = name;
+				specification.Quality.Reflections = quality;
+				specification.SpatialReflectionResolve = false;
+				specification.SpatialReflectionSkips = skips;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_Width, c_Height);
+				WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+				RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
+				REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer.GetScreenReflectionTexture(), image));
+				return image;
+			};
+			const ReadbackImage every = render("Every", false);
+			const ReadbackImage skipping = render("Skipping", true);
+			uint32_t finds = 0;
+			uint32_t different = 0;
+			for (uint32_t y = 0; y < c_Height; y++)
+			{
+				for (uint32_t x = 0; x < c_Width; x++)
+				{
+					const glm::vec4 expected = ReadHalfTexel(every, x, y);
+					finds += expected.a > 0.0f ? 1 : 0;
+					different += ReadHalfTexel(skipping, x, y) != expected ? 1 : 0;
+				}
+			}
+			MESSAGE(fmt::format("{} finds, {} pixels differ", finds, different));
+			CHECK(finds > 2000u);
+			CHECK(different == 0u);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The resolve fills beside every find and leaves the rest empty, also across its groups")
 	{
 		// Effects/ReflectionResolve.comp leaves an 8x8 group early when nothing in the 12x12 pixels it reads was found. What each

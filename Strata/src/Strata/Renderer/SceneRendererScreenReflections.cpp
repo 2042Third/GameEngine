@@ -36,6 +36,7 @@ namespace Strata
 		// the sky hold takes over. Wet asphalt and worn metal, which end near 0.55, lie below: a limit of 0.35 cut through both.
 		constexpr float c_TracedReflectionRoughness = 0.5f;
 		constexpr float c_TracedReflectionFade = 0.15f;
+		constexpr uint32_t c_NearestDepthCell = 8; // Pixels a side of a texel the spatial march asks first (Include/ScreenReflectionDepth.slang's)
 		constexpr uint32_t c_TracedReflectionLamps = 4; // The strongest at each hit, each with its shadow: without it they light through walls
 
 	}
@@ -215,6 +216,7 @@ namespace Strata
 				nvrhi::BindingLayoutItem::Texture_SRV(26),
 				nvrhi::BindingLayoutItem::Texture_SRV(27),
 				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
+				nvrhi::BindingLayoutItem::Texture_SRV(29),
 				nvrhi::BindingLayoutItem::Sampler(8),
 				nvrhi::BindingLayoutItem::Texture_UAV(0),
 				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
@@ -228,7 +230,15 @@ namespace Strata
 				.addBindingLayout(m_SpatialReflectionLayout));
 			m_SpatialReflectionLightSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc()
 				.setComputeShader(lightSurfaceTraceShader).addBindingLayout(m_SpatialReflectionLayout));
-			ST_CORE_VERIFY(EnsureReflectionResolvePipeline() && m_SpatialReflectionPipeline && m_SpatialReflectionLightSurfacePipeline,
+			nvrhi::BindingLayoutDesc nearestLayout;
+			nearestLayout.visibility = nvrhi::ShaderType::Compute;
+			nearestLayout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0), nvrhi::BindingLayoutItem::Texture_SRV(22), nvrhi::BindingLayoutItem::Sampler(10), nvrhi::BindingLayoutItem::Texture_UAV(0) };
+			m_ReflectionNearestLayout = Renderer::GetPipelines().GetBindingLayout(nearestLayout);
+			nvrhi::ShaderHandle nearestShader = shaders.Get("Effects/ReflectionNearestDepth.comp");
+			ST_CORE_VERIFY(nearestShader && m_ReflectionNearestLayout, "SceneRenderer: the spatial reflections' nearest depth shader is missing");
+			m_ReflectionNearestPipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(nearestShader)
+				.addBindingLayout(m_ReflectionNearestLayout));
+			ST_CORE_VERIFY(EnsureReflectionResolvePipeline() && m_ReflectionNearestPipeline && m_SpatialReflectionPipeline && m_SpatialReflectionLightSurfacePipeline,
 				"SceneRenderer: failed to create the spatial screen-space reflection pipelines");
 		}
 		if (m_SpatialReflectionSet)
@@ -241,11 +251,11 @@ namespace Strata
 		ST_CORE_ASSERT(m_VelocityTexture, "Spatial screen-space reflections need the motion vectors");
 		const uint32_t width = m_ViewportSize.x;
 		const uint32_t height = m_ViewportSize.y;
-		auto makeTarget = [&](nvrhi::Format format, const char* name)
+		auto makeTarget = [&](nvrhi::Format format, const char* name, uint32_t cell = 1)
 		{
 			nvrhi::TextureDesc desc;
-			desc.width = width;
-			desc.height = height;
+			desc.width = (width + cell - 1) / cell;
+			desc.height = (height + cell - 1) / cell;
 			desc.format = format;
 			desc.isUAV = true;
 			desc.debugName = m_Specification.DebugName + name;
@@ -263,17 +273,24 @@ namespace Strata
 		nvrhi::TextureHandle traced = makeTarget(c_ScreenReflectionFormat, ".TracedReflections");
 		nvrhi::TextureHandle resolved = makeTarget(c_ScreenReflectionFormat, ".ScreenReflections");
 		nvrhi::TextureHandle color = makeTarget(m_SceneColorFormat, ".ReflectionColor");
+		nvrhi::TextureHandle nearest = makeTarget(nvrhi::Format::R32_FLOAT, ".ReflectionNearestDepth", c_NearestDepthCell);
 
 		nvrhi::BindingSetHandle colorCopySet;
 		nvrhi::BindingSetHandle traceSet;
 		nvrhi::BindingSetHandle resolveSet;
-		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && traced && resolved && color)
+		nvrhi::BindingSetHandle nearestSet;
+		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && traced && resolved && color && nearest)
 		{
 			// The full-resolution color copy, with the scene-color copy's pipeline (a destination of the source's size).
 			colorCopySet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
 				.addItem(nvrhi::BindingSetItem::Texture_SRV(0, m_HDRTexture))
 				.addItem(nvrhi::BindingSetItem::Texture_UAV(0, color)), m_SceneColorLayout);
-			traceSet = CreateSpatialReflectionSet(color, traced);
+			nearestSet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
+				.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer))
+				.addItem(nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture))
+				.addItem(nvrhi::BindingSetItem::Sampler(10, m_PointClampSampler))
+				.addItem(nvrhi::BindingSetItem::Texture_UAV(0, nearest)), m_ReflectionNearestLayout);
+			traceSet = CreateSpatialReflectionSet(color, nearest, traced);
 			nvrhi::BindingSetDesc resolveDesc;
 			resolveDesc.bindings = {
 				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
@@ -285,7 +302,7 @@ namespace Strata
 			};
 			resolveSet = m_Device->createBindingSet(resolveDesc, m_ReflectionResolveLayout);
 		}
-		if (!colorCopySet || !traceSet || !resolveSet)
+		if (!colorCopySet || !nearestSet || !traceSet || !resolveSet)
 		{
 			// What was made goes with this scope (no command list used it yet): the next frame that wants them tries again.
 			m_Errors.Report(fmt::format("failed to create the spatial screen-space reflections' targets for a {}x{} viewport; rendering without them",
@@ -295,6 +312,8 @@ namespace Strata
 		m_TracedReflectionTexture = std::move(traced);
 		m_ScreenReflectionTexture = std::move(resolved);
 		m_ReflectionColorTexture = std::move(color);
+		m_ReflectionNearestTexture = std::move(nearest);
+		m_ReflectionNearestSet = std::move(nearestSet);
 		m_ReflectionColorCopySet = std::move(colorCopySet);
 		m_SpatialReflectionSet = std::move(traceSet);
 		m_ReflectionResolveSet = std::move(resolveSet);
@@ -303,7 +322,7 @@ namespace Strata
 		return true;
 	}
 
-	nvrhi::BindingSetHandle SceneRenderer::CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* traced)
+	nvrhi::BindingSetHandle SceneRenderer::CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* nearest, nvrhi::ITexture* traced)
 	{
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
@@ -315,6 +334,7 @@ namespace Strata
 			nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
 			nvrhi::BindingSetItem::Texture_SRV(27, m_SceneColorTexture),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(28, m_PlanarSurfaceBuffer),
+			nvrhi::BindingSetItem::Texture_SRV(29, nearest),
 			nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 			nvrhi::BindingSetItem::Texture_UAV(0, traced),
 			nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
@@ -336,8 +356,15 @@ namespace Strata
 		parameters.Steps = steps.Steps;
 		parameters.RefineSteps = steps.RefineSteps;
 		parameters.MaxCandidates = steps.MaxCandidates;
+		parameters.FetchAll = m_Specification.SpatialReflectionSkips ? 0u : 1u;
 		parameters.ColorLevels = m_SceneColorTexture->getDesc().mipLevels;
 		nvrhi::ComputeState state;
+		state.pipeline = m_ReflectionNearestPipeline;
+		state.bindings = { m_ReflectionNearestSet };
+		commandList->setComputeState(state);
+		const nvrhi::TextureDesc& nearestDesc = m_ReflectionNearestTexture->getDesc();
+		commandList->dispatch((nearestDesc.width + c_GroupSize - 1) / c_GroupSize, (nearestDesc.height + c_GroupSize - 1) / c_GroupSize, 1);
+
 		state.pipeline = m_AreaLightsFrame ? m_SpatialReflectionLightSurfacePipeline : m_SpatialReflectionPipeline;
 		state.bindings = { m_SpatialReflectionSet };
 		commandList->setComputeState(state);
@@ -839,6 +866,8 @@ namespace Strata
 		release(m_TracedReflectionTexture);
 		release(m_ReflectionColorTexture);
 		release(m_ReflectionColorCopySet);
+		release(m_ReflectionNearestTexture);
+		release(m_ReflectionNearestSet);
 		release(m_SpatialReflectionSet);
 		release(m_ReflectionResolveSet);
 		m_SpatialReflectionResources = false;

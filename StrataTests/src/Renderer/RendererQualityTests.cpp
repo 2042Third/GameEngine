@@ -968,15 +968,18 @@ TEST_SUITE("Renderer.Quality")
 		CHECK(MemoryBytes(oddSky, { 3840, 2160 }, "EnvironmentResolution") == texelsOfLevels(256) * 6 * 8);
 		// Screen-space reflections, for a scene that asks for them: Checkerboard's RGBA16F surface target and half-resolution
 		// reflections; the spatial modes' RGBA16F surface target, traced and resolved reflections, their R11G11B10F full-resolution
-		// color copy, and the half-resolution copy's six levels (1920 x 1080 down to 60 x 33 at 3840 x 2160); none when off.
+		// color copy, the half-resolution copy's six levels (1920 x 1080 down to 60 x 33 at 3840 x 2160) and the march's 32-bit depth of
+		// every 8x8 pixels; none when off.
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 8 + 1920ull * 1080 * 8);
 		CHECK(MemoryMiB(medium, { 3840, 2160 }, "Reflections") == 79);
 		CHECK(MemoryBytes(medium, { 1921, 1081 }, "Reflections") == 1921ull * 1081 * 8 + 961ull * 541 * 8);
 		const uint64_t halfCopy4K = 1920ull * 1080 + 960 * 540 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33;
-		CHECK(MemoryBytes(high, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 28 + halfCopy4K * 4);
+		CHECK(MemoryBytes(high, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 28 + halfCopy4K * 4 + 480ull * 270 * 4);
 		CHECK(MemoryMiB(high, { 3840, 2160 }, "Reflections") == 232);
 		const uint64_t halfCopy1080 = 960ull * 540 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33 + 30 * 16;
-		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "Reflections") == 1920ull * 1080 * 28 + halfCopy1080 * 4);
+		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "Reflections") == 1920ull * 1080 * 28 + halfCopy1080 * 4 + 240ull * 135 * 4);
+		const uint64_t halfCopyOdd = 961ull * 541 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33 + 30 * 16;
+		CHECK(MemoryBytes(high, { 1921, 1081 }, "Reflections") == 1921ull * 1081 * 28 + halfCopyOdd * 4 + 241ull * 136 * 4);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "Reflections") == 0);
 		// Traced ones: the surface target, the rays' light, the light gathered and the resolved one in RGBA16F and the rays' directions in 32
 		// bits, without a color copy; the mirror's picture, 16 bytes a texel from half the size down to texels half the view high; its fill.

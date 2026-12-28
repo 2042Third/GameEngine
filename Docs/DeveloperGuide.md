@@ -11331,13 +11331,22 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   chosen over a 3x3 order of the march with a 3x3 window by noise (`lookdev.sheet`'s crops at 4K, High and Ultra, every
   anti-aliasing mode: 0.31-0.37% and 0.95-1.01% against 0.38-0.43% and 1.15-1.24%), at 0.43 ms on
   `PerfGPU.Renderer.SSRSpatial4KStageGPU`, within its 1.2 ms target (so its separable form was not built). With the
-  validated crossings the stage measures 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
+  validated crossings the stage measured 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
   on `lookdev.sheet` and `tp.scene` at 4K about 2.1 and 2.3 times the base build's `GPU.Reflections` as a share of
   `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). A group of the resolve whose 12x12 pixels traced nothing (the sky, matte
   surfaces, a wet floor that mirrors what is off the screen) ends after loading those traces and writes 0, what the whole sum gives: the
   Showcase's pictures stay the same to the byte, and at 4K High it takes 0.12 to 0.4 ms off the stage where the screen shows few reflections
   (0.58 to 0.29 ms, 0.57 to 0.17; the Third-Person sample 0.41 to 0.15) and 0.02 to 0.2 where it is full of them. Tried beside it and not
-  kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing). It
+  kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing).
+  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` first makes, for every 8x8
+  pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare (`GetClearDepth` in
+  `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front of its own cell's and the previous
+  step's could pass neither candidate test, whatever its pixel's depth, and leaves that depth unread. Every step is still taken (the
+  hierarchical march above skipped steps, and lost surfaces), so what a ray finds is the same to the bit:
+  `SceneRendererSpecification::SpatialReflectionSkips` off reads every depth, and `GPU.SceneRenderer.SSR` compares the two. At 4K High
+  it takes 0.07 to 0.21 ms off the Showcase's wet views (0.95 to 0.78 ms, 1.28 to 1.22) and adds 0.03 ms where little reflects; cells of 16
+  pixels gain the same there and cost 0.07. The perf case's cubes gain nothing (0.52 to 0.55 ms; the resolve's early end had taken it from 0.59),
+  SpatialHigh 0.58 (0.70 before both). A change of a candidate test must keep what `GetClearDepth` promises. The resolve
   writes the full-resolution target the
   forward pass reads at SRV 18 (the same premultiplied lookup). Memory at 3840x2160: the surface target 63 MiB (as
   Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), the full-resolution copy 32 MiB (B10G11R11; 63 MiB in

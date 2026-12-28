@@ -716,8 +716,9 @@ namespace Strata
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
+			uint32_t FetchAll = 0;      // 1: every step's depth is fetched, whatever the nearest depth around it says
 		};
-		static_assert(sizeof(SpatialReflectionParameters) == 28);
+		static_assert(sizeof(SpatialReflectionParameters) == 32);
 
 		// Effects/TracedReflections.comp's and ReflectionGather.comp's push constants (Include/TracedReflections.slang mirrors it).
 		struct TracedReflectionParameters
