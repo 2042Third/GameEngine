@@ -299,6 +299,22 @@ TEST_SUITE("Editor.UI.AnimationGraph.StartLocomotion")
 		CHECK(create.Max.y < 1350.0f - 3.0f * text);
 	}
 
+	TEST_CASE("On a laptop's 1080 rows at 150% the form with its other clips open moves up and is whole")
+	{
+		WalkEditor walk({}, false, ImVec2(1920.0f, 1080.0f), 1.5f);
+		HarnessEditor& editor = walk.Editor;
+		walk.OpenForm();
+		REQUIRE(editor.Click("StartLocomotion.Others"));
+		REQUIRE(editor.FramesUntil([]() { return IsDrawn("StartLocomotion.Others.Search"); }));
+		editor.Frames(3);
+		const ImGuiWindow* dialog = ImGui::GetTopMostPopupModal();
+		REQUIRE(dialog);
+		CHECK(dialog->Pos.y >= 0.0f);
+		CHECK(dialog->Pos.y + dialog->Size.y <= 1080.0f);
+		CHECK(dialog->ScrollMax.y == 0.0f); // Nothing of it is out of sight
+		CHECK(UI::ItemProbe::Find("StartLocomotion.Create")->Max.y < 1080.0f);
+	}
+
 	TEST_CASE("The form moves a clip to the use it is chosen for, ticks others and refuses a walk that steps back")
 	{
 		WalkEditor walk;

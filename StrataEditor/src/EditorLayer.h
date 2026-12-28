@@ -368,7 +368,7 @@ namespace Strata
 		void BuildScripts();
 		// Play (the toolbar, Ctrl+P): play.start through the command runner, which builds the scripts first when they need it.
 		void StartPlay();
-		// play.stop from the UI (the toolbar, Ctrl+P): brings the Scene view back when Play brought the Game view forward.
+		// play.stop from the UI (the toolbar, the Play key).
 		void StopPlay();
 		// Back to the Scene view when Play had brought the Game view forward, however the game ended (another project opened too).
 		void ShowSceneAfterPlay();
@@ -455,7 +455,7 @@ namespace Strata
 		int m_UnsavedChangesModalFrame = -1; // ImGui's frame the question was drawn in last
 		bool m_ShowImGuiDemo = false;
 		bool m_ResetLayout = false;
-		// Play (the toolbar, Ctrl+P) brought the Game view forward: Stop brings the Scene view back.
+		// Play (the toolbar, the Play key) brought the Game view forward: ShowSceneAfterPlay brings the Scene view back.
 		bool m_PlayShowedGame = false;
 		bool m_LayoutChecked = false;
 		bool m_UIDrawn = false; // OnImGuiRender ran at least once

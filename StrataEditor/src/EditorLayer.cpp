@@ -2348,7 +2348,7 @@ namespace Strata
 						RunEditorCommand(m_Context, m_Commands, "scene.new", { { "force", true }, { "template", ProjectTemplates::c_Basic3D } });
 					});
 				}
-				UI::ItemTooltip("Starts as a new project does: a ground under a sun and a sky, and a camera");
+				UI::ItemTooltip("Starts as a new project does: a ground under a sun and a sky, and a camera. Adds the material Materials/Ground to a project without one");
 				UI::ItemProbe::Record("Menu.File.NewScene", !m_Context.IsPlaying());
 				if (ImGui::MenuItem("New Empty Scene", nullptr, false, !m_Context.IsPlaying()))
 					RequestDiscardChanges([this]() { RunEditorCommand(m_Context, m_Commands, "scene.new", { { "force", true } }); });
