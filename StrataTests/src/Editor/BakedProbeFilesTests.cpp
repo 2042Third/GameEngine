@@ -5,9 +5,11 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "Editor/EditorWorld.h"
+#include "Editor/HarnessEditor.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/WorldProjectUtils.h"
 #include "TestHelpers.h"
+#include "UI/ItemProbe.h"
 
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JsonUtils.h>
@@ -43,7 +45,7 @@ namespace
 	struct Baking
 	{
 		EditorContext& Context;
-		EditorCommandRegistry& Commands;
+		const EditorCommandRegistry& Commands;
 
 		nlohmann::json Run(std::string_view name, const nlohmann::json& parameters = nlohmann::json::object())
 		{
@@ -230,6 +232,40 @@ TEST_SUITE("Editor.BakedProbeFiles")
 		for (const char* path : { "", "Lighting/Level/Sky.hdr", "Textures/0F3A9C5D7E1B2468.hdr", "Lighting/Level/0F3A9C5D7E1B2468.png", "Lighting/Level/0F3A9C5D7E1B24689.hdr",
 			"Lighting/Level/0F3A9C5D7E1B246.hdr", "Lighting/.hdr" })
 			CHECK_MESSAGE(!BakedProbeFiles::IsBakedPath(path), path);
+	}
+
+	TEST_CASE("The Inspector calls a bake's files Baked, says which file it is, and tells files apart in its list")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("BakedLabel"));
+		editor.Frames(2);
+		editor.Run("scene.new", { { "force", true } });
+		Baking baking { editor.Context(), editor.Layer->GetCommands() };
+		const std::string probe = baking.CreateProbe();
+		const std::string capture = baking.Bake(probe);
+		const std::string path = baking.Assets().GetMetadata(*UUIDFromJson(nlohmann::json(capture)))->Path;
+		CHECK(BakedProbeFiles::IsBakedPath(path));
+		editor.Context().Select(*UUIDFromJson(nlohmann::json(probe)));
+		editor.Frames(3);
+		const auto textOf = [](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			return item ? item->Text : std::string("<not drawn>");
+		};
+		CHECK(textOf("Inspector.ReflectionProbe.Capture") == "Baked");
+		CHECK(textOf("Inspector.ReflectionProbe.RoomLight") == "Baked");
+		const UI::ItemProbe::Item field = *UI::ItemProbe::Find("Inspector.ReflectionProbe.Capture");
+		editor.Harness.MoveMouse(ImVec2((field.Min.x + field.Max.x) * 0.5f, (field.Min.y + field.Max.y) * 0.5f));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Inspector.ReflectionProbe.Capture.Tooltip").has_value(); }));
+		CHECK(textOf("Inspector.ReflectionProbe.Capture.Tooltip") == "The last bake wrote it: " + path);
+
+		// The list is where one is chosen among files: each with its own path.
+		REQUIRE(editor.Click("Inspector.ReflectionProbe.Capture"));
+		editor.Frames(2);
+		editor.Harness.TypeText(probe);
+		editor.Frames(2);
+		CHECK(textOf("Inspector.ReflectionProbe.Capture.PickerRow.1").starts_with("Lighting/"));
+		CHECK(textOf("Inspector.ReflectionProbe.Capture.PickerRow.2").starts_with("Lighting/"));
+		CHECK(textOf("Inspector.ReflectionProbe.Capture.PickerRow.1") != textOf("Inspector.ReflectionProbe.Capture.PickerRow.2"));
 	}
 
 	TEST_CASE("Baked again and left without saving, the saved scene finds the light it names")

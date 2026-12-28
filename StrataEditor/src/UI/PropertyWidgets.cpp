@@ -1088,7 +1088,12 @@ namespace Strata
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 			{
 				if (handle.IsValid())
-					UI::Tooltip(GetAssetTooltip(handle, label));
+				{
+					const std::string tooltip = GetAssetTooltip(handle, label);
+					UI::Tooltip(tooltip);
+					if (!options.ProbeKey.empty())
+						UI::ItemProbe::Record(ProbeKey(options.ProbeKey, "Tooltip"), true, 0, tooltip);
+				}
 				else if (!options.NoneLabel.empty())
 					UI::Tooltip(fmt::format("None is chosen: {} is used in its place. Click to choose an asset, or drag one here from the Content Browser", label));
 				else
@@ -1179,6 +1184,8 @@ namespace Strata
 								const std::string_view detail = metadata.IsBuiltin() ? std::string_view("Built-in") : std::string_view(metadata.Path);
 								picked = PickerRow(UI::GetAssetTypeIcon(metadata.Type), metadata.Name.empty() ? metadata.Path : metadata.Name, detail,
 									metadata.Handle == handle);
+								if (!options.ProbeKey.empty())
+									UI::ItemProbe::Record(ProbeKey(options.ProbeKey, fmt::format("PickerRow.{}", row)), true, 0, detail);
 							}
 							if (picked)
 							{
