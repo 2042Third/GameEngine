@@ -13,6 +13,7 @@
 #include "Editor/GameUIPresets.h"
 #include "Editor/PlanarReflectionFit.h"
 #include "Editor/PrefabSync.h"
+#include "Editor/ProjectTemplates.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/UndoStack.h"
 #include "UI/BlenderActions.h"
@@ -33,6 +34,7 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/GameUI/GameUIComponents.h>
+#include <Strata/Math/Math.h>
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
@@ -123,6 +125,13 @@ namespace Strata
 			return presets;
 		}
 
+		// A sun shines from up in the sky, as a new project's does: unturned, a directional light shines level and lights no ground.
+		nlohmann::json GetSunTransform()
+		{
+			const glm::quat rotation = Math::LookRotation(-ProjectTemplates::GetBasic3DSunDirection());
+			return { { "Rotation", { rotation.x, rotation.y, rotation.z, rotation.w } } };
+		}
+
 		std::vector<EntityPreset> GetPresets()
 		{
 			std::vector<EntityPreset> presets = { { Icons::SquareDashed, "Empty", "Entity", nlohmann::json::object() } };
@@ -130,11 +139,11 @@ namespace Strata
 				presets.push_back(std::move(preset));
 			presets.insert(presets.end(), {
 				{ Icons::Video, "Camera", "Camera", { { "Camera", nlohmann::json::object() } } },
-				{ Icons::Sun, "Directional Light", "Directional Light", { { "DirectionalLight", nlohmann::json::object() } }, "sun lamp" },
+				{ Icons::Sun, "Directional Light", "Directional Light", { { "DirectionalLight", nlohmann::json::object() }, { "Transform", GetSunTransform() } }, "sun lamp" },
 				{ Icons::Lightbulb, "Point Light", "Point Light", { { "PointLight", nlohmann::json::object() } }, "lamp bulb" },
 				{ Icons::Flashlight, "Spot Light", "Spot Light", { { "SpotLight", nlohmann::json::object() } }, "lamp torch" },
 				{ Icons::LampCeiling, "Rect Light", "Rect Light", { { "RectLight", nlohmann::json::object() } }, "area lamp" },
-				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } }, "world ambient environment" },
+				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", { { "Source", "Atmosphere" } } } }, "world ambient environment" },
 				{ Icons::Aperture, "Post Process", "Post Process", { { "PostProcess", nlohmann::json::object() } }, "exposure bloom color grading" },
 				{ Icons::Sticker, "Decal", "Decal", { { "Decal", nlohmann::json::object() } } },
 				{ Icons::Type, "3D Text", "Text", { { "Text", nlohmann::json::object() } } },
@@ -190,7 +199,7 @@ namespace Strata
 			else
 			{
 				const glm::vec3 translation = PlacePreset(preset, FindCreateSurface(context, at));
-				parameters["components"]["Transform"] = { { "Translation", { translation.x, translation.y, translation.z } } };
+				parameters["components"]["Transform"]["Translation"] = { translation.x, translation.y, translation.z };
 			}
 			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
 			if (created.is_object())
