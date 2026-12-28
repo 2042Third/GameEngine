@@ -479,8 +479,8 @@ namespace Strata
 		if (m_Kind == SettingsWindowKind::Project)
 		{
 			m_Entries.push_back({ c_GamePage, "Game", "Project", "The project's name, the scene the game starts with, the one it plays while that "
-				"loads, and the game's title, version, company and icon.", {}, nullptr });
-			m_Entries.push_back({ c_ExportPage, "Export", "Project", "What pruned exports keep although no scene uses it.", {}, nullptr });
+				"loads, and the game's title, version, company and icon.", {}, {}, nullptr });
+			m_Entries.push_back({ c_ExportPage, "Export", "Project", "What pruned exports keep although no scene uses it.", {}, {}, nullptr });
 		}
 		const SettingsScope scope = m_Kind == SettingsWindowKind::Project ? SettingsScope::Project : SettingsScope::User;
 		// Grouped by category, the categories in the order their first section registered.
@@ -495,16 +495,20 @@ namespace Strata
 			for (const SettingsSection& section : registry.GetAll())
 			{
 				if (section.Scope == scope && section.Category == category)
-					m_Entries.push_back({ section.Id, section.Title, section.Category, section.Description, {}, &section });
+					m_Entries.push_back({ section.Id, section.Title, section.Category, section.Description, {}, {}, &section });
 			}
 		}
 		for (Entry& entry : m_Entries)
 		{
 			entry.SearchText = StringUtils::ToLower(fmt::format("{} {}", entry.Title, entry.Category));
+			entry.Descriptions = StringUtils::ToLower(entry.Description);
 			if (entry.Section)
 			{
 				for (const SettingsField& field : entry.Section->Fields)
+				{
 					entry.SearchText += " " + StringUtils::ToLower(field.Title);
+					entry.Descriptions += " " + StringUtils::ToLower(field.Description);
+				}
 			}
 		}
 	}
@@ -545,10 +549,12 @@ namespace Strata
 		{
 			UI::SearchField(fmt::format("{}.Search", prefix).c_str(), m_Search, "Search", -1.0f);
 			const std::string search = StringUtils::ToLower(m_Search);
+			// The names first; words only the explanations use ("ray tracing") find their pages while no name has them.
+			const bool named = std::any_of(m_Entries.begin(), m_Entries.end(), [&search](const Entry& entry) { return entry.SearchText.find(search) != std::string::npos; });
 			const std::string* category = nullptr;
 			for (const Entry& entry : m_Entries)
 			{
-				if (!search.empty() && entry.SearchText.find(search) == std::string::npos)
+				if ((named ? entry.SearchText : entry.Descriptions).find(search) == std::string::npos)
 					continue;
 				if (!category || *category != entry.Category)
 				{
@@ -566,6 +572,13 @@ namespace Strata
 				UI::PopSelectionColors();
 				ImGui::PopID();
 				UI::ItemProbe::Record(fmt::format("{}.Page.{}", prefix, entry.Id), true, 0, entry.Title);
+			}
+			if (!category)
+			{
+				const std::string nothing = fmt::format("No setting is called \"{}\"", m_Search);
+				ImGui::Spacing();
+				Caption(nothing, colors.TextSecondary, ImGui::GetContentRegionAvail().x);
+				UI::ItemProbe::Record(fmt::format("{}.NothingFound", prefix), true, 0, nothing);
 			}
 		}
 		ImGui::EndChild();

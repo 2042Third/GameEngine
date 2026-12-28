@@ -258,6 +258,28 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		CHECK(editor.FramesUntil([]() { return IsDrawn("ProjectSettings.Page.Game"); }));
 	}
 
+	TEST_CASE("The search finds pages by their settings' names, then by what their explanations say, and says when nothing matches")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "ProjectSettingsSearch");
+		OpenProjectSettings(editor);
+		REQUIRE(editor.ReplaceText("ProjectSettings.Search", "export"));
+		editor.Frames(2);
+		CHECK(IsDrawn("ProjectSettings.Page.Export"));
+		CHECK_FALSE(IsDrawn("ProjectSettings.Page.Game"));
+		// No setting is called so; the quality's rows explain what of it traces rays.
+		REQUIRE(editor.ReplaceText("ProjectSettings.Search", "ray tracing"));
+		editor.Frames(2);
+		CHECK(IsDrawn("ProjectSettings.Page.Renderer.Quality"));
+		CHECK_FALSE(IsDrawn("ProjectSettings.Page.Export"));
+		CHECK_FALSE(IsDrawn("ProjectSettings.NothingFound"));
+		REQUIRE(editor.ReplaceText("ProjectSettings.Search", "xylophone"));
+		editor.Frames(2);
+		REQUIRE(IsDrawn("ProjectSettings.NothingFound"));
+		CHECK(UI::ItemProbe::Find("ProjectSettings.NothingFound")->Text == "No setting is called \"xylophone\"");
+	}
+
 	TEST_CASE("The Game page sets the start and loading scenes through their commands")
 	{
 		HarnessEditor editor;

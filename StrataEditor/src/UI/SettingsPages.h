@@ -106,6 +106,7 @@ namespace Strata
 			std::string Category;
 			std::string Description;
 			std::string SearchText;                 // What the search field matches, in lower case
+			std::string Descriptions;               // Matched while no SearchText does, in lower case
 			const SettingsSection* Section = nullptr; // Null for the built-in pages
 		};
 
