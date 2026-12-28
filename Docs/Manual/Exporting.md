@@ -27,9 +27,9 @@ explains how the engine does it.
 - **Loading scene**: a scene the game shows while its start scene loads, such as a title card with a progress bar; None
   shows nothing but the window.
 - The game's identity (title, version, company, icon) as Project Settings set it, with a link there.
-- **Copy the runtime**: the game's executable, which players start (on by default). Without it only the game's data is
+- **Include the program that plays it**: the game's executable, which players start (on by default). Without it only the game's data is
   written, for a folder that has the executable already.
-- **Copy the script symbols**: the scripts' debug symbols (a `.pdb` file on Windows), so that a crash in a shipped
+- **Include the scripts' debug symbols**: the scripts' debug symbols (a `.pdb` file on Windows), so that a crash in a shipped
   script can be found in a debugger.
 - **Leave out unused assets**: packs only what the scenes use (also through prefabs and materials). Scripts that load
   assets by path, which no scene shows, need those assets listed in **Project Settings > Export**: otherwise the game
@@ -39,8 +39,8 @@ explains how the engine does it.
 **Export** starts it. The editor stays usable while it works: the dialog shows its progress and the step it is at, and
 **Hide** keeps it running out of the way (File > Export Game... shows it again), **Cancel Export** stops it. A scene or
 prefab saved during the export that names assets the export did not plan for fails it, naming the document: export
-again. When it is done the dialog says how many assets it packed, how large the pack is and how long it took, and **Open
-Folder** opens the game's folder. What fails is said in the dialog, with the reason.
+again. When it is done the dialog names the file that starts the game, says what to give to players (the whole folder)
+and how large it is, and **Open Folder** opens the folder. What fails is said in the dialog, with the reason.
 
 ## What the folder holds
 
@@ -48,13 +48,13 @@ The files are named after the project (here `MyGame`; **File > Project Settings.
 
 | File | What it is |
 | --- | --- |
-| `MyGame.exe` (`MyGame` on Linux and macOS) | The game's executable, Strata's runtime renamed (with **Copy the runtime**). On Windows it carries the game's icon and its title, version, company and copyright (the file's Properties) |
+| `MyGame.exe` (`MyGame` on Linux and macOS) | The game's executable, Strata's runtime renamed (with **Include the program that plays it**). On Windows it carries the game's icon and its title, version, company and copyright (the file's Properties) |
 | `MyGame.stgame` | The manifest: the start and loading scenes, the window, the game's identity and the project's settings (collision layers, input actions, graphics quality, timing...) |
 | `MyGame.stpak` | Every asset the game uses, compressed, in the order the game first needs them |
-| The script module (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS) | Your scripts, as the editor last built them; with **Copy the script symbols**, also its `.pdb` |
+| The script module (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS) | Your scripts, as the editor last built them; with **Include the scripts' debug symbols**, also its `.pdb` |
 | `MyGame.png` | The game's icon, when it has one |
-| `ThirdPartyNotices.md` | The notices of the open-source code in Strata, which a game must ship (with **Copy the runtime**) |
-| `MyGame.desktop` (Linux, with **Copy the runtime**) | A desktop entry: copy it to `~/.local/share/applications` to list the game among the applications |
+| `ThirdPartyNotices.md` | The notices of the open-source code in Strata, which a game must ship (with **Include the program that plays it**) |
+| `MyGame.desktop` (Linux, with **Include the program that plays it**) | A desktop entry: copy it to `~/.local/share/applications` to list the game among the applications |
 
 Give players the whole folder (zip it). Exporting into a folder that holds an earlier export replaces the game's files.
 

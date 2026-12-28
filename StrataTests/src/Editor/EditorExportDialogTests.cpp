@@ -80,6 +80,13 @@ TEST_SUITE("Editor.ExportDialog")
 		REQUIRE(manifest.has_value());
 		CHECK(manifest->Fullscreen);
 
+		// Where the game is, what the folder is for and how large it is, in that order.
+		REQUIRE(UI::ItemProbe::Find("Export.Outcome").has_value());
+		const std::string outcome = UI::ItemProbe::Find("Export.Outcome")->Text;
+		CHECK(outcome.starts_with("The game is in "));
+		CHECK(outcome.find("It holds the game's data without the program that plays it.") != std::string::npos);
+		CHECK(outcome.find(" assets in ") != std::string::npos);
+
 		REQUIRE(editor.Click("Export.Close"));
 		editor.Frames(2);
 		CHECK_FALSE(editor.Layer->GetExportDialog().IsOpen());

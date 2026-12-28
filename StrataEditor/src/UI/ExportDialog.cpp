@@ -91,9 +91,13 @@ namespace Strata
 		}
 
 		// What a successful export wrote.
-		std::string DescribeExport(uint64_t assetCount, uint64_t packBytes, double seconds, const std::filesystem::path& directory, size_t excluded)
+		// What to do with it comes first: which file starts it, and what a player needs. `executable` is empty without the runtime.
+		std::string DescribeExport(uint64_t assetCount, uint64_t packBytes, double seconds, const std::filesystem::path& directory, const std::filesystem::path& executable,
+			size_t excluded)
 		{
-			return fmt::format("Exported {} assets ({} pack) in {:.1f} s to {}.{}", assetCount, DescribeSize(packBytes), seconds, UI::DisplayPath(directory),
+			const std::string next = executable.empty() ? std::string("It holds the game's data without the program that plays it.")
+				: fmt::format("Start '{}' there to play it. To give the game to someone, give them the whole folder (zip it).", FileSystem::ToUTF8(executable.filename()));
+			return fmt::format("The game is in {}. {}\n\n{} assets in {}, exported in {:.1f} s.{}", UI::DisplayPath(directory), next, assetCount, DescribeSize(packBytes), seconds,
 				excluded > 0 ? fmt::format(" {} unused {} left out.", excluded, excluded == 1 ? "asset was" : "assets were") : std::string());
 		}
 
@@ -166,7 +170,7 @@ namespace Strata
 			return;
 		}
 		const GameExportResult& result = watched->GetResult();
-		m_Outcome = DescribeExport(result.AssetCount, result.Pack.FileSize, result.Seconds, m_ExportedDirectory, result.ExcludedAssets.size());
+		m_Outcome = DescribeExport(result.AssetCount, result.Pack.FileSize, result.Seconds, m_ExportedDirectory, result.Executable, result.ExcludedAssets.size());
 		for (const std::string& warning : result.Warnings)
 			m_Outcome += fmt::format(" {}.", warning);
 	}
@@ -226,12 +230,12 @@ namespace Strata
 		}
 		else if (m_Finished && m_Succeeded)
 		{
-			PlaceButtons(width, { "Open Folder", "Close" });
-			if (UI::DialogButton("Export.OpenFolder", "Open Folder") && !Platform::OpenWithDefaultApplication(FileSystem::ToUTF8(m_ExportedDirectory)))
-				m_Outcome = fmt::format("Could not open {}", UI::DisplayPath(m_ExportedDirectory));
-			ImGui::SameLine();
-			if (UI::DialogButton("Export.Close", "Close", true))
+			PlaceButtons(width, { "Close", "Open Folder" });
+			if (UI::DialogButton("Export.Close", "Close"))
 				open = false;
+			ImGui::SameLine();
+			if (UI::DialogButton("Export.OpenFolder", "Open Folder", true) && !Platform::OpenWithDefaultApplication(FileSystem::ToUTF8(m_ExportedDirectory)))
+				m_Outcome = fmt::format("Could not open {}", UI::DisplayPath(m_ExportedDirectory));
 		}
 		else if (m_Finished)
 		{
@@ -320,10 +324,11 @@ namespace Strata
 		ImGui::Spacing();
 
 		// What goes with it.
-		Option("Export.IncludeRuntime", "Copy the runtime", &m_IncludeRuntime,
-			"Copy StrataRuntime as the game's executable, with the third-party notices; without it, only the game's data is written");
-		Option("Export.IncludeScriptSymbols", "Copy the script symbols", &m_IncludeScriptSymbols,
-			"Copy the script module's debug symbols (PDB), so that crashes in shipped scripts can be debugged");
+		Option("Export.IncludeRuntime", "Include the program that plays it", &m_IncludeRuntime,
+			"The file players start (Strata's runtime under the game's name), with the notices it must ship with. Off, only the game's data is written, for a "
+			"folder that has the program already");
+		Option("Export.IncludeScriptSymbols", "Include the scripts' debug symbols", &m_IncludeScriptSymbols,
+			"With them a debugger finds the line where a script crashed on a player's machine (a PDB file). Players do not need them");
 		Option("Export.Prune", "Leave out unused assets", &m_Prune,
 			"Pack only what the scenes use. An asset only a script loads, by its path, is in no scene: list it in Project Settings > Export, or the "
 			"game will not find it");
@@ -338,8 +343,8 @@ namespace Strata
 		else if (!problem.empty())
 			Caption(problem, colors.Warning, width);
 		else
-			Caption(fmt::format("Writes the game to {}: an asset pack ordered by first use{}, the scripts the editor runs, a manifest{}. The editor keeps "
-				"running while it works.", m_Directory, m_Prune ? " (only the assets in use)" : "", m_IncludeRuntime ? " and the runtime" : ""),
+			Caption(fmt::format("Writes the game to {}: {}{} and its scripts as last built. The editor keeps running while it works.",
+				m_Directory, m_IncludeRuntime ? "its program, " : "", m_Prune ? "the assets in use" : "its assets"),
 				colors.TextSecondary, width);
 	}
 
@@ -505,6 +510,7 @@ namespace Strata
 			UI::StrataProgressBar("Export.Progress", 1.0f, "Done", width);
 			ImGui::Spacing();
 			Caption(m_Outcome, colors.Success, width);
+			UI::ItemProbe::Record("Export.Outcome", true, 0, m_Outcome);
 		}
 		else
 		{
@@ -540,7 +546,7 @@ namespace Strata
 			const nlohmann::json* excludedAssets = JsonUtils::Find(value, "excludedAssets");
 			const size_t excluded = excludedAssets && excludedAssets->is_array() ? excludedAssets->size() : 0;
 			m_Outcome = DescribeExport(JsonUtils::GetUInt(value, "assetCount", 0), JsonUtils::GetUInt(value, "packBytes", 0),
-				JsonUtils::GetFloat(value, "seconds", 0.0f), m_ExportedDirectory, excluded);
+				JsonUtils::GetFloat(value, "seconds", 0.0f), m_ExportedDirectory, FileSystem::FromUTF8(JsonUtils::GetString(value, "executable", "")), excluded);
 			if (const nlohmann::json* warnings = JsonUtils::Find(value, "warnings"); warnings && warnings->is_array())
 			{
 				for (const nlohmann::json& warning : *warnings)
