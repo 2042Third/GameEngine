@@ -5,7 +5,10 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <utility>
 #include <vector>
 
 // The wave's flicker meter (Renderer/FlickerMetrics.h) on synthetic frames: a camera looking along -Z at surfaces whose depth,
@@ -225,5 +228,78 @@ TEST_SUITE("Renderer.FlickerMetrics")
 		// Rec. 709's weights of the decoded channels.
 		CHECK(std::abs(GetDisplayLuminance(255, 0, 0) - 0.2126) < 1e-6);
 		CHECK(std::abs(GetDisplayLuminance(0, 128, 0) - 0.7152 * curve(128.0 / 255.0)) < 1e-6);
+	}
+
+	TEST_CASE("Presented frames measure each material by itself")
+	{
+		// Three things side by side before a still camera: one stands still, one brightens evenly, one has a block of 8x8 pixels that is lit
+		// in every other frame.
+		constexpr uint32_t c_Still = 7;
+		constexpr uint32_t c_Rising = 8;
+		constexpr uint32_t c_Jumping = 9;
+		constexpr int c_Frames = 9;
+		PresentedFrames frames;
+		for (int index = 0; index < c_Frames; index++)
+		{
+			FlickerFrame frame = ConstantFrame(100.0f);
+			frame.EntityIDs.resize(frame.Value.size());
+			for (uint32_t y = 0; y < c_Size; y++)
+			{
+				for (uint32_t x = 0; x < c_Size; x++)
+				{
+					const size_t pixel = static_cast<size_t>(y) * c_Size + x;
+					frame.EntityIDs[pixel] = x < 40 ? c_Still : x < 80 ? c_Rising : c_Jumping;
+					if (frame.EntityIDs[pixel] == c_Rising)
+						frame.Value[pixel] += static_cast<float>(index);
+					else if (x >= 96 && x < 104 && y >= 32 && y < 40 && index % 2 == 1)
+						frame.Value[pixel] += 12.0f;
+				}
+			}
+			frames.Add(std::move(frame));
+		}
+		const SurfaceSteadiness still = frames.Measure({ c_Still });
+		CHECK(still.Pixels == 40u * c_Size);
+		CHECK(still.MeanRange == 0.0);
+		CHECK(still.LargestBlock == 0.0);
+		CHECK(still.MeanSecondDifference == 0.0);
+		const SurfaceSteadiness rising = frames.Measure({ c_Rising });
+		CHECK(rising.MeanRange == doctest::Approx(c_Frames - 1));
+		CHECK(rising.P99Range == doctest::Approx(c_Frames - 1));
+		CHECK(rising.LargestBlock == doctest::Approx(c_Frames - 1));
+		CHECK(rising.MeanSecondDifference == doctest::Approx(0.0));
+		const SurfaceSteadiness jumping = frames.Measure({ c_Jumping });
+		const double lit = 64.0 / (48.0 * c_Size); // The block's share of the thing
+		CHECK(jumping.LargestBlock == doctest::Approx(12.0));
+		CHECK(jumping.MeanRange == doctest::Approx(12.0 * lit));
+		CHECK(jumping.MeanSecondDifference == doctest::Approx(24.0 * lit));
+		CHECK(frames.Measure({ c_Still, c_Jumping }).Pixels == 88u * c_Size);
+		CHECK(frames.Measure({ 5u }).Pixels == 0u);
+	}
+
+	TEST_CASE("Presented frames follow the surface under a camera that moves")
+	{
+		// A gradient on a plane passes by at 3.4 pixels a frame: each place keeps its value. With what lights every second frame it does not.
+		const auto measure = [](float blinking)
+		{
+			PresentedFrames frames;
+			for (int index = 0; index < 6; index++)
+			{
+				const glm::dvec3 camera(3.4 * PixelMeters() * index, 0.0, 10.0);
+				FlickerFrame frame = MakeFrame(camera, Plane, [&](const glm::dvec3& point, uint32_t, uint32_t)
+				{
+					return static_cast<float>(100.0 + 5.0 * point.x) + (index % 2 == 1 ? blinking : 0.0f);
+				});
+				frame.EntityIDs.assign(frame.Value.size(), 3u);
+				frames.Add(std::move(frame));
+			}
+			return frames.Measure({ 3u });
+		};
+		const SurfaceSteadiness steady = measure(0.0f);
+		CHECK(steady.Pixels > c_InteriorPixels * 8 / 10);
+		CHECK(steady.P99Range < 0.01);
+		CHECK(steady.MeanSecondDifference < 0.01);
+		const SurfaceSteadiness blinking = measure(4.0f);
+		CHECK(blinking.MeanRange == doctest::Approx(4.0).epsilon(0.01));
+		CHECK(blinking.MeanSecondDifference == doctest::Approx(8.0).epsilon(0.01));
 	}
 }

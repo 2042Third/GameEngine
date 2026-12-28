@@ -26,6 +26,7 @@ namespace Strata::Tests
 		glm::mat4 ViewProjection;      // The frame's, as rendered (jittered with TAA), camera-relative
 		glm::dvec3 CameraPosition;
 		glm::vec3 CameraForward;
+		std::vector<uint32_t> EntityIDs; // ReadPresentedFrame's: entity handle + 1 (0: nothing drawn)
 	};
 
 	struct FlickerResult
@@ -42,6 +43,10 @@ namespace Strata::Tests
 	// A frame as the person sees it: Value is the Rec. 709 luminance of the 8-bit output (GetOutputTexture) decoded from sRGB to
 	// linear, after tone mapping and FXAA or TAA; depth and normals are the prepass's, as ReadFlickerFrame reads them.
 	FlickerFrame ReadDisplayFlickerFrame(SceneRenderer& renderer, const SceneCamera& camera);
+
+	// The same frame as the eye tells its steps apart: Value is the luma of the 8-bit output as it is encoded, 0 to 255, and EntityIDs say
+	// what each pixel shows. For PresentedFrames.
+	FlickerFrame ReadPresentedFrame(SceneRenderer& renderer, const SceneCamera& camera);
 
 	// The linear Rec. 709 luminance of an 8-bit sRGB-encoded color (ReadDisplayFlickerFrame's Value).
 	float GetDisplayLuminance(uint8_t red, uint8_t green, uint8_t blue);
@@ -64,6 +69,32 @@ namespace Strata::Tests
 		uint32_t m_Added = 0;
 		std::deque<FlickerFrame> m_Frames;
 		FlickerResult m_Sum;
+	};
+
+	// How one material of a sequence changes from frame to frame, in codes of the 8-bit picture (0 to 255).
+	struct SurfaceSteadiness
+	{
+		size_t Pixels = 0;               // That were measured
+		double MeanRange = 0;            // Per pixel: the brightest less the darkest it was
+		double P99Range = 0;
+		double LargestBlock = 0;         // The same of the mean of one block of 8x8 pixels: a patch that jumps, not a pixel's edge
+		double MeanSecondDifference = 0; // Per pixel and frame |c - 2b + a|: a steady change scores nothing
+	};
+
+	// Frames in a row as they are presented, with whatever anti-aliasing and history run: what a settled picture hides, because it is the
+	// mean of a cycle of TAA's offsets (SceneRenderer::GetTemporalJitter: eight). A camera that stands still compares each pixel with itself
+	// over all frames. One that moves reprojects each frame into the two before it, as MeasureFlicker does, and a pixel's range is the
+	// largest of any three frames; its numbers hold what the reprojection itself does to texture, so compare them with the same path's
+	// with the effect off, never with a still view's.
+	class PresentedFrames
+	{
+	public:
+		void Add(FlickerFrame frame);
+		// Of the pixels that show one of the entities (their handles + 1): in every frame of a still view, in the newest of three of a moving one.
+		SurfaceSteadiness Measure(const std::vector<uint32_t>& entities) const;
+
+	private:
+		std::vector<FlickerFrame> m_Frames;
 	};
 
 }

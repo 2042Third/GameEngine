@@ -214,6 +214,73 @@ namespace Strata::Tests
 			return true;
 		}
 
+		// Every pixel of the newest of three frames whose world point both earlier ones saw on the same surface: visit(pixel, x, y, the values
+		// of a, b and c there).
+		template <typename Visit>
+		void VisitReprojected(const FlickerFrame& a, const FlickerFrame& b, const FlickerFrame& c, Visit&& visit)
+		{
+			for (const FlickerFrame* frame : { &a, &b, &c })
+			{
+				REQUIRE(frame->Width == c.Width);
+				REQUIRE(frame->Height == c.Height);
+				const size_t pixels = static_cast<size_t>(c.Width) * c.Height;
+				REQUIRE(frame->Value.size() == pixels);
+				REQUIRE(frame->ViewDepth.size() == pixels);
+				REQUIRE(frame->Normal.size() == pixels);
+			}
+			const uint32_t width = c.Width;
+			const uint32_t height = c.Height;
+			if (width < 5 || height < 5)
+				return;
+
+			// A pixel's world point: the ray through its center (two points of it unprojected by c's matrix, relative to c's camera)
+			// at its view depth.
+			const FrameView newest(c, glm::inverse(c.ViewProjection));
+			const FrameView oldest(a, a.ViewProjection);
+			const FrameView middle(b, b.ViewProjection);
+			const float(&inverse)[4][4] = newest.Matrix;
+			for (uint32_t y = 2; y < height - 2; y++)
+			{
+				const float ndcY = 1.0f - 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+				for (uint32_t x = 2; x < width - 2; x++)
+				{
+					const size_t pixel = static_cast<size_t>(y) * width + x;
+					const float depth = newest.ViewDepth[pixel];
+					if (!(depth > 0.0f))
+						continue;
+					const float ndcX = 2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(width) - 1.0f;
+					float nearClip[4];
+					float farClip[4];
+					for (int row = 0; row < 4; row++)
+					{
+						const float common = inverse[0][row] * ndcX + inverse[1][row] * ndcY + inverse[3][row];
+						nearClip[row] = common + inverse[2][row];
+						farClip[row] = common + 0.5f * inverse[2][row];
+					}
+					float nearPoint[3];
+					float along[3];
+					for (int axis = 0; axis < 3; axis++)
+					{
+						nearPoint[axis] = nearClip[axis] / nearClip[3];
+						along[axis] = farClip[axis] / farClip[3] - nearPoint[axis];
+					}
+					const float alongDepth = along[0] * newest.Forward[0] + along[1] * newest.Forward[1] + along[2] * newest.Forward[2];
+					if (!(std::abs(alongDepth) > 1e-12f))
+						continue;
+					const float t = (depth - (nearPoint[0] * newest.Forward[0] + nearPoint[1] * newest.Forward[1] + nearPoint[2] * newest.Forward[2])) / alongDepth;
+					double point[3];
+					for (int axis = 0; axis < 3; axis++)
+						point[axis] = newest.Camera[axis] + static_cast<double>(nearPoint[axis] + along[axis] * t);
+					const glm::vec3& normal = newest.Normal[pixel];
+					float valueA = 0.0f;
+					float valueB = 0.0f;
+					if (!SampleEarlierFrame(oldest, point, normal, valueA) || !SampleEarlierFrame(middle, point, normal, valueB))
+						continue;
+					visit(pixel, x, y, valueA, valueB, newest.Value[pixel]);
+				}
+			}
+		}
+
 	}
 
 	FlickerFrame ReadFlickerFrame(SceneRenderer& renderer, const SceneCamera& camera)
@@ -261,6 +328,33 @@ namespace Strata::Tests
 		return frame;
 	}
 
+	FlickerFrame ReadPresentedFrame(SceneRenderer& renderer, const SceneCamera& camera)
+	{
+		FlickerFrame frame = ReadFrameGeometry(renderer, camera);
+		ReadbackImage output;
+		REQUIRE(Renderer::ReadTexture(renderer.GetOutputTexture(), output));
+		REQUIRE(output.Format == nvrhi::Format::RGBA8_UNORM);
+		ReadbackImage ids;
+		REQUIRE(Renderer::ReadTexture(renderer.GetEntityIDTexture(), ids));
+		REQUIRE(ids.BytesPerPixel == sizeof(uint32_t));
+		const size_t pixels = static_cast<size_t>(frame.Width) * frame.Height;
+		REQUIRE(output.Pixels.size() == pixels * output.BytesPerPixel);
+		REQUIRE(ids.Pixels.size() == pixels * sizeof(uint32_t));
+		// The offset of temporal anti-aliasing is in the depth, not in what it presents.
+		frame.ViewProjection = camera.Projection * glm::mat4(glm::mat3(camera.View));
+		frame.EntityIDs.resize(pixels);
+		std::memcpy(frame.EntityIDs.data(), ids.Pixels.data(), ids.Pixels.size());
+		frame.Value.resize(pixels);
+		float* value = frame.Value.data();
+		const uint8_t* bytes = output.Pixels.data();
+		for (size_t pixel = 0; pixel < pixels; pixel++)
+		{
+			const uint8_t* texel = bytes + pixel * output.BytesPerPixel;
+			value[pixel] = Luminance(static_cast<float>(texel[0]), static_cast<float>(texel[1]), static_cast<float>(texel[2]));
+		}
+		return frame;
+	}
+
 	float GetDisplayLuminance(uint8_t red, uint8_t green, uint8_t blue)
 	{
 		return Luminance(DecodeSRGB(red), DecodeSRGB(green), DecodeSRGB(blue));
@@ -269,85 +363,32 @@ namespace Strata::Tests
 	FlickerResult MeasureFlicker(const FlickerFrame& a, const FlickerFrame& b, const FlickerFrame& c, uint32_t blockPixels)
 	{
 		REQUIRE(blockPixels > 0);
-		for (const FlickerFrame* frame : { &a, &b, &c })
-		{
-			REQUIRE(frame->Width == c.Width);
-			REQUIRE(frame->Height == c.Height);
-			const size_t pixels = static_cast<size_t>(c.Width) * c.Height;
-			REQUIRE(frame->Value.size() == pixels);
-			REQUIRE(frame->ViewDepth.size() == pixels);
-			REQUIRE(frame->Normal.size() == pixels);
-		}
 		FlickerResult result;
 		result.Frames = 1;
 		const uint32_t width = c.Width;
 		const uint32_t height = c.Height;
-		if (width < 5 || height < 5)
-			return result;
-
-		// A pixel's world point: the ray through its center (two points of it unprojected by c's matrix, relative to c's camera)
-		// at its view depth.
-		const FrameView newest(c, glm::inverse(c.ViewProjection));
-		const FrameView oldest(a, a.ViewProjection);
-		const FrameView middle(b, b.ViewProjection);
 		const uint32_t blocksX = width / blockPixels;
 		const uint32_t blocksY = height / blockPixels;
 		std::vector<double> blockSum(static_cast<size_t>(blocksX) * blocksY, 0.0);
 		std::vector<uint32_t> blockCount(blockSum.size(), 0);
 		std::vector<double> magnitudes;
 		magnitudes.reserve(static_cast<size_t>(width) * height / 4);
-		const float(&inverse)[4][4] = newest.Matrix;
-		for (uint32_t y = 2; y < height - 2; y++)
+		VisitReprojected(a, b, c, [&](size_t, uint32_t x, uint32_t y, float valueA, float valueB, float valueC)
 		{
-			const float ndcY = 1.0f - 2.0f * (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
-			for (uint32_t x = 2; x < width - 2; x++)
+			const double mean = (static_cast<double>(valueA) + valueB + valueC) / 3.0;
+			const double d = (valueC - 2.0 * valueB + valueA) / std::max(mean, 1e-3);
+			magnitudes.push_back(std::abs(d));
+			const uint32_t blockX = x / blockPixels;
+			const uint32_t blockY = y / blockPixels;
+			if (blockX < blocksX && blockY < blocksY)
 			{
-				const size_t pixel = static_cast<size_t>(y) * width + x;
-				const float depth = newest.ViewDepth[pixel];
-				if (!(depth > 0.0f))
-					continue;
-				const float ndcX = 2.0f * (static_cast<float>(x) + 0.5f) / static_cast<float>(width) - 1.0f;
-				float nearClip[4];
-				float farClip[4];
-				for (int row = 0; row < 4; row++)
-				{
-					const float common = inverse[0][row] * ndcX + inverse[1][row] * ndcY + inverse[3][row];
-					nearClip[row] = common + inverse[2][row];
-					farClip[row] = common + 0.5f * inverse[2][row];
-				}
-				float nearPoint[3];
-				float along[3];
-				for (int axis = 0; axis < 3; axis++)
-				{
-					nearPoint[axis] = nearClip[axis] / nearClip[3];
-					along[axis] = farClip[axis] / farClip[3] - nearPoint[axis];
-				}
-				const float alongDepth = along[0] * newest.Forward[0] + along[1] * newest.Forward[1] + along[2] * newest.Forward[2];
-				if (!(std::abs(alongDepth) > 1e-12f))
-					continue;
-				const float t = (depth - (nearPoint[0] * newest.Forward[0] + nearPoint[1] * newest.Forward[1] + nearPoint[2] * newest.Forward[2])) / alongDepth;
-				double point[3];
-				for (int axis = 0; axis < 3; axis++)
-					point[axis] = newest.Camera[axis] + static_cast<double>(nearPoint[axis] + along[axis] * t);
-				const glm::vec3& normal = newest.Normal[pixel];
-				float valueA = 0.0f;
-				float valueB = 0.0f;
-				if (!SampleEarlierFrame(oldest, point, normal, valueA) || !SampleEarlierFrame(middle, point, normal, valueB))
-					continue;
-				const double valueC = newest.Value[pixel];
-				const double mean = (static_cast<double>(valueA) + valueB + valueC) / 3.0;
-				const double d = (valueC - 2.0 * valueB + valueA) / std::max(mean, 1e-3);
-				magnitudes.push_back(std::abs(d));
-				const uint32_t blockX = x / blockPixels;
-				const uint32_t blockY = y / blockPixels;
-				if (blockX < blocksX && blockY < blocksY)
-				{
-					const size_t block = static_cast<size_t>(blockY) * blocksX + blockX;
-					blockSum[block] += d;
-					blockCount[block]++;
-				}
+				const size_t block = static_cast<size_t>(blockY) * blocksX + blockX;
+				blockSum[block] += d;
+				blockCount[block]++;
 			}
-		}
+		});
+		if (magnitudes.empty())
+			return result;
 		result.MeasuredShare = static_cast<double>(magnitudes.size()) / (static_cast<double>(width) * height);
 		result.Mean = Mean(magnitudes);
 		result.P99 = Percentile99(magnitudes);
@@ -398,6 +439,125 @@ namespace Strata::Tests
 		result.BlocksP99 = m_Sum.BlocksP99 / count;
 		result.MeasuredShare = m_Sum.MeasuredShare / count;
 		result.Frames = m_Sum.Frames;
+		return result;
+	}
+
+	void PresentedFrames::Add(FlickerFrame frame)
+	{
+		REQUIRE(frame.EntityIDs.size() == static_cast<size_t>(frame.Width) * frame.Height);
+		m_Frames.push_back(std::move(frame));
+	}
+
+	SurfaceSteadiness PresentedFrames::Measure(const std::vector<uint32_t>& entities) const
+	{
+		SurfaceSteadiness result;
+		REQUIRE(m_Frames.size() >= 3);
+		const FlickerFrame& last = m_Frames.back();
+		const size_t pixels = last.EntityIDs.size();
+		std::vector<uint8_t> shown(pixels, 1); // Whether every frame shows one of the entities there
+		std::vector<std::vector<uint8_t>> asked; // Whether a frame does
+		bool still = true;
+		for (const FlickerFrame& frame : m_Frames)
+		{
+			REQUIRE(frame.EntityIDs.size() == pixels);
+			still = still && frame.CameraPosition == last.CameraPosition && frame.ViewProjection == last.ViewProjection;
+			std::vector<uint8_t>& isAsked = asked.emplace_back(pixels, uint8_t(0));
+			uint32_t known = 0;
+			uint8_t isKnown = 0;
+			for (size_t pixel = 0; pixel < pixels; pixel++)
+			{
+				const uint32_t id = frame.EntityIDs[pixel];
+				if (pixel == 0 || id != known)
+				{
+					known = id;
+					isKnown = std::find(entities.begin(), entities.end(), id) != entities.end() ? 1 : 0;
+				}
+				isAsked[pixel] = isKnown;
+				shown[pixel] &= isKnown;
+			}
+		}
+		std::vector<float> range(pixels, -1.0f);
+		std::vector<double> second(pixels, 0.0);
+		std::vector<uint32_t> triples(pixels, 0);
+		for (size_t index = 2; index < m_Frames.size(); index++)
+		{
+			const auto measure = [&](size_t pixel, float valueA, float valueB, float valueC)
+			{
+				range[pixel] = std::max(range[pixel], std::max({ valueA, valueB, valueC }) - std::min({ valueA, valueB, valueC }));
+				second[pixel] += std::abs(static_cast<double>(valueC) - 2.0 * valueB + valueA);
+				triples[pixel]++;
+			};
+			const FlickerFrame& a = m_Frames[index - 2];
+			const FlickerFrame& b = m_Frames[index - 1];
+			const FlickerFrame& c = m_Frames[index];
+			if (!still)
+			{
+				VisitReprojected(a, b, c, [&](size_t pixel, uint32_t, uint32_t, float valueA, float valueB, float valueC)
+				{
+					if (asked[index][pixel])
+						measure(pixel, valueA, valueB, valueC);
+				});
+				continue;
+			}
+			for (size_t pixel = 0; pixel < pixels; pixel++)
+			{
+				if (shown[pixel])
+					measure(pixel, a.Value[pixel], b.Value[pixel], c.Value[pixel]);
+			}
+		}
+		if (still)
+		{
+			for (size_t pixel = 0; pixel < pixels; pixel++)
+			{
+				if (!shown[pixel])
+					continue;
+				float low = last.Value[pixel];
+				float high = low;
+				for (const FlickerFrame& frame : m_Frames)
+				{
+					low = std::min(low, frame.Value[pixel]);
+					high = std::max(high, frame.Value[pixel]);
+				}
+				range[pixel] = high - low;
+			}
+			constexpr uint32_t c_Block = 8;
+			for (uint32_t top = 0; top + c_Block <= last.Height; top += c_Block)
+			{
+				for (uint32_t left = 0; left + c_Block <= last.Width; left += c_Block)
+				{
+					bool alone = true;
+					for (uint32_t index = 0; index < c_Block * c_Block && alone; index++)
+						alone = shown[static_cast<size_t>(top + index / c_Block) * last.Width + left + index % c_Block] != 0;
+					if (!alone)
+						continue;
+					double low = 1.0e9;
+					double high = -1.0e9;
+					for (const FlickerFrame& frame : m_Frames)
+					{
+						double mean = 0.0;
+						for (uint32_t index = 0; index < c_Block * c_Block; index++)
+							mean += frame.Value[static_cast<size_t>(top + index / c_Block) * last.Width + left + index % c_Block];
+						mean /= c_Block * c_Block;
+						low = std::min(low, mean);
+						high = std::max(high, mean);
+					}
+					result.LargestBlock = std::max(result.LargestBlock, high - low);
+				}
+			}
+		}
+		std::vector<double> ranges;
+		std::vector<double> seconds;
+		for (size_t pixel = 0; pixel < pixels; pixel++)
+		{
+			if (triples[pixel] == 0)
+				continue;
+			ranges.push_back(range[pixel]);
+			seconds.push_back(second[pixel] / triples[pixel]);
+		}
+		result.Pixels = ranges.size();
+		result.MeanRange = Mean(ranges);
+		result.P99Range = Percentile99(ranges);
+		result.MeanSecondDifference = Mean(seconds);
 		return result;
 	}
 

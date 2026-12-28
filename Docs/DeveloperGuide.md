@@ -550,6 +550,14 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   three frames and averages the triples from `firstFrame` on. A test measures one surface by setting `ViewDepth` to 0
   elsewhere (`MaskFlickerFrame`). Blocks catch regions that pump; a screen-locked pattern sliding under moving content
   averages out within a block, so the per-pixel `Mean` is what shows a crawl.
+- **Frames in a row**: what jumps from frame to frame while TAA runs is judged by frames as they are presented, never by a settled picture:
+  that is the mean of a cycle of TAA's eight offsets, so an effect that follows the offset flickers for the person and looks right in every
+  capture. `Tests::ReadPresentedFrame` reads the 8-bit output as it is encoded (0 to 255) with the entity each pixel shows, and
+  `Tests::PresentedFrames` (`Renderer/FlickerMetrics.h`) measures 16 of them, two cycles, for one material's entities at a time: how far a pixel's
+  value ranges (mean and 99th percentile), the largest 8x8 block's, and the mean second difference. Render some thirty frames first, so that the
+  history is whole, and compare with the same frames without the effect: a texture's own edges move by a few codes under TAA. A still camera
+  compares each pixel with itself; a moving one is reprojected, which costs texture some codes too, so compare the same path only. A mean over the
+  view hides a crate that flickers: measure each material by itself, at more than one view size (small ones are the worst).
 
 ### The second GPU driver
 
