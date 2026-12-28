@@ -108,8 +108,9 @@ namespace Strata
 		// 7's light (rough metals keep their energy, ambient occlusion and the preview sky changed); 10: all three; 11: the sun's
 		// highlight takes its disk's size (glossy materials' highlights widen); 12: materials' box projections (MaterialUVProjection),
 		// shown on a block (GetMaterialPreviewShape); 13: textures with an alpha lie on a checkerboard; 14: normal
-		// maps' bumps get no light from behind the face and reflect what lies over it (GetBumpShare, GetReflectingNormal).
-		static constexpr uint32_t c_Version = 14;
+		// maps' bumps get no light from behind the face and reflect what lies over it (GetBumpShare, GetReflectingNormal);
+		// 15: prefabs with nothing to see show their icon (HasPicture).
+		static constexpr uint32_t c_Version = 15;
 
 		// What a material is shown on (its thumbnail, the Asset tab's preview): the built-in sphere for UV projection Mesh; for the
 		// box projections, which seam round shapes, the built-in cube turned three faces to the view, `Size` meters on a side so
@@ -129,6 +130,10 @@ namespace Strata
 
 		// Whether assets of a type get thumbnails (textures, materials, meshes, models and prefabs).
 		static bool HasThumbnail(AssetType type);
+
+		// Whether a prefab's scene has anything its picture would show (a mesh, a text in the world): of a player that is a camera
+		// and a script, a menu or a light alone it would show the sky, and all of those would look alike.
+		static bool HasPicture(const Scene& scene);
 
 		// Once per frame: takes finished reads and decodes, renders the current scene thumbnail, uploads finished images,
 		// starts the work asked for, notices changed sources and forgets thumbnails nobody asked for in a long time.
@@ -221,12 +226,15 @@ namespace Strata
 		void StartDiskJob(AssetHandle handle, uint64_t key);
 		void UpdateSceneJob();
 		bool BuildScene(SceneJob& job, std::string* outError);
+		void FinishWithoutPicture();
 		// Whether a texture the renderer drew in its last frame is coarser than the level the views want of it (its finer
 		// levels are still streaming in).
 		bool HasTexturesBelowWanted() const;
 		void FinishScene(bool success, Ref<ThumbnailImage> image);
 		void Finish(AssetHandle handle, uint64_t key, Ref<ThumbnailImage> image, bool fromDisk);
 		void Fail(AssetHandle handle, uint64_t key);
+		// The type's icon in place of any picture.
+		static void ShowIcon(Entry& entry);
 		void Upload();
 		void WatchSources();
 		void Forget();

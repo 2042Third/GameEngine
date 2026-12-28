@@ -19,6 +19,7 @@
 #include <Strata/Renderer/ImageReader.h>
 #include <Strata/Renderer/ImageWriter.h>
 #include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Renderer/TextureReadback.h>
 #include <Strata/Scene/Components.h>
@@ -619,11 +620,7 @@ namespace Strata
 			entry.Key = key;
 			entry.Queued = false;
 			entry.DirtySince = 0;
-			entry.State = ThumbnailState::Unavailable;
-			entry.Image = nullptr;
-			if (entry.Texture)
-				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(entry.Texture) });
-			entry.Texture = nullptr;
+			ShowIcon(entry);
 			return true;
 		}
 		const bool isScene = entry.Type != AssetType::Texture;
@@ -795,6 +792,15 @@ namespace Strata
 			entry.State = ThumbnailState::Unavailable;
 	}
 
+	void ThumbnailCache::ShowIcon(Entry& entry)
+	{
+		entry.State = ThumbnailState::Unavailable;
+		entry.Image = nullptr;
+		if (entry.Texture)
+			Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(entry.Texture) });
+		entry.Texture = nullptr;
+	}
+
 	////////////////////////////////////////////////////////////////////////////////
 	// Rendered thumbnails
 	////////////////////////////////////////////////////////////////////////////////
@@ -860,6 +866,11 @@ namespace Strata
 				return;
 			}
 			job.Built = true;
+			if (job.Type == AssetType::Prefab && !HasPicture(*job.World))
+			{
+				FinishWithoutPicture();
+				return;
+			}
 		}
 
 		// The rest poses of skeletons that arrived, before the bounds are measured in them.
@@ -956,6 +967,22 @@ namespace Strata
 		return { BuiltinAssets::CubeMesh, std::clamp(size, c_MinPreviewBlock, c_MaxPreviewBlock) };
 	}
 
+	bool ThumbnailCache::HasPicture(const Scene& scene)
+	{
+		const entt::registry& registry = scene.GetRegistry();
+		for (const auto [entity, renderer] : registry.view<const MeshRendererComponent>().each())
+		{
+			if (renderer.Mesh.IsValid())
+				return true;
+		}
+		for (const auto [entity, text] : registry.view<const TextComponent>().each())
+		{
+			if (!text.ScreenSpace && !text.Text.empty())
+				return true;
+		}
+		return false;
+	}
+
 	bool ThumbnailCache::BuildScene(SceneJob& job, std::string* outError)
 	{
 		job.World = CreateRef<Scene>("Thumbnail");
@@ -1011,6 +1038,22 @@ namespace Strata
 					*outError = fmt::format("{} assets get no rendered thumbnail", AssetTypeToString(job.Type));
 				return false;
 		}
+	}
+
+	void ThumbnailCache::FinishWithoutPicture()
+	{
+		const AssetHandle handle = m_SceneJob->Handle;
+		const uint64_t key = m_SceneJob->Key;
+		const bool preview = m_SceneJob->IsPreview;
+		m_SceneJob->Loads.Cancel();
+		m_SceneJob.reset();
+		if (preview)
+			m_Preview.Working = false;
+		const auto it = m_Entries.find(handle);
+		if (preview || it == m_Entries.end() || it->second.Key != key)
+			return;
+		it->second.Working = false;
+		ShowIcon(it->second);
 	}
 
 	void ThumbnailCache::FinishScene(bool success, Ref<ThumbnailImage> image)

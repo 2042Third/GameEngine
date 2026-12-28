@@ -13,7 +13,11 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Renderer/CookedTexture.h>
 #include <Strata/Renderer/Renderer.h>
+#include <Strata/Renderer/RendererComponents.h>
 #include <Strata/Renderer/Texture.h>
+#include <Strata/Scene/Components.h>
+#include <Strata/Scene/Entity.h>
+#include <Strata/Scene/Scene.h>
 
 #include <glm/gtc/packing.hpp>
 
@@ -217,6 +221,25 @@ TEST_SUITE("Editor.Thumbnails")
 			CHECK(ThumbnailCache::HasThumbnail(type));
 		for (AssetType type : { AssetType::Scene, AssetType::AudioClip, AssetType::Font, AssetType::None })
 			CHECK_FALSE(ThumbnailCache::HasThumbnail(type));
+	}
+
+	TEST_CASE("A prefab of a camera, a menu or a light alone has nothing to picture; a mesh or a text in the world has")
+	{
+		Scene scene("Prefab");
+		CHECK_FALSE(ThumbnailCache::HasPicture(scene));
+		scene.CreateEntity("Player").AddComponent<CameraComponent>();
+		scene.CreateEntity("Lamp").AddComponent<PointLightComponent>();
+		Entity label = scene.CreateEntity("Score");
+		label.AddComponent<TextComponent>().Text = "10";
+		CHECK_FALSE(ThumbnailCache::HasPicture(scene)); // A text on the screen is not drawn in thumbnails
+		label.GetComponent<TextComponent>().ScreenSpace = false;
+		CHECK(ThumbnailCache::HasPicture(scene));
+		label.RemoveComponent<TextComponent>();
+		Entity body = scene.CreateEntity("Body");
+		body.AddComponent<MeshRendererComponent>().Mesh = UUID::Null();
+		CHECK_FALSE(ThumbnailCache::HasPicture(scene));
+		body.GetComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
+		CHECK(ThumbnailCache::HasPicture(scene));
 	}
 
 	TEST_CASE("Content stamps last across sessions and change with the source and its settings")

@@ -398,6 +398,26 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A prefab with nothing to see shows its type's icon, and a picture once it has a mesh")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const std::filesystem::path project = Tests::CopyFeatureProject(Tests::CreateTemporaryDirectory("GPUThumbnailPlayer") / "Project").parent_path();
+		ThumbnailHarness harness(gpu, project);
+		const nlohmann::json player = harness.Run("entity.create", { { "name", "Player" }, { "components", { { "Camera", nlohmann::json::object() } } } })["id"];
+		const AssetHandle prefab = *UUIDFromJson(harness.Run("prefab.create", { { "entities", { player } }, { "path", "Prefabs/Player.stprefab" } })["asset"]);
+		harness.RequestUntilIdle({ prefab });
+		CHECK(harness.Thumbnails().GetState(prefab) == ThumbnailState::Unavailable);
+		CHECK(harness.Thumbnails().Request(prefab) == nullptr);
+		CHECK(harness.Thumbnails().GetStats().Failed == 0);
+
+		const nlohmann::json body = harness.Run("entity.create", { { "name", "Body" }, { "components", { { "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } } } })["id"];
+		const AssetHandle seen = *UUIDFromJson(harness.Run("prefab.create", { { "entities", { body } }, { "path", "Prefabs/Body.stprefab" } })["asset"]);
+		harness.RequestUntilIdle({ seen });
+		CHECK(harness.Thumbnails().GetState(seen) == ThumbnailState::Ready);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The Asset tab's preview renders at the size it covers, before the thumbnails that wait, and again after a change")
 	{
 		Tests::GPUContext gpu;
