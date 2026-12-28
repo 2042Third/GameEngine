@@ -56,11 +56,11 @@ namespace
 	struct WalkEditor
 	{
 		std::filesystem::path Project;
-		HarnessEditor Editor { { ImVec2(1600.0f, 1000.0f), 1.0f }, MakeOptions(Project) };
+		HarnessEditor Editor;
 
 		// `made`: clips somebody made besides the robot's own; `bare`: without the marks the sample gives its walk and run.
-		explicit WalkEditor(std::vector<ModelClip> made = {}, bool bare = false)
-			: Project(MakeProject(std::move(made), bare))
+		explicit WalkEditor(std::vector<ModelClip> made = {}, bool bare = false, ImVec2 size = ImVec2(1600.0f, 1000.0f), float scale = 1.0f)
+			: Project(MakeProject(std::move(made), bare)), Editor({ size, scale }, MakeOptions(Project))
 		{
 			Editor.Run("scene.new", { { "force", true } });
 			SampleImports::Keep(Project);
@@ -281,6 +281,22 @@ TEST_SUITE("Editor.UI.AnimationGraph.StartLocomotion")
 		CHECK(findSetup("Walking") == walking);
 		CHECK(walk.GetAnimators().size() == 1);
 		CHECK(editor.Context().GetAssetManager()->IsHandleValid(graph));
+	}
+
+	TEST_CASE("At 150% the form with its other clips open keeps clear of the window's edges")
+	{
+		WalkEditor walk({}, false, ImVec2(2400.0f, 1350.0f), 1.5f);
+		HarnessEditor& editor = walk.Editor;
+		walk.OpenForm();
+		const float text = ImGui::GetFontSize();
+		REQUIRE(editor.Click("StartLocomotion.Others"));
+		REQUIRE(editor.FramesUntil([]() { return IsDrawn("StartLocomotion.Others.Search"); }));
+		editor.Frames(3);
+		const UI::ItemProbe::Item create = *UI::ItemProbe::Find("StartLocomotion.Create");
+		CAPTURE(text);
+		CAPTURE(create.Max.y);
+		// Below the buttons the dialog's own border follows, then the editor behind it.
+		CHECK(create.Max.y < 1350.0f - 3.0f * text);
 	}
 
 	TEST_CASE("The form moves a clip to the use it is chosen for, ticks others and refuses a walk that steps back")

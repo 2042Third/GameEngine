@@ -57,6 +57,8 @@ namespace Strata
 		constexpr float c_SpeedInFontSizes = 6.0f;
 		constexpr std::chrono::seconds c_ReadingTime { 15 }; // Of the notification that says how to go on
 		constexpr size_t c_MostOtherRows = 7;
+		constexpr size_t c_FewestOtherRows = 3;
+		constexpr float c_HeightWithoutOthersInFontSizes = 55.0f; // What the form takes besides the list, with a margin above and below
 
 		const char* GetLabel(Use use)
 		{
@@ -472,7 +474,11 @@ namespace Strata
 			!m_Others.empty() ? m_Others.front() : !rows.empty() ? *rows.front() : std::string("Wave")), colors.TextSecondary, width, "StartLocomotion.Others.Hint");
 		UI::SearchField("StartLocomotion.Others.Search", m_Search, "Search clips", width);
 		const float rowHeight = ImGui::GetFrameHeightWithSpacing();
-		const size_t shown = std::clamp<size_t>(count, 1, c_MostOtherRows);
+		// Fewer rows where the window is low for its font (150% on a laptop): the list scrolls, and the dialog keeps clear of the
+		// window's lower edge.
+		const float room = ImGui::GetMainViewport()->WorkSize.y / ImGui::GetFontSize() - c_HeightWithoutOthersInFontSizes;
+		const size_t fitting = static_cast<size_t>(std::max(room * ImGui::GetFontSize() / rowHeight, 0.0f));
+		const size_t shown = std::clamp<size_t>(count, 1, std::clamp<size_t>(fitting, c_FewestOtherRows, c_MostOtherRows));
 		if (ImGui::BeginChild("StartLocomotion.Others.List", ImVec2(width, rowHeight * static_cast<float>(shown)), ImGuiChildFlags_None))
 		{
 			ImGuiListClipper clipper;
