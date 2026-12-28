@@ -44,7 +44,8 @@ namespace Strata
 	};
 
 	// Writes a device's compiled pipelines to its file while the program runs, once no new one came for a while (a program that is
-	// killed keeps them too), and when it ends. Both the driver's copying and the writing happen on an I/O thread. Main thread only.
+	// killed keeps them too), and when it ends. While it runs, the driver's copying and the writing happen on an I/O
+	// thread; the end waits for both. Main thread only.
 	class PipelineCacheSaver
 	{
 	public:
@@ -68,7 +69,7 @@ namespace Strata
 		{
 			size_t SavedSize = 0; // The device's (GraphicsDevice::GetPipelineCacheSize) with what the file holds
 			size_t SeenSize = 0;  // At the previous look
-			bool Failed = false;  // Reported; not tried again
+			bool Failed = false;  // Reported; only the end tries again
 		};
 		static void Save(const GraphicsDevice& device, const std::filesystem::path& path, State& state);
 	private:

@@ -1183,7 +1183,7 @@ namespace Strata
 		// NVRHI uses vulkan.hpp with exceptions enabled; failures surface as vk::SystemError.
 		try
 		{
-			const PipelineCacheInterception interception(m_Specification.PipelineCacheData);
+			PipelineCacheInterception interception(m_Specification.PipelineCacheData);
 			m_NvrhiVulkanDevice = nvrhi::vulkan::createDevice(nvrhiDesc);
 			m_PipelineCache = interception.GetCache();
 		}

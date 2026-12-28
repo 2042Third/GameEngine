@@ -130,7 +130,7 @@ namespace Strata
 		m_Job = JobSystem::SubmitIO([&device = m_Device, path = m_Path, state = m_State]
 		{
 			const size_t size = device.GetPipelineCacheSize();
-			if (std::exchange(state->SeenSize, size) == size)
+			if (std::exchange(state->SeenSize, size) == size && !state->Failed)
 				Save(device, path, *state);
 		}, JobPriority::Low);
 	}
@@ -144,7 +144,7 @@ namespace Strata
 	void PipelineCacheSaver::Save(const GraphicsDevice& device, const std::filesystem::path& path, State& state)
 	{
 		const size_t size = device.GetPipelineCacheSize();
-		if (size == 0 || size == state.SavedSize || state.Failed)
+		if (size == 0 || size == state.SavedSize)
 			return;
 		const std::vector<uint8_t> data = device.GetPipelineCacheData();
 		if (data.empty())
@@ -155,7 +155,9 @@ namespace Strata
 			state.SavedSize = size;
 			return;
 		}
-		state.Failed = true;
+		// Once: what held the file for a moment is often gone when the program ends, which tries again.
+		if (std::exchange(state.Failed, true))
+			return;
 		ST_CORE_WARN("The compiled pipelines could not be kept in {} ({}): the graphics driver may compile them again at the next start",
 			FileSystem::ToUTF8(path), error);
 	}

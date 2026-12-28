@@ -107,6 +107,11 @@ TEST_SUITE("Renderer.PipelineCacheFile")
 		// A folder in its place: said, not asserted.
 		CHECK_FALSE(PipelineCacheFile::Write(directory / "Data", data, error));
 		CHECK_FALSE(error.empty());
+		// More than such a file may hold is not written over what is there.
+		error.clear();
+		CHECK_FALSE(PipelineCacheFile::Write(path, std::vector<uint8_t>(PipelineCacheFile::c_MaxDataSize + 1), error));
+		CHECK_FALSE(error.empty());
+		CHECK(PipelineCacheFile::Read(path) == less);
 	}
 
 	TEST_CASE("A driver is given only the data of its own device and version")
