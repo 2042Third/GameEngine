@@ -7404,7 +7404,9 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    `-fvk-use-dx-layout`, `-fvk-use-scalar-layout` (other buffer offsets), `-g` (configuration-dependent outputs),
    `-O`, `-source-embed-style` (the header must follow the patch), `-depfile`, `-emit-spirv-via-glsl`. Shader bytes are
    the same in Debug, Release and Dist. Every entry depends on its own file and every include: editing an include
-   recompiles all shaders, editing `Forward.frag.slang` its twelve entries.
+   recompiles all shaders, editing `Forward.frag.slang` its twelve entries. For the compiler stands `ShaderCompiler.txt`
+   of the build folder (its path and digest): a command must never depend on a file under `%LOCALAPPDATA%`, which MSBuild
+   leaves out of what it remembers, so that the command runs in every build (`StrataShaders.Dependencies` checks it).
 5. **The pin** (`CMake/StrataSlang.cmake`). Slang 2026.20's release archives for Windows x64, Linux x64 and macOS (arm64
    and x64), each with its SHA-256. The first configure downloads the host's archive (25-64 MB) under a file lock into a
    per-user cache, `%LOCALAPPDATA%\Strata\Toolchains`, `~/Library/Caches/Strata/Toolchains` or

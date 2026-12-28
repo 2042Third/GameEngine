@@ -394,6 +394,18 @@ add_test(NAME StrataShaders.TargetHLSL
 		"-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/ShaderTargets/hlsl/$<CONFIG>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/TargetHLSL.cmake")
 set_tests_properties(StrataShaders.TargetHLSL PROPERTIES TIMEOUT 300)
 
+# The tool that embeds the shaders takes folders of any name (Shaders/ShaderToolPaths.cmake).
+add_test(NAME StrataShaders.ToolPaths
+	COMMAND "${CMAKE_COMMAND}" "-DTOOL=$<TARGET_FILE:StrataShaderTool>" "-DMODULE=${PROJECT_BINARY_DIR}/Strata/EmbeddedShaders/ImGui.vert.raw.spv"
+		"-DWORK=${CMAKE_CURRENT_BINARY_DIR}/ShaderToolPaths/$<CONFIG>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/ShaderToolPaths.cmake")
+
+# A build with nothing changed compiles no shader (Shaders/ShaderDependencies.cmake). Only MSBuild forgets some files.
+if(CMAKE_GENERATOR MATCHES "Visual Studio")
+	add_test(NAME StrataShaders.Dependencies
+		COMMAND "${CMAKE_COMMAND}" "-DPROJECT=${PROJECT_BINARY_DIR}/Strata/Strata_Renderer.vcxproj" "-DREPOSITORY=${PROJECT_SOURCE_DIR}"
+			"-DBUILD=${PROJECT_BINARY_DIR}" -P "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/ShaderDependencies.cmake")
+endif()
+
 # The look-dev harness's checks that need no editor (PNG, signed differences, the per-mode summary): no editor guard, so
 # every build that runs CTest has it, also the one without the editor; StrataTools.LookDev, below, captures with the
 # editor and needs a GPU. The StrataTools.* tests need Python 3; without it at configure time the tests still exist and

@@ -42,6 +42,10 @@ function(strata_add_shader_tool)
 	add_executable(StrataShaderTool "${toolDir}/StrataShaderTool.cpp")
 	target_link_libraries(StrataShaderTool PRIVATE StrataShaderToolCore)
 	strata_configure_target(StrataShaderTool)
+	if(WIN32)
+		# Folders of any name: the program's arguments are UTF-8 with it.
+		target_sources(StrataShaderTool PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/Strata.manifest")
+	endif()
 	# Not among the programs in bin/<Config>: it runs only in the build.
 	set_target_properties(StrataShaderTool PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/tools")
 endfunction()
@@ -58,6 +62,13 @@ function(strata_add_shaders target)
 	file(GLOB_RECURSE includeFiles CONFIGURE_DEPENDS "${ARG_SOURCE_DIR}/*.slang")
 	list(FILTER includeFiles EXCLUDE REGEX "\\.(vert|frag|comp|geom)\\.slang$")
 	set(outputDir "${CMAKE_CURRENT_BINARY_DIR}/EmbeddedShaders")
+
+	# Stands for the compiler among what the shaders depend on: written anew when another slangc is configured. Never slangc
+	# itself, which lies in the user's cache: MSBuild leaves every file under %LOCALAPPDATA% out of what it remembers of a
+	# build, so a command that depends on one looks changed for ever, and every build compiled every shader.
+	file(SHA256 "${slangc}" slangDigest)
+	set(compilerStamp "${outputDir}/ShaderCompiler.txt")
+	file(CONFIGURE OUTPUT "${compilerStamp}" CONTENT "${slangc}\n${slangDigest}\n" @ONLY)
 
 	set(includeArgs -I "${ARG_SOURCE_DIR}")
 	foreach(dir IN LISTS ARG_INCLUDE_DIRS)
@@ -193,7 +204,7 @@ function(strata_add_shaders target)
 			OUTPUT "${rawModule}"
 			COMMAND "${CMAKE_COMMAND}" -E env SLANG_RUN_SPIRV_VALIDATION=1
 				"${slangc}" "${source}" -entry main -stage ${stage} ${slangFlags} ${mathArguments} ${includeArgs} ${defineArgs} -o "${rawModule}"
-			DEPENDS "${source}" ${includeFiles} "${slangc}"
+			DEPENDS "${source}" ${includeFiles} "${compilerStamp}"
 			COMMENT "Compiling shader ${name}"
 			VERBATIM)
 		add_custom_command(
