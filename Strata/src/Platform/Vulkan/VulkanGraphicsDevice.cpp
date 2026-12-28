@@ -7,6 +7,7 @@
 #include "Platform/Vulkan/VulkanDeviceFault.h"
 #include "Platform/Vulkan/VulkanDeviceKind.h"
 #include "Platform/Vulkan/VulkanLoader.h"
+#include "Platform/Vulkan/VulkanPipelineCacheData.h"
 #include "Platform/Vulkan/VulkanPresentation.h"
 #include "Platform/Vulkan/VulkanRayTracingSupport.h"
 #include "Strata/Core/Window.h"
@@ -28,6 +29,7 @@ VULKAN_HPP_DEFAULT_DISPATCH_LOADER_DYNAMIC_STORAGE
 #include <cstring>
 #include <optional>
 #include <queue>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -47,6 +49,54 @@ namespace Strata
 			// VulkanMessageContext's members.
 			std::atomic<bool> SupportQueryUnderReportsBindlessTable = false;
 			std::atomic<bool> CreatingInstanceWithLayers = false;
+		};
+
+		// Hands the pipeline cache that NVRHI creates with its device (one, empty, for every pipeline) the data of an earlier start, and
+		// keeps its handle: NVRHI has a way for neither. The entry point of vulkan.hpp's dispatcher, which this file defines and NVRHI
+		// calls through, is this class's while it exists. For the thread that creates the device.
+		class PipelineCacheInterception
+		{
+		public:
+			explicit PipelineCacheInterception(std::span<const uint8_t> data)
+				: m_Data(data), m_Create(VULKAN_HPP_DEFAULT_DISPATCHER.vkCreatePipelineCache)
+			{
+				s_Current = this;
+				VULKAN_HPP_DEFAULT_DISPATCHER.vkCreatePipelineCache = &PipelineCacheInterception::Create;
+			}
+
+			~PipelineCacheInterception()
+			{
+				VULKAN_HPP_DEFAULT_DISPATCHER.vkCreatePipelineCache = m_Create;
+				s_Current = nullptr;
+			}
+
+			PipelineCacheInterception(const PipelineCacheInterception&) = delete;
+			PipelineCacheInterception& operator=(const PipelineCacheInterception&) = delete;
+
+			VkPipelineCache GetCache() const { return m_Cache; }
+		private:
+			static VKAPI_ATTR VkResult VKAPI_CALL Create(VkDevice device, const VkPipelineCacheCreateInfo* info, const VkAllocationCallbacks* allocator,
+				VkPipelineCache* outCache)
+			{
+				PipelineCacheInterception& current = *s_Current;
+				VkPipelineCacheCreateInfo filled = *info;
+				filled.initialDataSize = current.m_Data.size();
+				filled.pInitialData = current.m_Data.empty() ? nullptr : current.m_Data.data();
+				VkResult result = current.m_Create(device, &filled, allocator, outCache);
+				if (result != VK_SUCCESS && !current.m_Data.empty())
+				{
+					ST_CORE_WARN("The graphics driver rejects the pipelines kept from an earlier start ({}): it compiles them again",
+						nvrhi::vulkan::resultToString(result));
+					result = current.m_Create(device, info, allocator, outCache);
+				}
+				current.m_Cache = result == VK_SUCCESS ? *outCache : VK_NULL_HANDLE;
+				return result;
+			}
+		private:
+			static inline PipelineCacheInterception* s_Current = nullptr;
+			std::span<const uint8_t> m_Data;
+			PFN_vkCreatePipelineCache m_Create = nullptr;
+			VkPipelineCache m_Cache = VK_NULL_HANDLE;
 		};
 
 		std::string FormatVulkanVersion(uint32_t version)
@@ -379,6 +429,36 @@ namespace Strata
 				m_NvrhiDevice->waitForIdle();
 		}
 
+		size_t GetPipelineCacheSize() const override
+		{
+			size_t size = 0;
+			if (m_PipelineCache == VK_NULL_HANDLE
+				|| VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPipelineCacheData(m_Device, m_PipelineCache, &size, nullptr) != VK_SUCCESS)
+				return 0;
+			return size;
+		}
+
+		std::vector<uint8_t> GetPipelineCacheData() const override
+		{
+			// A pipeline compiled between the two calls makes the data larger than was asked for: once more, a few times.
+			for (uint32_t attempt = 0; attempt < 4; attempt++)
+			{
+				std::vector<uint8_t> data(GetPipelineCacheSize());
+				if (data.empty())
+					return data;
+				size_t size = data.size();
+				const VkResult result = VULKAN_HPP_DEFAULT_DISPATCHER.vkGetPipelineCacheData(m_Device, m_PipelineCache, &size, data.data());
+				if (result == VK_SUCCESS)
+				{
+					data.resize(size);
+					return data;
+				}
+				if (result != VK_INCOMPLETE)
+					break;
+			}
+			return {};
+		}
+
 		bool HasTransferQueue() const override { return m_TransferQueue != VK_NULL_HANDLE; }
 		void RecordQueueTransfer(nvrhi::ICommandList* commandList, const GPUQueueTransfer& transfer, bool acquire) override;
 		void RecordBufferToTextureCopies(nvrhi::ICommandList* commandList, std::span<const GPUBufferTextureCopy> copies) override;
@@ -456,6 +536,7 @@ namespace Strata
 		std::vector<std::string> m_InstanceExtensions;
 		std::vector<std::string> m_DeviceExtensions;
 		bool m_HasDebugUtils = false;
+		VkPipelineCache m_PipelineCache = VK_NULL_HANDLE; // NVRHI's, which its device destroys
 		bool m_HasMemoryBudget = false;
 		// Why a lost device cannot say what failed (VK_EXT_device_fault unusable: GraphicsDeviceInfo::DeviceFaultReports false).
 		const char* m_DeviceFaultUnavailable = "the driver does not offer VK_EXT_device_fault";
@@ -1090,10 +1171,21 @@ namespace Strata
 		nvrhiDesc.bufferDeviceAddressSupported = m_Info.SupportsRayQuery;
 		nvrhiDesc.descriptorBindingUniformBufferUpdateAfterBind = enabled12.descriptorBindingUniformBufferUpdateAfterBind == VK_TRUE;
 
+		VkPhysicalDeviceProperties properties;
+		dispatch.vkGetPhysicalDeviceProperties(m_PhysicalDevice, &properties);
+		if (!m_Specification.PipelineCacheData.empty()
+			&& !IsPipelineCacheDataOf(m_Specification.PipelineCacheData, properties.vendorID, properties.deviceID, properties.pipelineCacheUUID))
+		{
+			ST_CORE_INFO("Graphics device: the pipelines kept from an earlier start are another GPU's or driver's; they are compiled again");
+			m_Specification.PipelineCacheData.clear();
+		}
+
 		// NVRHI uses vulkan.hpp with exceptions enabled; failures surface as vk::SystemError.
 		try
 		{
+			const PipelineCacheInterception interception(m_Specification.PipelineCacheData);
 			m_NvrhiVulkanDevice = nvrhi::vulkan::createDevice(nvrhiDesc);
+			m_PipelineCache = interception.GetCache();
 		}
 		catch (const vk::SystemError& error)
 		{
@@ -1105,6 +1197,7 @@ namespace Strata
 			ST_CORE_ERROR("Failed to create the NVRHI Vulkan device");
 			return false;
 		}
+		m_Specification.PipelineCacheData = {}; // The driver has its own copy
 
 #if defined(ST_DIST)
 		// NVRHI's validation layer is not part of shipping builds (games never ask for it): the plain device.
@@ -1795,6 +1888,7 @@ namespace Strata
 			m_NvrhiDevice->runGarbageCollection();
 		m_NvrhiDevice = nullptr;
 		m_NvrhiVulkanDevice = nullptr;
+		m_PipelineCache = VK_NULL_HANDLE;
 
 		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
 		if (m_Device != VK_NULL_HANDLE)

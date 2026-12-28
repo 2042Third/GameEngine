@@ -525,7 +525,8 @@ namespace Strata
 		else
 		{
 			GraphicsModuleSpecification graphics { .RayTracing = !commandLine.HasFlag("--no-ray-tracing"),
-				.ClipDistances = !commandLine.HasFlag("--no-clip-distances") };
+				.ClipDistances = !commandLine.HasFlag("--no-clip-distances"),
+				.PipelineCachePath = Platform::GetUserDataDirectory(presentation.DataDirectoryName) / "Pipelines.cache" };
 			// Ray tracing takes GPU memory even unused: a game starts with it when its project or its player asks for it.
 			if (graphics.RayTracing && !AsksForRays(*manifest, commandLine))
 			{

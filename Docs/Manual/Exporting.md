@@ -103,6 +103,10 @@ beside it. The data folder is named after the project:
 When a game fails to start, the message it shows names this file; ask players for it when they report a problem. Its
 first line names the game's title and version.
 
+`Pipelines.cache` in the same folder holds what the player's graphics driver compiled for the game, so that later starts
+are quick. The first start on a machine, and the first one after the game or the graphics driver changed, loads for a few
+seconds longer. The file can be deleted at any time.
+
 ## Saves are kept apart from the editor's
 
 The exported game keeps its save files, the players' controls and their graphics options in `Saves` in the same data

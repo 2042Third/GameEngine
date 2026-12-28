@@ -2,16 +2,21 @@
 
 #include "Asset/AssetTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
+#include "TestHelpers.h"
 
 #include "Strata/Core/JobSystem.h"
+#include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/PipelineCache.h"
+#include "Strata/Renderer/PipelineCacheFile.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <thread>
 #include <vector>
 
@@ -249,6 +254,74 @@ TEST_SUITE("GPU.Renderer.PipelineCache")
 				CHECK(cache.GetComputePipeline(getPass(unused)));
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("What the driver compiled is kept in a file once nothing new comes, and when the program ends")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ScopedJobSystem jobs(2, 1);
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("PipelineCacheFile");
+		const std::filesystem::path path = directory / "Pipelines.cache";
+		// Pipelines no other test makes: each a layout of its own.
+		static uint32_t s_Unused = 0;
+		PipelineCache cache(gpu.GetNvrhiDevice());
+		const auto compileAnother = [&cache]()
+		{
+			nvrhi::BindingLayoutDesc layout;
+			layout.visibility = nvrhi::ShaderType::Compute;
+			layout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0), nvrhi::BindingLayoutItem::Texture_SRV(2), nvrhi::BindingLayoutItem::Texture_UAV(0),
+				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::MotionBlurParameters)) };
+			s_Unused++;
+			for (uint32_t texture = 0; texture < s_Unused; texture++)
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(80 + texture));
+			nvrhi::ComputePipelineDesc desc;
+			desc.CS = Renderer::GetShaderLibrary().Get("PostProcess/MotionBlurNeighbors.comp");
+			REQUIRE(desc.CS);
+			desc.bindingLayouts = { cache.GetBindingLayout(layout) };
+			REQUIRE(cache.GetComputePipeline(desc));
+		};
+		const size_t before = gpu.GetDevice().GetPipelineCacheSize();
+		PipelineCacheSaver saver(gpu.GetDevice(), path);
+		// Nothing new: no file, however long it runs.
+		for (uint32_t look = 0; look < 4; look++)
+		{
+			saver.Update(look * 2.0 * PipelineCacheSaver::c_Interval);
+			JobSystem::Wait(JobSystem::SubmitIO([] {}));
+		}
+		saver.Flush();
+		CHECK_FALSE(std::filesystem::exists(path));
+
+		compileAnother();
+		const size_t after = gpu.GetDevice().GetPipelineCacheSize();
+		if (before == 0 || after == before)
+		{
+			MESSAGE("skipped: a driver that gives its pipeline cache's data");
+			return;
+		}
+		// The device names itself in the data, and what was compiled is in it.
+		const std::vector<uint8_t> data = gpu.GetDevice().GetPipelineCacheData();
+		CHECK(data.size() == after);
+
+		// One look finds something new, the next that nothing followed.
+		double time = 100.0;
+		saver.Update(time);
+		CHECK_FALSE(std::filesystem::exists(path));
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (!std::filesystem::exists(path) && std::chrono::steady_clock::now() < deadline)
+		{
+			time += PipelineCacheSaver::c_Interval;
+			saver.Update(time);
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		saver.Flush(); // Waits for the job
+		CHECK(PipelineCacheFile::Read(path).size() == after);
+
+		// The end of the program writes what no look had settled on.
+		compileAnother();
+		saver.Flush();
+		CHECK(PipelineCacheFile::Read(path).size() == gpu.GetDevice().GetPipelineCacheSize());
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
