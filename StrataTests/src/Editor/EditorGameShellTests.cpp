@@ -231,15 +231,16 @@ TEST_SUITE("Scripting.Input")
 
 TEST_SUITE("Scripting.Game")
 {
-	TEST_CASE("A game that only sets vsync is no news to a person, though tools are told")
+	TEST_CASE("A game that only asks for a window and vsync is no news to a person, though tools are told")
 	{
 		EditorGameWindow window;
 		REQUIRE(window.SetVSync(true));
+		REQUIRE(window.SetWindowMode(GameWindowMode::Windowed));
 		CHECK(window.HasRequests());
 		CHECK(window.Describe()["vsync"] == true);
 		CHECK(window.DescribeForPeople().empty());
 		REQUIRE(window.SetResolution(1280, 720));
-		CHECK(window.DescribeForPeople() == "The game asked for 1280 x 720 pixels with vsync on; play mode keeps the editor's window.");
+		CHECK(window.DescribeForPeople() == "The game asked for a window at 1280 x 720 pixels with vsync on; play mode keeps the editor's window.");
 	}
 
 	TEST_CASE("Window requests in the editor's play mode are reported, not applied, and forgotten when play stops")
