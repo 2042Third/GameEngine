@@ -6,6 +6,7 @@
 #include "Editor/ImGuiHarness.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/EditorFrameRate.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPreferences.h"
 #include "EditorLayer.h"
 #include "FeatureTest/FeatureTestUtils.h"
@@ -2330,6 +2331,10 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(editor.Context().GetKeymap().SetPreset(EditorKeymap::c_BlenderPreset));
 		editor.Frames(1);
 		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse \xC2\xB7 F5 stops the game");
+		// Without a key of its own Play has nothing to name.
+		REQUIRE(editor.Context().GetKeymap().Unbind(KeymapActions::c_Play, EditorKeymap::c_BlenderPreset));
+		editor.Frames(1);
+		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse");
 		REQUIRE(editor.Context().GetKeymap().SetPreset(EditorKeymap::c_StrataPreset));
 
 		// Shift+F1 leaves the game view: the cursor and the mouse are the editor's again, and the hint goes.

@@ -7401,7 +7401,8 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    decorates the position `Invariant` for the entries of an `INVARIANT_POSITION` source (`Scene/Mesh.vert` and its
    variants: the depth prepass's EQUAL test needs the forward pass's positions bit-identical, and Slang cannot say
    `invariant`) and writes `<name>.spv` and the `<name>.h` the registry includes. `ShaderEntries.txt` lists every entry
-   (name, source, stage, defines) for CI and the tests. slangc's flags, each with its reason in the CMake file:
+   (name, source, stage, defines) for CI and the tests. The shaders are compiled again when another slangc is configured
+   (`EmbeddedShaders/ShaderCompiler.txt` holds its path and digest): after exchanging one in place, configure again. slangc's flags, each with its reason in the CMake file:
    `-target spirv -profile spirv_1_5` (Vulkan 1.2's highest), `-matrix-layout-column-major` (glm's bytes),
    `-fvk-{t,s,b,u}-shift` (NVRHI's ranges), `-default-image-format-unknown` (no guessed storage formats),
    `-warnings-disable 39001,41012` (binding overlaps of declarations no entry point uses together, and profile upgrades

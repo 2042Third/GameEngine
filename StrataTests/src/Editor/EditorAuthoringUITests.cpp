@@ -1000,7 +1000,11 @@ TEST_SUITE("Editor.UI.Hierarchy")
 
 	TEST_CASE("The Inspector of a script that is not built offers to build it")
 	{
-		AuthoringEditor editor;
+		EditorOptions options;
+		ScriptBuildSettings build = ScriptBuildSettings::GetEngineDefaults();
+		build.CMake = GetTestExecutablePath();
+		options.ScriptBuild = build;
+		AuthoringEditor editor({}, std::move(options));
 		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("InspectorNotBuilt") / "Game") }, { "name", "Game" } });
 		const UUID player = editor.Create("Player");
 		editor.Run("component.add", { { "entity", UUIDToJson(player) }, { "component", "Script" } });
@@ -1009,6 +1013,22 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		REQUIRE(UI::ItemProbe::Find("Inspector.Script.NotBuilt").has_value());
 		REQUIRE(UI::ItemProbe::Find("Inspector.Script.Build").has_value());
 		CHECK(UI::ItemProbe::Find("Inspector.Script.Build")->Enabled);
+		// It builds them; meanwhile there is nothing to press, and the line says what goes on.
+		{
+			ScopedEnvironmentVariable fakeCMake("STRATA_TEST_FAKE_CMAKE", "succeed");
+			const uint64_t builds = editor.Context().GetScriptBuilder().GetLastResult().ID;
+			REQUIRE(editor.Click("Inspector.Script.Build"));
+			REQUIRE(editor.FramesUntil([&editor]() { return editor.Context().GetScriptBuilder().IsRunning() || editor.Context().GetScriptBuilder().GetLastResult().ID != 0; }));
+			bool said = false;
+			REQUIRE(editor.FramesUntil([&]()
+			{
+				const std::optional<UI::ItemProbe::Item> line = UI::ItemProbe::Find("Inspector.Script.NotBuilt");
+				said = said || (line && line->Text.find("The scripts are being built") == 0 && !UI::ItemProbe::Find("Inspector.Script.Build"));
+				return !editor.Context().GetScriptBuilder().IsRunning() && editor.Context().GetScriptBuilder().GetLastResult().ID == builds + 1;
+			}, std::chrono::seconds(60)));
+			CHECK(said);
+			editor.Frames(2);
+		}
 		// With the module there is nothing to build before the fields show.
 		editor.Run("script.load", { { "path", FileSystem::ToUTF8(GetTestScriptModule(STRATA_TEST_SCRIPTS_FAULTS)) } });
 		editor.Frames(2);

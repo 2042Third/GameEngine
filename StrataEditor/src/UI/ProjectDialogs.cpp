@@ -440,12 +440,20 @@ namespace Strata
 		const std::filesystem::path target = GetTarget(m_Name, problem);
 		ImGui::Spacing();
 		if (!m_Error.empty())
+		{
 			Outcome(m_Error, colors.Error, width);
+		}
 		else if (!problem.empty())
+		{
 			Outcome(problem, colors.Warning, width);
+		}
 		else
-			Outcome(fmt::format("Copies the sample to {} and opens the copy; the sample itself stays as it is. The game you export from it and "
-				"its players' saves take the name too. {} builds its scripts the first time, which takes a while.", UI::DisplayPath(target), KeymapInput::WithShortcut("Play", KeymapActions::c_Play)), colors.TextSecondary, width);
+		{
+			const std::string text = fmt::format("Copies the sample to {} and opens the copy; the sample itself stays as it is. The game you export from it and "
+				"its players' saves take the name too. {} builds its scripts the first time, which takes a while.", UI::DisplayPath(target), KeymapInput::WithShortcut("Play", KeymapActions::c_Play));
+			Outcome(text, colors.TextSecondary, width);
+			UI::ItemProbe::Record("OpenSample.Outcome", true, 0, text);
+		}
 		ImGui::Spacing();
 
 		PlaceDialogButtons(width, "Cancel", "Copy and Open");
