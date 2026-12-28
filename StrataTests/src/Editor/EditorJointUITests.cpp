@@ -371,6 +371,14 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		CHECK(value < 90.0f);
 		editor.Frames(1);
 		CHECK(editor.Probe("Inspector.HingeJoint.Live.Held").Text == fmt::format("Held at {:.0f} of 95 degrees by 'Hall South 2'", value));
+		// The gate itself, which a click in the Scene view selects, says it too; the wall it stands against says nothing.
+		editor.Select(gate);
+		CHECK(editor.Probe("Inspector.RigidBody.Held").Text.ends_with(" of 95 degrees by 'Hall South 2'"));
+		REQUIRE(editor.Click("Inspector.RigidBody.Held"));
+		editor.Frames(2);
+		CHECK(editor.Context().GetPrimarySelection().GetUUID() == post);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.RigidBody.Held").has_value());
+		editor.Select(joint);
 
 		// Clicking it leads to what is in the way.
 		REQUIRE(editor.Click("Inspector.HingeJoint.Live.Held"));

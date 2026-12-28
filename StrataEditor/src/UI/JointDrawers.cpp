@@ -26,9 +26,10 @@
 #include <string>
 #include <utility>
 #include <variant>
+#include <vector>
 
-// The Inspector's joint components (Physics > Joints): the live section and setup warnings above a joint's rows, and its Body A
-// and Body B rows (UI/ComponentDrawers.h).
+// The Inspector's joint components (Physics > Joints): the live section and setup warnings above a joint's rows, its Body A
+// and Body B rows, and what keeps a joint's body from where the joint takes it (UI/ComponentDrawers.h).
 
 namespace Strata::UI
 {
@@ -272,6 +273,32 @@ namespace Strata::UI
 		// What physics would refuse, before anything runs (the gizmo shows it in the warning color).
 		DrawSetupProblem(joint, info, *setup);
 		DrawScaledParentNote(joint, info);
+	}
+
+	void DrawRigidBody(EditorContext& context, const EditorCommandRegistry&, std::span<const Entity> entities, const ComponentInfo& info,
+		const ComponentDrawOverrides*, ComponentDrawResult&)
+	{
+		if (entities.size() != 1 || !entities.front().GetScene()->IsRunning())
+			return;
+		const Entity body = entities.front();
+		PhysicsSystem* physics = body.GetScene()->GetSystem<PhysicsSystem>();
+		const PhysicsWorld* world = physics ? physics->GetWorld() : nullptr;
+		if (!world)
+			return;
+		// The joints that hold this body from it or right below it, where physics.connect puts them: a click on a door in the
+		// Scene view selects the door, not its hinge.
+		std::vector<Entity> joints = body.GetChildren();
+		joints.insert(joints.begin(), body);
+		for (const Entity joint : joints)
+		{
+			const std::optional<PhysicsJointSetup> setup = DescribeJointSetup(joint);
+			if (!setup || (setup->BodyA != body && setup->BodyB != body))
+				continue;
+			const std::optional<PhysicsJointReading> reading = world->GetJointState(joint);
+			if (!reading || reading->State != PhysicsJointState::Active)
+				continue;
+			DrawJointHeld(context, *reading, world->GetJointDrive(joint), fmt::format("Inspector.{}.Held", info.Name));
+		}
 	}
 
 	bool DrawJointBody(EditorContext& context, const PropertyDrawContext& row)
