@@ -1,5 +1,6 @@
 #include "UI/PropertyWidgets.h"
 
+#include "Editor/BakedProbeFiles.h"
 #include "Editor/NumericExpression.h"
 #include "UI/EditorFonts.h"
 #include "UI/FieldDrag.h"
@@ -955,7 +956,16 @@ namespace Strata
 			std::optional<AssetMetadata> metadata = AssetManager::GetActive()->GetMetadata(handle);
 			if (!metadata)
 				return fmt::format("Missing ({})", handle.ToString());
+			if (BakedProbeFiles::IsBakedPath(metadata->Path))
+				return "Baked";
 			return metadata->Name.empty() ? metadata->Path : metadata->Name;
+		}
+
+		// The button's tooltip: the name the button may cut, or where a bake's file is.
+		std::string GetAssetTooltip(AssetHandle handle, const std::string& label)
+		{
+			const std::optional<AssetMetadata> metadata = AssetManager::HasActive() ? AssetManager::GetActive()->GetMetadata(handle) : std::nullopt;
+			return metadata && BakedProbeFiles::IsBakedPath(metadata->Path) ? fmt::format("The last bake wrote it: {}", metadata->Path) : label;
 		}
 
 		// What the open picker lists: built when it opens and when its search text or (entities) the scene's hierarchy
@@ -1078,7 +1088,7 @@ namespace Strata
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 			{
 				if (handle.IsValid())
-					UI::Tooltip(label);
+					UI::Tooltip(GetAssetTooltip(handle, label));
 				else if (!options.NoneLabel.empty())
 					UI::Tooltip(fmt::format("None is chosen: {} is used in its place. Click to choose an asset, or drag one here from the Content Browser", label));
 				else

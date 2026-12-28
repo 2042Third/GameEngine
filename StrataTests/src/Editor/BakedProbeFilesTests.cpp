@@ -223,6 +223,15 @@ namespace
 
 TEST_SUITE("Editor.BakedProbeFiles")
 {
+	TEST_CASE("A bake's files are known by their path, whichever of the probe's they are, and nothing a person named is")
+	{
+		for (const char* path : { "Lighting/Level/0F3A9C5D7E1B2468.hdr", "Lighting/Level/0F3A9C5D7E1B2468 light.hdr", "Lighting/Level/0F3A9C5D7E1B2468 light (2).hdr" })
+			CHECK_MESSAGE(BakedProbeFiles::IsBakedPath(path), path);
+		for (const char* path : { "", "Lighting/Level/Sky.hdr", "Textures/0F3A9C5D7E1B2468.hdr", "Lighting/Level/0F3A9C5D7E1B2468.png", "Lighting/Level/0F3A9C5D7E1B24689.hdr",
+			"Lighting/Level/0F3A9C5D7E1B246.hdr", "Lighting/.hdr" })
+			CHECK_MESSAGE(!BakedProbeFiles::IsBakedPath(path), path);
+	}
+
 	TEST_CASE("Baked again and left without saving, the saved scene finds the light it names")
 	{
 		const std::filesystem::path project = Tests::CreateTemporaryDirectory("BakedProbesLeft") / "Game";
