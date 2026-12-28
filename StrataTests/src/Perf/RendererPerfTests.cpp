@@ -34,6 +34,7 @@
 #include <cmath>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <random>
@@ -2300,6 +2301,104 @@ TEST_SUITE("PerfGPU.Renderer")
 		};
 		run(ReflectionsQuality::Spatial, "SSRSpatial");
 		run(ReflectionsQuality::SpatialHigh, "SSRSpatialHigh");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Spatial reflections in a 4K view leave out what cannot reflect")
+	{
+		// What the pass saves without changing a picture (GPU.SceneRenderer.SSR holds that): over wet ground the march leaves unread the depths
+		// that lie clear of its rays, judged against the same march reading every depth, in turn and in one run, so the ratio
+		// holds on any machine; over dry ground with one puddle the resolve ends early in every group that found nothing.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!Perf::MeasuresGPU())
+		{
+			MESSAGE("not measured, the device writes no timestamps");
+			return;
+		}
+		Perf::ScopedApplicationJobSystem jobs;
+		SceneTestAssets assets;
+		constexpr uint32_t c_Width4K = 3840;
+		constexpr uint32_t c_Height4K = 2160;
+		constexpr uint32_t c_Rounds = 3;
+		MaterialProperties wet;
+		wet.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
+		wet.Roughness = 0.12f;
+		const AssetHandle wetMaterial = assets.AddMaterial(wet);
+		MaterialProperties dry;
+		dry.BaseColor = glm::vec4(0.4f, 0.35f, 0.3f, 1.0f);
+		dry.Roughness = 0.95f;
+		const AssetHandle dryMaterial = assets.AddMaterial(dry);
+		// Crates and posts on 60 m of ground, seen by a person.
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.6f, 4.0f), glm::vec3(0.0f, 0.6f, -4.0f), 16.0f / 9.0f);
+		const auto build = [&](Scene& scene, AssetHandle ground)
+		{
+			scene.CreateEntity("Sun").AddComponent<DirectionalLightComponent>().Intensity = 3.0f;
+			AddMesh(scene, BuiltinAssets::PlaneMesh, ground, glm::vec3(0.0f), "Ground").GetComponent<TransformComponent>().Scale = glm::vec3(60.0f);
+			for (uint32_t index = 0; index < 150; index++)
+			{
+				// Spread by the golden ratio and its square's: even, without rows.
+				const glm::vec2 place(glm::fract(static_cast<float>(index) * 0.7548777f), glm::fract(static_cast<float>(index) * 0.5698403f));
+				const glm::vec3 size = index % 3 == 0 ? glm::vec3(0.08f, 2.4f, 0.08f) : glm::vec3(0.6f);
+				Entity thing = AddMesh(scene, BuiltinAssets::CubeMesh, dryMaterial, glm::vec3(place.x * 40.0f - 20.0f, 0.5f * size.y, -place.y * 26.0f - 1.0f), "Thing");
+				thing.GetComponent<TransformComponent>().Scale = size;
+			}
+			PostProcessComponent& postProcess = scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+			postProcess.AntiAliasingMethod = AntiAliasingMode::FXAA;
+			postProcess.ScreenSpaceReflections = true;
+		};
+		const auto makeSpecification = [](bool skips)
+		{
+			SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+			specification.Quality.Reflections = ReflectionsQuality::Spatial;
+			specification.SpatialReflectionSkips = skips;
+			return specification;
+		};
+		const auto measure = [&](SceneRenderer& renderer, Scene& scene, const std::string& name)
+		{
+			renderer.SetViewportSize(c_Width4K, c_Height4K);
+			REQUIRE(RunFramesUntil(gpu, [&]
+			{
+				REQUIRE(renderer.Render(scene, camera));
+				return renderer.GetStats().ScreenSpaceReflections;
+			}));
+			(void)MeasureRender(gpu, renderer, scene, camera, name);
+			const double stage = MedianGPUStageMs("GPU.Reflections");
+			CHECK(stage > 0.0);
+			return stage;
+		};
+		{
+			Scene scene("WetGround4K");
+			build(scene, wetMaterial);
+			SceneRenderer skipping(makeSpecification(true));
+			SceneRenderer reading(makeSpecification(false));
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.SSRSkippingToReading4K" }, [&]
+			{
+				// The lowest of each: other programs take the graphics card at times, which only adds to a stage.
+				double skippingMs = std::numeric_limits<double>::max();
+				double readingMs = std::numeric_limits<double>::max();
+				for (uint32_t round = 0; round < c_Rounds; round++)
+				{
+					skippingMs = std::min(skippingMs, measure(skipping, scene, "Wet ground, skipping"));
+					readingMs = std::min(readingMs, measure(reading, scene, "Wet ground, reading every depth"));
+				}
+				MESSAGE("Wet ground at 3840x2160: GPU.Reflections ", skippingMs, " ms, ", readingMs, " ms reading every depth");
+				return Perf::MetricValues { { "PerfGPU.Renderer.SSRSkippingToReading4K", skippingMs / readingMs } };
+			});
+		}
+		{
+			Scene scene("DryGround4K");
+			build(scene, dryMaterial);
+			AddMesh(scene, BuiltinAssets::PlaneMesh, wetMaterial, glm::vec3(0.0f, 0.005f, 0.0f), "Puddle").GetComponent<TransformComponent>().Scale = glm::vec3(1.0f);
+			SceneRenderer renderer(makeSpecification(true));
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.SSRDryGround4KStageGPU" }, [&]
+			{
+				double stageMs = std::numeric_limits<double>::max();
+				for (uint32_t round = 0; round < c_Rounds; round++)
+					stageMs = std::min(stageMs, measure(renderer, scene, "Dry ground"));
+				return Perf::MetricValues { { "PerfGPU.Renderer.SSRDryGround4KStageGPU", stageMs } };
+			});
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

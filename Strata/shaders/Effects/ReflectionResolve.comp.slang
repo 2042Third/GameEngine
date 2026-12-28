@@ -17,7 +17,8 @@
 // far neighbors less than near ones. A rough center borrows its neighbors' rays; a mirror's neighbors weigh less the more
 // their mirror directions differ from its own (at 3840x2160 a pixel's angle still leaves them 0.97, a softening of about two
 // pixels, which keeps no screen door either). One dispatch of 8x8 groups, each loading the 12x12 pixels
-// around its own. Writes the texture the forward pass reads at SRV 18 (rgb times the confidence, a the confidence);
+// around its own; a group whose rays and neighbors found nothing (the sky, matte surfaces, floors that mirror what is off the
+// screen) ends after loading the traces: its every pixel is 0. Writes the texture the forward pass reads at SRV 18 (rgb times the confidence, a the confidence);
 // background pixels write 0.
 //
 // Effects/ReflectionResolveTraced.comp resolves traced reflections with the same kernel and weights.
@@ -36,6 +37,7 @@ static const float c_NormalPower = 8.0;
 static const float c_MinRoughness = 0.045;  // PBR.slang's lower bound of the perceptual roughness
 
 groupshared float4 s_Traced[c_Tile * c_Tile];
+groupshared uint s_Found; // Whether a ray of the tile's pixels found something
 groupshared float4 s_NormalAlpha[c_Tile * c_Tile]; // xyz: the view-space shading normal, w: alpha^2 (0 for the background)
 groupshared float4 s_DirectionDepth[c_Tile * c_Tile]; // xyz: the view-space mirror direction, w: the linear depth
 groupshared float4 s_Position[c_Tile * c_Tile]; // xyz: the view-space position
@@ -46,11 +48,31 @@ void st_Main()
 	int2 size = int2(u_Frame.ViewportSize.xy);
 	int2 tileOrigin = int2(st_WorkGroupID.xy) * c_Group - 2;
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
+	if (st_LocalInvocationIndex == 0u)
+		s_Found = 0u;
+	GroupMemoryBarrierWithGroupSync();
+	bool found = false;
+	for (uint index = st_LocalInvocationIndex; index < uint(c_Tile * c_Tile); index += uint(c_Group * c_Group))
+	{
+		int2 pixel = clamp(tileOrigin + int2(int(index) % c_Tile, int(index) / c_Tile), int2(0), size - 1);
+		float4 traced = u_Traced.Load(int3(pixel, 0));
+		s_Traced[index] = traced;
+		found = found || any(traced != float4(0.0));
+	}
+	if (found)
+		InterlockedOr(s_Found, 1u);
+	GroupMemoryBarrierWithGroupSync();
+	if (s_Found == 0u)
+	{
+		int2 empty = int2(st_GlobalInvocationID.xy);
+		if (empty.x < size.x && empty.y < size.y)
+			o_Reflections[empty] = float4(0.0);
+		return;
+	}
 	for (uint index = st_LocalInvocationIndex; index < uint(c_Tile * c_Tile); index += uint(c_Group * c_Group))
 	{
 		int2 pixel = clamp(tileOrigin + int2(int(index) % c_Tile, int(index) / c_Tile), int2(0), size - 1);
 		float depth = u_Depth.Load(int3(pixel, 0)).r;
-		s_Traced[index] = u_Traced.Load(int3(pixel, 0));
 		if (depth <= 0.0)
 		{
 			s_NormalAlpha[index] = float4(0.0);

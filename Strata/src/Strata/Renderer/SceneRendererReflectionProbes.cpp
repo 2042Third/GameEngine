@@ -574,7 +574,9 @@ namespace Strata
 			return; // The buffer lists none already
 		// The count, then the list (only the listed probes are written).
 		RenderData::ReflectionProbeBuffer list;
-		list.Counts = glm::uvec4(count, 0u, 0u, 0u);
+		const uint32_t slots = m_ReflectionProbes ? static_cast<uint32_t>(m_ReflectionProbes->Slots.size()) : 0u;
+		list.Counts = glm::uvec4(count, RenderData::c_ReflectionProbeIrradianceSize, RenderData::c_RoomLightWidth | (RenderData::c_RoomLightRows << 16u),
+			RenderData::c_RoomLightGrid.z * slots);
 		std::copy(m_ReflectionProbeList.begin(), m_ReflectionProbeList.end(), list.Probes);
 		commandList->writeBuffer(m_ReflectionProbeBuffer, &list, sizeof(glm::uvec4) + count * sizeof(RenderData::ReflectionProbeData));
 		m_UploadedReflectionProbes = count;

@@ -6711,7 +6711,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `TextureStreaming`, `SpecularAntiAliasing`, `VisibilityFeedback`, `OcclusionCulling`, `DitherOutput`, and the capture-only
   fields `SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut` (false: image light is read as if nothing lay under the horizon),
   `SpatialReflectionResolve` (false: the forward pass reads each pixel's
-  traced reflection, copied over the resolved target), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
+  traced reflection, copied over the resolved target), `SpatialReflectionSkips` (false: their march reads every step's depth, for the
+  same picture), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
   occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
   default's shader is unchanged). A capture with any renders through a renderer of its own
@@ -10202,8 +10203,8 @@ probe-field levels and local lights follow.
     level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
     pipelines, it seems), so the perf cases wait until it has come to rest and say both. In the First Person kit and the Showcase
     (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
-    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
-    anew every frame), `GPU.RayCharacters` 0.03 a character that moves.
+    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.12 in the kit and the Showcase, still or not (the top level is built
+    anew every frame, and that build is all of it; most frames say 0.34, "Reading a stage's time" under GPU timing says why), `GPU.RayCharacters` 0.03 a character that moves.
     Memory: 45.4 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
     shader for both was not tried), and the copy of the frame before's validity; 6.2 MiB at LowTraced; the scene's structures besides.
   - **Half the probes a frame** (measured in a process's first seconds, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
@@ -11116,6 +11117,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     and how it changes the view, files, undo, trash), "The audit rooms with their fitted probes against the triangle tracer"
     (walls, floors and ceilings, and every visible point of spheres in the corners), `Samples` (the samples' baked rooms have
     theirs).
+- **What the forward pass leaves out:** a probe behind one that covers the surface whole, the sky's lookups where probes leave it no
+  share (the base's two and a clear coat's), and the sun's highlight in full shadow. Each would be multiplied by 0. The sizes
+  of the irradiance cubes and of the rooms' light come in the probe buffer (`ReflectionProbeBuffer::Counts`): asked of the textures they cost a fetch per pixel. Written as constants into the
+  shader they round the lookups differently, which turned a level in up to 3% of a picture's pixels through the exposure: from the buffer
+  the pictures are the same to the byte.
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -11360,9 +11366,24 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   chosen over a 3x3 order of the march with a 3x3 window by noise (`lookdev.sheet`'s crops at 4K, High and Ultra, every
   anti-aliasing mode: 0.31-0.37% and 0.95-1.01% against 0.38-0.43% and 1.15-1.24%), at 0.43 ms on
   `PerfGPU.Renderer.SSRSpatial4KStageGPU`, within its 1.2 ms target (so its separable form was not built). With the
-  validated crossings the stage measures 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
+  validated crossings the stage measured 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
   on `lookdev.sheet` and `tp.scene` at 4K about 2.1 and 2.3 times the base build's `GPU.Reflections` as a share of
-  `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). It writes the full-resolution target the
+  `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). A group of the resolve whose 12x12 pixels traced nothing (the sky, matte
+  surfaces, a wet floor that mirrors what is off the screen) ends after loading those traces and writes 0, what the whole sum gives: the
+  Showcase's pictures stay the same to the byte, and at 4K High it takes 0.12 to 0.4 ms off the stage where the screen shows few reflections
+  (0.58 to 0.29 ms, 0.57 to 0.17; the Third-Person sample 0.41 to 0.15) and 0.02 to 0.2 where it is full of them. Tried beside it and not
+  kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing).
+  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` first makes, for every 8x8
+  pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare (`GetClearDepth` in
+  `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front of its own cell's and the previous
+  step's could pass neither candidate test, whatever its pixel's depth, and leaves that depth unread. Every step is still taken (the
+  hierarchical march above skipped steps, and lost surfaces), so what a ray finds is the same to the bit:
+  `SceneRendererSpecification::SpatialReflectionSkips` off reads every depth, and `GPU.SceneRenderer.SSR` compares the two. At 4K High
+  it takes 0.07 to 0.21 ms off the Showcase's wet views (0.95 to 0.78 ms, 1.28 to 1.22) and adds 0.03 ms where little reflects; cells of 16
+  pixels gain the same there and cost 0.07. The perf case's cubes gain nothing (0.52 to 0.55 ms; the resolve's early end had taken it from 0.59),
+  SpatialHigh 0.58 (0.70 before both), so another case guards both savings: `PerfGPU.Renderer.SSRSkippingToReading4K` is the stage's time
+  over wet ground by that of the march that reads every depth (0.72), `SSRDryGround4KStageGPU` its time over dry ground with a puddle.
+  A change of a candidate test must keep what `GetClearDepth` promises. The resolve writes the full-resolution target the
   forward pass reads at SRV 18 (the same premultiplied lookup). Memory at 3840x2160: the surface target 63 MiB (as
   Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), the full-resolution copy 32 MiB (B10G11R11; 63 MiB in
   the RGBA16F fallback), beside the scene-color copy (11 MiB): about 150 MiB more than Checkerboard,
@@ -12482,6 +12503,18 @@ samples}` and `viewport.comparePathTraced` are its only users.
   when it opens it (on the host, `GPUTimestampPool::ResetCompleted`, never in a frame's command list, where a list executed
   earlier could write the slot before the reset ran), resolves the frame's timestamps once the GPU completed what was
   submitted in it, and drops a frame whose timestamps were never written.
+- **Reading a stage's time.** On the reference machine something outside the engine takes the graphics card for 0.36 ms about 300 times a
+  second at 3840x2160 (0.32 ms at 1920x1080), about a tenth of its time, at any frame rate and size, with MAILBOX and IMMEDIATE alike and in
+  a borderless full-screen window too (the desktop's compositor, it seems). It lands in whichever stage is running, so a stage's median
+  steps between fixed levels from one run to the next (`GPU.AO` 0.68, 1.08 or 1.46 ms for the same view): a change of a tenth of a
+  millisecond is not judged by medians. Compare a stage's 15th percentile over a second or two of one view, the lowest of several
+  interleaved runs of each build, all in one hold of the GPU lock: hours apart the same build gives 0.1 to 0.2 ms more. Even so a stage may
+  keep one of a few levels for a whole run (`GPU.AO` at Medium in the First Person room 0.79, 0.88 or 1.08 ms, in every build): a difference
+  that is one step of them needs more runs. About 0.21 ms of every frame lands in the first stage with work to do: `GPU.RayScene` with rays
+  on, `GPU.Shadows` without them where the camera moves, which reads 0.2 ms less as soon as rays are on. And once or twice in most runs, for
+  0.05 to 0.3 seconds (once 1.5) and also while nothing moves, the stages that live on memory (`GPU.AO`, `GPU.Shadows`, `GPU.Prepass`,
+  `GPU.Transparent`, `GPU.TAA`) take 1.3 to 4 times as long while `GPU.Opaque` keeps its time: frames of 5 to 8 ms among ones of 3 to 5.
+  Version 0.10.0 has them as well; the clocks, the uploads and the stage counts are the same during them, and what causes them is not known.
 - Never wait for timestamps in a frame: `SceneRenderer::GetGPUStats` and the frame profiler's GPU times arrive 2-3 frames
   late. Tests and tools that need the last frame's call `SceneRenderer::ResolveGPUStats(true)`.
 - A timestamp recorded inside a render pass instance may be written when the pass ends on tile-based drivers (MoltenVK):

@@ -321,6 +321,10 @@ namespace Strata
 		float FXAASubpixel = c_DefaultFXAASubpixel;
 		static constexpr float c_DefaultFXAASubpixel = 0.25f;
 		static constexpr float c_WideFXAASubpixel = 0.75f;
+		// The spatial screen-space reflections' march looks at the depth of a step's pixel only where the nearest depth of the 8x8 pixels
+		// around says something could be crossed (Effects/ReflectionNearestDepth.comp). Off, it looks at every step's: the same picture for
+		// more time, which the tests and a capture's renderer switches compare it with.
+		bool SpatialReflectionSkips = true;
 
 		// A shadow view (a light's tile) is drawn again only when what it shows changed: the light (its position, direction,
 		// range, cone, tile or filter), a shadow caster whose bounds before or after its change reach the light's range and
@@ -2074,7 +2078,7 @@ namespace Strata
 		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
 		// The traces' binding sets.
 		bool CreateScreenReflectionSets();
-		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* traced);
+		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* nearest, nvrhi::ITexture* traced);
 		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
 		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
 		bool PreparePlanarSurfaces(bool atOnce);
@@ -2330,7 +2334,7 @@ namespace Strata
 		void AddSoftShadowMaskPipelines(PipelineRequests& pipelines);
 		void AddSceneColorPipeline(PipelineRequests& pipelines);
 		void AddScreenReflectionPipelines(PipelineRequests& pipelines);  // Checkerboard's
-		void AddSpatialReflectionPipelines(PipelineRequests& pipelines); // Spatial's and SpatialHigh's, with their resolve
+		void AddSpatialReflectionPipelines(PipelineRequests& pipelines); // Spatial's and SpatialHigh's, with their nearest depths and their resolve
 		[[nodiscard]] bool AddReflectionProbePipelines(PipelineRequests& pipelines);
 		[[nodiscard]] static bool AddAtmospherePipelines(PipelineRequests& pipelines, AtmosphereState& atmosphere);
 		[[nodiscard]] static bool AddAerialPipeline(PipelineRequests& pipelines, AtmosphereState& atmosphere);
@@ -3956,11 +3960,15 @@ namespace Strata
 		bool m_ReflectionCopyFrame = false;
 		nvrhi::TextureHandle m_TracedReflectionTexture;
 		nvrhi::TextureHandle m_ReflectionColorTexture;
+		nvrhi::TextureHandle m_ReflectionNearestTexture; // From which depth on a ray is in front of 8x8 pixels: what the march asks first
 		nvrhi::BindingSetHandle m_ReflectionColorCopySet;
 		nvrhi::BindingLayoutHandle m_SpatialReflectionLayout;
 		nvrhi::ComputePipelineHandle m_SpatialReflectionPipeline;
 		nvrhi::ComputePipelineHandle m_SpatialReflectionLightSurfacePipeline;
 		nvrhi::BindingSetHandle m_SpatialReflectionSet;
+		nvrhi::BindingLayoutHandle m_ReflectionNearestLayout;
+		nvrhi::ComputePipelineHandle m_ReflectionNearestPipeline;
+		nvrhi::BindingSetHandle m_ReflectionNearestSet;
 		nvrhi::BindingLayoutHandle m_ReflectionResolveLayout;
 		nvrhi::ComputePipelineHandle m_ReflectionResolvePipeline;
 		nvrhi::BindingSetHandle m_ReflectionResolveSet;

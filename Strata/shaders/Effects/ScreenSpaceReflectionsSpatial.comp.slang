@@ -30,6 +30,7 @@ Texture2D<float4> u_Velocity : register(t24);
 Texture2D<float4> u_PreviousColor : register(t25);       // Full resolution
 Texture2D<float4> u_Normals : register(t26);             // The prepass's geometric view-space normals (octahedral)
 Texture2D<float4> u_PreviousColorLevels : register(t27); // Half resolution, blurred levels
+Texture2D<float4> u_ClearDepth : register(t29);          // GetClearDepth of every 8x8 pixels (Effects/ReflectionNearestDepth.comp)
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_Reflections : register(u0);
 
 #include "Include/ScreenReflections.slang"
@@ -43,6 +44,7 @@ struct SpatialReflectionParameters
 	uint RefineSteps;    // Bisections of a hit
 	uint ColorLevels;    // Levels of u_PreviousColorLevels
 	uint MaxCandidates;  // Refined candidates a ray may reject before it finds nothing
+	uint FetchAll;       // 1: every step fetches its pixel's depth, whatever the nearest around it is
 };
 [[vk::push_constant]] ConstantBuffer<SpatialReflectionParameters> u_Reflections;
 
@@ -50,8 +52,6 @@ struct SpatialReflectionParameters
 static const uint c_PatternOrder[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
 static const float c_SharpRoughness = 0.05; // Up to this roughness the full-resolution copy alone
 static const float c_BlurredRoughness = 0.15; // From this roughness its blurred levels alone
-
-static const float c_SkyDistance = 1.0e30; // The depth buffer's 0 (nothing drawn): nothing to cross
 
 // A point of the march: where along the ray (0 to 1), the view distance of the ray's point and that of the depth buffer's
 // surface at its pixel (c_SkyDistance where nothing was drawn).
@@ -77,12 +77,6 @@ MarchPoint MarchPointAt(ScreenRay ray, float along, int2 size)
 	result.RayDistance = GetViewDistance(point.z);
 	result.SceneDistance = SceneDistanceAt(point, size);
 	return result;
-}
-
-// The thickness tolerance of a surface at a view distance: what the march assumes lies behind a depth.
-float GetThickness(float distance)
-{
-	return max(c_MinThickness, c_ThicknessScale * distance);
 }
 
 // The view-space position of the ray's point `along` it.
@@ -244,6 +238,11 @@ float4 TraceReflection(int2 pixel, int2 size)
 	previous.Along = 0.0;
 	previous.RayDistance = GetViewDistance(ray.Start.z);
 	previous.SceneDistance = c_SkyDistance; // The start crosses no surface of its own
+	// Most points lie clear in front of what the screen shows around them: neither test below could pass there, whatever the pixel's own
+	// depth. Those depths, scattered over the screen, were most of the march's cost, so they are fetched only where the nearest depth of the
+	// cell around the point, or around the one before, leaves room for a crossing. The steps are the same ones either way.
+	float previousClear = -1.0; // The start's own surface is none
+	bool previousFetched = true;
 	uint candidates = 0u;
 	float hitAlong = -1.0;
 	for (uint index = 0u; index <= u_Reflections.Steps && hitAlong < 0.0; index++)
@@ -252,6 +251,18 @@ float4 TraceReflection(int2 pixel, int2 size)
 		float along = index < u_Reflections.Steps ? max(fraction * fraction, minStep) : 1.0 - 0.5 * minStep;
 		if (index == u_Reflections.Steps && along <= previous.Along)
 			break; // A short ray's last step is already past that point
+		float3 point = ray.Start + ray.Delta * along;
+		int2 stepPixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
+		float currentClear = u_ClearDepth.Load(int3(stepPixel / c_NearestDepthCell, 0)).r;
+		if (u_Reflections.FetchAll == 0u && point.z >= max(previousClear, currentClear))
+		{
+			previous.Along = along;
+			previousClear = currentClear;
+			previousFetched = false;
+			continue;
+		}
+		if (!previousFetched)
+			previous = MarchPointAt(ray, previous.Along, size);
 		MarchPoint current = MarchPointAt(ray, along, size);
 		bool candidate = false;
 		if (previous.RayDistance <= current.SceneDistance && current.RayDistance > current.SceneDistance)
@@ -286,6 +297,8 @@ float4 TraceReflection(int2 pixel, int2 size)
 				break;
 		}
 		previous = current;
+		previousClear = currentClear;
+		previousFetched = true;
 	}
 	if (hitAlong < 0.0)
 		return float4(0.0);
