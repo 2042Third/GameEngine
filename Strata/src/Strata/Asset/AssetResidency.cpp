@@ -298,6 +298,18 @@ namespace Strata
 				*outError = fmt::format("{} assets are listed, {} of them registered", m_Listed.size(), listed);
 			return false;
 		}
+		std::unordered_map<AssetType, uint32_t> types;
+		for (const auto& [handle, entry] : m_Entries)
+			types[entry.Metadata.Type]++;
+		for (const auto& [type, count] : m_TypeCounts)
+		{
+			if (count != types[type])
+			{
+				if (outError)
+					*outError = fmt::format("{} assets of type {} are counted, {} registered", count, AssetTypeToString(type), types[type]);
+				return false;
+			}
+		}
 		return true;
 	}
 
@@ -309,13 +321,22 @@ namespace Strata
 		{
 			it->second.Handle = handle;
 			m_StateCounts[static_cast<size_t>(it->second.State)]++;
+			m_TypeCounts[it->second.Metadata.Type]++;
 		}
 		return it->second;
+	}
+
+	void AssetManagerBase::SetMetadataLocked(AssetEntry& entry, const AssetMetadata& metadata)
+	{
+		m_TypeCounts[entry.Metadata.Type]--;
+		m_TypeCounts[metadata.Type]++;
+		entry.Metadata = metadata;
 	}
 
 	void AssetManagerBase::RemoveEntryLocked(std::unordered_map<AssetHandle, AssetEntry>::iterator it)
 	{
 		m_StateCounts[static_cast<size_t>(it->second.State)]--;
+		m_TypeCounts[it->second.Metadata.Type]--;
 		if (it->second.PinCount > 0)
 			m_PinnedAssets--;
 		m_Listed.erase(it->first);
