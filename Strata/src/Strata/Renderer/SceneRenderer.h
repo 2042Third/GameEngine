@@ -322,7 +322,7 @@ namespace Strata
 		static constexpr float c_WideFXAASubpixel = 0.75f;
 		// The spatial screen-space reflections' march looks at the depth of a step's pixel only where the nearest depth of the 8x8 pixels
 		// around says something could be crossed (Effects/ReflectionNearestDepth.comp). Off, it looks at every step's: the same picture for
-		// more time, which the tests compare it with.
+		// more time, which the tests and a capture's renderer switches compare it with.
 		bool SpatialReflectionSkips = true;
 
 		// A shadow view (a light's tile) is drawn again only when what it shows changed: the light (its position, direction,

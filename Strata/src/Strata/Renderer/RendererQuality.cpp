@@ -148,8 +148,8 @@ namespace Strata
 					uint64_t copyTexels = 0;
 					for (uint32_t level = 0; level < 6 && (level == 0 || std::min(halfWidth, halfHeight) >> level > 0); level++)
 						copyTexels += static_cast<uint64_t>(std::max(1u, halfWidth >> level)) * std::max(1u, halfHeight >> level);
-					const uint64_t cells = static_cast<uint64_t>((output.x + 7) / 8) * ((output.y + 7) / 8); // The march's depths of 8x8 pixels (R32F)
-					return pixels * (8 * 3 + 4) + copyTexels * 4 + cells * 4;
+					const glm::uvec2 cells = RenderData::GetReflectionNearestDepthSize(output); // The nearest depths the march asks first (R32F)
+					return pixels * (8 * 3 + 4) + copyTexels * 4 + static_cast<uint64_t>(cells.x) * cells.y * 4;
 				}
 				case ReflectionsQuality::Traced:
 				case ReflectionsQuality::TracedHigh:

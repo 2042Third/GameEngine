@@ -102,6 +102,7 @@ namespace
 		bool HorizonFade = false;
 		bool HorizonCut = false;
 		bool SpatialReflectionResolve = false;
+		bool SpatialReflectionSkips = false;
 		bool AmbientOcclusionDepthLevels = false;
 		float BounceGain = 0.0f;
 		float FXAASubpixel = 0.0f;
@@ -124,6 +125,7 @@ namespace
 		fields.HorizonFade = specification.HorizonFade;
 		fields.HorizonCut = specification.HorizonCut;
 		fields.SpatialReflectionResolve = specification.SpatialReflectionResolve;
+		fields.SpatialReflectionSkips = specification.SpatialReflectionSkips;
 		fields.AmbientOcclusionDepthLevels = specification.AmbientOcclusionDepthLevels;
 		fields.BounceGain = specification.GlobalIllumination.BounceGain;
 		fields.FXAASubpixel = specification.FXAASubpixel;
@@ -412,6 +414,7 @@ TEST_SUITE("Editor.Viewport")
 			{ { { "HorizonCut", !defaults.HorizonCut } }, [](Fields& fields) { fields.HorizonCut = !fields.HorizonCut; } },
 			{ { { "SpatialReflectionResolve", !defaults.SpatialReflectionResolve } },
 				[](Fields& fields) { fields.SpatialReflectionResolve = !fields.SpatialReflectionResolve; } },
+			{ { { "SpatialReflectionSkips", !defaults.SpatialReflectionSkips } }, [](Fields& fields) { fields.SpatialReflectionSkips = !fields.SpatialReflectionSkips; } },
 			{ { { "AmbientOcclusionDepthLevels", !defaults.AmbientOcclusionDepthLevels } },
 				[](Fields& fields) { fields.AmbientOcclusionDepthLevels = !fields.AmbientOcclusionDepthLevels; } },
 			{ { { "GlobalIlluminationBounceGain", 0.25 } }, [](Fields& fields) { fields.BounceGain = 0.25f; } },

@@ -246,6 +246,8 @@ namespace Strata
 				"the surface alone (false: from what lies under it too)" },
 			{ "SpatialReflectionResolve", &CaptureRendererSwitches::SpatialReflectionResolve, "Spatial screen-space reflections are resolved over 5x5 pixels "
 				"(false: each pixel's traced reflection as the march found it)" },
+			{ "SpatialReflectionSkips", &CaptureRendererSwitches::SpatialReflectionSkips, "The march of spatial screen-space reflections skips depths that "
+				"cannot matter (false: reads all; same picture, slower)" },
 			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
 				"depth at High and Ultra (false: the full depth, slower)" } };
 
@@ -292,6 +294,8 @@ namespace Strata
 			specification.HorizonCut = *HorizonCut;
 		if (SpatialReflectionResolve)
 			specification.SpatialReflectionResolve = *SpatialReflectionResolve;
+		if (SpatialReflectionSkips)
+			specification.SpatialReflectionSkips = *SpatialReflectionSkips;
 		if (AmbientOcclusionDepthLevels)
 			specification.AmbientOcclusionDepthLevels = *AmbientOcclusionDepthLevels;
 		if (GlobalIlluminationBounceGain)

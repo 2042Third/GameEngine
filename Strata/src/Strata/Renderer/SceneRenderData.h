@@ -706,6 +706,15 @@ namespace Strata
 		};
 		static_assert(sizeof(ScreenReflectionParameters) == 16);
 
+		// Pixels a side of a texel of the nearest depths the spatial march asks before a pixel's own (Effects/ReflectionNearestDepth.comp;
+		// c_NearestDepthCell in Include/ScreenReflectionDepth.slang).
+		constexpr uint32_t c_ReflectionNearestDepthCell = 8;
+		// The size of their texture: every pixel of the viewport has a cell, and its edges may cut the last ones.
+		constexpr glm::uvec2 GetReflectionNearestDepthSize(glm::uvec2 viewport)
+		{
+			return (viewport + (c_ReflectionNearestDepthCell - 1)) / c_ReflectionNearestDepthCell;
+		}
+
 		// Effects/ScreenSpaceReflectionsSpatial.comp's push constants (RendererQualitySettings::Reflections Spatial, SpatialHigh).
 		struct SpatialReflectionParameters
 		{

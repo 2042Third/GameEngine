@@ -36,7 +36,6 @@ namespace Strata
 		// the sky hold takes over. Wet asphalt and worn metal, which end near 0.55, lie below: a limit of 0.35 cut through both.
 		constexpr float c_TracedReflectionRoughness = 0.5f;
 		constexpr float c_TracedReflectionFade = 0.15f;
-		constexpr uint32_t c_NearestDepthCell = 8; // Pixels a side of a texel the spatial march asks first (Include/ScreenReflectionDepth.slang's)
 		constexpr uint32_t c_TracedReflectionLamps = 4; // The strongest at each hit, each with its shadow: without it they light through walls
 
 	}
@@ -249,13 +248,11 @@ namespace Strata
 
 		// Made after the motion resources of the frame (the velocity target), which go with the other targets as these do.
 		ST_CORE_ASSERT(m_VelocityTexture, "Spatial screen-space reflections need the motion vectors");
-		const uint32_t width = m_ViewportSize.x;
-		const uint32_t height = m_ViewportSize.y;
-		auto makeTarget = [&](nvrhi::Format format, const char* name, uint32_t cell = 1)
+		auto makeTarget = [&](nvrhi::Format format, const char* name, glm::uvec2 size)
 		{
 			nvrhi::TextureDesc desc;
-			desc.width = (width + cell - 1) / cell;
-			desc.height = (height + cell - 1) / cell;
+			desc.width = size.x;
+			desc.height = size.y;
 			desc.format = format;
 			desc.isUAV = true;
 			desc.debugName = m_Specification.DebugName + name;
@@ -270,10 +267,11 @@ namespace Strata
 			Renderer::ReleaseDeferred(std::move(released));
 		}
 		ST_CORE_ASSERT(!m_ScreenReflectionTexture, "The Checkerboard mode's targets are released before the spatial ones are made");
-		nvrhi::TextureHandle traced = makeTarget(c_ScreenReflectionFormat, ".TracedReflections");
-		nvrhi::TextureHandle resolved = makeTarget(c_ScreenReflectionFormat, ".ScreenReflections");
-		nvrhi::TextureHandle color = makeTarget(m_SceneColorFormat, ".ReflectionColor");
-		nvrhi::TextureHandle nearest = makeTarget(nvrhi::Format::R32_FLOAT, ".ReflectionNearestDepth", c_NearestDepthCell);
+		nvrhi::TextureHandle traced = makeTarget(c_ScreenReflectionFormat, ".TracedReflections", m_ViewportSize);
+		nvrhi::TextureHandle resolved = makeTarget(c_ScreenReflectionFormat, ".ScreenReflections", m_ViewportSize);
+		nvrhi::TextureHandle color = makeTarget(m_SceneColorFormat, ".ReflectionColor", m_ViewportSize);
+		nvrhi::TextureHandle nearest = makeTarget(nvrhi::Format::R32_FLOAT, ".ReflectionNearestDepth",
+			RenderData::GetReflectionNearestDepthSize(m_ViewportSize));
 
 		nvrhi::BindingSetHandle colorCopySet;
 		nvrhi::BindingSetHandle traceSet;
@@ -306,7 +304,7 @@ namespace Strata
 		{
 			// What was made goes with this scope (no command list used it yet): the next frame that wants them tries again.
 			m_Errors.Report(fmt::format("failed to create the spatial screen-space reflections' targets for a {}x{} viewport; rendering without them",
-				width, height));
+				m_ViewportSize.x, m_ViewportSize.y));
 			return false;
 		}
 		m_TracedReflectionTexture = std::move(traced);

@@ -163,6 +163,7 @@ namespace Strata
 		std::optional<bool> HorizonFade;
 		std::optional<bool> HorizonCut;
 		std::optional<bool> SpatialReflectionResolve;
+		std::optional<bool> SpatialReflectionSkips;
 		std::optional<bool> AmbientOcclusionDepthLevels;
 		std::optional<float> GlobalIlluminationBounceGain; // GlobalIlluminationSettings::BounceGain: 0 is one bounce
 		std::optional<float> FXAASubpixel;                 // 0.25 or 0.75
