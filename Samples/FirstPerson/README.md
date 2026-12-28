@@ -67,8 +67,9 @@ Press Play, which builds the scripts first. The game starts in the main menu; to
 ## What to take for your game
 
 Everything below is a prefab to drop into a scene. Nothing needs code, only the fields named here, set in the Inspector.
-The easiest start is a copy of the kit with levels of your own in it: make a scene, drop these in, and point the main menu
-at it.
+The easiest start is a copy of the kit with levels of your own in it: make a scene (**File > New Scene**, which has a sun, a
+sky and a ground), drop these in, and point the main menu at it. The new scene's Main Camera may stay: the Player's camera
+takes over from it when the game plays (more on that below).
 
 | Prefab | Put it in | Set | What it needs |
 | --- | --- | --- | --- |

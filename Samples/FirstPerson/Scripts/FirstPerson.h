@@ -62,8 +62,9 @@ namespace FirstPerson
 	// The demo the main menu starts after a while without input (MainMenu's AttractDelaySeconds): the level plays itself
 	// (DemoTour) until it ends or the player touches anything. Kept in the script module while the scenes switch.
 	bool IsDemo();
+	// False while no demo runs (the main menu starts anew) also forgets that a level had none.
 	void SetDemo(bool demo);
-	// Starts the demo in `level` (the main menu calls it): false, doing nothing, when the level was found to have none.
+	// Starts the demo in `level` (the main menu calls it): false, doing nothing, when the level was just found to have none.
 	bool StartDemo(Strata::AssetHandle level);
 	// The level's Demo Tour is there to play it.
 	void SetDemoPlayed();

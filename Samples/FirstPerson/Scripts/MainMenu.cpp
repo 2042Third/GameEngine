@@ -82,7 +82,7 @@ public:
 		Time::SetTimeScale(1.0f);
 		Input::SetCursorMode(CursorMode::Normal);
 		FirstPerson::ApplySettings();
-		FirstPerson::SetDemo(false);
+		FirstPerson::SetDemo(false); // Forgets a level without a tour, unless the menu is just back from there
 		Loading = false;
 		IdleSeconds = 0.0f;
 		ShowTitle();

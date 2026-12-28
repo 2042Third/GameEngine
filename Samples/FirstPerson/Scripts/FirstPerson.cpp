@@ -257,6 +257,9 @@ namespace FirstPerson
 
 	void SetDemo(bool demo)
 	{
+		// The module outlives a play in the editor: the person may have put a Demo Tour into the level since.
+		if (!demo && !s_Demo)
+			s_LevelWithoutDemo = AssetHandle();
 		s_Demo = demo;
 	}
 
