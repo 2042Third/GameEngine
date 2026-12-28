@@ -2155,13 +2155,16 @@ namespace Strata
 		if (surface && surface.HasComponent<MeshRendererComponent>())
 		{
 			if (UI::ToolbarButton("Inspector.PlanarReflection.UseMirror", Icons::MirrorRectangular, "Use Mirror Material", playing ? "Stop playing to change the material"
-				: "Give the surface the built-in Mirror material, a perfect mirror. Its own material stays in the project", style))
+				: "Give the surface the built-in Mirror material, a perfect mirror. Its own material stays in the project", mirrorStyle))
 			{
 				RunEditorCommand(context, panelContext.Commands, "component.set", { { "entity", UUIDToJson(surface.GetUUID()) }, { "component", "MeshRenderer" },
 					{ "values", { { "Material", UUIDToJson(BuiltinAssets::MirrorMaterial) } } } });
 			}
 		}
 		if (status.OfferQuality && UI::LinkButton("Inspector.PlanarReflection.Quality", "Graphics Quality", Icons::ExternalLink, "How many planar "
+			// The next step while the surface is too rough, and only a choice after that.
+			UI::ButtonStyle mirrorStyle = style;
+			mirrorStyle.Active = !status.Surface.empty();
 			"reflections are drawn is the project's Planar Reflections row: choose it in Project Settings") && panelContext.Shell)
 		{
 			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId), "PlanarReflections");

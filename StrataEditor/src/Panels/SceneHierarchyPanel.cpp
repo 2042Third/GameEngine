@@ -324,6 +324,35 @@ namespace Strata
 			}, CommandOrigin { CommandSource::UI });
 		}
 
+		// A mirror to hang on a wall (lighting.addMirror), selected once it is there: flat on the wall under the mouse; on a floor,
+		// or over nothing, it stands there and looks at the camera.
+		void CreateMirror(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, const std::optional<EditorPlacement::Surface>& at)
+		{
+			constexpr float c_FloorSlope = 0.7f;      // A surface that looks up more than this is a floor
+			constexpr float c_StandingHeight = 0.8f;  // The middle of the command's 1.6 m
+			const EditorPlacement::Surface surface = FindCreateSurface(context, at);
+			glm::vec3 point = surface.Point;
+			glm::vec3 direction = surface.Normal;
+			if (!surface.Hit || direction.y > c_FloorSlope)
+			{
+				point.y += c_StandingHeight;
+				const glm::vec3 toCamera = context.GetViewport().GetCamera().GetPosition() - point;
+				direction = glm::length(glm::vec2(toCamera.x, toCamera.z)) > 1.0e-3f ? glm::vec3(toCamera.x, 0.0f, toCamera.z) : glm::vec3(0.0f, 0.0f, 1.0f);
+			}
+			runner.Run(context, commands, "lighting.addMirror", { { "point", { point.x, point.y, point.z } }, { "direction", { direction.x, direction.y, direction.z } } },
+				[&context](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("lighting.addMirror: {}", result.Error);
+					return;
+				}
+				if (const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]))
+					context.Select(*id);
+			}, CommandOrigin { CommandSource::UI });
+		}
+
 		// The particle effect presets of the Effects submenu (vfx.addPreset), with their icons.
 		struct EffectPreset
 		{
@@ -673,10 +702,18 @@ namespace Strata
 					if (items.Item(Icons::ScanBox, "Room Probe", "reflection probe indoor light", tooltip, !context.IsPlaying()))
 						run([&context, &commands, &runner, at]() { CreateRoomProbe(context, commands, runner, at); });
 				}
+				if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
+				{
+					const char* tooltip = context.IsPlaying() ? "Stop playing to add a mirror: its reflection is fitted to the edited scene"
+						: "A mirror of 1 x 1.6 m on the wall under the mouse, standing up on a floor. Scale it to any size. To make a floor or a wall that is there "
+						  "already reflect, use Planar Reflection";
+					if (items.Item(Icons::MirrorRectangular, "Mirror", "looking glass wall reflection", tooltip, !context.IsPlaying()))
+						run([&context, &commands, &runner, at]() { CreateMirror(context, commands, runner, at); });
+				}
 				if (std::string_view(preset.Label) == c_LastLightPreset)
 				{
 					const char* tooltip = context.IsPlaying() ? "Stop playing to add a Planar Reflection: it is fitted to the edited scene"
-						: "A true mirror image on a flat, smooth surface: a mirror, a polished floor, a lake. It is laid on the surface under the "
+						: "A true mirror image on a flat, smooth surface that is there already: a polished floor, a table top. It is laid on the surface under the "
 						  "mouse, else on the selected mesh, as large as the flat face, and moves with it";
 					if (items.Item(Icons::MirrorRectangular, "Planar Reflection", "mirror water lake wet floor glass", tooltip, !context.IsPlaying()))
 						run([&context, &commands, &runner, parent, at]() { CreatePlanarReflection(context, commands, runner, parent, at); });

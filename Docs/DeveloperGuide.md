@@ -6054,6 +6054,9 @@ editor, previewed in the Scene view while the scene is edited.
 - **`lighting.addWater`** (`Commands/WaterCommands.cpp`, `MayDefer`: it waits for the built-in plane) makes a lake: a plane of `size` meters
   (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
   and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
+- **`lighting.addMirror`** (`Commands/MirrorCommands.cpp`, `MayDefer`) hangs a mirror on a wall: a plate 2 cm thick whose glass is `size` meters ([1, 1.6]) with the
+  built-in Mirror material, its back at `point`, looking along `direction`, and a Planar Reflection fitted to its face as its child; one undo step, refused while playing.
+  The Create menu's Mirror lays it on the wall under the mouse; on a floor, or over nothing, it stands there and looks at the camera.
   surface under the mouse, so that uneven ground does not show through; under a parent with a mesh it lies as far above that one's top.
 - **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::Search`, which judges a probe a
   frame on a background thread, so that the command is deferred then), or for the probes in `entities`, at once, in one

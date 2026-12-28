@@ -428,7 +428,9 @@ Water: `lighting.addWater {"translation": [x, y, z], "size"?: [20, 20], "parent"
 undo step (y is the water's height: over the bed, below the banks; `size` in world meters under any parent, and without a `translation` it lies on a parent
 mesh's top; `entity.resize` takes the reflection along). Its look is the returned `material`'s: `material.set` with `Ripples` (the wind: 0.1 a
 pond, 0.2 a breeze, 0.5 windy), `RippleSize` (meters), `RippleDirection`, `BaseColor` (the depth). Ripples move in play only (`play.start`).
-A mirror, a polished floor or still water shows a true reflection with a Planar Reflection on its face:
+A mirror on a wall: `lighting.addMirror {"point": [x, y, z], "direction"?: [0, 0, 1], "size"?: [1, 1.6], "name"?}`: the point on the wall behind its middle, the
+way it looks (out of the wall), its glass in meters; it answers `entity` and its `reflection`, one undo step.
+A polished floor or a mirror that is there already shows a true reflection with a Planar Reflection on its face:
 `lighting.addPlanarReflection {"surface": <id>, "direction"?: [0, 1, 0], "point"?, "viewer"?}` lays one on the mesh's flat face, as
 large as the face (without `surface`: on what is at `point`). It is a child of the surface and moves with it;
 `lighting.fitPlanarReflection {"entity"}` fits it again after the mesh's shape changed. A face that has one already answers with that one
