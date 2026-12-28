@@ -6055,9 +6055,10 @@ editor, previewed in the Scene view while the scene is edited.
   (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
   and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
   surface under the mouse, so that uneven ground does not show through; under a parent with a mesh it lies as far above that one's top.
-- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
-  probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
-  loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
+- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::Search`, which judges a probe a
+  frame on a background thread, so that the command is deferred then), or for the probes in `entities`, at once, in one
+  undo step (none when nothing changes); it fails while a mesh around a probe it judges is loading, and when the scene is
+  edited while it looks. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
 - **`lighting.extractSun`** (`Editor/EditorLightingCommands.cpp`, deferred: the sky's map is read on an I/O job and
   searched on a background thread, `HDRSun`) writes the sun of the sky's environment map into the scene's directional light (`light`,
   else the brightest active one, the renderer's, else a new "Sun"), in one undo step (none when the light already is that

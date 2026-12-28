@@ -1507,6 +1507,30 @@ namespace Strata
 			return ApplyExtractedSun(context, state, *scene, sky.GetComponent<SkyLightComponent>(), *state.Result->Sun);
 		}
 
+		// lighting.keepHazeOut, once the probes are known: Room on, in one undo step (none when all have it).
+		EditorCommandResult KeepHazeOut(EditorContext& context, std::vector<Entity> probes)
+		{
+			Scene& scene = *context.GetEditScene();
+			// An entity of a cell that streamed out meanwhile is none.
+			std::erase_if(probes, [](Entity probe) { return !probe || probe.GetComponent<ReflectionProbeComponent>().Room; });
+			nlohmann::json changed = nlohmann::json::array();
+			for (const Entity probe : probes)
+				changed.push_back(UUIDToJson(probe.GetUUID()));
+			const RoomHaze::OutdoorAir air = RoomHaze::FindOutdoorAir(scene);
+			nlohmann::json value = { { "entities", std::move(changed) }, { "outdoorAir", { { "haze", air.Haze }, { "fog", air.Fog } } } };
+			if (probes.empty())
+				return EditorCommandResult::Ok(std::move(value));
+			SceneEditTransaction transaction(scene, probes.size() == 1 ? fmt::format("Keep Haze Out of {}", SceneEdit::QuoteName(probes.front().GetName()))
+				: fmt::format("Keep Haze Out of {} Rooms", probes.size()), {});
+			for (Entity probe : probes)
+			{
+				transaction.Track(probe.GetUUID());
+				probe.GetComponent<ReflectionProbeComponent>().Room = true;
+				probe.MarkModified<ReflectionProbeComponent>();
+			}
+			return FinishEdit(context, transaction, std::move(value));
+		}
+
 	}
 
 	void RegisterLightingCommands(EditorCommandRegistry& registry)
@@ -1707,14 +1731,15 @@ namespace Strata
 				});
 			} }));
 
-		registry.Register({ "lighting.keepHazeOut",
+		registry.Register(MayDefer({ "lighting.keepHazeOut",
 			"Keep It Out: turns on Room for reflection probes, which keeps the outdoor haze (the sky light's Aerial Perspective) and the Height "
 			"Fog out of their boxes, so a closed room is as clear as its own air while the view through its windows stays hazy. Without "
 			"entities: every active probe with Room off whose box is a closed room, judged by rays to its walls, floor and ceiling (the rooms "
 			"the Problems panel names; probes outdoors, in courtyards and porches are left alone). With entities: those probes, whatever they "
 			"stand in. One undo step; no step when nothing changes. Rooms made by lighting.fitProbe and lighting.addRoomProbe have it already. "
 			"A capture baked before still holds the haze's light: bake them again (lighting.bakeProbes {entities, untilSettled: true}). Fails "
-			"while a mesh around a probe it judges is still loading; refused while playing. Returns {entities: [the probes changed], "
+			"while a mesh around a probe it judges is still loading, or when the scene is edited while it looks; refused while playing. Judging takes a "
+			"few frames, given entities none. Returns {entities: [the probes changed], "
 			"outdoorAir: {haze, fog} (what the scene has to keep out)}.",
 			ObjectSchema({ { "entities", EntityArraySchema("The probes: entities with a ReflectionProbe component (default: every closed room with Room off)") } }),
 			[](EditorContext& context, const nlohmann::json& parameters)
@@ -1741,32 +1766,31 @@ namespace Strata
 					if (!probe.HasComponent<ReflectionProbeComponent>())
 						return EditorCommandResult::InvalidParameters(fmt::format("Parameter 'entities': '{}' has no ReflectionProbe component", probe.GetName()));
 				}
-				const RoomHaze::OutdoorAir air = RoomHaze::FindOutdoorAir(*scene);
-				if (!given)
+				if (given)
+					return KeepHazeOut(context, probes);
+
+				scene->UpdateWorldTransforms();
+				struct Looking
 				{
-					scene->UpdateWorldTransforms();
-					bool loading = false;
-					probes = RoomHaze::FindHazyRooms(*scene, loading);
-					if (loading)
+					Ref<Scene> EditScene;
+					uint64_t EditVersion;
+					RoomHaze::Search Search;
+				};
+				const Ref<Looking> looking(new Looking { scene, context.GetUndoStack().GetVersion(), RoomHaze::Search(*scene) });
+				return EditorCommandResult::Defer([looking](EditorContext& pollContext) -> std::optional<EditorCommandResult>
+				{
+					if (pollContext.IsPlaying() || pollContext.GetEditScene() != looking->EditScene || pollContext.GetUndoStack().GetVersion() != looking->EditVersion)
+						return EditorCommandResult::Fail("The scene changed while lighting.keepHazeOut looked for its closed rooms: run it again");
+					if (!looking->Search.Update(*looking->EditScene))
+						return std::nullopt;
+					if (looking->Search.IsUndecided())
 						return EditorCommandResult::Fail("A mesh around a probe is still loading: try again once it loaded (editor.wait), or pass entities");
-				}
-				std::erase_if(probes, [](Entity probe) { return probe.GetComponent<ReflectionProbeComponent>().Room; });
-				nlohmann::json changed = nlohmann::json::array();
-				for (const Entity probe : probes)
-					changed.push_back(UUIDToJson(probe.GetUUID()));
-				nlohmann::json value = { { "entities", std::move(changed) }, { "outdoorAir", { { "haze", air.Haze }, { "fog", air.Fog } } } };
-				if (probes.empty())
-					return EditorCommandResult::Ok(std::move(value));
-				SceneEditTransaction transaction(*scene, probes.size() == 1 ? fmt::format("Keep Haze Out of {}", SceneEdit::QuoteName(probes.front().GetName()))
-					: fmt::format("Keep Haze Out of {} Rooms", probes.size()), {});
-				for (Entity probe : probes)
-				{
-					transaction.Track(probe.GetUUID());
-					probe.GetComponent<ReflectionProbeComponent>().Room = true;
-					probe.MarkModified<ReflectionProbeComponent>();
-				}
-				return FinishEdit(context, transaction, std::move(value));
-			} });
+					std::vector<Entity> rooms;
+					for (const UUID id : looking->Search.GetRooms())
+						rooms.push_back(looking->EditScene->GetEntityByUUID(id));
+					return KeepHazeOut(pollContext, std::move(rooms));
+				});
+			} }));
 
 		registry.Register({ "lighting.applySkyPreset",
 			"Lights the scene with a sun and sky preset: Clear (the physical atmosphere, a 120,000 lux sun 40 degrees up: sunny, deep blue "
