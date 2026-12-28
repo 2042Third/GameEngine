@@ -240,6 +240,13 @@ TEST_SUITE("Editor.Thumbnails")
 		CHECK_FALSE(ThumbnailCache::HasPicture(scene));
 		body.GetComponent<MeshRendererComponent>().Mesh = BuiltinAssets::CubeMesh;
 		CHECK(ThumbnailCache::HasPicture(scene));
+		// What is switched off, itself or by its parent, is not drawn.
+		Entity parent = scene.CreateEntity("Switched");
+		scene.SetParent(body, parent);
+		parent.SetActive(false);
+		CHECK_FALSE(ThumbnailCache::HasPicture(scene));
+		parent.SetActive(true);
+		CHECK(ThumbnailCache::HasPicture(scene));
 	}
 
 	TEST_CASE("Content stamps last across sessions and change with the source and its settings")

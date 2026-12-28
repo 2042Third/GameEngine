@@ -16,6 +16,7 @@
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneRecovery.h"
 #include "Editor/SettingsFileWriter.h"
+#include "Editor/ThumbnailCache.h"
 #include "Editor/VFXPreview.h"
 #include "Panels/ActivityPanel.h"
 #include "Panels/AnimationGraphPanel.h"
@@ -43,6 +44,7 @@
 #include "UI/InputActionsPage.h"
 #include "UI/EditorActions.h"
 #include "UI/EditorFonts.h"
+#include "UI/EntityIcons.h"
 #include "UI/FieldDrag.h"
 #include "UI/FileDialogs.h"
 #include "UI/GraphicsQualityPage.h"
@@ -744,6 +746,7 @@ namespace Strata
 			m_Panels.InstallSettingsHandler();
 			m_ProjectDialogs.InstallSettingsHandler();
 		}
+		ThumbnailCache::SetEntityIconSource(&UI::GetEntityIcon);
 		// The automation client agents connect through (the launcher shows how), when it was built next to the editor.
 		if (const std::filesystem::path cli = Platform::GetExecutableDirectory() / GetExecutableFileName("StrataCLI"); FileSystem::IsRegularFile(cli))
 			m_CLIExecutable = cli;

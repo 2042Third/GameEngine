@@ -634,6 +634,7 @@ namespace Strata
 		entry.DirtySince = 0;
 		if (entry.State != ThumbnailState::Ready)
 			entry.State = ThumbnailState::Pending;
+		entry.WithoutPicture = false;
 		if (cached)
 		{
 			StartDiskJob(handle, key);
@@ -790,6 +791,18 @@ namespace Strata
 		// A thumbnail shown already stays (the change that broke it may be undone); otherwise the type's icon.
 		if (!entry.Texture)
 			entry.State = ThumbnailState::Unavailable;
+	}
+
+	bool ThumbnailCache::IsWithoutPicture(AssetHandle handle) const
+	{
+		const auto it = m_Entries.find(handle);
+		return it != m_Entries.end() && it->second.WithoutPicture;
+	}
+
+	const char* ThumbnailCache::GetIcon(AssetHandle handle) const
+	{
+		const auto it = m_Entries.find(handle);
+		return it != m_Entries.end() ? it->second.Icon : nullptr;
 	}
 
 	void ThumbnailCache::ShowIcon(Entry& entry)
@@ -967,17 +980,18 @@ namespace Strata
 		return { BuiltinAssets::CubeMesh, std::clamp(size, c_MinPreviewBlock, c_MaxPreviewBlock) };
 	}
 
-	bool ThumbnailCache::HasPicture(const Scene& scene)
+	bool ThumbnailCache::HasPicture(Scene& scene)
 	{
 		const entt::registry& registry = scene.GetRegistry();
+		const auto shows = [&scene](entt::entity entity) { return scene.IsActiveInHierarchy(Entity(entity, &scene)); };
 		for (const auto [entity, renderer] : registry.view<const MeshRendererComponent>().each())
 		{
-			if (renderer.Mesh.IsValid())
+			if (renderer.Mesh.IsValid() && shows(entity))
 				return true;
 		}
 		for (const auto [entity, text] : registry.view<const TextComponent>().each())
 		{
-			if (!text.ScreenSpace && !text.Text.empty())
+			if (!text.ScreenSpace && !text.Text.empty() && shows(entity))
 				return true;
 		}
 		return false;
@@ -1020,13 +1034,15 @@ namespace Strata
 					return false;
 				}
 				std::string error;
-				entityTemplate->Instantiate(*job.World, {}, &error);
+				const std::vector<Entity> roots = entityTemplate->Instantiate(*job.World, {}, &error);
 				if (!error.empty())
 				{
 					if (outError)
 						*outError = error;
 					return false;
 				}
+				if (s_EntityIconSource && !roots.empty())
+					job.Icon = s_EntityIconSource(job.World->GetRegistry(), roots.front().GetHandle());
 				// Skinned characters stand in their rest pose, as the edited scene shows them.
 				AnimationPreviewSpecification poses;
 				poses.RestPoses = true;
@@ -1045,15 +1061,25 @@ namespace Strata
 		const AssetHandle handle = m_SceneJob->Handle;
 		const uint64_t key = m_SceneJob->Key;
 		const bool preview = m_SceneJob->IsPreview;
+		const char* icon = m_SceneJob->Icon;
 		m_SceneJob->Loads.Cancel();
 		m_SceneJob.reset();
 		if (preview)
+		{
+			// The picture it had while there was something to see goes too.
 			m_Preview.Working = false;
+			m_Preview.Image = nullptr;
+			if (m_Preview.Texture)
+				Renderer::ReleaseDeferred({ nvrhi::ResourceHandle(m_Preview.Texture) });
+			m_Preview.Texture = nullptr;
+		}
 		const auto it = m_Entries.find(handle);
 		if (preview || it == m_Entries.end() || it->second.Key != key)
 			return;
 		it->second.Working = false;
 		ShowIcon(it->second);
+		it->second.WithoutPicture = true;
+		it->second.Icon = icon;
 	}
 
 	void ThumbnailCache::FinishScene(bool success, Ref<ThumbnailImage> image)

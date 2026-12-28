@@ -7,6 +7,7 @@
 #include <Strata/Renderer/CookedTexture.h>
 #include <Strata/Renderer/Material.h>
 
+#include <entt/entt.hpp>
 #include <nvrhi/nvrhi.h>
 
 #include <cstdint>
@@ -131,9 +132,15 @@ namespace Strata
 		// Whether assets of a type get thumbnails (textures, materials, meshes, models and prefabs).
 		static bool HasThumbnail(AssetType type);
 
-		// Whether a prefab's scene has anything its picture would show (a mesh, a text in the world): of a player that is a camera
-		// and a script, a menu or a light alone it would show the sky, and all of those would look alike.
-		static bool HasPicture(const Scene& scene);
+		// Whether a prefab's scene has anything its picture would show (a mesh, a text in the world, of an active entity): of a
+		// player that is a camera and a script, a menu or a light alone it would show the sky, and all of those would look alike.
+		// Canvases in the world are left out on purpose: SceneBounds does not measure them, so nothing could frame them.
+		static bool HasPicture(Scene& scene);
+		// What draws the entities' icons (UI::GetEntityIcon, set by the editor's interface), for prefabs without a picture: a
+		// window, a speaker or a figure as in the Hierarchy tells a menu, music and a player apart. Null: the type's icon. The
+		// texts it returns live for ever.
+		using EntityIconSource = const char* (*)(const entt::registry& registry, entt::entity entity);
+		static void SetEntityIconSource(EntityIconSource source) { s_EntityIconSource = source; }
 
 		// Once per frame: takes finished reads and decodes, renders the current scene thumbnail, uploads finished images,
 		// starts the work asked for, notices changed sources and forgets thumbnails nobody asked for in a long time.
@@ -149,6 +156,10 @@ namespace Strata
 		// frame it is shown; it is rendered again after its sources changed, like thumbnails.
 		nvrhi::ITexture* RequestPreview(AssetHandle handle, uint32_t size);
 		ThumbnailState GetState(AssetHandle handle) const;
+		// Whether the asset gets no thumbnail because it has nothing to see (HasPicture), and the icon of its first entity to
+		// show in the picture's place (null: the type's). The icon stays while a changed prefab is looked at again.
+		bool IsWithoutPicture(AssetHandle handle) const;
+		const char* GetIcon(AssetHandle handle) const;
 		// Forgets every thumbnail, with its file: each is made again when it is next asked for (tools, and perf runs that
 		// measure making them). Work under way finishes unused.
 		void Clear();
@@ -173,6 +184,8 @@ namespace Strata
 			uint64_t DirtySince = 0;          // Frame a source changed since it was made (0: none)
 			bool Queued = false;
 			bool Working = false;             // A read, decode or render is under way
+			bool WithoutPicture = false;      // Nothing in it can be seen (HasPicture)
+			const char* Icon = nullptr;       // Then its first entity's (EntityIconSource)
 			Ref<ThumbnailImage> Image;        // Until it is uploaded
 			nvrhi::TextureHandle Texture;
 		};
@@ -208,6 +221,7 @@ namespace Strata
 			Ref<Scene> World; // The asset, alone under the preview lighting
 			// Its animators' rest poses (declared after World, which it serves: it goes first).
 			Scope<AnimationPreview> Poses;
+			const char* Icon = nullptr; // The prefab's first entity's (EntityIconSource)
 			bool Built = false;
 			bool BlockPreview = false; // A box-projected material on a block (GetMaterialPreviewShape): framed by its bounds
 			uint32_t Frames = 0;
@@ -243,6 +257,8 @@ namespace Strata
 		void SetSources(AssetHandle handle, Entry& entry, std::vector<AssetHandle> sources);
 		std::filesystem::path GetFile(AssetHandle handle) const;
 	private:
+		static inline EntityIconSource s_EntityIconSource = nullptr;
+
 		Ref<EditorAssetManager> m_Assets;
 		ThumbnailCacheSpecification m_Specification;
 		Ref<SharedState> m_Shared;
