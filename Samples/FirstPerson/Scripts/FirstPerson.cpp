@@ -19,6 +19,9 @@ namespace FirstPerson
 		GameSettings s_Settings;
 		bool s_Loaded = false;
 		bool s_Demo = false;
+		bool s_DemoPlayed = false;     // The running level has a Demo Tour
+		AssetHandle s_DemoMenu;        // The scene the demo was started from
+		AssetHandle s_LevelWithoutDemo; // The level that was found to have no Demo Tour
 		bool s_Focused = false; // Game::IsFocused in the last update; false first, so a start behind other windows is no loss
 		bool s_Away = false;    // The player left for another program: the game is silent
 
@@ -255,6 +258,38 @@ namespace FirstPerson
 	void SetDemo(bool demo)
 	{
 		s_Demo = demo;
+	}
+
+	bool StartDemo(AssetHandle level)
+	{
+		if (!level || level == s_LevelWithoutDemo || !Game::LoadScene(level))
+			return false;
+		s_Demo = true;
+		s_DemoPlayed = false;
+		s_DemoMenu = Game::GetScene();
+		return true;
+	}
+
+	void SetDemoPlayed()
+	{
+		s_DemoPlayed = true;
+		if (Game::GetScene() == s_LevelWithoutDemo)
+			s_LevelWithoutDemo = AssetHandle();
+	}
+
+	void EndDemoWithoutTour(float seconds)
+	{
+		constexpr float c_TourSeconds = 1.0f; // More than the scripts of a level need to be made in any order
+		if (!s_Demo || s_DemoPlayed || seconds < c_TourSeconds)
+			return;
+		s_DemoPlayed = true; // Said once: the demo is over, though nothing is saved until the menu is back (its OnCreate ends it)
+		s_LevelWithoutDemo = Game::GetScene();
+		Log::Warn("FirstPerson: this level has no Demo Tour, so the main menu's demo has nothing to show and ends. For a game without a "
+			"demo set Attract Delay Seconds of the Main Menu script to 0");
+		if (s_DemoMenu && Game::LoadScene(s_DemoMenu))
+			return;
+		s_Demo = false;
+		Game::ReloadScene();
 	}
 
 	std::string GetControlName(std::string_view action, bool gamepad)

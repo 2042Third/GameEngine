@@ -29,6 +29,11 @@ public:
 	AssetHandle MainMenuScene;       // Where it ends (none: the scene starts again)
 	int32_t Step = 0;                // What it does (the regression test reads it)
 
+	void OnCreate() override
+	{
+		FirstPerson::SetDemoPlayed();
+	}
+
 	void OnUpdate(float) override
 	{
 		if (!FirstPerson::IsDemo() || m_Ending)

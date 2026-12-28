@@ -71,7 +71,7 @@ public:
 	// What the menu says before a new game while there is a save (empty: it does not ask).
 	std::string OverwriteText = "Your saved game will be replaced the next time the game saves.";
 	std::string UnreadableText = "The saved game cannot be opened.";
-	float AttractDelaySeconds = 0.0f; // Seconds without input before the demo (0: never; FirstScene needs a DemoTour)
+	float AttractDelaySeconds = 0.0f; // Seconds without input before the demo (0: never; a FirstScene without a Demo Tour comes back at once)
 	bool Loading = false;            // Play was chosen (the regression test reads it)
 	float IdleSeconds = 0.0f;        // Since the player last touched anything
 
@@ -116,14 +116,14 @@ public:
 				IdleSeconds = 0.0f;
 				return;
 			}
-			SaveGame::BeginNewGame();
-			FirstPerson::SetDemo(true);
-			Loading = Game::LoadScene(FirstScene);
+			Loading = FirstPerson::StartDemo(FirstScene);
 			if (Loading)
+			{
+				SaveGame::BeginNewGame();
 				Log::Info("FirstPerson: demo starts");
-			else
-				FirstPerson::SetDemo(false);
-			return;
+				return;
+			}
+			IdleSeconds = 0.0f;
 		}
 		if (Loading || !UI::IsActionPressed(UIAction::Cancel))
 			return;

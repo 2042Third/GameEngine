@@ -63,6 +63,14 @@ namespace FirstPerson
 	// (DemoTour) until it ends or the player touches anything. Kept in the script module while the scenes switch.
 	bool IsDemo();
 	void SetDemo(bool demo);
+	// Starts the demo in `level` (the main menu calls it): false, doing nothing, when the level was found to have none.
+	bool StartDemo(Strata::AssetHandle level);
+	// The level's Demo Tour is there to play it.
+	void SetDemoPlayed();
+	// A level of your own may have no Demo Tour: nobody would play it, and it would wait for input it does not take. What every
+	// level has (the player, the pause menu) calls this in each update of the demo with the seconds since it was made: the demo
+	// goes back to the main menu, which does not start it again.
+	void EndDemoWithoutTour(float seconds);
 
 	// A button's label: its first child with a UIText, or a null entity.
 	Strata::Entity FindLabel(const Strata::Entity& button);

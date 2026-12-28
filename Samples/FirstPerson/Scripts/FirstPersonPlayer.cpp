@@ -106,6 +106,11 @@ void FirstPersonPlayer::OnUpdate(float deltaTime)
 	if (paused || resumed)
 		return;
 
+	if (FirstPerson::IsDemo())
+	{
+		m_DemoSeconds += Time::GetUnscaledDeltaTime();
+		FirstPerson::EndDemoWithoutTour(m_DemoSeconds);
+	}
 	TrackDevice();
 	Look(deltaTime);
 	Walk(deltaTime);
