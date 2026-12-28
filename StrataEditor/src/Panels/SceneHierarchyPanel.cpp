@@ -12,6 +12,7 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/GameUIPresets.h"
 #include "Editor/PlanarReflectionFit.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "Editor/PrefabSync.h"
 #include "Editor/ProjectTemplates.h"
 #include "Editor/SceneCursor.h"
@@ -38,6 +39,8 @@
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/PrefabInstances.h>
@@ -350,6 +353,18 @@ namespace Strata
 				}
 				if (const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]))
 					context.Select(*id);
+				// One mirror more than a view draws looks broken, and which one it is changes as the camera moves.
+				const ViewportRenderer* renderer = PlanarReflectionStatus::FindShownRenderer(context);
+				const std::string tooMany = PlanarReflectionStatus::DescribeTooMany(*context.GetEditScene(), renderer ? renderer->GetStats().Quality : context.GetGameQuality());
+				if (tooMany.empty())
+					return;
+				EditorNotification notification;
+				notification.Title = "Not every mirror is drawn at once";
+				notification.Message = tooMany;
+				notification.SettingsPage = RendererQuality::c_SectionId;
+				notification.SettingsField = "PlanarReflections";
+				notification.Group = "TooManyMirrors";
+				context.GetNotifications().Post(std::move(notification));
 			}, CommandOrigin { CommandSource::UI });
 		}
 
@@ -705,8 +720,8 @@ namespace Strata
 				if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
 				{
 					const char* tooltip = context.IsPlaying() ? "Stop playing to add a mirror: its reflection is fitted to the edited scene"
-						: "A mirror of 1 x 1.6 m on the wall under the mouse, standing up on a floor. Scale it to any size. To make a floor or a wall that is there "
-						  "already reflect, use Planar Reflection";
+						: "A mirror of 1 x 1.6 m on the wall under the mouse, standing up on a floor. Scale it to any size. A view shows two of them at once at High "
+						  "and Ultra, one at Low and Medium (Graphics Quality). To make a floor or a wall that is there already reflect, use Planar Reflection";
 					if (items.Item(Icons::MirrorRectangular, "Mirror", "looking glass wall reflection", tooltip, !context.IsPlaying()))
 						run([&context, &commands, &runner, at]() { CreateMirror(context, commands, runner, at); });
 				}

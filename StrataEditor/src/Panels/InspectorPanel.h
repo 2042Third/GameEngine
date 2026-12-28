@@ -177,6 +177,9 @@ namespace Strata
 		void DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity);
 		// A Planar Reflection's Fit to Surface, whether the view draws it and what it costs, and what keeps its surface from showing it.
 		void DrawPlanarReflectionStatus(EditorPanelContext& panelContext, Entity entity);
+		// Under the mesh of a surface that a Planar Reflection of its children mirrors: that one's state in a line.
+		void DrawMirrorStatus(EditorPanelContext& panelContext, Entity reflection);
+		void DrawPlanarQualityLink(EditorPanelContext& panelContext, const char* id);
 		// While the game plays: a NavAgent's status, and for one that does not move, why and what to do.
 		void DrawNavAgentStatus(Entity entity);
 		// The values new components of the type have (what axis labels reset to), computed once per type.

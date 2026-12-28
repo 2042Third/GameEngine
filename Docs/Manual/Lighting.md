@@ -457,7 +457,9 @@ where it fades out, rays fill in, so no line shows between them.
 ## Planar reflections
 
 **A mirror to hang up:** point the mouse at a wall in the Scene view and choose **Shift+A > Mirror**. It hangs there, 1 m wide and 1.6 m high, and shows the
-room at once; on a floor it stands and looks at you. Scale it to any size: its reflection goes along. Agents use `lighting.addMirror`.
+room at once; on a floor it stands and looks at you. Scale it to any size: its reflection goes along. A view shows two mirrors at once at High and Ultra
+and one at Low and Medium; when more are in view, the others show the room's light blurred. The Inspector of a selected mirror says so, with a link to the setting.
+Agents use `lighting.addMirror`.
 
 A **Planar Reflection** makes a flat surface that is there already show its whole reflection, also of what is behind the camera or beside the view: a
 polished or wet floor, a table top, a wall mirror you modeled. In the Scene view, point the mouse at its face

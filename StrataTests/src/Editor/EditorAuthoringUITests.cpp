@@ -1565,6 +1565,8 @@ TEST_SUITE("Editor.UI.Inspector")
 		}));
 		editor.Run("play.stop");
 		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("Inspector.PlanarReflection.UseMirror")->Color != 0); // The next step, while the surface is too rough
+		CHECK(UI::ItemProbe::Find("Inspector.PlanarReflection.Fit")->Color == 0);
 		REQUIRE(editor.Click("Inspector.PlanarReflection.UseMirror"));
 		CHECK(editor.UndoPosition() == steps + 2);
 		CHECK(editor.Get(floor).GetComponent<MeshRendererComponent>().Material == BuiltinAssets::MirrorMaterial);

@@ -862,6 +862,12 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			// A click on a mirror selects its plate: that tells why it does not show the room, as its reflection's own section does.
+			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash() && entities.size() == 1)
+			{
+				if (const Entity reflection = PlanarReflectionStatus::FindOfSurface(entities.front()))
+					DrawMirrorStatus(panelContext, reflection);
+			}
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
 				DrawAnimatorStart(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
@@ -2172,12 +2178,37 @@ namespace Strata
 					{ "values", { { "Material", UUIDToJson(BuiltinAssets::MirrorMaterial) } } } });
 			}
 		}
-		if (status.OfferQuality && UI::LinkButton("Inspector.PlanarReflection.Quality", "Graphics Quality", Icons::ExternalLink, "How many planar "
-			"reflections are drawn is the project's Planar Reflections row: choose it in Project Settings") && panelContext.Shell)
+		if (status.OfferQuality)
+			DrawPlanarQualityLink(panelContext, "Inspector.PlanarReflection.Quality");
+		ImGui::Spacing();
+	}
+
+	void InspectorPanel::DrawPlanarQualityLink(EditorPanelContext& panelContext, const char* id)
+	{
+		if (UI::LinkButton(id, "Graphics Quality", Icons::ExternalLink, "How many planar reflections are drawn is the project's Planar Reflections row: choose "
+			"it in Project Settings") && panelContext.Shell)
 		{
 			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId), "PlanarReflections");
 		}
-		ImGui::Spacing();
+	}
+
+	void InspectorPanel::DrawMirrorStatus(EditorPanelContext& panelContext, Entity reflection)
+	{
+		const PlanarReflectionWatch::Status& status = m_PlanarReflection.Update(panelContext.Context, reflection, ImGui::GetTime());
+		if (status.State.empty() && status.Surface.empty())
+			return;
+		const std::string text = fmt::format("{}  Its reflection: {}", Icons::MirrorRectangular, status.Surface.empty() ? status.State : status.Surface);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.Mirror.State", true, 0, text);
+		if (status.OfferQuality)
+		{
+			DrawPlanarQualityLink(panelContext, "Inspector.Mirror.Quality");
+			ImGui::SameLine();
+		}
+		if (UI::LinkButton("Inspector.Mirror.Select", "Select It", Icons::MousePointerClick, "Selects the Planar Reflection under this surface: its Priority, its Resolution and more"))
+			panelContext.Context.Select(reflection.GetUUID());
 	}
 
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)

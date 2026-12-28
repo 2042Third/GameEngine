@@ -6,14 +6,17 @@
 #include "Editor/EditorViewport.h"
 #include "Editor/HarnessEditor.h"
 #include "Editor/PlanarReflectionFit.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "TestHelpers.h"
 #include "UI/ItemProbe.h"
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/PlanarReflectionOrder.h>
 #include <Strata/Renderer/RendererComponents.h>
+#include <Strata/Renderer/RendererQuality.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Scene.h>
 
@@ -90,6 +93,7 @@ TEST_SUITE("Editor.Mirror")
 			REQUIRE(reflection);
 			CHECK(mirror.GetName() == "Mirror");
 			CHECK(mirror.GetComponent<MeshRendererComponent>().Material == BuiltinAssets::MirrorMaterial);
+			CHECK(mirror.HasComponent<BoxColliderComponent>()); // Nobody walks through it
 			CHECK(reflection.GetParent() == mirror);
 			const glm::dvec3 out = glm::normalize(glm::dvec3(direction));
 			const PlanarReflectionOrder::Plane plane = GetPlane(reflection);
@@ -129,6 +133,43 @@ TEST_SUITE("Editor.Mirror")
 		harness.Run("play.start", { { "build", false } });
 		refuse({ { "point", { 0.0, 1.0, 0.0 } } }, "Stop playing first");
 		harness.Run("play.stop");
+		// A scene being opened is read-only.
+		const nlohmann::json saved = harness.Run("scene.saveAs", { { "path", "Scenes/Hall.stscene" } });
+		harness.Run("scene.new");
+		EditorCommandResult opening = harness.Commands.Execute(harness.Context, "scene.open", { { "scene", saved["scene"] } });
+		REQUIRE(opening.IsPending());
+		const EditorCommandResult early = harness.Commands.Execute(harness.Context, "lighting.addMirror", { { "point", { 0.0, 1.0, 0.0 } } });
+		CHECK_FALSE(early.Success);
+		CHECK_MESSAGE(early.Error.find("being opened") != std::string::npos, early.Error);
+		opening = CompleteCommand(harness.Context, std::move(opening));
+		REQUIRE_MESSAGE(opening.Success, opening.Error);
+		CHECK(harness.GetScene().GetEntityCount() == entities);
+	}
+
+	TEST_CASE("More mirrors than a view draws are said to be too many, and a plate finds the reflection it shows")
+	{
+		MirrorHarness harness("MirrorsTooMany");
+		RendererQualitySettings quality;
+		const auto describe = [&](PlanarReflectionsLevel level)
+		{
+			quality.PlanarReflections = level;
+			return PlanarReflectionStatus::DescribeTooMany(harness.GetScene(), quality);
+		};
+		CHECK(describe(PlanarReflectionsLevel::Off).empty()); // No mirror, nothing missing
+		const nlohmann::json first = harness.Run("lighting.addMirror", { { "point", { 0.0, 1.0, 0.0 } } });
+		CHECK(describe(PlanarReflectionsLevel::One).empty());
+		CHECK(describe(PlanarReflectionsLevel::Off).find("This graphics quality draws no mirrors") == 0);
+		harness.Run("lighting.addMirror", { { "point", { 3.0, 1.0, 0.0 } } });
+		CHECK(describe(PlanarReflectionsLevel::One).find("The scene has 2 mirrors and planar reflections, and this graphics quality draws one at once") == 0);
+		CHECK(describe(PlanarReflectionsLevel::Two).empty());
+		harness.Run("lighting.addMirror", { { "point", { 6.0, 1.0, 0.0 } } });
+		CHECK(describe(PlanarReflectionsLevel::Two).find("The scene has 3 mirrors and planar reflections, and this graphics quality draws 2 at once") == 0);
+
+		const Entity plate = harness.Find(first["entity"]);
+		const Entity reflection = harness.Find(first["reflection"]);
+		CHECK(PlanarReflectionStatus::FindOfSurface(plate) == reflection);
+		CHECK_FALSE(PlanarReflectionStatus::FindOfSurface(reflection));
+		CHECK_FALSE(PlanarReflectionStatus::FindOfSurface({}));
 	}
 }
 
@@ -183,5 +224,61 @@ TEST_SUITE("Editor.UI.Daily.Mirror")
 			else
 				CHECK(world[3].y == doctest::Approx(0.8f)); // Its lower edge on the floor
 		}
+	}
+
+	TEST_CASE("A mirror's plate says what keeps it from showing the room, and one mirror too many is announced with the setting")
+	{
+		HarnessEditor editor({ ImVec2(1920.0f, 1080.0f), 1.0f }, WithFeatureProject("MirrorStatusUI"));
+		editor.Run("scene.new", { { "force", true } });
+		editor.Run("project.setSettings", { { "section", "Renderer.Quality" }, { "value", { { "Preset", "Low" } } } });
+		editor.Frames(3);
+		const auto hang = [&editor]()
+		{
+			editor.HoverSceneView();
+			editor.Harness.SetKey(ImGuiMod_Shift, true);
+			editor.Harness.SetKey(ImGuiKey_A, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_A, false);
+			editor.Harness.SetKey(ImGuiMod_Shift, false);
+			editor.Frames(2);
+			editor.Harness.TypeText("mirror");
+			editor.Frames(2);
+			REQUIRE(editor.Click("Create.Mirror"));
+			REQUIRE(editor.FramesUntil([&]() { return editor.Layer->GetCommandRunner().GetPendingCount() == 0; }));
+			editor.Frames(2);
+		};
+		const auto findNotice = [&editor]() -> const EditorNotification*
+		{
+			for (const EditorNotification& notification : editor.Context().GetNotifications().GetActive())
+			{
+				if (notification.Group == "TooManyMirrors")
+					return &notification;
+			}
+			return nullptr;
+		};
+		// Nothing under the mouse: it hangs before the camera.
+		hang();
+		const UUID first = editor.Context().GetPrimarySelection().GetUUID();
+		CHECK_FALSE(findNotice());
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Mirror.State"));
+
+		// The plate alone selected, as a click on the mirror in the Scene view does, tells what is wrong with it.
+		editor.Run("component.set", { { "entity", UUIDToJson(first) }, { "component", "MeshRenderer" }, { "values", { { "Material", nullptr } } } });
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Inspector.Mirror.State").has_value(); }));
+		CHECK_MESSAGE(UI::ItemProbe::Find("Inspector.Mirror.State")->Text.find("is too rough to mirror") != std::string::npos, UI::ItemProbe::Find("Inspector.Mirror.State")->Text);
+		REQUIRE(editor.Click("Inspector.Mirror.Select"));
+		editor.Frames(2);
+		CHECK(editor.Context().GetPrimarySelection().HasComponent<PlanarReflectionComponent>());
+		CHECK(editor.Context().GetPrimarySelection().GetParent().GetUUID() == first);
+
+		// A second one is more than the project's quality draws: said when it is added, with the way to the setting.
+		hang();
+		const EditorNotification* notice = findNotice();
+		REQUIRE(notice);
+		CHECK(notice->Message.find("The scene has 2 mirrors") == 0);
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("Toast.0.Setting").has_value(); }));
+		REQUIRE(editor.Click("Toast.0.Setting"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("ProjectSettings.Title").has_value(); }));
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Title")->Text == "Graphics Quality");
 	}
 }

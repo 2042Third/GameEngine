@@ -110,6 +110,7 @@ namespace Strata::UI
 
 			ImVec4 background = WithAlpha(colors.Control, 0.0f);
 			ImVec4 foreground = colors.Text;
+			const ImVec4 tint = style.ActiveColor.value_or(colors.Accent);
 			if (style.Primary)
 			{
 				background = held ? colors.AccentActive : (hovered ? colors.AccentHover : colors.Accent);
@@ -117,7 +118,6 @@ namespace Strata::UI
 			}
 			else if (style.Active)
 			{
-				const ImVec4 tint = style.ActiveColor.value_or(colors.Accent);
 				background = WithAlpha(tint, held ? 0.34f : (hovered ? 0.26f : 0.18f));
 				foreground = tint;
 			}
@@ -150,7 +150,7 @@ namespace Strata::UI
 			ImGui::EndDisabled();
 
 			ShowTooltip(tooltip);
-			ItemProbe::Record(id, style.Enabled);
+			ItemProbe::Record(id, style.Enabled, style.Active ? ToColorU32(tint) : 0);
 			return pressed;
 		}
 
@@ -1540,7 +1540,7 @@ namespace Strata::UI
 		if (primary)
 			ImGui::PopStyleColor(4);
 		ImGui::EndDisabled();
-		ItemProbe::Record(id, enabled);
+		ItemProbe::Record(id, enabled, 0, label);
 		return pressed;
 	}
 

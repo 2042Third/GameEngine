@@ -19,6 +19,7 @@ namespace Strata
 {
 
 	class EditorContext;
+	class Scene;
 
 	// What the Inspector says of a Planar Reflection: whether the view draws it and why not, what it costs, and what keeps the
 	// surface under it from showing it.
@@ -42,6 +43,13 @@ namespace Strata
 		std::string DescribeState(const View& view, float maxDistance);
 		// Why its cost is worth a look and what lowers it; empty where it is not.
 		std::string DescribeCost(const View& view, float resolution);
+
+		// The Planar Reflection that shows the room in a mirror's plate: that of its children (lighting.addMirror, addPlanarReflection
+		// with a surface). Null for an entity that draws no mesh or has none.
+		Entity FindOfSurface(Entity surface);
+		// What to say after another one was added to a scene that has more of them than a view draws at once in this quality; empty
+		// while each can be drawn.
+		std::string DescribeTooMany(const Scene& scene, const RendererQualitySettings& quality);
 
 		// The view the person looks at: the active view of the Scene view, else the Game view. Null where neither draws the active
 		// scene (no GPU, both closed).
