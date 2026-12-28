@@ -218,6 +218,8 @@ float3 SampleSpecularLight(float3 relativePosition, float3 normal, ImageLobe lob
 	probes.Weight = 0.0;
 	if (u_ProbeCounts.x > 0u)
 		probes = EvaluateReflectionProbes(relativePosition, normal, lobe.Direction, lobe.Roughness);
+	if (probes.Weight >= 1.0)
+		return probes.Radiance; // Nothing is left for the sky (as in GetIndirectInputs)
 	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction), lobe.Roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
 	return probes.Radiance + sky * (1.0 - probes.Weight);
 }

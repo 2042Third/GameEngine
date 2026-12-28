@@ -406,50 +406,75 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 	TEST_CASE("A probe that covers a surface whole hides a weaker one and the sky, to the bit")
 	{
 		// Where the stronger probe's weight is 1 nothing is left for the others: the shaders read neither the weaker probe nor the
-		// sky there (Include/ReflectionProbes.slang, GetIndirectInputs), and the surface is the same with and without them. Where the
-		// weight is less by however little, both still show (the ball a hair inside the blend band).
+		// sky there (Include/ReflectionProbes.slang, GetIndirectInputs, SampleSpecularLight), and the surface is the same with and without
+		// them. Where the weight is a hair less both still show: on a mirror (their reflections), on a matte ball (their irradiance) and
+		// on a clear coat over black.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
-		const AssetHandle red = AddCapture(assets, glm::vec3(0.8f, 0.1f, 0.0f));
+		const AssetHandle red = AddCapture(assets, glm::vec3(0.8f, 0.0f, 0.0f));
 		const AssetHandle green = AddCapture(assets, glm::vec3(0.0f, 0.8f, 0.0f));
 		const AssetHandle blue = assets.Add(CreateEnvironmentTexture(glm::vec3(0.0f, 0.0f, 0.8f), glm::vec3(0.0f, 0.0f, 0.8f)), "Sky");
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
+		MaterialProperties mirror;
+		mirror.BaseColor = glm::vec4(1.0f);
+		mirror.Metallic = 1.0f;
+		mirror.Roughness = 0.0f;
+		MaterialProperties matte;
+		matte.BaseColor = glm::vec4(1.0f);
+		matte.Roughness = 1.0f;
+		MaterialProperties coated;
+		coated.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+		coated.Roughness = 1.0f;
+		coated.Clearcoat = 1.0f;
 		// The ball's front: 8x8 pixels inside its outline, whose radius is about 7.
 		constexpr uint32_t c_HalfBlock = 4;
-		const auto render = [&](bool others, float blend)
+		const std::pair<const char*, MaterialProperties> surfaces[] = { { "Mirror", mirror }, { "Matte", matte }, { "Coated", coated } };
+		for (const auto& [name, properties] : surfaces)
 		{
-			Scene scene;
-			AddNeutralPostProcess(scene);
-			AddProbe(scene, red, glm::vec3(0.0f), glm::vec3(5.0f), blend, 1);
-			if (others)
+			CAPTURE(name);
+			const AssetHandle material = assets.AddMaterial(properties);
+			const auto render = [&](bool weaker, bool sky, float blend)
 			{
-				AddProbe(scene, green, glm::vec3(0.0f), glm::vec3(20.0f), 0.0f, 0);
-				scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap = blue;
-			}
-			AddMirrorBall(scene, assets, glm::vec3(0.0f));
-			SceneRenderer renderer(ExactSpecification());
-			renderer.SetViewportSize(c_Size, c_Size);
-			RenderToImage(renderer, scene, camera);
-			REQUIRE(renderer.GetStats().ReflectionProbes == (others ? 2u : 1u));
-			REQUIRE(renderer.GetStats().EnvironmentLighting == others);
-			ReadbackImage hdr;
-			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), hdr));
-			std::vector<glm::vec4> block;
-			for (uint32_t y = c_Size / 2 - c_HalfBlock; y < c_Size / 2 + c_HalfBlock; y++)
+				Scene scene;
+				AddNeutralPostProcess(scene);
+				AddProbe(scene, red, glm::vec3(0.0f), glm::vec3(5.0f), blend, 1);
+				if (weaker)
+					AddProbe(scene, green, glm::vec3(0.0f), glm::vec3(20.0f), 0.0f, 0);
+				if (sky)
+					scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap = blue;
+				AddMesh(scene, BuiltinAssets::SphereMesh, material, glm::vec3(0.0f), "Ball");
+				SceneRenderer renderer(ExactSpecification());
+				renderer.SetViewportSize(c_Size, c_Size);
+				RenderToImage(renderer, scene, camera);
+				REQUIRE(renderer.GetStats().ReflectionProbes == (weaker ? 2u : 1u));
+				REQUIRE(renderer.GetStats().EnvironmentLighting == sky);
+				ReadbackImage hdr;
+				REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), hdr));
+				std::vector<glm::vec4> block;
+				for (uint32_t y = c_Size / 2 - c_HalfBlock; y < c_Size / 2 + c_HalfBlock; y++)
+				{
+					for (uint32_t x = c_Size / 2 - c_HalfBlock; x < c_Size / 2 + c_HalfBlock; x++)
+						block.push_back(ReadHalfTexel(hdr, x, y));
+				}
+				return block;
+			};
+			const std::vector<glm::vec4> alone = render(false, false, 0.0f);
+			CHECK(std::all_of(alone.begin(), alone.end(), [](const glm::vec4& texel) { return texel.r > 0.01f && texel.g == 0.0f && texel.b == 0.0f; }));
+			CHECK(render(true, true, 0.0f) == alone);
+			CHECK(render(false, true, 0.0f) == alone);
+			// Blended over 4.64 m the red probe has 0.97 to 0.99 of the ball's front, 4.5 to 4.6 m inside its box, and what is left is the weaker
+			// probe's, or the sky's where there is none.
+			const auto isLit = [&alone](const std::vector<glm::vec4>& block, int channel)
 			{
-				for (uint32_t x = c_Size / 2 - c_HalfBlock; x < c_Size / 2 + c_HalfBlock; x++)
-					block.push_back(ReadHalfTexel(hdr, x, y));
-			}
-			return block;
-		};
-		const std::vector<glm::vec4> alone = render(false, 0.0f);
-		CHECK(std::all_of(alone.begin(), alone.end(), [](const glm::vec4& texel) { return texel.r > 0.1f; }));
-		CHECK(render(true, 0.0f) == alone);
-		// 4.9 m of blend: the ball's front, half a meter from the middle, has 4.5 / 4.9 of the red probe and the rest of the green one.
-		const std::vector<glm::vec4> blended = render(true, 4.9f);
-		CHECK(blended[0].r < 0.97f * alone[0].r);
-		CHECK(blended[0].g > alone[0].g);
+				return std::equal(block.begin(), block.end(), alone.begin(), [channel](const glm::vec4& texel, const glm::vec4& whole)
+				{
+					return texel.r < whole.r && texel.r > 0.95f * whole.r && texel[channel] > 0.002f * whole.r;
+				});
+			};
+			CHECK(isLit(render(true, false, 4.64f), 1));
+			CHECK(isLit(render(false, true, 4.64f), 2));
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
