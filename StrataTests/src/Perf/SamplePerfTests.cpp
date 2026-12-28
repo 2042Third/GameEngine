@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -27,6 +28,7 @@ namespace
 	constexpr const char* c_TourWorkMedian = "PerfGPU.Samples.OpenWorldTour.FrameWorkMedianMs";
 	constexpr const char* c_TourWorkP95 = "PerfGPU.Samples.OpenWorldTour.FrameWorkP95Ms";
 	constexpr const char* c_TourGPUMedian = "PerfGPU.Samples.OpenWorldTour.GPUBusyMedianMs";
+	constexpr const char* c_StartLongestWork = "PerfGPU.Samples.OpenWorldStart.LongestFrameWorkMs";
 
 	// The tour's frames measured: those of its first c_TourWindowMs, from the first frame with a cell of the island loaded
 	// (what comes before is the loading scene's). The game runs as players see it, its frame rate the display's or, where
@@ -331,6 +333,44 @@ TEST_SUITE("PerfGPU.Samples")
 			MESSAGE("Open World tour, ", work.size(), " frames from frame ", start - table->Rows.begin(), ": work median ", workMedian, " ms, 95th percentile ",
 				workP95, " ms; GPU busy median ", gpuMedian, " ms; frame interval median ", Percentile(intervals, 0.5), " ms (the display's)");
 			return Tests::Perf::MetricValues { { c_TourWorkMedian, workMedian }, { c_TourWorkP95, workP95 }, { c_TourGPUMedian, gpuMedian } };
+		});
+	}
+
+	TEST_CASE("The Open World's second start: the longest frame's work")
+	{
+		// The first seconds of a game its player started before: the first start leaves what the graphics driver compiled beside
+		// the saves, so that what is measured does not depend on what the driver has of its own. The longest frame of the main
+		// thread's work after the first one: a pipeline a frame waits for shows here, as does a level that is swapped in late.
+		const std::optional<std::string> game = Platform::GetEnvVar("STRATA_OPEN_WORLD_GAME");
+		REQUIRE_MESSAGE((game && !game->empty()), "STRATA_OPEN_WORLD_GAME names the exported Open World (CTest StrataTests.PerfGPU.Samples)");
+		const std::filesystem::path directory = Tests::CreateTemporaryDirectory("PerfOpenWorldStart");
+		const auto start = [&](const std::filesystem::path& perfLog)
+		{
+			ProcessSpecification process;
+			process.Executable = FileSystem::FromUTF8(*game);
+			process.Arguments = { "--resolution", "1920x1080", "--seconds", "4", "--perf-log", FileSystem::ToUTF8(perfLog), "--save-directory",
+				FileSystem::ToUTF8(directory / "Saves"), "--quality", "high" };
+			const Process::RunResult run = Process::Run(process, std::chrono::minutes(5));
+			INFO("Game output:\n", run.Output);
+			REQUIRE_MESSAGE(run.Started, run.Error);
+			REQUIRE_FALSE(run.TimedOut);
+			REQUIRE(run.ExitCode == 0);
+		};
+		start(directory / "First.csv");
+		REQUIRE(std::filesystem::exists(directory / "Saves" / "Pipelines.cache"));
+		Tests::Perf::CheckBudgetsConfirmed({ c_StartLongestWork }, [&]
+		{
+			const std::filesystem::path perfLog = directory / "Start.csv";
+			start(perfLog);
+			std::string error;
+			const std::optional<Tests::PerfLogTable> table = Tests::ReadPerfLog(perfLog, error);
+			REQUIRE_MESSAGE(table, error);
+			REQUIRE_MESSAGE(table->Rows.size() > 1, "the perf log has no second row");
+			const size_t workColumn = RequireColumn(*table, "WorkMs");
+			const auto longest = std::max_element(table->Rows.begin() + 1, table->Rows.end(),
+				[&](const std::vector<double>& a, const std::vector<double>& b) { return a[workColumn] < b[workColumn]; });
+			MESSAGE("The Open World's second start: the longest work is frame ", longest - table->Rows.begin(), "'s, ", (*longest)[workColumn], " ms");
+			return Tests::Perf::MetricValues { { c_StartLongestWork, (*longest)[workColumn] } };
 		});
 	}
 
