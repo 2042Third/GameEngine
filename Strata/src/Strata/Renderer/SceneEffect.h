@@ -144,7 +144,8 @@ namespace Strata
 		// whose Prepare returned false).
 		virtual void ContributeStats(SceneEffectStats& stats) = 0;
 		// Asks for the pipelines the scene's effects will be simulated and drawn with, while the scene still loads
-		// (SceneRenderer::PreparePipelines): what is left out is compiled by the first frame that needs it, which then shows late.
+		// (SceneRenderer::PreparePipelines, whose requests are PipelineRequests::Purpose::Prepare): what is left out is compiled by
+		// the first frame that needs it, which then shows late.
 		virtual void AddPipelines(const SceneEffectPipelineContext& /*context*/, PipelineRequests& /*pipelines*/) {}
 	};
 

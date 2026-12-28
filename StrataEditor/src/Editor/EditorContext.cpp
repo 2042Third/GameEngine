@@ -964,21 +964,28 @@ namespace Strata
 		return true;
 	}
 
-	std::function<bool(Scene&, SceneWorkBudget&)> EditorContext::GetScenePreparation()
+	std::function<bool(Scene&, SceneWorkBudget&)> EditorContext::GetScenePreparation(bool prefab)
 	{
 		// The viewport draws a scene from its render proxies: built while the scene waits to replace the shown one, so the
 		// frame that swaps it in builds none (a hundred thousand mesh renderers take tens of milliseconds), and compiles none of
 		// the pipelines that draw it. Without a GPU nothing draws them.
 		if (!Renderer::IsInitialized())
 			return {};
-		return [this](Scene& scene, SceneWorkBudget& budget)
+		return [this, prefab](Scene& scene, SceneWorkBudget& budget)
 		{
-			// The renderer is asked in every call, so that it gets ready while the rest of the scene does; its answer counts once
+			// The renderers are asked in every call, so that they get ready while the rest of the scene does; their answer counts once
 			// it is about the whole scene. A view that never drew has none yet.
-			const bool complete = RenderScene::PrepareLoadedScene(scene, budget);
+			bool ready = RenderScene::PrepareLoadedScene(scene, budget);
 			SceneView& view = m_Viewport.GetActiveView();
-			ViewportRenderer* renderer = view.FindRenderer();
-			return (!renderer || renderer->PrepareScene(scene, view.GetSettings())) && complete;
+			const auto prepare = [&](ViewportRenderer* renderer)
+			{
+				ready = (!renderer || renderer->PrepareScene(scene, view.GetSettings(), IsPlaying(), prefab)) && ready;
+			};
+			prepare(view.FindRenderer());
+			// The Game view shows what the running game switches to.
+			if (IsPlaying())
+				prepare(m_Viewport.HasGameRenderer() ? m_Viewport.GetGameRenderer() : nullptr);
+			return ready;
 		};
 	}
 
@@ -1041,6 +1048,9 @@ namespace Strata
 				const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
 				m_AssetManager->WaitForImportProgress(std::max(remaining, std::chrono::milliseconds(0)));
 			}
+			// What it is prepared with compiles on other threads for up to seconds: they get the processor.
+			if (m_SceneLoad && m_SceneLoadStatus.State == SceneLoadState::Preparing)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		return m_SceneLoadStatus.State == SceneLoadState::Ready;
 	}

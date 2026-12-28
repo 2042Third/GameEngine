@@ -97,6 +97,7 @@ namespace Strata
 
 	void ParticleSort::AddPipelines(PipelineRequests& pipelines)
 	{
+		ST_CORE_ASSERT(pipelines.GetPurpose() == PipelineRequests::Purpose::Prepare, "Only prepared: the handles go with this call");
 		Pipelines unused; // The renderer's sort asks for its own
 		static_cast<void>(Add(pipelines, unused)); // What is missing is reported by the sort that needs it
 	}

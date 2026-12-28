@@ -12,6 +12,7 @@
 #include "Strata/Scene/SceneWorkBudget.h"
 
 #include <algorithm>
+#include <thread>
 #include <utility>
 
 namespace Strata
@@ -314,6 +315,9 @@ namespace Strata
 			const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
 			m_AssetManager->WaitForPendingLoads(std::max(left, std::chrono::milliseconds(1)));
 			UpdateSceneLoads();
+			// What it is prepared with compiles on other threads for up to seconds: they get the processor.
+			if (!m_Started && m_SceneLoad && m_SceneLoad->Request.GetState() == SceneLoadState::Preparing)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		return m_Started;
 	}

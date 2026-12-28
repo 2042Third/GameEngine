@@ -560,6 +560,7 @@ namespace Strata::ParticleSimulation
 
 	void Kernels::AddPipelines(PipelineRequests& pipelines)
 	{
+		ST_CORE_ASSERT(pipelines.GetPurpose() == PipelineRequests::Purpose::Prepare, "Only prepared: the handles go with this call");
 		Pipelines unused; // The simulation asks for its own
 		static_cast<void>(Add(pipelines, unused)); // What is missing is reported by the simulation that needs it
 	}

@@ -566,10 +566,11 @@ namespace Strata
 
 	void ParticleRenderer::AddPipelines(const SceneEffectPipelineContext& context, PipelineRequests& pipelines)
 	{
+		ST_CORE_ASSERT(pipelines.GetPurpose() == PipelineRequests::Purpose::Prepare, "Only prepared: the handles go with this call");
 		// Where there is any effect, not only where the scene's entities play one: scripts play them anywhere, and the first
 		// explosion of a level is the worst frame to compile ten pipelines in.
 		const AssetManagerBase* assets = context.EffectScene ? context.EffectScene->GetAssetManager() : nullptr;
-		if (!m_Valid || !assets || assets->GetAllMetadata(AssetType::ParticleSystem).empty())
+		if (!m_Valid || !assets || !assets->HasAssetOfType(AssetType::ParticleSystem))
 			return;
 		ParticleSimulation::Kernels::AddPipelines(pipelines);
 		ParticleSort::AddPipelines(pipelines);

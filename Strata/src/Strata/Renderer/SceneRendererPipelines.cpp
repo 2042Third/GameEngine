@@ -27,8 +27,8 @@
 // The pipelines of a scene's frames, asked for before the frames come (SceneRenderer::PreparePipelines): what a frame would
 // otherwise compile when it first draws something, up to a second and a half for one pipeline where the driver has it nowhere
 // stored. What is asked for follows from what the scene holds and what the quality draws, by the same rules as the frame's
-// (GetFrameFeatures, CompletePipelineKey, the passes' Add functions); the test "A prepared scene's first frames compile nothing"
-// (GPU.SceneRenderer.Pipelines) fails when a frame needs one more.
+// (GetFrameFeatures, CompletePipelineKey, the passes' Add functions); the tests "The first frames of a prepared scene compile
+// nothing" (GPU.SceneRenderer.Pipelines) fail when a frame needs one more.
 
 namespace Strata
 {
@@ -43,37 +43,26 @@ namespace Strata
 			return storage && !storage->empty();
 		}
 
-		// What materials the scene's proxies are drawn with.
-		struct MaterialKinds
-		{
-			bool Opaque = false;
-			bool Masked = false;
-			bool Blended = false;
-			bool Glass = false;
-			bool DoubleSided = false;
-			bool Specialized = false; // Box-projected or rippling (PipelineKey::BoxProjected)
-		};
+	}
 
-		MaterialKinds FindMaterialKinds(const RenderSceneGPU& mirror)
+	SceneRenderer::MaterialKinds SceneRenderer::FindMaterialKinds(const RenderSceneGPU& mirror)
+	{
+		MaterialKinds kinds;
+		for (uint32_t slot = 0; slot < mirror.GetMaterialSlotCount(); slot++)
 		{
-			MaterialKinds kinds;
-			for (uint32_t slot = 0; slot < mirror.GetMaterialSlotCount(); slot++)
-			{
-				const uint32_t flags = mirror.GetMaterialFlags(slot);
-				if ((flags & RenderData::c_CullMaterialAvailable) == 0)
-					continue;
-				const bool transparent = (flags & RenderData::c_CullMaterialTransparent) != 0;
-				const bool glass = (flags & RenderData::c_CullMaterialTransmissive) != 0;
-				kinds.Opaque = kinds.Opaque || !transparent;
-				kinds.Glass = kinds.Glass || glass;
-				kinds.Blended = kinds.Blended || (transparent && !glass);
-				kinds.Masked = kinds.Masked || (flags & RenderData::c_CullMaterialAlphaMask) != 0;
-				kinds.DoubleSided = kinds.DoubleSided || (flags & RenderData::c_CullMaterialDoubleSided) != 0;
-				kinds.Specialized = kinds.Specialized || (flags & RenderData::c_CullMaterialViewSpecialized) != 0;
-			}
-			return kinds;
+			const uint32_t flags = mirror.GetMaterialFlags(slot);
+			if ((flags & RenderData::c_CullMaterialAvailable) == 0)
+				continue;
+			const bool transparent = (flags & RenderData::c_CullMaterialTransparent) != 0;
+			const bool glass = (flags & RenderData::c_CullMaterialTransmissive) != 0;
+			kinds.Opaque = kinds.Opaque || !transparent;
+			kinds.Glass = kinds.Glass || glass;
+			kinds.Blended = kinds.Blended || (transparent && !glass);
+			kinds.Masked = kinds.Masked || (flags & RenderData::c_CullMaterialAlphaMask) != 0;
+			kinds.DoubleSided = kinds.DoubleSided || (flags & RenderData::c_CullMaterialDoubleSided) != 0;
+			kinds.Specialized = kinds.Specialized || (flags & RenderData::c_CullMaterialViewSpecialized) != 0;
 		}
-
+		return kinds;
 	}
 
 	SceneRenderer::FrameFeatures SceneRenderer::GetFrameFeatures(const PostProcessComponent& postProcess, const SceneRenderOptions& options) const
@@ -150,19 +139,18 @@ namespace Strata
 		return info;
 	}
 
-	void SceneRenderer::AddScenePipelines(PipelineRequests& pipelines, const Scene& scene, const RenderScene& renderScene, const RenderSceneGPU& mirror,
+	void SceneRenderer::AddScenePipelines(PipelineRequests& pipelines, const Scene& scene, const RenderScene& renderScene, const RenderSceneGPU& mirror, const MaterialKinds& kinds,
 		const FrameFeatures& features, bool motion, bool sunShadows, bool localShadows)
 	{
 		if (renderScene.GetProxyCapacity() == 0)
 			return;
-		const MaterialKinds kinds = FindMaterialKinds(mirror);
 		PipelineForms forms;
 		forms.AreaLights = renderScene.GetLights().GetTypeCount(RenderData::c_LightRect) > 0;
 		forms.Ripples = mirror.HasRipplingMaterials();
 		// Skinned meshes are drawn with their pose or, until they have one, as they were made. Characters come after the scene did
 		// more often than not, spawned or with a world's cells: they are expected wherever the project has any.
 		const AssetManagerBase* assets = scene.GetAssetManager();
-		const bool skinned = mirror.GetArenaRecords(1) > 0 || (assets && !assets->GetAllMetadata(AssetType::Skeleton).empty());
+		const bool skinned = mirror.GetArenaRecords(1) > 0 || (assets && assets->HasAssetOfType(AssetType::Skeleton));
 		const bool mirrored = renderScene.GetStats().MirroredProxies > 0;
 		// Every state a pass's draws can have, as the GPU's buckets do (PrepareGPUCulling).
 		const auto addPass = [&](PipelineKey key)
@@ -236,7 +224,7 @@ namespace Strata
 		}
 	}
 
-	bool SceneRenderer::PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target, uint32_t maxPending)
+	bool SceneRenderer::PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target)
 	{
 		ST_PROFILE_FUNCTION();
 		RenderScene& renderScene = RenderScene::Get(scene);
@@ -254,29 +242,35 @@ namespace Strata
 		if (motion)
 			AddMotionPipelines(pipelines);
 
+		// Lights that are off, by their entity or their intensity, count as well: what turns one on is the frame that must not wait.
 		// The sun.
 		bool sunShadows = preview;
 		for (auto [entity, light] : scene.GetRegistry().view<DirectionalLightComponent>().each())
-			sunShadows = sunShadows || (light.CastShadows && light.Intensity > 0.0f);
+			sunShadows = sunShadows || light.CastShadows;
 		if (sunShadows)
 		{
 			AddShadowRangePipelines(pipelines);
 			AddScreenShadowPipelines(pipelines);
 		}
 
-		// Point, spot and rect lights.
-		const RenderLights& lights = renderScene.GetLights();
-		const std::span<const RenderData::LightRecord> records = lights.GetRecords();
+		// Point, spot and rect lights, and those of effects, which come and go with them.
+		const AssetManagerBase* assets = scene.GetAssetManager();
+		bool localShadows = options.DrawEffects && assets && assets->HasAssetOfType(AssetType::ParticleSystem);
+		bool softShadows = localShadows;
 		bool areaShadows = false;
-		bool softShadows = false;
-		for (const uint32_t record : lights.GetShadowedRecords())
+		for (auto [entity, light] : scene.GetRegistry().view<RectLightComponent>().each())
+			areaShadows = areaShadows || light.CastShadows;
+		const auto addRound = [&](const auto& light)
 		{
-			const bool area = static_cast<uint32_t>(records[record].DirectionType.w) == RenderData::c_LightRect;
-			areaShadows = areaShadows || area;
-			softShadows = softShadows || (!area && records[record].Source.x > 0.0f);
-		}
+			localShadows = localShadows || light.CastShadows;
+			softShadows = softShadows || (light.CastShadows && light.SourceRadius > 0.0f);
+		};
+		for (auto [entity, light] : scene.GetRegistry().view<PointLightComponent>().each())
+			addRound(light);
+		for (auto [entity, light] : scene.GetRegistry().view<SpotLightComponent>().each())
+			addRound(light);
 		softShadows = softShadows && m_Specification.Quality.LocalShadowSoftness == LocalShadowFilter::LightSize;
-		const bool localShadows = !lights.GetShadowedRecords().empty() && m_Specification.Quality.MaxShadowedLocalLights > 0;
+		localShadows = (localShadows || areaShadows) && m_Specification.Quality.MaxShadowedLocalLights > 0;
 		if (localShadows)
 		{
 			AddLocalShadowClearPipeline(pipelines);
@@ -290,12 +284,12 @@ namespace Strata
 		}
 
 		// The sky and what reflects it.
-		bool sky = preview;
+		bool sky = preview; // Of an environment map or the procedural sky
 		bool atmosphere = false;
 		bool aerial = false;
 		for (auto [entity, light] : scene.GetRegistry().view<SkyLightComponent>().each())
 		{
-			sky = true;
+			sky = sky || light.Source != SkyLightSource::Atmosphere;
 			atmosphere = atmosphere || light.Source == SkyLightSource::Atmosphere;
 			aerial = aerial || (light.Source == SkyLightSource::Atmosphere && light.AerialPerspective && light.AerialPerspectiveScale > 0.0f);
 		}
@@ -306,17 +300,20 @@ namespace Strata
 				static_cast<void>(AddAerialPipeline(pipelines, state)); // What fails is reported by the frame that needs it
 		}
 		if (sky)
-			AddSkyboxPipeline(pipelines, atmosphere);
+			AddSkyboxPipeline(pipelines, false);
+		if (atmosphere)
+			AddSkyboxPipeline(pipelines, true);
 		if (HasComponent<ReflectionProbeComponent>(scene) && m_Specification.MaxReflectionProbes > 0)
 			static_cast<void>(AddReflectionProbePipelines(pipelines));
 		if (features.SpatialReflections || features.TracedReflections)
 			AddSpatialReflectionPipelines(pipelines);
 		if (features.CheckerboardReflections && features.TemporalAntiAliasing)
 			AddScreenReflectionPipelines(pipelines);
-		if (FindMaterialKinds(*mirror).Glass || features.SpatialReflections || features.TracedReflections)
+		const MaterialKinds kinds = FindMaterialKinds(*mirror);
+		if (kinds.Glass || features.SpatialReflections || features.TracedReflections)
 			AddSceneColorPipeline(pipelines);
 
-		AddScenePipelines(pipelines, scene, renderScene, *mirror, features, motion, sunShadows, localShadows);
+		AddScenePipelines(pipelines, scene, renderScene, *mirror, kinds, features, motion, sunShadows, localShadows);
 
 		// Effects are drawn into the HDR image with the depth and the reactive mask, overlays into the output image with the depth.
 		if (options.DrawEffects && !options.ProbeCapture)
@@ -364,7 +361,7 @@ namespace Strata
 			if (target)
 				pipelines.Add(DescribeFullscreenPipeline(m_CopyPixelShader, { m_CopyBindingLayout }), *target);
 		}
-		return pipelines.Prepare(Renderer::GetPipelines(), maxPending);
+		return pipelines.Prepare(Renderer::GetPipelines());
 	}
 
 }

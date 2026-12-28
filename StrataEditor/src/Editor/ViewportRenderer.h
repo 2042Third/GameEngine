@@ -229,9 +229,11 @@ namespace Strata
 		bool Render(EditorContext& context, const glm::uvec2& size, const ViewportView& view, const ViewportSettings& settings, bool overlays,
 			const RendererQualitySettings& quality, const PlacementPreview* placement = nullptr);
 
-		// Has what the view will draw a loaded scene with compiled on workers while the scene waits to be shown, at the quality of the
-		// latest Render: true once it is (SceneRenderer::PreparePipelines).
-		bool PrepareScene(Scene& scene, const ViewportSettings& settings);
+		// Has what the view will draw a loaded scene with compiled on other threads while the scene waits to be shown: true once it is
+		// (SceneRenderer::PreparePipelines). As the latest Render drew (its quality, its camera's kind, its overlays), which a scene
+		// takes over; `playing`: the running game switches to the scene; `prefab`: prefab edit mode will show it. True at once for
+		// a renderer that never rendered.
+		bool PrepareScene(Scene& scene, const ViewportSettings& settings, bool playing, bool prefab);
 
 		// Whether the next Renders draw the scene's planar reflections (on by default). Each takes one more view of the scene and its
 		// memory, so of the Scene view's views only the active one draws them.
@@ -283,6 +285,8 @@ namespace Strata
 		// The cell bounds of the last Render (ViewportSettings::CellBounds).
 		const CellBoundsOverlay& GetCellBounds() const { return m_CellBounds; }
 	private:
+		// The options of a view's frame that decide what it is drawn with, for Render and PrepareScene alike.
+		SceneRenderOptions MakeRenderOptions(const ViewportView& view, const ViewportSettings& settings, bool overlays, bool playing, bool prefab) const;
 		// The world's cell squares around the camera (ViewportSettings::CellBounds): the running game's streamer while it
 		// plays, the editor's world otherwise. Called only while the setting is on.
 		void DrawCellBounds(EditorContext& context, const ViewportView& view);
@@ -314,6 +318,9 @@ namespace Strata
 		bool m_SingleImages = false; // The capture renderer (made without fades): its pictures never blur
 		std::weak_ptr<Scene> m_RenderedScene;
 		ViewportRenderStamp m_RenderStamp;
+		// The latest Render's view (its camera, screen and filters) and whether it had overlays; none before the first.
+		std::optional<ViewportView> m_LastView;
+		bool m_LastOverlays = false;
 		// What an OverlayOnly view renders under the scene's UI: nothing, with neutral post-processing (made on first use).
 		Scope<Scene> m_EmptyScene;
 	};

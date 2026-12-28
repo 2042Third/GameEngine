@@ -12,7 +12,6 @@
 #include "VFX/ParticleRenderFixtures.h"
 #include "Strata/Renderer/BufferReadback.h"
 #include "Strata/Renderer/PipelineCache.h"
-#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
@@ -20,7 +19,6 @@
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
-#include "Strata/Scene/SceneWorkBudget.h"
 #include "Strata/VFX/EffectsSystem.h"
 #include "Strata/VFX/ParticleRenderer.h"
 #include "Strata/VFX/ParticleSceneGPU.h"
@@ -36,7 +34,6 @@
 #include <functional>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -276,24 +273,15 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		Scene loaded;
 		AddNeutralPostProcess(loaded);
 		AddMesh(loaded, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f), "Cube");
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
-		bool ready = false;
-		while (!ready && std::chrono::steady_clock::now() < deadline)
-		{
-			SceneWorkBudget budget = SceneWorkBudget::ForFrame(loaded.GetSettings());
-			const bool complete = RenderScene::PrepareLoadedScene(loaded, budget);
-			ready = renderer->PreparePipelines(loaded, {}, nullptr, 2) && complete;
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-		REQUIRE(ready);
-		const uint32_t waits = pipelines.GetWaitCount();
+		PrepareLoadedScene(loaded, [&] { return renderer->PreparePipelines(loaded, {}, nullptr); });
+		const size_t waits = pipelines.GetWaits().size();
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
 		REQUIRE(renderer->Render(loaded, camera));
 		for (int frame = 0; frame < 6; frame++)
 		{
 			effect.SceneData.OnUpdateRuntime(c_Step);
 			REQUIRE(renderer->Render(effect.SceneData, camera));
-			CHECK_MESSAGE(pipelines.GetWaitCount() == waits, "frame ", frame, " waited for ", pipelines.GetLastWait());
+			CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "frame ", frame, " waited for ", DescribeWaitsSince(waits));
 		}
 		CHECK(RenderUntilDrawn(*renderer, effect.SceneData, camera, 1).DrawnParticles > 0);
 		CHECK(gpu.GetNewErrorCount() == 0);

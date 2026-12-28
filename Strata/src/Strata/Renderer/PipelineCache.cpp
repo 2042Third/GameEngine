@@ -92,10 +92,12 @@ namespace Strata
 
 	void PipelineCache::Clear()
 	{
+		CancelPreparations();
 		for (const GraphicsEntry& entry : m_GraphicsPipelines)
 			entry.Job.Wait();
 		for (const ComputeEntry& entry : m_ComputePipelines)
 			entry.Job.Wait();
+		m_Cancelled = CreateRef<std::atomic<bool>>(false);
 		m_GraphicsPipelines.clear();
 		m_ComputePipelines.clear();
 		m_BindingLayouts.clear();
@@ -166,16 +168,14 @@ namespace Strata
 
 	void PipelineCache::CountWait(const nvrhi::ComputePipelineDesc& desc)
 	{
-		m_Waits++;
-		m_LastWait = desc.CS ? desc.CS->getDesc().debugName : std::string();
+		m_Waits.push_back(desc.CS ? desc.CS->getDesc().debugName : std::string());
 	}
 
 	void PipelineCache::CountWait(const nvrhi::GraphicsPipelineDesc& desc)
 	{
-		m_Waits++;
-		m_LastWait = desc.VS ? desc.VS->getDesc().debugName : std::string();
+		std::string& name = m_Waits.emplace_back(desc.VS ? desc.VS->getDesc().debugName : std::string());
 		if (desc.PS)
-			m_LastWait += " + " + desc.PS->getDesc().debugName;
+			name += " + " + desc.PS->getDesc().debugName;
 	}
 
 	nvrhi::ComputePipelineHandle PipelineCache::GetComputePipeline(const nvrhi::ComputePipelineDesc& desc)
@@ -207,28 +207,29 @@ namespace Strata
 		return pipeline;
 	}
 
-	bool PipelineCache::PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc, uint32_t maxPending)
+	bool PipelineCache::PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc)
 	{
 		m_PrepareRequests++;
-		return StartCompute(desc, maxPending);
+		return StartCompute(desc, JobPriority::Normal);
 	}
 
-	bool PipelineCache::StartCompute(const nvrhi::ComputePipelineDesc& desc, uint32_t maxPending)
+	bool PipelineCache::StartCompute(const nvrhi::ComputePipelineDesc& desc, JobPriority priority)
 	{
 		if (const ComputeEntry* entry = FindCompute(desc))
 			return entry->Job.IsComplete();
-		if (maxPending != c_Unlimited && GetPendingCount() >= maxPending)
-			return false;
 		ComputeEntry entry { desc, CreateRef<nvrhi::ComputePipelineHandle>(), {} };
 		// The job holds copies: the cache's entries move as it grows.
-		entry.Job = JobSystem::Submit([device = m_Device, desc, result = entry.Pipeline]()
+		entry.Job = JobSystem::SubmitCompilation([device = m_Device, desc, result = entry.Pipeline, cancelled = m_Cancelled]()
 		{
+			if (cancelled->load())
+				return;
 			ST_PROFILE_SCOPE("PipelineCache.PrepareCompute");
 			*result = device->createComputePipeline(desc);
-		});
+		}, priority);
 		const bool complete = entry.Job.IsComplete();
 		m_ComputePipelines.push_back(std::move(entry));
 		m_Created.ComputePipelines++;
+		m_HandedOver++;
 		return complete;
 	}
 
@@ -250,7 +251,7 @@ namespace Strata
 			if (!entry->Job.IsComplete())
 			{
 				CountWait(desc);
-				entry->Job.Wait(); // Runs here if no worker started it yet
+				entry->Job.Wait(); // Runs here if no compiler thread started it yet
 			}
 			if (*entry->Pipeline)
 				return *entry->Pipeline;
@@ -271,35 +272,30 @@ namespace Strata
 		return pipeline;
 	}
 
-	bool PipelineCache::PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, uint32_t maxPending)
+	bool PipelineCache::PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo)
 	{
 		m_PrepareRequests++;
-		return StartGraphics(desc, framebufferInfo, maxPending);
+		return StartGraphics(desc, framebufferInfo, JobPriority::Normal);
 	}
 
-	bool PipelineCache::StartGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, uint32_t maxPending)
+	bool PipelineCache::StartGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, JobPriority priority)
 	{
 		if (const GraphicsEntry* entry = FindGraphics(desc, framebufferInfo))
 			return entry->Job.IsComplete();
-		if (maxPending != c_Unlimited && GetPendingCount() >= maxPending)
-			return false;
 		GraphicsEntry entry { desc, framebufferInfo, CreateRef<nvrhi::GraphicsPipelineHandle>(), {} };
 		// The job holds copies: the cache's entries move as it grows.
-		entry.Job = JobSystem::Submit([device = m_Device, desc, framebufferInfo, result = entry.Pipeline]()
+		entry.Job = JobSystem::SubmitCompilation([device = m_Device, desc, framebufferInfo, result = entry.Pipeline, cancelled = m_Cancelled]()
 		{
+			if (cancelled->load())
+				return;
 			ST_PROFILE_SCOPE("PipelineCache.PrepareGraphics");
 			*result = device->createGraphicsPipeline(desc, framebufferInfo);
-		});
+		}, priority);
 		const bool complete = entry.Job.IsComplete();
 		m_GraphicsPipelines.push_back(std::move(entry));
 		m_Created.GraphicsPipelines++;
+		m_HandedOver++;
 		return complete;
-	}
-
-	uint32_t PipelineCache::GetPendingCount() const
-	{
-		const auto isPending = [](const auto& entry) { return !entry.Job.IsComplete(); };
-		return static_cast<uint32_t>(std::ranges::count_if(m_GraphicsPipelines, isPending) + std::ranges::count_if(m_ComputePipelines, isPending));
 	}
 
 	void PipelineRequests::Add(const nvrhi::ComputePipelineDesc& desc, nvrhi::ComputePipelineHandle& outPipeline)
@@ -322,15 +318,15 @@ namespace Strata
 	{
 		ST_PROFILE_FUNCTION();
 		ST_CORE_VERIFY(m_Purpose == Purpose::Create, "These pipelines were asked for to be prepared: there is nowhere to put them");
-		// A single one is compiled here: a worker could only do the same while this thread waits.
+		// A single one is compiled here: another thread could only do the same while this thread waits.
 		if (m_Compute.size() + m_Graphics.size() > 1)
 		{
 			for (const ComputeRequest& request : m_Compute)
-				pipelines.StartCompute(request.Desc, PipelineCache::c_Unlimited);
+				pipelines.StartCompute(request.Desc, JobPriority::High);
 			for (const GraphicsRequest& request : m_Graphics)
-				pipelines.StartGraphics(request.Desc, request.Framebuffer, PipelineCache::c_Unlimited);
+				pipelines.StartGraphics(request.Desc, request.Framebuffer, JobPriority::High);
 		}
-		// What no worker started yet is compiled here, in order, while the workers go through the rest.
+		// What no compiler thread started yet is compiled here, in order, while they go through the rest.
 		bool created = !m_Missing;
 		for (const ComputeRequest& request : m_Compute)
 		{
@@ -347,14 +343,14 @@ namespace Strata
 		return created;
 	}
 
-	bool PipelineRequests::Prepare(PipelineCache& pipelines, uint32_t maxPending) const
+	bool PipelineRequests::Prepare(PipelineCache& pipelines) const
 	{
 		ST_PROFILE_FUNCTION();
 		bool ready = true;
 		for (const ComputeRequest& request : m_Compute)
-			ready = pipelines.PrepareComputePipeline(request.Desc, maxPending) && ready;
+			ready = pipelines.PrepareComputePipeline(request.Desc) && ready;
 		for (const GraphicsRequest& request : m_Graphics)
-			ready = pipelines.PrepareGraphicsPipeline(request.Desc, request.Framebuffer, maxPending) && ready;
+			ready = pipelines.PrepareGraphicsPipeline(request.Desc, request.Framebuffer) && ready;
 		return ready;
 	}
 

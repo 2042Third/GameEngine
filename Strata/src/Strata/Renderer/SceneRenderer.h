@@ -1161,13 +1161,13 @@ namespace Strata
 		// environment changes (and the text renderer's glyph atlases keep their fonts).
 		bool Render(Scene& scene, const SceneCamera& camera, nvrhi::IFramebuffer* target = nullptr, const SceneRenderOptions& options = {});
 
-		// Has the pipelines the frames of `scene` will draw with compiled on workers, at most `maxPending` at a time, and returns true
+		// Has the pipelines the frames of `scene` will draw with compiled on the job system's compiler threads, and returns true
 		// once they are there: called every frame while a loaded scene waits to be shown (after RenderScene::PrepareLoadedScene, whose
 		// copy of the scene says what its materials are; without one there is nothing to go by, and it returns true), so that the
 		// frame that shows it compiles nothing. `target`: the formats of what Render will draw into, null for the output texture.
 		// Draws nothing and changes nothing of the renderer's image. Planar reflections, traced reflections and global illumination
 		// have pipelines of their own that this leaves to them.
-		bool PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target, uint32_t maxPending);
+		bool PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target);
 
 		// RGBA8 UNORM with sRGB-encoded values (display-ready), valid after Render without a target (null until a frame
 		// needed it, see Render).
@@ -1572,6 +1572,17 @@ namespace Strata
 			bool TracedReflections = false;
 			bool CheckerboardReflections = false;
 			bool GlobalIllumination = false;
+		};
+
+		// What materials a scene's proxies are drawn with (PreparePipelines).
+		struct MaterialKinds
+		{
+			bool Opaque = false;
+			bool Masked = false;
+			bool Blended = false;
+			bool Glass = false;
+			bool DoubleSided = false;
+			bool Specialized = false; // Box-projected or rippling (PipelineKey::BoxProjected)
 		};
 
 		struct ShadowLight
@@ -2284,8 +2295,9 @@ namespace Strata
 		FrameFeatures GetFrameFeatures(const PostProcessComponent& postProcess, const SceneRenderOptions& options) const;
 		// The formats GetScenePassFramebuffer's framebuffer has, which need not exist (the scene's passes, not the tools').
 		nvrhi::FramebufferInfo GetScenePassFormats(const PipelineKey& key) const;
+		static MaterialKinds FindMaterialKinds(const RenderSceneGPU& mirror);
 		// Of PreparePipelines: what the scene's submeshes are drawn with.
-		void AddScenePipelines(PipelineRequests& pipelines, const Scene& scene, const RenderScene& renderScene, const RenderSceneGPU& mirror,
+		void AddScenePipelines(PipelineRequests& pipelines, const Scene& scene, const RenderScene& renderScene, const RenderSceneGPU& mirror, const MaterialKinds& kinds,
 			const FrameFeatures& features, bool motion, bool sunShadows, bool localShadows);
 		bool NeedsToolPipelines(const SceneRenderOptions& options) const; // AddToolPipelines'
 		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).

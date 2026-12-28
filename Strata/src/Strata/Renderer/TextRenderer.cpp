@@ -269,6 +269,7 @@ namespace Strata
 
 	void TextRenderer::AddPipelines(const nvrhi::FramebufferInfo& framebufferInfo, PipelineRequests& requests) const
 	{
+		ST_CORE_ASSERT(requests.GetPurpose() == PipelineRequests::Purpose::Prepare, "Only prepared: the handles go with this call");
 		Pipelines pipelines;
 		AddPipelines(framebufferInfo, requests, pipelines);
 	}

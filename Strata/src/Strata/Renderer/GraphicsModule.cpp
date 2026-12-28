@@ -6,6 +6,7 @@
 #include "Strata/Core/Timer.h"
 #include "Strata/Core/Window.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/PipelineCacheFile.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/TextureReadback.h"
@@ -107,6 +108,8 @@ namespace Strata
 		// No frame will render what is still asked for.
 		ProcessBackBufferCaptures(false);
 		FailBackBufferReadbacks("the program is closing");
+		// The job system ends before the renderer does, and first runs what it was given.
+		Renderer::GetPipelines().CancelPreparations();
 		m_Device->WaitForIdle();
 	}
 

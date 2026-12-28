@@ -1,15 +1,12 @@
 #include "stpch.h"
 #include "Strata/Runtime/GameRenderer.h"
 
-#include "Strata/Core/JobSystem.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
-
-#include <algorithm>
 
 namespace Strata
 {
@@ -187,9 +184,7 @@ namespace Strata
 	bool GameRenderer::PrepareScene(Scene& scene)
 	{
 		ApplyQuality();
-		// Half the workers: the others go on loading what the scene uses.
-		const uint32_t maxPending = std::max(JobSystem::GetWorkerThreadCount() / 2, 1u);
-		return m_Renderer->PreparePipelines(scene, {}, m_TargetFormats ? &*m_TargetFormats : nullptr, maxPending);
+		return m_Renderer->PreparePipelines(scene, {}, m_TargetFormats ? &*m_TargetFormats : nullptr);
 	}
 
 	void GameRenderer::UpdateMessage(const Scene& scene, const glm::uvec2& size)
