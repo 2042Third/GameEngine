@@ -2325,7 +2325,12 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(editor.Context().IsGameInputActive());
 		CHECK(Input::GetCursorMode() == CursorMode::Locked);
 		CHECK((io.ConfigFlags & ImGuiConfigFlags_NoMouse) != 0);
-		CHECK(viewport->GetShownMouseHint() == GameViewPanel::c_MouseHint);
+		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse \xC2\xB7 Ctrl+P stops the game");
+		// With Blender's keys another one plays and stops.
+		REQUIRE(editor.Context().GetKeymap().SetPreset(EditorKeymap::c_BlenderPreset));
+		editor.Frames(1);
+		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse \xC2\xB7 F5 stops the game");
+		REQUIRE(editor.Context().GetKeymap().SetPreset(EditorKeymap::c_StrataPreset));
 
 		// Shift+F1 leaves the game view: the cursor and the mouse are the editor's again, and the hint goes.
 		editor.Harness.SetKey(ImGuiMod_Shift, true);

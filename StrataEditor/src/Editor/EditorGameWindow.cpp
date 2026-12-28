@@ -121,7 +121,8 @@ namespace Strata
 
 	std::string EditorGameWindow::DescribeForPeople() const
 	{
-		if (!HasRequests())
+		// Vsync alone changes nothing a person would look for in the editor, and games set it as they start.
+		if (!m_Mode && !m_Width)
 			return {};
 		std::string what;
 		if (m_Mode)
