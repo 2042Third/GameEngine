@@ -372,12 +372,14 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		editor.Frames(1);
 		CHECK(editor.Probe("Inspector.HingeJoint.Live.Held").Text == fmt::format("Held at {:.0f} of 95 degrees by 'Hall South 2'", value));
 		// The gate itself, which a click in the Scene view selects, says it too; the wall it stands against says nothing.
+		const std::string held = "Inspector.RigidBody.Held." + joint.ToString();
 		editor.Select(gate);
-		CHECK(editor.Probe("Inspector.RigidBody.Held").Text.ends_with(" of 95 degrees by 'Hall South 2'"));
-		REQUIRE(editor.Click("Inspector.RigidBody.Held"));
+		CHECK(editor.Probe(held).Text.starts_with("Held at "));
+		CHECK(editor.Probe(held).Text.ends_with(" of 95 degrees by 'Hall South 2'"));
+		REQUIRE(editor.Click(held));
 		editor.Frames(2);
 		CHECK(editor.Context().GetPrimarySelection().GetUUID() == post);
-		CHECK_FALSE(UI::ItemProbe::Find("Inspector.RigidBody.Held").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find(held).has_value());
 		editor.Select(joint);
 
 		// Clicking it leads to what is in the way.
@@ -390,6 +392,43 @@ TEST_SUITE("Editor.UI.Daily.Joints")
 		editor.Run("entity.delete", { { "entities", { UUIDToJson(post) } } });
 		REQUIRE(editor.FramesUntil([]() { return !UI::ItemProbe::Find("Inspector.HingeJoint.Live.Held").has_value(); }));
 		CHECK(measure() == places);
+		editor.Run("play.stop");
+	}
+
+	TEST_CASE("A body two joints hold says of each what holds it, by the joint's name; a wall whose child is a hinge says nothing")
+	{
+		JointEditor editor;
+		// The gate hangs in a post and carries a flap, with both hinges as its children; a second door hangs in a wall, its hinge the wall's child.
+		const UUID post = editor.Create("Post", { 6.6, 1.0, 0.0 }, "Static");
+		const UUID gate = editor.Create("Gate", { 5.0, 1.0, 0.0 }, "Dynamic");
+		const UUID flap = editor.Create("Flap", { 3.95, 1.0, 0.0 }, "Dynamic");
+		const UUID wall = editor.Create("Wall", { 1.6, 1.0, 20.0 }, "Static");
+		const UUID door = editor.Create("Second Door", { 0.0, 1.0, 20.0 }, "Dynamic");
+		const auto hinge = [&editor](const char* name, UUID parent, const nlohmann::json& pivot, UUID a, UUID b)
+		{
+			const nlohmann::json drive = { { "BodyA", UUIDToJson(a) }, { "BodyB", UUIDToJson(b) }, { "UseSpring", true }, { "TargetAngle", 95.0 },
+				{ "SpringStiffness", 1.5 }, { "SpringDamping", 1.0 } };
+			return editor.CreateChild(name, parent, { { "Transform", { { "Translation", pivot } } }, { "HingeJoint", drive } });
+		};
+		const UUID outer = hinge("Outer", gate, { 0.5, 0.0, 0.0 }, post, gate);
+		const UUID inner = hinge("Inner", gate, { -0.5, 0.0, 0.0 }, gate, flap);
+		const UUID lone = hinge("Lone", wall, { -1.1, 0.0, 0.0 }, wall, door);
+		editor.Create("In The Way", { 4.4, 1.0, 1.4 }, nullptr);
+		editor.Create("In The Flap's Way", { 3.4, 1.0, 1.4 }, nullptr);
+		editor.Create("In The Door's Way", { -0.6, 1.0, 21.4 }, nullptr);
+		editor.Run("play.start");
+		const auto key = [](UUID joint) { return "Inspector.RigidBody.Held." + joint.ToString(); };
+		editor.Select(gate);
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(key(outer)).has_value() || UI::ItemProbe::Find(key(inner)).has_value(); }));
+		for (const auto& [joint, name] : { std::pair(outer, "Outer: Held at "), std::pair(inner, "Inner: Held at ") })
+		{
+			if (const std::optional<UI::ItemProbe::Item> held = UI::ItemProbe::Find(key(joint)))
+				CHECK_MESSAGE(held->Text.starts_with(name), held->Text);
+		}
+		// The wall never moves: no joint holds it, though its own hinge is held.
+		REQUIRE(editor.FramesUntil([&]() { return !editor.Run("physics.jointState", { { "entities", { UUIDToJson(lone) } } })["joints"][0]["running"]["heldBy"].is_null(); }));
+		editor.Select(wall);
+		CHECK_FALSE(UI::ItemProbe::Find(key(lone)).has_value());
 		editor.Run("play.stop");
 	}
 
