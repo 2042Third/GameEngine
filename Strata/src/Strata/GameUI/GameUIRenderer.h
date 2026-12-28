@@ -49,6 +49,7 @@ namespace Strata
 		void DrawWorld(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer) override;
 		void Draw(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer) override;
 		bool HasScreenContent(Scene& scene) override;
+		void AddPipelines(const nvrhi::FramebufferInfo& framebuffer, bool jitteredDepth, PipelineRequests& pipelines) override;
 	private:
 		// A run of a canvas's quads drawn in one call: its fonts' scene indices, glyph table bases and atlas textures.
 		struct DrawRun
@@ -109,6 +110,7 @@ namespace Strata
 		void ReleaseResources();
 		// `jitteredDepth`: SceneOverlayFrame::JitteredDepth, the world's depth test is biased (SetJitteredDepthBias).
 		nvrhi::IGraphicsPipeline* GetPipeline(const nvrhi::FramebufferInfo& framebufferInfo, bool world, bool jitteredDepth);
+		nvrhi::GraphicsPipelineDesc DescribePipeline(bool world, bool jitteredDepth) const;
 		nvrhi::IBindingSet* GetBindingSet(const std::array<nvrhi::ITexture*, RenderData::c_MaxBoundAtlases>& atlases);
 	private:
 		std::string m_DebugName;

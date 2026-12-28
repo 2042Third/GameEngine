@@ -1484,6 +1484,17 @@ TEST_SUITE("GPU.SceneRenderer.ReflectionProbes")
 			});
 		}
 		REQUIRE(ready);
+		// A caller that waits for more goes on calling (the renderer's pipelines): it stays ready, and the capture whole.
+		const uint32_t residentLevel = capture->GetResidentLevel();
+		for (uint32_t call = 0; call < 20; call++)
+		{
+			frame([&]
+			{
+				SceneWorkBudget budget = SceneWorkBudget::ForFrame(scene->GetSettings());
+				CHECK(RenderScene::PrepareLoadedScene(*scene, budget));
+			});
+		}
+		CHECK(capture->GetResidentLevel() <= residentLevel);
 		// Whole, unless this machine took longer than the preload waits.
 		const bool inTime = std::chrono::steady_clock::now() - start < ReflectionProbePreload::c_MaxWait;
 		CHECK((capture->GetResidentLevel() == 0 || !inTime));

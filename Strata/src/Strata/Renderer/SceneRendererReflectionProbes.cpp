@@ -127,6 +127,24 @@ namespace Strata
 		std::erase_if(m_ReflectionProbeHolds, [frame](const auto& entry) { return entry.second.Frame + 1 < frame; });
 	}
 
+	bool SceneRenderer::AddReflectionProbePipelines(PipelineRequests& pipelines)
+	{
+		const auto getLayout = [](size_t parameterBytes)
+		{
+			nvrhi::BindingLayoutDesc desc;
+			desc.visibility = nvrhi::ShaderType::Compute;
+			desc.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(0), nvrhi::BindingLayoutItem::Texture_UAV(0), nvrhi::BindingLayoutItem::PushConstants(0, parameterBytes) };
+			return Renderer::GetPipelines().GetBindingLayout(desc);
+		};
+		m_ProbeIrradianceLayout = getLayout(sizeof(RenderData::ProbeIrradianceParameters));
+		m_RoomLightLayout = getLayout(sizeof(RenderData::RoomLightParameters));
+		if (!m_ProbeIrradianceLayout || !m_RoomLightLayout)
+			return false;
+		AddComputePipeline(pipelines, "IBL/ProbeIrradiance.comp", m_ProbeIrradianceLayout, m_ProbeIrradiancePipeline);
+		AddComputePipeline(pipelines, "IBL/RoomLight.comp", m_RoomLightLayout, m_RoomLightPipeline);
+		return true;
+	}
+
 	bool SceneRenderer::EnsureReflectionProbeResources()
 	{
 		const uint32_t slots = std::min(m_Specification.MaxReflectionProbes, RenderData::c_MaxReflectionProbes);
@@ -142,43 +160,12 @@ namespace Strata
 		if (fits(m_ReflectionProbesNext))
 			return true;
 		ReleaseReflectionProbeState(m_ReflectionProbesNext); // Made for another size or slot count: of no use now
-		if (!m_ProbeIrradiancePipeline)
+		if (!m_ProbeIrradiancePipeline || !m_RoomLightPipeline)
 		{
-			nvrhi::BindingLayoutDesc layoutDesc;
-			layoutDesc.visibility = nvrhi::ShaderType::Compute;
-			layoutDesc.bindings = {
-				nvrhi::BindingLayoutItem::Texture_SRV(0),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ProbeIrradianceParameters))
-			};
-			m_ProbeIrradianceLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = Renderer::GetShaderLibrary().Get("IBL/ProbeIrradiance.comp");
-			desc.bindingLayouts = { m_ProbeIrradianceLayout };
-			m_ProbeIrradiancePipeline = desc.CS && m_ProbeIrradianceLayout ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
-			if (!m_ProbeIrradiancePipeline)
+			PipelineRequests pipelines;
+			if (!AddReflectionProbePipelines(pipelines) || !pipelines.Create(Renderer::GetPipelines()))
 			{
-				m_Errors.Report("failed to create the reflection probes' irradiance pipeline; the scene is lit without its probes");
-				return false;
-			}
-		}
-		if (!m_RoomLightPipeline)
-		{
-			nvrhi::BindingLayoutDesc layoutDesc;
-			layoutDesc.visibility = nvrhi::ShaderType::Compute;
-			layoutDesc.bindings = {
-				nvrhi::BindingLayoutItem::Texture_SRV(0),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::RoomLightParameters))
-			};
-			m_RoomLightLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = Renderer::GetShaderLibrary().Get("IBL/RoomLight.comp");
-			desc.bindingLayouts = { m_RoomLightLayout };
-			m_RoomLightPipeline = desc.CS && m_RoomLightLayout ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
-			if (!m_RoomLightPipeline)
-			{
-				m_Errors.Report("failed to create the room probes' light pipeline; the scene is lit without its probes");
+				m_Errors.Report("failed to create the reflection probes' pipelines; the scene is lit without its probes");
 				return false;
 			}
 		}

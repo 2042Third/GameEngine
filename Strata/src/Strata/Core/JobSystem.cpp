@@ -7,7 +7,9 @@
 #include <chrono>
 #include <deque>
 #include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 namespace Strata
 {
@@ -21,7 +23,8 @@ namespace Strata
 		{
 			Workers = 0,
 			IO,
-			Background
+			Background,
+			Compilers
 		};
 
 		// The pool of the thread, for IsWorkerThread, IsBackgroundThread and the work background threads start.
@@ -79,6 +82,18 @@ namespace Strata
 			}
 			job.Condition.notify_all();
 		}
+
+		// The compiler threads at most: each costs the driver's memory while it lives (JobSystem::SubmitCompilation), and a level
+		// that nothing is stored of is there after 2.4 s with eight, 2.6 s with six, 3.0 s with four and 6 s with two (First Person
+		// on the reference machine).
+		constexpr uint32_t c_MaxCompilerThreads = 6;
+		// A pool that starts its threads on demand ends one that found no job for this long. Short, so that the compilers of a game's
+		// renderer are gone before its level needs the memory: with a second, the runtime's peak was 10 to 30 MB higher.
+		constexpr std::chrono::milliseconds c_ThreadIdleTime(100);
+		// Such a pool works with one thread until it was busy for this long. What the driver has stored is there by then, and only what
+		// it has not is worth the memory of the others: a first start takes up to 0.2 s longer for it, and the exported stress game's
+		// peak is about 600 MB instead of 640 (580 with the main thread compiling everything).
+		constexpr std::chrono::milliseconds c_ThreadPatience(100);
 
 		int64_t GetClockNanoseconds(std::chrono::steady_clock::time_point time)
 		{
@@ -165,27 +180,21 @@ namespace Strata
 		class JobPool
 		{
 		public:
-			void Start(uint32_t threadCount, const std::string& namePrefix, PoolKind kind)
+			// `onDemand`: a thread starts when a job finds none waiting, and ends once it found no job for c_ThreadIdleTime. One alone
+			// takes jobs until the pool was busy for c_ThreadPatience.
+			void Start(uint32_t threadCount, const std::string& namePrefix, PoolKind kind, bool onDemand = false)
 			{
 				m_Stopping = false;
+				m_OnDemand = onDemand;
+				m_NamePrefix = namePrefix;
+				m_Kind = kind;
 				// Before the threads start: they write their activity from their first job on.
 				m_Activity = std::make_unique<ThreadActivity[]>(threadCount);
-				m_Threads.reserve(threadCount);
-				for (uint32_t index = 0; index < threadCount; index++)
-				{
-					std::string name = fmt::format("{} {}", namePrefix, index);
-					m_Threads.emplace_back([this, name = std::move(name), kind, index]()
-					{
-						Platform::SetCurrentThreadName(name);
-						// A background thread the system keeps at the normal priority still runs every job: only the frame's share of
-						// the processors suffers while it does, so this is not an error.
-						if (kind == PoolKind::Background && !Platform::SetCurrentThreadPriority(ThreadPriority::BelowNormal))
-							ST_CORE_WARN("{} keeps the normal thread priority: the system refused to lower it", name);
-						t_ThreadPool = kind;
-						t_IsPoolThread = true;
-						ThreadMain(m_Activity[index]);
-					});
-				}
+				m_Threads.resize(threadCount);
+				m_Running.assign(threadCount, false);
+				std::scoped_lock<std::mutex> lock(m_Mutex);
+				for (uint32_t index = 0; index < threadCount && !onDemand; index++)
+					StartThreadLocked(index);
 			}
 
 			void Stop()
@@ -195,8 +204,12 @@ namespace Strata
 					m_Stopping = true;
 				}
 				m_Condition.notify_all();
+				// No thread starts any more (Push), so the threads are this one's to touch.
 				for (std::thread& thread : m_Threads)
-					thread.join();
+				{
+					if (thread.joinable())
+						thread.join();
+				}
 				m_Threads.clear();
 
 				// What another pool's job submitted after the last thread had looked at the queues for the last time: nobody else would
@@ -218,7 +231,11 @@ namespace Strata
 					std::scoped_lock<std::mutex> lock(m_Mutex);
 					if (!m_Stopped)
 					{
+						if (m_RunningJobs == 0 && GetPendingCountLocked() == 0)
+							m_BusySince = std::chrono::steady_clock::now();
 						m_Queues[GetQueueIndex(priority)].push_back(job);
+						if (m_OnDemand && !m_Stopping)
+							StartMissingThreadLocked();
 						m_Condition.notify_one();
 						return;
 					}
@@ -231,12 +248,10 @@ namespace Strata
 			uint64_t GetPendingCount()
 			{
 				std::scoped_lock<std::mutex> lock(m_Mutex);
-				uint64_t count = 0;
-				for (const std::deque<JobRef>& queue : m_Queues)
-					count += queue.size();
-				return count;
+				return GetPendingCountLocked();
 			}
 
+			// Those a pool on demand has at most.
 			uint32_t GetThreadCount() const { return static_cast<uint32_t>(m_Threads.size()); }
 
 			JobPoolStats GetStats(int64_t now)
@@ -266,6 +281,43 @@ namespace Strata
 				return std::min<size_t>(static_cast<size_t>(priority), static_cast<size_t>(JobPriority::Low));
 			}
 
+			uint64_t GetPendingCountLocked() const
+			{
+				uint64_t count = 0;
+				for (const std::deque<JobRef>& queue : m_Queues)
+					count += queue.size();
+				return count;
+			}
+
+			void StartThreadLocked(uint32_t index)
+			{
+				// One that ended has nothing left to do but return.
+				if (m_Threads[index].joinable())
+					m_Threads[index].join();
+				m_Threads[index] = std::thread([this, name = fmt::format("{} {}", m_NamePrefix, index), kind = m_Kind, index]()
+				{
+					Platform::SetCurrentThreadName(name);
+					// A background thread the system keeps at the normal priority still runs every job: only the frame's share of
+					// the processors suffers while it does, so this is not an error.
+					if (kind == PoolKind::Background && !Platform::SetCurrentThreadPriority(ThreadPriority::BelowNormal))
+						ST_CORE_WARN("{} keeps the normal thread priority: the system refused to lower it", name);
+					t_ThreadPool = kind;
+					t_IsPoolThread = true;
+					ThreadMain(index);
+				});
+				m_Running[index] = true;
+			}
+
+			// One more thread when the waiting ones do not suffice for what is queued.
+			void StartMissingThreadLocked()
+			{
+				if (GetPendingCountLocked() <= m_WaitingThreads)
+					return;
+				const auto free = std::find(m_Running.begin(), m_Running.end(), false);
+				if (free != m_Running.end())
+					StartThreadLocked(static_cast<uint32_t>(free - m_Running.begin()));
+			}
+
 			bool PopLocked(JobRef& outJob)
 			{
 				for (std::deque<JobRef>& queue : m_Queues)
@@ -280,43 +332,82 @@ namespace Strata
 				return false;
 			}
 
-			void ThreadMain(ThreadActivity& activity)
+			// Of a pool on demand: waits until the calling thread may take a job, or the pool stops. False when none came for so long
+			// that the thread ends.
+			bool WaitOnDemandLocked(std::unique_lock<std::mutex>& lock)
 			{
+				auto end = std::chrono::steady_clock::now() + c_ThreadIdleTime;
+				while (!m_Stopping)
+				{
+					const auto now = std::chrono::steady_clock::now();
+					if (GetPendingCountLocked() > 0)
+					{
+						const auto helpersStart = m_BusySince + c_ThreadPatience;
+						if (m_RunningJobs == 0 || now >= helpersStart)
+							return true;
+						m_Condition.wait_until(lock, helpersStart);
+						end = std::chrono::steady_clock::now() + c_ThreadIdleTime;
+					}
+					else if (now >= end)
+						return false;
+					else
+						m_Condition.wait_until(lock, end);
+				}
+				return true;
+			}
+
+			void ThreadMain(uint32_t index)
+			{
+				ThreadActivity& activity = m_Activity[index];
+				bool tookJob = false;
 				while (true)
 				{
 					JobRef job;
 					{
 						std::unique_lock<std::mutex> lock(m_Mutex);
-						m_Condition.wait(lock, [this]()
+						if (std::exchange(tookJob, false))
+							m_RunningJobs--;
+						m_WaitingThreads++;
+						bool ends = false;
+						if (m_OnDemand)
+							ends = !WaitOnDemandLocked(lock);
+						else
+							m_Condition.wait(lock, [this]() { return m_Stopping || GetPendingCountLocked() > 0; });
+						m_WaitingThreads--;
+						if (ends)
 						{
-							if (m_Stopping)
-								return true;
-							for (const std::deque<JobRef>& queue : m_Queues)
-							{
-								if (!queue.empty())
-									return true;
-							}
-							return false;
-						});
+							m_Running[index] = false;
+							return;
+						}
 
 						// When stopping, keep draining until every queue is empty.
 						if (!PopLocked(job))
 							return;
+						m_RunningJobs++;
+						tookJob = true;
 					}
 					// A job that a waiting thread ran, or a dropped helper, is only taken off the queue.
-					if (job->Claimed.exchange(true, std::memory_order_acq_rel))
-						continue;
-					activity.BeginJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
-					ExecuteJob(*job);
-					activity.EndJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
+					if (!job->Claimed.exchange(true, std::memory_order_acq_rel))
+					{
+						activity.BeginJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
+						ExecuteJob(*job);
+						activity.EndJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
+					}
 				}
 			}
 		private:
 			std::mutex m_Mutex;
 			std::condition_variable m_Condition;
 			std::deque<JobRef> m_Queues[3];
-			std::vector<std::thread> m_Threads;
+			std::vector<std::thread> m_Threads; // On demand: some of them not started, or ended
+			std::vector<bool> m_Running;        // Indexed like m_Threads: whether the thread takes jobs
 			std::unique_ptr<ThreadActivity[]> m_Activity; // One per thread, indexed like m_Threads
+			std::string m_NamePrefix;
+			PoolKind m_Kind = PoolKind::Workers;
+			std::chrono::steady_clock::time_point m_BusySince; // When the latest job came that found nothing queued or running
+			uint32_t m_RunningJobs = 0; // Taken off the queues and not done
+			uint32_t m_WaitingThreads = 0;
+			bool m_OnDemand = false;
 			bool m_Stopping = false;
 			bool m_Stopped = false;
 		};
@@ -326,6 +417,7 @@ namespace Strata
 			JobPool Workers;
 			JobPool IO;
 			JobPool Background;
+			JobPool Compilers;
 			bool HasIOPool = false;
 		};
 
@@ -431,6 +523,7 @@ namespace Strata
 			workerCount = hardwareThreads > 1 ? hardwareThreads - 1 : 1;
 		const uint32_t backgroundCount = specification.BackgroundThreadCount > 0 ? specification.BackgroundThreadCount
 			: std::min(workerCount, GetDefaultBackgroundThreadCount(hardwareThreads));
+		const uint32_t compilerCount = specification.CompilerThreadCount > 0 ? specification.CompilerThreadCount : GetDefaultCompilerThreadCount(workerCount);
 
 		auto* data = new JobSystemData();
 		data->Workers.Start(workerCount, "Strata Worker", PoolKind::Workers);
@@ -440,9 +533,11 @@ namespace Strata
 			data->HasIOPool = true;
 		}
 		data->Background.Start(backgroundCount, "Strata Background", PoolKind::Background);
+		data->Compilers.Start(compilerCount, "Strata Compiler", PoolKind::Compilers, true);
 		s_Data.store(data);
 
-		ST_CORE_INFO("JobSystem: {} worker threads, {} I/O threads, {} background threads", workerCount, specification.IOThreadCount, backgroundCount);
+		ST_CORE_INFO("JobSystem: {} worker threads, {} I/O threads, {} background threads, up to {} compiler threads", workerCount, specification.IOThreadCount,
+			backgroundCount, compilerCount);
 	}
 
 	void JobSystem::Shutdown()
@@ -456,6 +551,7 @@ namespace Strata
 		if (data->HasIOPool)
 			data->IO.Stop();
 		data->Background.Stop();
+		data->Compilers.Stop();
 		data->Workers.Stop();
 		s_Data.store(nullptr);
 		delete data;
@@ -505,6 +601,18 @@ namespace Strata
 		ReleaseMovedFunction(job);
 		JobPool& pool = data->HasIOPool ? data->IO : data->Workers;
 		pool.Push(state, priority);
+		return JobHandle(std::move(state));
+	}
+
+	JobHandle JobSystem::SubmitCompilation(std::function<void()> job, JobPriority priority)
+	{
+		JobSystemData* data = s_Data.load();
+		if (!data)
+			return RunInline(job);
+
+		JobRef state = MakeJob(std::move(job));
+		ReleaseMovedFunction(job);
+		data->Compilers.Push(state, priority);
 		return JobHandle(std::move(state));
 	}
 
@@ -581,6 +689,11 @@ namespace Strata
 		return std::max(1u, std::max(half, leftToFrames));
 	}
 
+	uint32_t JobSystem::GetDefaultCompilerThreadCount(uint32_t workerThreads)
+	{
+		return std::clamp(workerThreads / 2, 1u, c_MaxCompilerThreads);
+	}
+
 	uint32_t JobSystem::GetWorkerThreadCount()
 	{
 		JobSystemData* data = s_Data.load();
@@ -601,6 +714,12 @@ namespace Strata
 		return data ? data->Background.GetThreadCount() : 0;
 	}
 
+	uint32_t JobSystem::GetCompilerThreadCount()
+	{
+		JobSystemData* data = s_Data.load();
+		return data ? data->Compilers.GetThreadCount() : 0;
+	}
+
 	bool JobSystem::IsWorkerThread()
 	{
 		return t_IsPoolThread && t_ThreadPool == PoolKind::Workers;
@@ -616,7 +735,8 @@ namespace Strata
 		JobSystemData* data = s_Data.load();
 		if (!data)
 			return 0;
-		return data->Workers.GetPendingCount() + (data->HasIOPool ? data->IO.GetPendingCount() : 0) + data->Background.GetPendingCount();
+		return data->Workers.GetPendingCount() + (data->HasIOPool ? data->IO.GetPendingCount() : 0) + data->Background.GetPendingCount()
+			+ data->Compilers.GetPendingCount();
 	}
 
 	JobSystemStats JobSystem::GetStats()

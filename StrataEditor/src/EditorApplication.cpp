@@ -12,6 +12,7 @@
 #include <Strata/Engine/EntryPoint.h>
 #include <Strata/ImGui/ImGuiLayer.h>
 #include <Strata/ImGui/ImGuiModule.h>
+#include <Strata/Network/EditorSession.h>
 #include <Strata/Project/ProjectModule.h>
 #include <Strata/Renderer/GraphicsDevice.h>
 #include <Strata/Renderer/GraphicsModule.h>
@@ -31,10 +32,12 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Strata
@@ -405,8 +408,16 @@ namespace Strata
 		// The modules: the device (offscreen when headless, for captures and thumbnails), sound (mixed without a device when
 		// headless), the UI in a window, the project.
 		if (graphics)
+		{
+			// Kept like the preferences: a private session's with it, and a scripted run (a fixed number of frames) keeps none.
+			std::filesystem::path pipelines;
+			if (const std::optional<std::filesystem::path> session = EditorSession::GetSessionDirectoryOverride())
+				pipelines = *session / "Pipelines.cache";
+			else if (!options.RecentProjectsReadOnly)
+				pipelines = userData / "Pipelines.cache";
 			specification.Modules.push_back(GraphicsModule::Factory({ .RayTracing = !commandLine.HasFlag("--no-ray-tracing"),
-				.ClipDistances = !commandLine.HasFlag("--no-clip-distances") }));
+				.ClipDistances = !commandLine.HasFlag("--no-clip-distances"), .PipelineCachePath = std::move(pipelines) }));
+		}
 		specification.Modules.push_back(AudioModule::Factory({ .NullDevice = specification.Headless }));
 		if (!specification.Headless)
 		{

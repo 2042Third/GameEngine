@@ -767,7 +767,8 @@ it calls the modules' hooks.
   last frame, once the loop ends, while the layers that asked still exist.
 - **Job threads per program.** Each program sets its `JobSystemSpecification`: StrataRuntime runs the default workers,
   2 I/O and 2 background threads (a game's only background work is `Scene::ReleaseInBackground`); the editor and the
-  tests keep the defaults, whose background pool imports and compresses.
+  tests keep the defaults, whose background pool imports and compresses. All have the default's few compiler threads, the
+  only ones that call the graphics driver's compiler besides the main thread (`JobSystem::SubmitCompilation`).
 
 Startup (`Application::Application`): opt the process out of execution-speed power throttling
 (`Platform::DisableExecutionSpeedThrottling`: Windows 11 otherwise runs processes whose windows are in the background or
@@ -791,7 +792,7 @@ The hooks, in the order of the program's frame:
 | `OnUpdate` | dependency | After the layers' `OnUpdate`. Audio: `AdvanceNullDevice` on the null device, `AudioEngine::Update`. |
 | `OnRenderUI` | dependency | ImGui: the `Editor.UI` stage, `ImGuiLayer::Begin`, every layer's `OnImGuiRender`, `Renderer::PrepareBackBuffer`, `End(backBuffer)`. The frame's work time ends after this hook. |
 | `OnEndFrame` | **reverse** | Rendered frames only. Graphics, last because everything depends on it: `PrepareBackBuffer`, back-buffer captures, the `Present` stage, `EndFrame`. |
-| `OnStop` | reverse | Once, when `Run`'s loop ends. Graphics answers outstanding captures with an empty image and waits for the device to idle. |
+| `OnStop` | reverse | Once, when `Run`'s loop ends. Graphics answers outstanding captures with an empty image, drops the pipelines no thread began to compile and waits for the device to idle. |
 | `OnRelease` | reverse | In `~Application`, after the layers are cleared. Project: `AssetManager::SetActive(nullptr)`, `Project::SetActive(nullptr)`. |
 | `OnShutdown` | reverse | After the main-thread queue, `JobSystem::Shutdown` and the queue again. Audio: `AudioEngine::Shutdown`; Graphics: `Renderer::Shutdown`, then the device. |
 
@@ -1148,7 +1149,8 @@ OnRuntimeStop()        OnRuntimeStop in reverse order, systems destroyed in reve
   starts, so the frame the scene starts in builds no body); then `SceneLoadOptions::Prepare`: owners that render the
   scenes they load, the editor with a GPU and `StrataRuntime` with a window (`GameRuntimeOptions::PrepareRenderScenes`),
   build its render proxies so and hold its reflection probes' captures whole (`ReflectionProbePreload`),
-  `RenderScene::PrepareLoadedScene`, see Render scene; `GetPreparedScene` shows the scene
+  `RenderScene::PrepareLoadedScene`, see Render scene, while the renderer that will show it has its pipelines compiled on
+  the job system's compiler threads (`SceneRenderer::PreparePipelines`); `GetPreparedScene` shows the scene
   meanwhile), `Ready` (the share of the stored bytes it
   waits for that `SceneLoadOptions::RequiredProgress` asks for is in: all of it by default; a dependency that fails, or is
   deleted meanwhile, counts as finished, the scene shows a fallback for it; and the scene is prepared), `Failed` (the

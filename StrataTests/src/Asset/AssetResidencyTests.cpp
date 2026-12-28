@@ -140,6 +140,38 @@ TEST_SUITE("Asset.Residency")
 		CHECK_MESSAGE(manager->ValidateResidencyIndex(&error), error);
 	}
 
+	TEST_CASE("Whether a type is registered follows every change of the registry")
+	{
+		ScopedFakeLoader loader;
+		Ref<FakeAssetManager> manager = CreateManager(MakeBudgets(AssetResidencyBudgets::c_Unlimited, AssetResidencyBudgets::c_Unlimited,
+			AssetResidencyBudgets::c_Unlimited));
+		const auto isConsistent = [&manager]
+		{
+			std::string error;
+			const bool consistent = manager->ValidateResidencyIndex(&error);
+			INFO(error);
+			return consistent;
+		};
+		CHECK_FALSE(manager->HasAssetOfType(AssetType::Skeleton));
+		CHECK_FALSE(manager->HasAssetOfType(AssetType::ParticleSystem));
+		const AssetHandle first = manager->Add(0x730001, MakeUsage(1), 0, AssetType::Skeleton);
+		const AssetHandle second = manager->Add(0x730002, MakeUsage(1), 0, AssetType::Skeleton);
+		CHECK(manager->HasAssetOfType(AssetType::Skeleton));
+		CHECK_FALSE(manager->HasAssetOfType(AssetType::ParticleSystem));
+		// Registered again as another type (a file replaced by another kind of one).
+		CHECK(manager->Add(0x730002, MakeUsage(1), 0, AssetType::ParticleSystem) == second);
+		CHECK(manager->HasAssetOfType(AssetType::Skeleton));
+		CHECK(manager->HasAssetOfType(AssetType::ParticleSystem));
+		CHECK(isConsistent());
+		manager->Remove(first);
+		CHECK_FALSE(manager->HasAssetOfType(AssetType::Skeleton));
+		CHECK(manager->HasAssetOfType(AssetType::ParticleSystem));
+		manager->Remove(first); // Not there any more
+		manager->Remove(second);
+		CHECK_FALSE(manager->HasAssetOfType(AssetType::ParticleSystem));
+		CHECK(isConsistent());
+	}
+
 	TEST_CASE("Default budgets come from the graphics device's memory budget")
 	{
 		const AssetResidencyBudgets unlimited = AssetResidencyBudgets::FromDeviceBudget(0);

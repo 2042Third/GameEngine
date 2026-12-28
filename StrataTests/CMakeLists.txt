@@ -639,6 +639,17 @@ if(TARGET StrataEditor)
 		COMMAND StrataEditor --no-automation --frames 30 --windowed --commands "${CMAKE_CURRENT_SOURCE_DIR}/Editor/LauncherCommands.json"
 		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataEditor>")
 	set_tests_properties(StrataEditor.LauncherSmoke PROPERTIES LABELS "gpu")
+	# What the graphics driver compiled is kept with a private session's files, never in the user's.
+	set(STRATA_PIPELINE_SESSION_DIR "${CMAKE_CURRENT_BINARY_DIR}/PipelineSession")
+	add_test(NAME StrataEditor.KeepsPipelinesClean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${STRATA_PIPELINE_SESSION_DIR}")
+	set_tests_properties(StrataEditor.KeepsPipelinesClean PROPERTIES FIXTURES_SETUP StrataEditorKeepsPipelinesClean)
+	add_test(NAME StrataEditor.KeepsPipelines
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=$<TARGET_FILE:StrataEditor>"
+			"-DARGUMENTS=--no-automation|--frames|30|--windowed|--commands|${CMAKE_CURRENT_SOURCE_DIR}/Editor/LauncherCommands.json"
+			"-DEXPECT_PATHS=${STRATA_PIPELINE_SESSION_DIR}/Pipelines.cache"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataEditor.KeepsPipelines PROPERTIES LABELS "gpu" TIMEOUT 120 FIXTURES_REQUIRED StrataEditorKeepsPipelinesClean
+		ENVIRONMENT "STRATA_SESSION_DIR=${STRATA_PIPELINE_SESSION_DIR}")
 
 	# The editor executable carries the strata mark as its icon (StrataEditor.rc.in).
 	if(WIN32)
@@ -982,8 +993,21 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
 			"-DARGUMENTS=--windowed|--resolution|640x360|--frames|30|--save-directory|${CMAKE_CURRENT_BINARY_DIR}/PlayerRayTracing"
 			"-DEXPECT=Graphics quality: Custom (the player's)" "-DREJECT=Ray tracing was not started"
+			"-DREJECT_PATHS=${CMAKE_CURRENT_BINARY_DIR}/PlayerRayTracing/Pipelines.cache"
 			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataRuntime.PlayerRayTracing PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataExportedGame TIMEOUT 60)
+	# What the graphics driver compiled is kept beside the saves for the next start, but by no run of a number of frames (the
+	# one above).
+	set(STRATA_PIPELINE_SAVES_DIR "${CMAKE_CURRENT_BINARY_DIR}/PipelineSaves")
+	add_test(NAME StrataRuntime.KeepsPipelinesClean COMMAND "${CMAKE_COMMAND}" -E rm -rf "${STRATA_PIPELINE_SAVES_DIR}")
+	set_tests_properties(StrataRuntime.KeepsPipelinesClean PROPERTIES FIXTURES_SETUP StrataRuntimeKeepsPipelinesClean)
+	add_test(NAME StrataRuntime.KeepsPipelines
+		COMMAND "${CMAKE_COMMAND}" "-DPROGRAM=${STRATA_EXPORT_TEST_DIR}/Build/SmokeGame${CMAKE_EXECUTABLE_SUFFIX}"
+			"-DARGUMENTS=--windowed|--resolution|640x360|--seconds|1|--save-directory|${STRATA_PIPELINE_SAVES_DIR}"
+			"-DEXPECT_PATHS=${STRATA_PIPELINE_SAVES_DIR}/Pipelines.cache"
+			-P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
+	set_tests_properties(StrataRuntime.KeepsPipelines PROPERTIES LABELS "gpu" TIMEOUT 120
+		FIXTURES_REQUIRED "StrataExportedGame;StrataRuntimeKeepsPipelinesClean")
 	# --no-ray-tracing makes the device as on a graphics card without ray tracing, which its log says. A run that ends by
 	# itself draws the project's quality on every machine, never the one recommended for this one.
 	add_test(NAME StrataRuntime.NoRayTracing

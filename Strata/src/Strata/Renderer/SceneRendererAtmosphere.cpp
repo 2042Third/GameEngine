@@ -46,12 +46,8 @@ namespace Strata
 
 	}
 
-	bool SceneRenderer::EnsureAtmosphereResources()
+	bool SceneRenderer::AddAtmospherePipelines(PipelineRequests& pipelines, AtmosphereState& atmosphere)
 	{
-		if (m_Atmosphere)
-			return true;
-
-		Scope<AtmosphereState> atmosphere = CreateScope<AtmosphereState>();
 		nvrhi::BindingLayoutDesc layoutDesc;
 		layoutDesc.visibility = nvrhi::ShaderType::Compute;
 		layoutDesc.bindings = {
@@ -63,23 +59,25 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AtmospherePassParameters))
 		};
-		atmosphere->Layout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
+		atmosphere.Layout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
+		if (!atmosphere.Layout)
+			return false;
+		AddComputePipeline(pipelines, "IBL/AtmosphereTransmittance.comp", atmosphere.Layout, atmosphere.TransmittancePipeline);
+		AddComputePipeline(pipelines, "IBL/AtmosphereMultipleScattering.comp", atmosphere.Layout, atmosphere.MultipleScatteringPipeline);
+		AddComputePipeline(pipelines, "IBL/AtmosphereSkyView.comp", atmosphere.Layout, atmosphere.SkyViewPipeline);
+		AddComputePipeline(pipelines, "IBL/AtmosphereCube.comp", atmosphere.Layout, atmosphere.CubePipeline);
+		return true;
+	}
 
-		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
-		const auto createPipeline = [&](const char* name)
-		{
-			nvrhi::ShaderHandle shader = shaders.Get(name);
-			if (!shader || !atmosphere->Layout)
-				return nvrhi::ComputePipelineHandle();
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = shader;
-			desc.bindingLayouts = { atmosphere->Layout };
-			return Renderer::GetPipelines().GetComputePipeline(desc);
-		};
-		atmosphere->TransmittancePipeline = createPipeline("IBL/AtmosphereTransmittance.comp");
-		atmosphere->MultipleScatteringPipeline = createPipeline("IBL/AtmosphereMultipleScattering.comp");
-		atmosphere->SkyViewPipeline = createPipeline("IBL/AtmosphereSkyView.comp");
-		atmosphere->CubePipeline = createPipeline("IBL/AtmosphereCube.comp");
+	bool SceneRenderer::EnsureAtmosphereResources()
+	{
+		if (m_Atmosphere)
+			return true;
+
+		Scope<AtmosphereState> atmosphere = CreateScope<AtmosphereState>();
+		PipelineRequests pipelines;
+		if (!AddAtmospherePipelines(pipelines, *atmosphere) || !pipelines.Create(Renderer::GetPipelines()))
+			return false;
 
 		// The sky view's azimuth wraps around; its elevation and the other tables' coordinates stay within their texels.
 		atmosphere->Sampler = m_Device->createSampler(nvrhi::SamplerDesc()
@@ -110,9 +108,7 @@ namespace Strata
 		atmosphere->MultipleScattering = createTable(Atmosphere::c_MultipleScatteringSize, Atmosphere::c_MultipleScatteringSize, "AtmosphereMultipleScattering");
 		atmosphere->SkyView = createTable(Atmosphere::c_SkyViewWidth, Atmosphere::c_SkyViewHeight, "AtmosphereSkyView");
 
-		if (!atmosphere->Layout || !atmosphere->TransmittancePipeline || !atmosphere->MultipleScatteringPipeline || !atmosphere->SkyViewPipeline
-			|| !atmosphere->CubePipeline || !atmosphere->Sampler || !atmosphere->Constants || !atmosphere->Transmittance || !atmosphere->MultipleScattering
-			|| !atmosphere->SkyView)
+		if (!atmosphere->Sampler || !atmosphere->Constants || !atmosphere->Transmittance || !atmosphere->MultipleScattering || !atmosphere->SkyView)
 			return false;
 
 		// Each pass reads the tables computed before it and a black texture where one is still to be written.
@@ -390,11 +386,8 @@ namespace Strata
 		return made;
 	}
 
-	bool SceneRenderer::EnsureAerialResources()
+	bool SceneRenderer::AddAerialPipeline(PipelineRequests& pipelines, AtmosphereState& atmosphere)
 	{
-		AtmosphereState& atmosphere = *m_Atmosphere;
-		if (atmosphere.AerialSet)
-			return true;
 		nvrhi::BindingLayoutDesc layoutDesc;
 		layoutDesc.visibility = nvrhi::ShaderType::Compute;
 		layoutDesc.bindings = {
@@ -407,13 +400,20 @@ namespace Strata
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AerialPerspectiveParameters))
 		};
 		atmosphere.AerialLayout = Renderer::GetPipelines().GetBindingLayout(layoutDesc);
-		nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get("IBL/AtmosphereAerial.comp");
-		if (!atmosphere.AerialLayout || !shader)
+		if (!atmosphere.AerialLayout)
 			return false;
-		nvrhi::ComputePipelineDesc pipelineDesc;
-		pipelineDesc.CS = shader;
-		pipelineDesc.bindingLayouts = { atmosphere.AerialLayout };
-		atmosphere.AerialPipeline = Renderer::GetPipelines().GetComputePipeline(pipelineDesc);
+		AddComputePipeline(pipelines, "IBL/AtmosphereAerial.comp", atmosphere.AerialLayout, atmosphere.AerialPipeline);
+		return true;
+	}
+
+	bool SceneRenderer::EnsureAerialResources()
+	{
+		AtmosphereState& atmosphere = *m_Atmosphere;
+		if (atmosphere.AerialSet)
+			return true;
+		PipelineRequests pipelines;
+		if (!AddAerialPipeline(pipelines, atmosphere) || !pipelines.Create(Renderer::GetPipelines()))
+			return false;
 
 		// Two slabs of slices: the in-scattered light, then the transmittance (512 KiB).
 		nvrhi::TextureDesc desc;
@@ -427,7 +427,7 @@ namespace Strata
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
 		desc.keepInitialState = true;
 		atmosphere.AerialVolume = m_Device->createTexture(desc);
-		if (!atmosphere.AerialPipeline || !atmosphere.AerialVolume)
+		if (!atmosphere.AerialVolume)
 			return false;
 
 		nvrhi::BindingSetDesc setDesc;

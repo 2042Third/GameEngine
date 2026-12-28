@@ -316,6 +316,8 @@ namespace Strata
 		std::optional<AssetMetadata> GetMetadata(AssetHandle handle) const;
 		AssetType GetAssetType(AssetHandle handle) const;
 		std::vector<AssetMetadata> GetAllMetadata(AssetType filter = AssetType::None) const;
+		// Whether any asset of the type is registered, at the same cost with any number of assets (for code that asks every frame).
+		bool HasAssetOfType(AssetType type) const;
 		AssetHandle FindAssetByPath(std::string_view path) const; // Relative path; null when not found
 
 		// Returns the loaded asset, or null while it has never finished loading (requesting the load if needed, or raising
@@ -767,6 +769,8 @@ namespace Strata
 		// entries.
 		void SetStateLocked(AssetEntry& entry, AssetState state);
 		AssetEntry& AddEntryLocked(AssetHandle handle, bool& outInserted);
+		// Every change of an entry's metadata that can change its type.
+		void SetMetadataLocked(AssetEntry& entry, const AssetMetadata& metadata);
 		// Keeps m_Listed in step with what the entry is: listed while it is not unloaded, holds a loaded object or is pinned
 		// (IsListed). Called wherever one of those changes (SetStateLocked, SetLoadedLocked, Pin, Unpin, RemoveEntryLocked).
 		void UpdateListedLocked(const AssetEntry& entry);
@@ -826,6 +830,7 @@ namespace Strata
 		mutable std::mutex m_Mutex;
 		std::unordered_map<AssetHandle, AssetEntry> m_Entries;
 		std::unordered_map<std::string, AssetHandle> m_PathIndex; // Path -> top-level asset handle
+		std::unordered_map<AssetType, uint32_t> m_TypeCounts;     // Per type: its entries (AddEntryLocked, SetMetadataLocked, RemoveEntryLocked)
 		uint64_t m_TotalLoadsCompleted = 0;
 		uint64_t m_GetAssetCalls = 0; // Guarded by m_Mutex
 		std::vector<AssetEntry*> m_TouchedEntries; // TouchLoadedAssets' (guarded by m_Mutex; kept for its capacity)

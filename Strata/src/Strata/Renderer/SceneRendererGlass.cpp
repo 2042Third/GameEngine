@@ -59,13 +59,20 @@ namespace Strata
 		return nvrhi::ComputePipelineDesc().setComputeShader(m_SceneColorShader).addBindingLayout(m_SceneColorLayout);
 	}
 
+	void SceneRenderer::AddSceneColorPipeline(PipelineRequests& pipelines)
+	{
+		CreateSceneColorLayout();
+		pipelines.Add(GetSceneColorDesc(), m_SceneColorPipeline);
+	}
+
 	bool SceneRenderer::EnsureSceneColorResources()
 	{
 		if (!m_SceneColorPipeline)
 		{
-			CreateSceneColorLayout();
-			m_SceneColorPipeline = Renderer::GetPipelines().GetComputePipeline(GetSceneColorDesc());
-			ST_CORE_VERIFY(m_SceneColorPipeline, "SceneRenderer: failed to create the scene-color copy pipeline");
+			PipelineRequests pipelines;
+			AddSceneColorPipeline(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the scene-color copy pipeline");
 		}
 		if (m_SceneColorTexture)
 			return true;

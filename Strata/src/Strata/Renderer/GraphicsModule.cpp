@@ -6,14 +6,18 @@
 #include "Strata/Core/Timer.h"
 #include "Strata/Core/Window.h"
 #include "Strata/Renderer/GraphicsDevice.h"
+#include "Strata/Renderer/PipelineCache.h"
+#include "Strata/Renderer/PipelineCacheFile.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/TextureReadback.h"
+
+#include <utility>
 
 namespace Strata
 {
 
 	GraphicsModule::GraphicsModule(GraphicsModuleSpecification specification)
-		: m_Specification(specification)
+		: m_Specification(std::move(specification))
 	{
 	}
 
@@ -43,11 +47,15 @@ namespace Strata
 		deviceSpecification.EnableValidation = m_Specification.Validation.value_or(false);
 #endif
 
+		deviceSpecification.PipelineCacheData = PipelineCacheFile::Read(m_Specification.PipelineCachePath);
+
 		m_Device = GraphicsDevice::Create(deviceSpecification);
 		bool started = m_Device != nullptr;
 		// A window that cannot present (a test's stand-in) gets a device that renders offscreen, and no swapchain.
 		if (started && m_Window && m_Device->CanPresent())
 			started = m_Device->CreateSwapchain(*m_Window, m_Window->IsVSync());
+		if (started && !m_Specification.PipelineCachePath.empty())
+			m_PipelineCacheSaver = CreateScope<PipelineCacheSaver>(*m_Device, m_Specification.PipelineCachePath);
 		if (started)
 		{
 			RendererSpecification rendererSpecification;
@@ -58,6 +66,7 @@ namespace Strata
 			return true;
 
 		// The device logged why; the person learns what to do about it.
+		m_PipelineCacheSaver.reset();
 		m_Device.reset();
 		m_Window = nullptr;
 		m_StartFailure.Problem = fmt::format("{} cannot start: no usable graphics device was found (it needs Vulkan 1.2 or later).", name);
@@ -90,6 +99,8 @@ namespace Strata
 		StartBackBufferReadbacks(true);
 		ST_PROFILE_STAGE("Present");
 		m_Device->EndFrame();
+		if (m_PipelineCacheSaver)
+			m_PipelineCacheSaver->Update(Time::GetTime());
 	}
 
 	void GraphicsModule::OnStop()
@@ -97,6 +108,8 @@ namespace Strata
 		// No frame will render what is still asked for.
 		ProcessBackBufferCaptures(false);
 		FailBackBufferReadbacks("the program is closing");
+		// The job system ends before the renderer does, and first runs what it was given.
+		Renderer::GetPipelines().CancelPreparations();
 		m_Device->WaitForIdle();
 	}
 
@@ -105,6 +118,9 @@ namespace Strata
 		ProcessBackBufferCaptures(false);
 		FailBackBufferReadbacks("the program is closing");
 		Renderer::Shutdown();
+		if (m_PipelineCacheSaver)
+			m_PipelineCacheSaver->Flush();
+		m_PipelineCacheSaver.reset();
 		m_Device.reset();
 		m_Window = nullptr;
 	}

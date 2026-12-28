@@ -5,9 +5,11 @@
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string>
+#include <vector>
 
 namespace Strata
 {
@@ -36,6 +38,9 @@ namespace Strata
 		// Clip distances where the GPU has them (GraphicsDeviceInfo::SupportsClipDistance). False creates the device as on a GPU
 		// without them (--no-clip-distances): no renderer draws a planar reflection then.
 		bool ClipDistances = true;
+		// What GetPipelineCacheData returned at an earlier start (PipelineCacheFile): pipelines found in it are not compiled again.
+		// Data of another GPU or driver is not used.
+		std::vector<uint8_t> PipelineCacheData;
 	};
 
 	// What kind of device draws, as the driver says.
@@ -241,6 +246,12 @@ namespace Strata
 		// What builds acceleration structures on the device (AccelerationStructures). Null without ray queries
 		// (SupportsRayQuery).
 		virtual Scope<AccelerationStructureBackend> CreateAccelerationStructureBackend() = 0;
+
+		// What the driver compiled since the device was created, with what it was created with, and its size in bytes, which grows
+		// with every pipeline that was not there yet (empty and 0 where the driver gives none). Any thread, also while pipelines are
+		// compiled.
+		virtual std::vector<uint8_t> GetPipelineCacheData() const = 0;
+		virtual size_t GetPipelineCacheSize() const = 0;
 
 		// What the device's frame pacing holds and has counted so far (soak runs: StrataRuntime --perf-log, Tools/Soak.py).
 		virtual GraphicsDeviceCounters GetCounters() const = 0;

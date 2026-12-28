@@ -36,6 +36,7 @@ namespace Strata
 		// evaluation covers that much more than the light's reach on screen each way, the horizontal pass that much more vertically,
 		// so the vertical pass's taps read what the light's pixels need.
 		constexpr int32_t c_AreaShadowMaskMargin = 16;
+		constexpr nvrhi::Format c_ShadowMaskFormat = nvrhi::Format::R8_UNORM; // Of a mask: the light's visibility
 		// The pixels (x, y, width, height) a sphere covers on screen, conservatively: the bounding box of its box's corners
 		// projected, the whole viewport where a corner lies behind the camera's near side.
 		glm::ivec4 GetSphereScissor(const SceneCamera& camera, const glm::mat4& relativeViewProjection, const glm::vec3& relativeCenter, float radius,
@@ -212,7 +213,7 @@ namespace Strata
 			desc.height = m_ViewportSize.y;
 			desc.arraySize = arraySize;
 			desc.dimension = nvrhi::TextureDimension::Texture2DArray;
-			desc.format = nvrhi::Format::R8_UNORM;
+			desc.format = c_ShadowMaskFormat;
 			desc.isRenderTarget = true;
 			desc.debugName = m_Specification.DebugName + ".AreaShadowMasks";
 			desc.initialState = nvrhi::ResourceStates::ShaderResource;
@@ -257,54 +258,10 @@ namespace Strata
 		}
 		if (!m_AreaShadowMaskPipeline)
 		{
-			nvrhi::BindingLayoutDesc layout;
-			layout.visibility = nvrhi::ShaderType::Pixel;
-			layout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(8),           // The local shadows' atlas
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13), // The shadowed lights' views
-				nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
-				nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
-				nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
-				nvrhi::BindingLayoutItem::Texture_SRV(58),          // The atlas's depth ranges
-				nvrhi::BindingLayoutItem::Texture_SRV(60),          // The rect lights' back faces
-				nvrhi::BindingLayoutItem::Sampler(8),               // The filter's gathers of the atlas
-				nvrhi::BindingLayoutItem::Sampler(9),
-				// Slot 1: register b0 belongs to the frame constants.
-				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AreaShadowMaskParameters))
-			};
-			m_AreaShadowMaskLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			nvrhi::BindingLayoutDesc blurLayout;
-			blurLayout.visibility = nvrhi::ShaderType::Pixel;
-			blurLayout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(22),
-				nvrhi::BindingLayoutItem::Texture_SRV(23),
-				nvrhi::BindingLayoutItem::Texture_SRV(24), // The pass's source
-				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowBlurParameters))
-			};
-			m_AreaShadowBlurLayout = Renderer::GetPipelines().GetBindingLayout(blurLayout);
-			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
-			nvrhi::IShader* evaluate = shaders.Get("Effects/AreaScreenShadows.frag");
-			nvrhi::IShader* blur = shaders.Get("Effects/AreaShadowsBlur.frag");
-			ST_CORE_VERIFY(evaluate && blur && m_AreaShadowMaskLayout && m_AreaShadowBlurLayout, "SceneRenderer: the area shadow mask shaders are missing");
-			nvrhi::GraphicsPipelineDesc desc;
-			desc.primType = nvrhi::PrimitiveType::TriangleList;
-			desc.VS = m_FullscreenVertexShader;
-			desc.PS = evaluate;
-			desc.bindingLayouts = { m_AreaShadowMaskLayout };
-			desc.renderState.rasterState.setCullNone();
-			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-			// Into RG8 targets (the scratch targets of either resolution), or a layer of the masks.
-			const nvrhi::FramebufferInfo scratchInfo = nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM);
-			m_AreaShadowMaskPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, scratchInfo);
-			desc.PS = blur;
-			desc.bindingLayouts = { m_AreaShadowBlurLayout };
-			m_AreaShadowBlurPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, scratchInfo);
-			// The vertical pass writes its red (the visibility) into a layer of the masks.
-			m_AreaShadowBlurLayerPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_AreaShadowMaskFramebuffers[0]->getFramebufferInfo());
-			ST_CORE_VERIFY(m_AreaShadowMaskPipeline && m_AreaShadowBlurPipeline && m_AreaShadowBlurLayerPipeline,
-				"SceneRenderer: failed to create the area shadow mask pipelines");
+			PipelineRequests pipelines;
+			AddAreaShadowMaskPipelines(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the area shadow mask pipelines");
 		}
 		for (size_t pass = 0; areaTargets && pass < m_AreaShadowBlurSets.size(); pass++)
 		{
@@ -326,46 +283,103 @@ namespace Strata
 		return true;
 	}
 
+	void SceneRenderer::AddAreaShadowMaskPipelines(PipelineRequests& pipelines)
+	{
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Pixel;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(8),           // The local shadows' atlas
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13), // The shadowed lights' views
+			nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
+			nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
+			nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
+			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The atlas's depth ranges
+			nvrhi::BindingLayoutItem::Texture_SRV(60),          // The rect lights' back faces
+			nvrhi::BindingLayoutItem::Sampler(8),               // The filter's gathers of the atlas
+			nvrhi::BindingLayoutItem::Sampler(9),
+			// Slot 1: register b0 belongs to the frame constants.
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AreaShadowMaskParameters))
+		};
+		m_AreaShadowMaskLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		nvrhi::BindingLayoutDesc blurLayout;
+		blurLayout.visibility = nvrhi::ShaderType::Pixel;
+		blurLayout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(22),
+			nvrhi::BindingLayoutItem::Texture_SRV(23),
+			nvrhi::BindingLayoutItem::Texture_SRV(24), // The pass's source
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenShadowBlurParameters))
+		};
+		m_AreaShadowBlurLayout = Renderer::GetPipelines().GetBindingLayout(blurLayout);
+		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
+		nvrhi::IShader* evaluate = shaders.Get("Effects/AreaScreenShadows.frag");
+		nvrhi::IShader* blur = shaders.Get("Effects/AreaShadowsBlur.frag");
+		ST_CORE_VERIFY(evaluate && blur && m_AreaShadowMaskLayout && m_AreaShadowBlurLayout, "SceneRenderer: the area shadow mask shaders are missing");
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.primType = nvrhi::PrimitiveType::TriangleList;
+		desc.VS = m_FullscreenVertexShader;
+		desc.PS = evaluate;
+		desc.bindingLayouts = { m_AreaShadowMaskLayout };
+		desc.renderState.rasterState.setCullNone();
+		desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
+		// Into RG8 targets (the scratch targets of either resolution), or a layer of the masks.
+		const nvrhi::FramebufferInfo scratchInfo = nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM);
+		pipelines.Add(desc, scratchInfo, m_AreaShadowMaskPipeline);
+		desc.PS = blur;
+		desc.bindingLayouts = { m_AreaShadowBlurLayout };
+		pipelines.Add(desc, scratchInfo, m_AreaShadowBlurPipeline);
+		// The vertical pass writes its red (the visibility) into a layer of the masks.
+		pipelines.Add(desc, nvrhi::FramebufferInfo().addColorFormat(c_ShadowMaskFormat), m_AreaShadowBlurLayerPipeline);
+	}
+
+	void SceneRenderer::AddSoftShadowMaskPipelines(PipelineRequests& pipelines)
+	{
+		// The rect lights' evaluation's bindings without their back faces, with the soft lights' parameters; the upsample's
+		// with the blurred half-resolution mask as well (it evaluates the pixels it cannot take from it).
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Pixel;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(8),           // The local shadows' atlas
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13), // The shadowed lights' views
+			nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
+			nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
+			nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
+			nvrhi::BindingLayoutItem::Texture_SRV(58),          // The atlas's depth ranges
+			nvrhi::BindingLayoutItem::Sampler(8),               // The blocker search's gathers of the atlas
+			nvrhi::BindingLayoutItem::Sampler(9),               // The comparisons of the atlas
+			// Slot 1: register b0 belongs to the frame constants.
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::LocalShadowMaskParameters))
+		};
+		m_SoftShadowMaskLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(24)); // The blurred half-resolution mask
+		m_SoftShadowUpsampleLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
+		nvrhi::IShader* evaluate = shaders.Get("Effects/LocalScreenShadows.frag");
+		nvrhi::IShader* upsample = shaders.Get("Effects/LocalScreenShadowsUpsample.frag");
+		ST_CORE_VERIFY(evaluate && upsample && m_SoftShadowMaskLayout && m_SoftShadowUpsampleLayout, "SceneRenderer: the soft shadow mask shaders are missing");
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.primType = nvrhi::PrimitiveType::TriangleList;
+		desc.VS = m_FullscreenVertexShader;
+		desc.PS = evaluate;
+		desc.bindingLayouts = { m_SoftShadowMaskLayout };
+		desc.renderState.rasterState.setCullNone();
+		desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
+		pipelines.Add(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM), m_SoftShadowMaskPipeline);
+		desc.PS = upsample;
+		desc.bindingLayouts = { m_SoftShadowUpsampleLayout };
+		pipelines.Add(desc, nvrhi::FramebufferInfo().addColorFormat(c_ShadowMaskFormat), m_SoftShadowUpsamplePipeline);
+	}
+
 	bool SceneRenderer::EnsureSoftShadowMaskPipeline()
 	{
 		if (!m_SoftShadowMaskPipeline)
 		{
-			// The rect lights' evaluation's bindings without their back faces, with the soft lights' parameters; the upsample's
-			// with the blurred half-resolution mask as well (it evaluates the pixels it cannot take from it).
-			nvrhi::BindingLayoutDesc layout;
-			layout.visibility = nvrhi::ShaderType::Pixel;
-			layout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(8),           // The local shadows' atlas
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(13), // The shadowed lights' views
-				nvrhi::BindingLayoutItem::Texture_SRV(22),          // The prepass's depth
-				nvrhi::BindingLayoutItem::Texture_SRV(23),          // Its normals
-				nvrhi::BindingLayoutItem::Texture_SRV(33),          // The blue-noise tile
-				nvrhi::BindingLayoutItem::Texture_SRV(58),          // The atlas's depth ranges
-				nvrhi::BindingLayoutItem::Sampler(8),               // The blocker search's gathers of the atlas
-				nvrhi::BindingLayoutItem::Sampler(9),               // The comparisons of the atlas
-				// Slot 1: register b0 belongs to the frame constants.
-				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::LocalShadowMaskParameters))
-			};
-			m_SoftShadowMaskLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(24)); // The blurred half-resolution mask
-			m_SoftShadowUpsampleLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
-			nvrhi::IShader* evaluate = shaders.Get("Effects/LocalScreenShadows.frag");
-			nvrhi::IShader* upsample = shaders.Get("Effects/LocalScreenShadowsUpsample.frag");
-			ST_CORE_VERIFY(evaluate && upsample && m_SoftShadowMaskLayout && m_SoftShadowUpsampleLayout, "SceneRenderer: the soft shadow mask shaders are missing");
-			nvrhi::GraphicsPipelineDesc desc;
-			desc.primType = nvrhi::PrimitiveType::TriangleList;
-			desc.VS = m_FullscreenVertexShader;
-			desc.PS = evaluate;
-			desc.bindingLayouts = { m_SoftShadowMaskLayout };
-			desc.renderState.rasterState.setCullNone();
-			desc.renderState.depthStencilState.setDepthTestEnable(false).setDepthWriteEnable(false);
-			m_SoftShadowMaskPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::RG8_UNORM));
-			desc.PS = upsample;
-			desc.bindingLayouts = { m_SoftShadowUpsampleLayout };
-			m_SoftShadowUpsamplePipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, nvrhi::FramebufferInfo().addColorFormat(nvrhi::Format::R8_UNORM));
-			ST_CORE_VERIFY(m_SoftShadowMaskPipeline && m_SoftShadowUpsamplePipeline, "SceneRenderer: failed to create the soft shadow mask pipelines");
+			PipelineRequests pipelines;
+			AddSoftShadowMaskPipelines(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the soft shadow mask pipelines");
 		}
 		if (!m_SoftShadowHalf[0])
 		{
@@ -618,6 +632,21 @@ namespace Strata
 		}
 	}
 
+	void SceneRenderer::AddLocalShadowRangePipelines(PipelineRequests& pipelines)
+	{
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Compute;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::Texture_SRV(0),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
+			nvrhi::BindingLayoutItem::Texture_UAV(0),
+			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::LocalShadowRangeParameters))
+		};
+		m_LocalShadowRangeLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		AddComputePipeline(pipelines, "Scene/LocalShadowRanges.comp", m_LocalShadowRangeLayout, m_LocalShadowRangePipeline);
+		AddComputePipeline(pipelines, "Scene/LocalShadowRangesDownsample.comp", m_LocalShadowRangeLayout, m_LocalShadowRangeDownsamplePipeline);
+	}
+
 	bool SceneRenderer::EnsureLocalShadowRanges()
 	{
 		// Levels of cells up to an eighth of the largest tile (at least the first three, for 128-texel tiles).
@@ -636,19 +665,10 @@ namespace Strata
 		Renderer::ReleaseDeferred(std::move(released));
 		if (!m_LocalShadowRangePipeline)
 		{
-			nvrhi::BindingLayoutDesc layout;
-			layout.visibility = nvrhi::ShaderType::Compute;
-			layout.bindings = {
-				nvrhi::BindingLayoutItem::Texture_SRV(0),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::LocalShadowRangeParameters))
-			};
-			m_LocalShadowRangeLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			ST_CORE_VERIFY(m_LocalShadowRangeLayout, "SceneRenderer: failed to create the local shadow ranges' layout");
-			m_LocalShadowRangePipeline = CreateComputePipeline("Scene/LocalShadowRanges.comp", m_LocalShadowRangeLayout);
-			m_LocalShadowRangeDownsamplePipeline = CreateComputePipeline("Scene/LocalShadowRangesDownsample.comp", m_LocalShadowRangeLayout);
-			ST_CORE_VERIFY(m_LocalShadowRangePipeline && m_LocalShadowRangeDownsamplePipeline, "SceneRenderer: failed to create the local shadow ranges' pipelines");
+			PipelineRequests pipelines;
+			AddLocalShadowRangePipelines(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the local shadow ranges' pipelines");
 		}
 		// The tiles a frame builds ranges for: those of the rect lights' and the soft point and spot lights' views it draws or clears
 		// (and, for new ranges, those holding content), each a distinct tile of the atlas: at most as many as it holds at the least
@@ -823,7 +843,7 @@ namespace Strata
 		nvrhi::TextureDesc desc;
 		desc.width = size;
 		desc.height = size;
-		desc.format = nvrhi::Format::D32;
+		desc.format = c_LocalShadowFormat;
 		desc.isRenderTarget = true;
 		desc.debugName = m_Specification.DebugName + ".LocalShadowBackAtlas";
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;

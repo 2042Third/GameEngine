@@ -53,6 +53,7 @@ namespace Strata
 	class FontAtlasCache;
 	class Material;
 	class Mesh;
+	class PipelineRequests;
 	class RenderLights;
 	class RenderScene;
 	class RenderSceneGPU;
@@ -1160,6 +1161,14 @@ namespace Strata
 		// environment changes (and the text renderer's glyph atlases keep their fonts).
 		bool Render(Scene& scene, const SceneCamera& camera, nvrhi::IFramebuffer* target = nullptr, const SceneRenderOptions& options = {});
 
+		// Has the pipelines the frames of `scene` will draw with compiled on the job system's compiler threads, and returns true
+		// once they are there: called every frame while a loaded scene waits to be shown (after RenderScene::PrepareLoadedScene, whose
+		// copy of the scene says what its materials are; without one there is nothing to go by, and it returns true), so that the
+		// frame that shows it compiles nothing. `target`: the formats of what Render will draw into, null for the output texture.
+		// Draws nothing and changes nothing of the renderer's image. Planar reflections, traced reflections and global illumination
+		// have pipelines of their own that this leaves to them.
+		bool PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target);
+
 		// RGBA8 UNORM with sRGB-encoded values (display-ready), valid after Render without a target (null until a frame
 		// needed it, see Render).
 		nvrhi::ITexture* GetOutputTexture() const { return m_OutputTexture; }
@@ -1544,6 +1553,38 @@ namespace Strata
 			bool operator==(const PipelineKey&) const = default;
 		};
 
+		// What a frame gives the keys of its draws (CompletePipelineKey): what its scene holds and what its view shows.
+		struct PipelineForms
+		{
+			bool AreaLights = false; // The scene has a rect light
+			bool NearProbes = false; // The field's near probes are in use
+			bool Decals = false;     // Decals are in view
+			bool Clipped = false;    // The frame has a clip plane
+			bool Ripples = false;    // The scene has a rippling material
+		};
+
+		// What the scene's Post Process, the quality and the device ask of every frame, before what a frame can deliver.
+		struct FrameFeatures
+		{
+			bool TemporalAntiAliasing = false;
+			bool MotionBlur = false;
+			bool SpatialReflections = false; // Also what traced reflections show until their rays are ready
+			bool TracedReflections = false;
+			bool CheckerboardReflections = false;
+			bool GlobalIllumination = false;
+		};
+
+		// What materials a scene's proxies are drawn with (PreparePipelines).
+		struct MaterialKinds
+		{
+			bool Opaque = false;
+			bool Masked = false;
+			bool Blended = false;
+			bool Glass = false;
+			bool DoubleSided = false;
+			bool Specialized = false; // Box-projected or rippling (PipelineKey::BoxProjected)
+		};
+
 		struct ShadowLight
 		{
 			bool Enabled = false;
@@ -1883,7 +1924,10 @@ namespace Strata
 		};
 
 		void CreateResources();
-		void CreateIBLResources();
+		// `pipelines` receives what the resources are drawn with (CreateResources), here and in the functions like it.
+		void CreateIBLResources(PipelineRequests& pipelines);
+		// Once the pipelines are there: the environment BRDF, and the empty list of reflection probes.
+		void FillIBLResources();
 		// Recreates the viewport-sized targets; false (targets released, error logged) when they cannot be created. The
 		// output texture is not among them: EnsureOutputTarget creates it once a frame needs it.
 		bool CreateRenderTargets();
@@ -2016,7 +2060,6 @@ namespace Strata
 		// (Effects/ReflectionSpread.comp). Without a color copy. The pipelines are compiled on workers while the scene gets ready (at once
 		// where SceneRendererSpecification::SpreadLightingUpdates is off): true when they are. TraceReflections returns false in a frame
 		// whose structures could not be made after all: it shows the probes and the sky, and the next ones screen-space reflections.
-		bool EnsureReflectionResolvePipeline();
 		bool PrepareTracedReflectionPipelines();
 		bool EnsureTracedReflectionResources();
 		nvrhi::ComputePipelineDesc GetTraceReflectionDesc(size_t form) const;
@@ -2026,6 +2069,7 @@ namespace Strata
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
 		// The surface target and the prepass framebuffer that writes it, with the velocity target or without; made once.
 		bool EnsureSurfaceTarget(bool motion);
+		void LoadSurfaceShaders(); // Of the prepass that writes it
 		// The frame's prepass writes the surface target, for the reflections that read it.
 		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
 		// The traces' binding sets.
@@ -2124,7 +2168,7 @@ namespace Strata
 		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
 		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
 		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
-		void CreateAmbientOcclusionResources();
+		void CreateAmbientOcclusionResources(PipelineRequests& pipelines);
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
 		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
 		nvrhi::BindingSetHandle CreateAmbientOcclusionSet(nvrhi::ITexture* input, nvrhi::ITexture* output);
@@ -2136,7 +2180,7 @@ namespace Strata
 		bool RenderAmbientOcclusion(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Post-processing (SceneRendererPost.cpp). The pipelines and layouts of the exposure, bloom, tone mapping and FXAA,
 		// verified (CreateResources).
-		void CreatePostResources();
+		void CreatePostResources(PipelineRequests& pipelines);
 		// The LDR target and the post passes' bindings and bloom chain for the viewport; false with what failed.
 		bool CreatePostTargets(uint32_t width, uint32_t height, std::string& outFailure);
 		void ReleasePostTargets(std::vector<nvrhi::ResourceHandle>& released);
@@ -2212,8 +2256,22 @@ namespace Strata
 			const void* pushConstants, size_t pushConstantSize, nvrhi::IBindingSet* secondSet = nullptr);
 		// A compute pipeline of the shader library's `shader` with one binding layout (verified: the shader exists).
 		nvrhi::ComputePipelineHandle CreateComputePipeline(const char* shader, nvrhi::IBindingLayout* layout);
+		// The same asked for with others: `outPipeline` is there once the requests are created, which fails without the shader.
+		static void AddComputePipeline(PipelineRequests& pipelines, const char* shader, nvrhi::IBindingLayout* layout, nvrhi::ComputePipelineHandle& outPipeline);
 		// A render target of the viewport's kind (depth or color, in its render state).
 		static nvrhi::TextureHandle CreateRenderTarget(nvrhi::IDevice* device, uint32_t width, uint32_t height, nvrhi::Format format, const std::string& name, bool depth);
+		// The prepass's surfaces: the normal-mapped view-space normal (octahedral), the roughness and the metallic factor.
+		static constexpr nvrhi::Format c_SurfaceFormat = nvrhi::Format::RGBA16_FLOAT;
+		static constexpr nvrhi::Format c_LocalShadowFormat = nvrhi::Format::D32; // Of the point, spot and rect lights' atlas
+		static constexpr nvrhi::Format c_ShadowMapFormat = nvrhi::Format::D32;   // Of the sun's cascades
+		static constexpr nvrhi::Format c_DepthFormat = nvrhi::Format::D32;
+		static constexpr nvrhi::Format c_NormalFormat = nvrhi::Format::RG16_FLOAT;
+		static constexpr nvrhi::Format c_EntityIDFormat = nvrhi::Format::R32_UINT;
+		// Motion vectors in UV units: 11 significant bits keep a motion to about 2^-11 of its length.
+		static constexpr nvrhi::Format c_VelocityFormat = nvrhi::Format::RG16_FLOAT;
+		static constexpr nvrhi::Format c_ReactiveFormat = nvrhi::Format::R8_UNORM; // SceneEffectFrame::TranslucentFramebuffer's mask
+		static constexpr nvrhi::Format c_MorphologicalEdgesFormat = nvrhi::Format::RG8_UNORM;
+		static constexpr nvrhi::Format c_MorphologicalWeightsFormat = nvrhi::Format::RGBA8_UNORM;
 		// The formats of the HDR image (and of the bloom chain and the temporal history) and of the display images.
 		static constexpr nvrhi::Format c_HDRFormat = nvrhi::Format::RGBA16_FLOAT;
 		static constexpr nvrhi::Format c_OutputFormat = nvrhi::Format::RGBA8_UNORM;
@@ -2231,6 +2289,17 @@ namespace Strata
 		// PipelineKey::Ripples of a key that is whole but for it: only where the scene has a rippling material and the pass reads normals.
 		// What makes one key from another asks again: the prepass reads them only with the surface target.
 		bool NeedsRipples(const PipelineKey& key) const;
+		static bool ReadsRipples(const PipelineKey& key);
+		// The key a frame with `forms` draws `key`'s submeshes with: only the forms its pass has.
+		static PipelineKey CompletePipelineKey(PipelineKey key, const PipelineForms& forms);
+		FrameFeatures GetFrameFeatures(const PostProcessComponent& postProcess, const SceneRenderOptions& options) const;
+		// The formats GetScenePassFramebuffer's framebuffer has, which need not exist (the scene's passes, not the tools').
+		nvrhi::FramebufferInfo GetScenePassFormats(const PipelineKey& key) const;
+		static MaterialKinds FindMaterialKinds(const RenderSceneGPU& mirror);
+		// Of PreparePipelines: what the scene's submeshes are drawn with.
+		void AddScenePipelines(PipelineRequests& pipelines, const Scene& scene, const RenderScene& renderScene, const RenderSceneGPU& mirror, const MaterialKinds& kinds,
+			const FrameFeatures& features, bool motion, bool sunShadows, bool localShadows);
+		bool NeedsToolPipelines(const SceneRenderOptions& options) const; // AddToolPipelines'
 		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
 		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
 		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of
@@ -2248,6 +2317,25 @@ namespace Strata
 		// The same with several binding layouts, set 0 first.
 		nvrhi::IGraphicsPipeline* GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache, nvrhi::IShader* pixelShader,
 			const nvrhi::BindingLayoutVector& layouts, const nvrhi::FramebufferInfo& framebufferInfo);
+		nvrhi::GraphicsPipelineDesc DescribeFullscreenPipeline(nvrhi::IShader* pixelShader, const nvrhi::BindingLayoutVector& layouts) const;
+		// The pipelines of the passes that not every scene has, asked for by the first frame with such a pass and before it by what
+		// prepares a scene. Each makes its pass's layouts, which the pipelines are made from; those that return a bool return false
+		// where the device failed to.
+		void AddMotionPipelines(PipelineRequests& pipelines); // And the shaders that write motion vectors
+		void AddShadowRangePipelines(PipelineRequests& pipelines);
+		void AddScreenShadowPipelines(PipelineRequests& pipelines);
+		void AddLocalShadowClearPipeline(PipelineRequests& pipelines);
+		void AddLocalShadowRangePipelines(PipelineRequests& pipelines);
+		void AddAreaShadowMaskPipelines(PipelineRequests& pipelines);
+		void AddSoftShadowMaskPipelines(PipelineRequests& pipelines);
+		void AddSceneColorPipeline(PipelineRequests& pipelines);
+		void AddScreenReflectionPipelines(PipelineRequests& pipelines);  // Checkerboard's
+		void AddSpatialReflectionPipelines(PipelineRequests& pipelines); // Spatial's and SpatialHigh's, with their resolve
+		[[nodiscard]] bool AddReflectionProbePipelines(PipelineRequests& pipelines);
+		[[nodiscard]] static bool AddAtmospherePipelines(PipelineRequests& pipelines, AtmosphereState& atmosphere);
+		[[nodiscard]] static bool AddAerialPipeline(PipelineRequests& pipelines, AtmosphereState& atmosphere);
+		void AddSkyboxPipeline(PipelineRequests& pipelines, bool atmosphere);
+		void AddToolPipelines(PipelineRequests& pipelines); // The grid, the selection's outline, the tints and the debug shapes
 		// Grows a structured (or vertex) buffer to hold elementCount elements (the replaced buffer is released once the GPU
 		// is done with it); false when the allocation failed.
 		enum class BufferKind : uint8_t
@@ -2543,7 +2631,9 @@ namespace Strata
 		// The most draws one indirect call issues (SceneRendererSpecification::MaxDrawsPerIndirectCall and the device).
 		uint32_t GetMaxDrawsPerIndirectCall() const;
 		// The culling pipelines and the buffers of fixed size; leaves the path unavailable (logged) when they fail.
-		void CreateCullResources();
+		void CreateCullResources(PipelineRequests& pipelines);
+		// Once the pipelines are there: gives the path up where the device failed to create something of it.
+		void FinishCullResources();
 		// Lets go of everything CreateCullResources made (the path is unavailable then).
 		void ReleaseCullResources();
 		// The frame's culling inputs: the mesh and material tables, the buckets the frame can have and their draw slots, and
@@ -2670,7 +2760,7 @@ namespace Strata
 		void RunGPUCulling(nvrhi::ICommandList* commandList, bool shadows);
 		// The GPU-driven path's point and spot lights: culls the scene's light records into the light buffer (every light in
 		// view, in record order) and its count (Scene/LightCull.comp, LightCompact.comp), before the light clusters.
-		void CreateLightCullResources();
+		void CreateLightCullResources(PipelineRequests& pipelines);
 		bool EnsureLightCullBindingSets();
 		void RunGPULightCulling(nvrhi::ICommandList* commandList, const SceneCamera& camera);
 		// Writes what changed of the light records' shadow slots (the frame's shadowed lights) into their table.
@@ -2950,6 +3040,7 @@ namespace Strata
 		nvrhi::ComputePipelineHandle m_CubeDownsamplePipeline;
 		nvrhi::ComputePipelineHandle m_IrradiancePipeline;
 		nvrhi::ComputePipelineHandle m_PrefilterPipeline;
+		nvrhi::ComputePipelineHandle m_BRDFLutPipeline; // Until FillIBLResources ran it
 		nvrhi::TextureHandle m_BRDFLut;
 		nvrhi::SamplerHandle m_LinearClampSampler;
 		nvrhi::SamplerHandle m_EquirectSampler;
@@ -3640,6 +3731,7 @@ namespace Strata
 		float m_FieldIntensity = 1.0f;        // The latest frame's ReflectionParams.z
 		bool m_SubmittedWorkDone = false;     // The GPU has finished all this renderer submitted: its destructor need not wait
 		nvrhi::BindingLayoutHandle m_CullBindingLayout;
+		bool m_CullBuffersCreated = false; // CreateCullResources made its buffers of fixed size
 		nvrhi::ComputePipelineHandle m_CullViewPipeline;
 		nvrhi::ComputePipelineHandle m_CullShadowPipeline;
 		// Scene/CullShadowAreaViews.comp: CullShadow.comp that leaves light surfaces out of area lights' views, run instead of
