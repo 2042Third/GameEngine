@@ -1897,7 +1897,7 @@ namespace Strata
 	{
 		if (m_Context.IsPlaying())
 		{
-			ST_WARN("Stop playing before saving: changes made while playing are discarded");
+			NotifyStopToSave();
 			return;
 		}
 		if (!m_Context.GetSceneHandle().IsValid())
@@ -1920,7 +1920,21 @@ namespace Strata
 			ST_WARN("Open or create a project to save scenes");
 			return;
 		}
+		if (m_Context.IsPlaying())
+		{
+			NotifyStopToSave();
+			return;
+		}
 		m_SaveSceneDialog.Request(m_Context, std::move(then));
+	}
+
+	void EditorLayer::NotifyStopToSave()
+	{
+		EditorNotification notification;
+		notification.Level = NotificationLevel::Info;
+		notification.Title = "Stop the game to save the scene";
+		notification.Message = "What changes while the game plays is not kept.";
+		m_Context.GetNotifications().Post(std::move(notification));
 	}
 
 	bool EditorLayer::ShowOpenSceneDialog()

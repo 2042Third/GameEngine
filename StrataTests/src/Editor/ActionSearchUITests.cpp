@@ -482,7 +482,7 @@ TEST_SUITE("Editor.UI.Keymap.Search")
 				for (const std::string& action : actions)
 				{
 					// A system file dialog or a compiler: EditorLayer::HandleShortcuts reads them in every frame, ungated.
-					if (action == KeymapActions::c_OpenScene || action == KeymapActions::c_SaveSceneAs || action == KeymapActions::c_BuildScripts)
+					if (action == KeymapActions::c_OpenScene || action == KeymapActions::c_BuildScripts)
 						continue;
 					INFO(action);
 					KeymapInput::Trigger(action);

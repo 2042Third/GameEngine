@@ -353,6 +353,7 @@ namespace Strata
 		// once the save ended, with whether it succeeded; never when the person gave no name.
 		void SaveScene(std::function<void(bool saved)> then = {});
 		void SaveSceneAs(std::function<void(bool saved)> then = {});
+		void NotifyStopToSave();
 		// The status bar's pill of saves in flight ("Saving 'World1M' 45%"); clicking it opens the Activity panel.
 		void DrawSavingPill();
 		// File > Open Scene...: the file dialog in the project's asset directory, then OpenSceneFile.

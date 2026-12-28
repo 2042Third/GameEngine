@@ -27,6 +27,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // No silent data loss: every command that replaces the edited scene refuses to discard its unsaved changes unless told to
@@ -151,6 +152,18 @@ namespace
 	{
 		parameters["force"] = true;
 		return parameters;
+	}
+
+	// Ctrl+Shift+S: Save Scene As.
+	void AskForName(Tests::HarnessEditor& editor)
+	{
+		for (const bool down : { true, false })
+		{
+			editor.Harness.SetKey(ImGuiMod_Ctrl, down);
+			editor.Harness.SetKey(ImGuiMod_Shift, down);
+			editor.Harness.SetKey(ImGuiKey_S, down);
+			editor.Frames(1);
+		}
 	}
 
 	// Recovery files of a project marked discarded for a scene (SceneRecovery).
@@ -314,7 +327,7 @@ TEST_SUITE("Editor.DataSafety")
 		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name").has_value());
 		CHECK_FALSE(editor.Context().GetSceneHandle().IsValid());
 
-		// The name has the keyboard: typing replaces it, and names no file can have are refused with the reason.
+		// Names no file can have are refused with the reason.
 		openFileMenu("Menu.File.SaveScene");
 		REQUIRE(editor.ReplaceText("SaveScene.Name", "My/Level"));
 		editor.Frames(2);
@@ -344,6 +357,159 @@ TEST_SUITE("Editor.DataSafety")
 		REQUIRE(editor.Click("SaveScene.Save"));
 		REQUIRE(editor.FramesUntil([&editor]() { return editor.Context().GetEditScene()->GetEntityCount() == 0; }));
 		CHECK(FileSystem::IsRegularFile(scenes / "Another.stscene"));
+	}
+
+	TEST_CASE("Cancel in Save Scene As drops what the unsaved changes question was asked for, and keeps the changes")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveCancel"));
+		editor.Frames(2);
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		editor.Run("entity.create", { { "name", "Kept" } });
+		REQUIRE(editor.Click("Menu.File"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("Menu.File.NewEmptyScene"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("UnsavedChanges.Save"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("SaveScene.Cancel").has_value(); }));
+		editor.Frames(2);
+		REQUIRE(editor.Click("SaveScene.Cancel"));
+		editor.Frames(5);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		CHECK_FALSE(UI::ItemProbe::Find("UnsavedChanges.Save").has_value());
+		CHECK(editor.Context().GetEditScene()->FindEntityByName("Kept"));
+		CHECK(editor.Context().IsSceneModified());
+		CHECK_FALSE(editor.Context().GetSceneHandle().IsValid());
+		// Saved later, the scene is saved and nothing else: New Empty Scene was dropped for good.
+		editor.Run("scene.saveAs", { { "path", "Scenes/Later.stscene" } });
+		editor.Frames(5);
+		CHECK(editor.Context().GetEditScene()->FindEntityByName("Kept"));
+	}
+
+	TEST_CASE("Save Scene As closes, saving nothing, when an agent opens another scene or starts the game under it")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveOther"));
+		editor.Frames(2);
+		const auto open = [&editor]()
+		{
+			AskForName(editor);
+			editor.Frames(3);
+			REQUIRE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		};
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		open();
+		REQUIRE(editor.ReplaceText("SaveScene.Name", "Typed for the other scene"));
+		editor.RunToCompletion("scene.new", { { "force", true }, { "name", "Another" } });
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		CHECK_FALSE(editor.Context().GetSceneHandle().IsValid());
+
+		open();
+		editor.Run("play.start", { { "build", false } });
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		// Asked for while the game plays, it says what to do instead of nothing.
+		editor.Context().GetNotifications().Clear();
+		AskForName(editor);
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		REQUIRE(editor.Context().GetNotifications().GetActive().size() == 1);
+		CHECK(editor.Context().GetNotifications().GetActive().front().Title == "Stop the game to save the scene");
+		editor.Run("play.stop");
+	}
+
+	TEST_CASE("Save Scene As offers a free name beside the scene it copies, and the project's folders")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveCopy"));
+		editor.Frames(2);
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		editor.Run("scene.saveAs", { { "path", "Levels/Deep/Cave.stscene" } });
+		const auto open = [&editor]()
+		{
+			AskForName(editor);
+			editor.Frames(3);
+		};
+		const auto textOf = [](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			return item ? item->Text : std::string("<not drawn>");
+		};
+		open();
+		CHECK(textOf("SaveScene.Name") == "Cave 2");
+		CHECK(textOf("SaveScene.Folder") == "Assets/Levels/Deep");
+		REQUIRE(editor.Click("SaveScene.Save"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && editor.Context().GetEditScene()->GetName() == "Cave 2"; }));
+		const std::filesystem::path assets = editor.Context().GetProject()->GetAssetDirectory();
+		CHECK(FileSystem::IsRegularFile(assets / "Levels" / "Deep" / "Cave.stscene"));
+		CHECK(FileSystem::IsRegularFile(assets / "Levels" / "Deep" / "Cave 2.stscene"));
+
+		// The list puts the folders with scenes first; Escape closes it, and only then the dialog.
+		open();
+		CHECK(textOf("SaveScene.Name") == "Cave 3");
+		const auto escape = [&editor]()
+		{
+			editor.Harness.SetKey(ImGuiKey_Escape, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Escape, false);
+			editor.Frames(2);
+		};
+		REQUIRE(editor.Click("SaveScene.Folder"));
+		editor.Frames(2);
+		REQUIRE(UI::ItemProbe::Find("SaveScene.Folder.Scenes"));
+		REQUIRE(UI::ItemProbe::Find("SaveScene.Folder.Levels/Deep"));
+		REQUIRE(UI::ItemProbe::Find("SaveScene.Folder.Animations"));
+		CHECK(UI::ItemProbe::Find("SaveScene.Folder.Levels/Deep")->Min.y < UI::ItemProbe::Find("SaveScene.Folder.Animations")->Min.y);
+		escape();
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Folder.Scenes"));
+		REQUIRE(UI::ItemProbe::Find("SaveScene.Name"));
+		REQUIRE(editor.Click("SaveScene.Folder"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("SaveScene.Folder.Scenes"));
+		editor.Frames(2);
+		CHECK(textOf("SaveScene.Caption") == "Saves the scene as Assets/Scenes/Cave 3.stscene.");
+		escape();
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name"));
+		CHECK_FALSE(FileSystem::Exists(assets / "Scenes" / "Cave 3.stscene"));
+	}
+
+	TEST_CASE("Save Scene As is typed into at once, and Enter saves or gives the name back to be typed anew")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveKeys"));
+		editor.Frames(2);
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		editor.Run("scene.saveAs", { { "path", "Scenes/Taken.stscene" } });
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		const auto enter = [&editor]()
+		{
+			editor.Harness.SetKey(ImGuiKey_Enter, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(ImGuiKey_Enter, false);
+			editor.Frames(3);
+		};
+		// No click: the field has the keyboard and its text is selected.
+		AskForName(editor);
+		editor.Frames(3);
+		for (const auto& [name, reason] : { std::pair("Taken", "There is a 'Taken' in Assets/Scenes already"), std::pair("nul", "Windows keeps the name 'nul' for a device"),
+			std::pair("COM1.old", "Windows keeps the name 'COM1.old' for a device"), std::pair("a:b", "A name cannot hold") })
+		{
+			CAPTURE(std::string(name));
+			editor.Harness.TypeText(name);
+			editor.Frames(1);
+			enter();
+			REQUIRE(UI::ItemProbe::Find("SaveScene.Name"));
+			CHECK(UI::ItemProbe::Find("SaveScene.Name")->Text == name);
+			CHECK_MESSAGE(UI::ItemProbe::Find("SaveScene.Caption")->Text.find(reason) == 0, UI::ItemProbe::Find("SaveScene.Caption")->Text);
+			CHECK_FALSE(editor.Context().GetSceneHandle().IsValid());
+		}
+		editor.Harness.TypeText("Free");
+		editor.Frames(1);
+		enter();
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && editor.Context().GetEditScene()->GetName() == "Free"; }));
+		CHECK(FileSystem::IsRegularFile(editor.Context().GetProject()->GetAssetDirectory() / "Scenes" / "Free.stscene"));
+		// Agents are told the same.
+		const EditorCommandResult device = Tests::CompleteCommand(editor.Context(), editor.Layer->GetCommands().Execute(editor.Context(), "scene.saveAs", { { "path", "Scenes/aux.stscene" } }));
+		CHECK_FALSE(device.Success);
+		CHECK_MESSAGE(device.Error.find("keeps the name 'aux.stscene' for a device") != std::string::npos, device.Error);
 	}
 
 	TEST_CASE("Closing the project after a failed project file write asks about it, and Retry writes it first")

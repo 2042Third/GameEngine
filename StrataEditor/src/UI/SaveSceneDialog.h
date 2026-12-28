@@ -2,6 +2,7 @@
 
 #include <Strata/Scene/Scene.h>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -29,7 +30,7 @@ namespace Strata
 		static constexpr const char* c_DefaultFolder = "Scenes";
 	private:
 		// The path the fields say, relative to the asset directory; the reason they say none in `problem`.
-		std::string GetPath(const EditorContext& context, std::string& problem) const;
+		std::string GetPath(const EditorContext& context, std::string& problem);
 		void DrawFolder(float width);
 		void Close();
 	private:
@@ -39,6 +40,13 @@ namespace Strata
 		std::string m_Name;
 		std::string m_Folder;   // Relative, empty for the asset directory itself
 		std::vector<std::string> m_Folders;
+		bool m_FocusName = false;  // The name takes the keyboard in the next frame
+		bool m_SelectName = false; // Its text is selected once it has it
+		bool m_ListOpen = false;   // The folders' list was open in the last frame
+		// Whether m_CheckedPath had a file when the assets were at m_CheckedVersion (EditorAssetManager::GetChangeVersion).
+		std::string m_CheckedPath;
+		uint64_t m_CheckedVersion = 0;
+		bool m_Taken = false;
 		std::function<void(bool saved)> m_Then;
 	};
 
