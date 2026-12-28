@@ -2,6 +2,7 @@
 #include "Strata/VFX/ParticleSimulation.h"
 
 #include "Strata/Core/Log.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/VFX/ParticleWorld.h"
@@ -37,16 +38,6 @@ namespace Strata::ParticleSimulation
 		{
 			for (uint64_t chunk = first; chunk < count; chunk += c_GroupSize)
 				work.push_back(make(static_cast<uint32_t>(chunk)));
-		}
-
-		nvrhi::ComputePipelineHandle MakePipeline(nvrhi::IDevice* device, nvrhi::IBindingLayout* layout, const char* shader)
-		{
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = Renderer::GetShaderLibrary().Get(shader);
-			if (!desc.CS)
-				return nullptr;
-			desc.bindingLayouts = { layout };
-			return device->createComputePipeline(desc);
 		}
 
 	}
@@ -533,7 +524,7 @@ namespace Strata::ParticleSimulation
 		return glm::uvec2(c_GroupsPerRow, (groups + c_GroupsPerRow - 1) / c_GroupsPerRow);
 	}
 
-	Kernels::Kernels(nvrhi::IDevice* device)
+	bool Kernels::Add(PipelineRequests& requests, Pipelines& outPipelines)
 	{
 		nvrhi::BindingLayoutDesc layout;
 		layout.visibility = nvrhi::ShaderType::Compute;
@@ -542,21 +533,41 @@ namespace Strata::ParticleSimulation
 		for (uint32_t slot = 0; slot <= 2; slot++)
 			layout.bindings.push_back(nvrhi::BindingLayoutItem::StructuredBuffer_UAV(slot));
 		layout.bindings.push_back(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(SimulationConstants)));
-		m_Layout = device->createBindingLayout(layout);
-		if (!m_Layout)
+		outPipelines.Layout = Renderer::GetPipelines().GetBindingLayout(layout);
+		if (!outPipelines.Layout)
+			return false;
+		bool complete = true;
+		const auto add = [&](const char* shader, nvrhi::ComputePipelineHandle& outPipeline)
 		{
-			ST_CORE_ERROR("Particles: the simulation's binding layout could not be made");
-			return;
-		}
-		m_Clear = MakePipeline(device, m_Layout, "VFX/Clear.comp");
-		m_Update = MakePipeline(device, m_Layout, "VFX/Update.comp");
-		m_Spawn = MakePipeline(device, m_Layout, "VFX/Spawn.comp");
-		m_EventsCount = MakePipeline(device, m_Layout, "VFX/EventsCount.comp");
-		m_EventsSpawn = MakePipeline(device, m_Layout, "VFX/Events.comp");
-		m_EventsAdvance = MakePipeline(device, m_Layout, "VFX/EventsAdvance.comp");
-		m_ScanBlock = MakePipeline(device, m_Layout, "VFX/Scan.comp");
-		m_ScanAdd = MakePipeline(device, m_Layout, "VFX/ScanAdd.comp");
-		m_Valid = m_Clear && m_Update && m_Spawn && m_EventsCount && m_EventsSpawn && m_EventsAdvance && m_ScanBlock && m_ScanAdd;
+			nvrhi::ComputePipelineDesc desc;
+			desc.CS = Renderer::GetShaderLibrary().Get(shader);
+			desc.bindingLayouts = { outPipelines.Layout };
+			if (desc.CS)
+				requests.Add(desc, outPipeline);
+			else
+				complete = false;
+		};
+		add("VFX/Clear.comp", outPipelines.Clear);
+		add("VFX/Update.comp", outPipelines.Update);
+		add("VFX/Spawn.comp", outPipelines.Spawn);
+		add("VFX/EventsCount.comp", outPipelines.EventsCount);
+		add("VFX/Events.comp", outPipelines.EventsSpawn);
+		add("VFX/EventsAdvance.comp", outPipelines.EventsAdvance);
+		add("VFX/Scan.comp", outPipelines.ScanBlock);
+		add("VFX/ScanAdd.comp", outPipelines.ScanAdd);
+		return complete;
+	}
+
+	void Kernels::AddPipelines(PipelineRequests& pipelines)
+	{
+		Pipelines unused; // The simulation asks for its own
+		static_cast<void>(Add(pipelines, unused)); // What is missing is reported by the simulation that needs it
+	}
+
+	Kernels::Kernels()
+	{
+		PipelineRequests requests;
+		m_Valid = Add(requests, m_Pipelines) && requests.Create(Renderer::GetPipelines());
 		if (!m_Valid)
 			ST_CORE_ERROR("Particles: the simulation's kernels could not be made; effects show no particles");
 	}

@@ -92,6 +92,10 @@ namespace Strata
 			// they start, so the frame that shows one does not build them all.
 			const bool renders = Application::Get().GetWindow() && Renderer::IsInitialized();
 			runtimeOptions.PrepareRenderScenes = renders;
+			// Nor compile what draws it. Not in runs of a number of frames: which of them shows the scene first must not depend on
+			// what the graphics driver has compiled already.
+			if (!m_Options.MaxFrames)
+				runtimeOptions.PrepareRenderer = [this](Scene& scene) { return !m_Renderer || m_Renderer->PrepareScene(scene); };
 			// Players who chose no quality start with what suits their machine.
 			if (renders)
 			{

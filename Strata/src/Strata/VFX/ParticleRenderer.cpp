@@ -270,7 +270,7 @@ namespace Strata
 		if (m_Valid && frame.ClipPlane && frame.TranslucentFramebuffer && frame.SceneBindingLayout && !m_ClippedPipelineAsked)
 		{
 			m_ClippedPipelineAsked = true;
-			if (const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(frame))
+			if (const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(frame.SceneBindingLayout, frame.BindlessLayout, true))
 				Renderer::GetPipelines().PrepareGraphicsPipeline(*desc, frame.TranslucentFramebuffer->getFramebufferInfo());
 		}
 		if (!m_Valid || !frame.EffectScene)
@@ -485,7 +485,7 @@ namespace Strata
 		key.Depth = m_Frame.DepthTexture;
 		key.Scene = m_Frame.SceneBindingSet;
 		key.Exposure = m_Frame.ExposureBuffer ? m_Frame.ExposureBuffer : m_NoExposure.Get();
-		if (key == m_BindingKey && m_CompactSet && m_LightSet && m_DrawSet && m_SceneLayout == m_Frame.SceneBindingLayout && m_CountPipeline)
+		if (key == m_BindingKey && m_CompactSet && m_LightSet && m_DrawSet && m_SceneLayout == m_Frame.SceneBindingLayout && m_ViewPipelinesCreated)
 			return true;
 		auto viewItems = [&]()
 		{
@@ -532,24 +532,51 @@ namespace Strata
 		}
 
 		// The pipelines take the renderer's scene layout (space 0) and the bindless table's (space 1) before the view's.
-		if (m_SceneLayout != m_Frame.SceneBindingLayout || !m_CountPipeline)
+		if (m_SceneLayout != m_Frame.SceneBindingLayout || !m_ViewPipelinesCreated)
 		{
 			m_SceneLayout = m_Frame.SceneBindingLayout;
-			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
-			auto makePipeline = [&](const char* name, nvrhi::IBindingLayout* layout) -> nvrhi::ComputePipelineHandle
-			{
-				nvrhi::ComputePipelineDesc desc;
-				desc.CS = shaders.Get(name);
-				desc.bindingLayouts = { m_SceneLayout, m_Frame.BindlessLayout, layout };
-				return desc.CS ? Renderer::GetPipelines().GetComputePipeline(desc) : nullptr;
-			};
-			m_CountPipeline = makePipeline("VFX/CompactCount.comp", m_CompactLayout);
-			m_ScanPipeline = makePipeline("VFX/CompactScan.comp", m_CompactLayout);
-			m_WritePipeline = makePipeline("VFX/Compact.comp", m_CompactLayout);
-			m_LightPipeline = makePipeline("VFX/ParticleLight.comp", m_LightLayout);
+			PipelineRequests requests;
+			m_ViewPipelinesCreated = AddViewPipelines(requests, m_SceneLayout, m_Frame.BindlessLayout, m_ViewPipelines) && requests.Create(Renderer::GetPipelines());
 			m_DrawPipeline = nullptr;
 		}
-		return m_CountPipeline && m_ScanPipeline && m_WritePipeline && m_LightPipeline;
+		return m_ViewPipelinesCreated;
+	}
+
+	bool ParticleRenderer::AddViewPipelines(PipelineRequests& requests, nvrhi::IBindingLayout* sceneLayout, nvrhi::IBindingLayout* bindlessLayout,
+		ViewPipelines& outPipelines) const
+	{
+		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
+		bool complete = true;
+		const auto add = [&](const char* name, nvrhi::IBindingLayout* layout, nvrhi::ComputePipelineHandle& outPipeline)
+		{
+			nvrhi::ComputePipelineDesc desc;
+			desc.CS = shaders.Get(name);
+			desc.bindingLayouts = { sceneLayout, bindlessLayout, layout };
+			if (desc.CS)
+				requests.Add(desc, outPipeline);
+			else
+				complete = false;
+		};
+		add("VFX/CompactCount.comp", m_CompactLayout, outPipelines.Count);
+		add("VFX/CompactScan.comp", m_CompactLayout, outPipelines.Scan);
+		add("VFX/Compact.comp", m_CompactLayout, outPipelines.Write);
+		add("VFX/ParticleLight.comp", m_LightLayout, outPipelines.Light);
+		return complete;
+	}
+
+	void ParticleRenderer::AddPipelines(const SceneEffectPipelineContext& context, PipelineRequests& pipelines)
+	{
+		// Where there is any effect, not only where the scene's entities play one: scripts play them anywhere, and the first
+		// explosion of a level is the worst frame to compile ten pipelines in.
+		const AssetManagerBase* assets = context.EffectScene ? context.EffectScene->GetAssetManager() : nullptr;
+		if (!m_Valid || !assets || assets->GetAllMetadata(AssetType::ParticleSystem).empty())
+			return;
+		ParticleSimulation::Kernels::AddPipelines(pipelines);
+		ParticleSort::AddPipelines(pipelines);
+		ViewPipelines unused; // The first frame with particles asks for its own, and reports what is missing
+		static_cast<void>(AddViewPipelines(pipelines, context.SceneBindingLayout, context.BindlessLayout, unused));
+		if (const std::optional<nvrhi::GraphicsPipelineDesc> draw = DescribeDrawPipeline(context.SceneBindingLayout, context.BindlessLayout, false))
+			pipelines.Add(*draw, context.Framebuffer);
 	}
 
 	void ParticleRenderer::RecordCompute(nvrhi::ICommandList* commandList)
@@ -612,16 +639,16 @@ namespace Strata
 			commandList->dispatch(groups);
 			barrier();
 		};
-		dispatch(m_CountPipeline, parameters.GroupCount);
-		dispatch(m_ScanPipeline, 1);
-		dispatch(m_WritePipeline, parameters.GroupCount);
+		dispatch(m_ViewPipelines.Count, parameters.GroupCount);
+		dispatch(m_ViewPipelines.Scan, 1);
+		dispatch(m_ViewPipelines.Write, parameters.GroupCount);
 
 		// Far first, stably: equal keys keep the slot order.
 		if (!m_Sort->Record(commandList, m_Keys, m_Payloads, m_ItemCapacity, m_Arguments, c_DrawnIndex))
 			return;
 
 		nvrhi::ComputeState lightState;
-		lightState.pipeline = m_LightPipeline;
+		lightState.pipeline = m_ViewPipelines.Light;
 		lightState.bindings = { m_Frame.SceneBindingSet, m_Frame.BindlessTable, m_LightSet };
 		lightState.indirectParams = m_Arguments;
 		commandList->setComputeState(lightState);
@@ -646,7 +673,7 @@ namespace Strata
 		const bool clipped = m_Frame.ClipPlane.has_value();
 		if (m_DrawPipeline && m_DrawPipelineInfo == info && m_DrawPipelineClipped == clipped)
 			return m_DrawPipeline;
-		const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(m_Frame);
+		const std::optional<nvrhi::GraphicsPipelineDesc> desc = DescribeDrawPipeline(m_Frame.SceneBindingLayout, m_Frame.BindlessLayout, clipped);
 		if (!desc)
 			return nullptr;
 		m_DrawPipeline = Renderer::GetPipelines().GetGraphicsPipeline(*desc, info);
@@ -655,9 +682,8 @@ namespace Strata
 		return m_DrawPipeline;
 	}
 
-	std::optional<nvrhi::GraphicsPipelineDesc> ParticleRenderer::DescribeDrawPipeline(const SceneEffectFrame& frame)
+	std::optional<nvrhi::GraphicsPipelineDesc> ParticleRenderer::DescribeDrawPipeline(nvrhi::IBindingLayout* sceneLayout, nvrhi::IBindingLayout* bindlessLayout, bool clipped)
 	{
-		const bool clipped = frame.ClipPlane.has_value();
 		if (clipped && !m_ClippedVertexShader)
 			m_ClippedVertexShader = Renderer::GetShaderLibrary().Get("VFX/ParticleClipped.vert");
 		if (clipped && !m_ClippedVertexShader)
@@ -684,7 +710,7 @@ namespace Strata
 		desc.primType = nvrhi::PrimitiveType::TriangleList;
 		desc.VS = clipped ? m_ClippedVertexShader : m_VertexShader;
 		desc.PS = m_PixelShader;
-		desc.bindingLayouts = { frame.SceneBindingLayout, frame.BindlessLayout, m_DrawLayout };
+		desc.bindingLayouts = { sceneLayout, bindlessLayout, m_DrawLayout };
 		desc.renderState.rasterState.setCullNone();
 		desc.renderState.blendState.setRenderTarget(0, blend);
 		desc.renderState.blendState.setRenderTarget(1, reactive);

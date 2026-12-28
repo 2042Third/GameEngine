@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -49,6 +50,10 @@ namespace Strata
 		bool PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc, uint32_t maxPending = c_Unlimited);
 		static constexpr uint32_t c_Unlimited = UINT32_MAX;
 
+		// Forgets every object, as in a program that just started: whoever holds one keeps it, and the next request makes another
+		// (tests of what is there in time). Waits for the pipelines being compiled.
+		void Clear();
+
 		// What was created since the start, for tests and the pictures of what a renderer costs: requests a cached object answered
 		// are not counted.
 		struct Counts
@@ -66,6 +71,8 @@ namespace Strata
 		uint32_t GetPendingCount() const;
 		// Pipelines the main thread compiled or waited for, since the start: each held up a frame, or a renderer's construction.
 		uint32_t GetWaitCount() const { return m_Waits; }
+		// The shaders of the latest of them ("Scene/Mesh.vert + Scene/ForwardOpaque.frag"): what to prepare where there should be none.
+		const std::string& GetLastWait() const { return m_LastWait; }
 
 		// Whether two pipelines of these descriptions are the same (exposed for tests: a field this misses would hand a pass
 		// another pass's pipeline).
@@ -107,6 +114,8 @@ namespace Strata
 		bool StartGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, uint32_t maxPending);
 		bool StartCompute(const nvrhi::ComputePipelineDesc& desc, uint32_t maxPending);
 		friend class PipelineRequests;
+		void CountWait(const nvrhi::ComputePipelineDesc& desc);
+		void CountWait(const nvrhi::GraphicsPipelineDesc& desc);
 
 		nvrhi::IDevice* m_Device;
 		// Searched from the front: a few hundred entries told apart by their first pointers, and renderers keep what they were
@@ -119,6 +128,7 @@ namespace Strata
 		Counts m_Created;
 		uint64_t m_PrepareRequests = 0;
 		uint32_t m_Waits = 0;
+		std::string m_LastWait;
 	};
 
 	// Pipelines asked for together, so that a pass names what it draws with in one place, for the frame that needs it and for what
@@ -128,6 +138,17 @@ namespace Strata
 	class PipelineRequests
 	{
 	public:
+		// What the requests are for. Those only prepared write no handle, so what they were gathered from may go before they do.
+		enum class Purpose : uint8_t
+		{
+			Create = 0,
+			Prepare
+		};
+		explicit PipelineRequests(Purpose purpose = Purpose::Create)
+			: m_Purpose(purpose)
+		{
+		}
+
 		// `outPipeline` receives the pipeline in Create, and stays where it is until then.
 		void Add(const nvrhi::ComputePipelineDesc& desc, nvrhi::ComputePipelineHandle& outPipeline);
 		void Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, nvrhi::GraphicsPipelineHandle& outPipeline);
@@ -137,7 +158,7 @@ namespace Strata
 		void AddMissing() { m_Missing = true; }
 		bool IsEmpty() const { return m_Compute.empty() && m_Graphics.empty(); }
 
-		// Fills every handle. False where the device could not create one, whose handle is null.
+		// Fills every handle (Purpose::Create). False where the device could not create one, whose handle is null.
 		bool Create(PipelineCache& pipelines) const;
 		// True once every pipeline is there. At most `maxPending` of the cache's pipelines are left waiting for a worker or
 		// compiling at a time, so that a program goes on drawing meanwhile: the others are asked for by later calls.
@@ -155,6 +176,7 @@ namespace Strata
 			nvrhi::GraphicsPipelineHandle* Pipeline = nullptr;
 		};
 
+		Purpose m_Purpose;
 		std::vector<ComputeRequest> m_Compute;
 		std::vector<GraphicsRequest> m_Graphics;
 		bool m_Missing = false;

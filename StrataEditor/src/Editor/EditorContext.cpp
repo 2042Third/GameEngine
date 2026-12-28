@@ -24,6 +24,7 @@
 #include "Editor/ScriptProject.h"
 #include "Editor/ThumbnailCache.h"
 #include "Editor/VFXPreview.h"
+#include "Editor/ViewportRenderer.h"
 #include "Editor/WorldCook.h"
 
 #include <Strata/Asset/AssetDependencies.h>
@@ -966,11 +967,19 @@ namespace Strata
 	std::function<bool(Scene&, SceneWorkBudget&)> EditorContext::GetScenePreparation()
 	{
 		// The viewport draws a scene from its render proxies: built while the scene waits to replace the shown one, so the
-		// frame that swaps it in builds none (a hundred thousand mesh renderers take tens of milliseconds). Without a GPU
-		// nothing draws them.
+		// frame that swaps it in builds none (a hundred thousand mesh renderers take tens of milliseconds), and compiles none of
+		// the pipelines that draw it. Without a GPU nothing draws them.
 		if (!Renderer::IsInitialized())
 			return {};
-		return &RenderScene::PrepareLoadedScene;
+		return [this](Scene& scene, SceneWorkBudget& budget)
+		{
+			// The renderer is asked in every call, so that it gets ready while the rest of the scene does; its answer counts once
+			// it is about the whole scene. A view that never drew has none yet.
+			const bool complete = RenderScene::PrepareLoadedScene(scene, budget);
+			SceneView& view = m_Viewport.GetActiveView();
+			ViewportRenderer* renderer = view.FindRenderer();
+			return (!renderer || renderer->PrepareScene(scene, view.GetSettings())) && complete;
+		};
 	}
 
 	bool EditorContext::OpenScene(AssetHandle handle, std::string* outError)

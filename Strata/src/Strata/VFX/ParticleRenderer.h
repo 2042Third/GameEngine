@@ -66,6 +66,7 @@ namespace Strata
 		void RecordCompute(nvrhi::ICommandList* commandList) override;
 		void DrawTranslucent(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer) override;
 		void ContributeStats(SceneEffectStats& stats) override;
+		void AddPipelines(const SceneEffectPipelineContext& context, PipelineRequests& pipelines) override;
 
 		// A simulation every renderer draws from instead of the GPU simulation (null: ParticleSceneGPU again). The caller keeps it
 		// alive while set (tests).
@@ -126,7 +127,17 @@ namespace Strata
 		bool EnsureViewBuffers(uint32_t poolCapacity);
 		bool EnsureBindingSets(const ParticleGPU::ParticleSceneBuffers& buffers);
 		nvrhi::IGraphicsPipeline* GetDrawPipeline(nvrhi::IFramebuffer* framebuffer);
-		std::optional<nvrhi::GraphicsPipelineDesc> DescribeDrawPipeline(const SceneEffectFrame& frame);
+		std::optional<nvrhi::GraphicsPipelineDesc> DescribeDrawPipeline(nvrhi::IBindingLayout* sceneLayout, nvrhi::IBindingLayout* bindlessLayout, bool clipped);
+		// The view's compute passes, which take the renderer's scene layout.
+		struct ViewPipelines
+		{
+			nvrhi::ComputePipelineHandle Count;
+			nvrhi::ComputePipelineHandle Scan;
+			nvrhi::ComputePipelineHandle Write;
+			nvrhi::ComputePipelineHandle Light;
+		};
+		// False where a shader is missing.
+		bool AddViewPipelines(PipelineRequests& requests, nvrhi::IBindingLayout* sceneLayout, nvrhi::IBindingLayout* bindlessLayout, ViewPipelines& outPipelines) const;
 		void PollReadbacks();
 		// Brings the world's ParticleSceneGPU to its latest step (the first renderer of a frame does the work) and returns its
 		// buffers; null while it holds no particles.
@@ -141,10 +152,8 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_LightLayout;
 		nvrhi::BindingLayoutHandle m_DrawLayout;
 		nvrhi::IBindingLayout* m_SceneLayout = nullptr; // The renderer's (the pipelines were made with it)
-		nvrhi::ComputePipelineHandle m_CountPipeline;
-		nvrhi::ComputePipelineHandle m_ScanPipeline;
-		nvrhi::ComputePipelineHandle m_WritePipeline;
-		nvrhi::ComputePipelineHandle m_LightPipeline;
+		ViewPipelines m_ViewPipelines;
+		bool m_ViewPipelinesCreated = false;
 		nvrhi::ShaderHandle m_VertexShader;
 		nvrhi::ShaderHandle m_ClippedVertexShader; // Made by the first frame with a clip plane: its device has clip distances
 		nvrhi::ShaderHandle m_PixelShader;

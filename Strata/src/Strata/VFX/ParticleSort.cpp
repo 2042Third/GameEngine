@@ -49,9 +49,7 @@ namespace Strata
 
 	}
 
-	ParticleSort::ParticleSort(nvrhi::IDevice* device, std::string debugName)
-		: m_Device(device)
-		, m_DebugName(std::move(debugName))
+	bool ParticleSort::Add(PipelineRequests& requests, Pipelines& outPipelines)
 	{
 		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 		nvrhi::BindingLayoutDesc setupLayout;
@@ -62,7 +60,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(SortParameters))
 		};
-		m_SetupLayout = Renderer::GetPipelines().GetBindingLayout(setupLayout);
+		outPipelines.SetupLayout = Renderer::GetPipelines().GetBindingLayout(setupLayout);
 		nvrhi::BindingLayoutDesc sortLayout;
 		sortLayout.visibility = nvrhi::ShaderType::Compute;
 		sortLayout.bindings = {
@@ -75,27 +73,43 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(SortParameters))
 		};
-		m_SortLayout = Renderer::GetPipelines().GetBindingLayout(sortLayout);
+		outPipelines.SortLayout = Renderer::GetPipelines().GetBindingLayout(sortLayout);
 
-		auto makePipeline = [&](const char* name, nvrhi::IBindingLayout* layout) -> nvrhi::ComputePipelineHandle
+		bool complete = true;
+		const auto add = [&](const char* name, nvrhi::IBindingLayout* layout, nvrhi::ComputePipelineHandle& outPipeline)
 		{
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = shaders.Get(name);
 			desc.bindingLayouts = { layout };
-			if (!desc.CS || !layout)
-				return nullptr;
-			return Renderer::GetPipelines().GetComputePipeline(desc);
+			if (desc.CS && layout)
+				requests.Add(desc, outPipeline);
+			else
+				complete = false;
 		};
-		m_SetupPipeline = makePipeline("VFX/SortSetup.comp", m_SetupLayout);
-		m_CountPipeline = makePipeline("VFX/SortCount.comp", m_SortLayout);
-		m_ReducePipeline = makePipeline("VFX/SortReduce.comp", m_SortLayout);
-		m_ScanPipeline = makePipeline("VFX/SortScan.comp", m_SortLayout);
-		m_ScanAddPipeline = makePipeline("VFX/SortScanAdd.comp", m_SortLayout);
-		m_ScatterPipeline = makePipeline("VFX/Sort.comp", m_SortLayout);
+		add("VFX/SortSetup.comp", outPipelines.SetupLayout, outPipelines.Setup);
+		add("VFX/SortCount.comp", outPipelines.SortLayout, outPipelines.Count);
+		add("VFX/SortReduce.comp", outPipelines.SortLayout, outPipelines.Reduce);
+		add("VFX/SortScan.comp", outPipelines.SortLayout, outPipelines.Scan);
+		add("VFX/SortScanAdd.comp", outPipelines.SortLayout, outPipelines.ScanAdd);
+		add("VFX/Sort.comp", outPipelines.SortLayout, outPipelines.Scatter);
+		return complete;
+	}
+
+	void ParticleSort::AddPipelines(PipelineRequests& pipelines)
+	{
+		Pipelines unused; // The renderer's sort asks for its own
+		static_cast<void>(Add(pipelines, unused)); // What is missing is reported by the sort that needs it
+	}
+
+	ParticleSort::ParticleSort(nvrhi::IDevice* device, std::string debugName)
+		: m_Device(device)
+		, m_DebugName(std::move(debugName))
+	{
+		PipelineRequests requests;
+		const bool created = Add(requests, m_Pipelines) && requests.Create(Renderer::GetPipelines());
 		m_Constants = CreateUAVBuffer(m_Device, 1, c_ConstantsBytes, m_DebugName + ".SortConstants");
 		m_Arguments = CreateUAVBuffer(m_Device, 6, sizeof(uint32_t), m_DebugName + ".SortArguments", true);
-		m_Valid = m_SetupPipeline && m_CountPipeline && m_ReducePipeline && m_ScanPipeline && m_ScanAddPipeline && m_ScatterPipeline && m_Constants
-			&& m_Arguments;
+		m_Valid = created && m_Constants && m_Arguments;
 		if (!m_Valid)
 			ST_CORE_ERROR("{}: the particle sort's pipelines could not be created; particles are not drawn", m_DebugName);
 	}
@@ -166,7 +180,7 @@ namespace Strata
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(0, m_Constants),
 				nvrhi::BindingSetItem::PushConstants(1, sizeof(SortParameters))
 			};
-			m_SortSets[direction] = m_Device->createBindingSet(desc, m_SortLayout);
+			m_SortSets[direction] = m_Device->createBindingSet(desc, m_Pipelines.SortLayout);
 		}
 		return m_SortSets[direction];
 	}
@@ -185,7 +199,7 @@ namespace Strata
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(0, countSource),
 				nvrhi::BindingSetItem::PushConstants(1, sizeof(SortParameters))
 			};
-			m_SetupSet = m_Device->createBindingSet(desc, m_SetupLayout);
+			m_SetupSet = m_Device->createBindingSet(desc, m_Pipelines.SetupLayout);
 			m_SetupSource = countSource;
 		}
 		nvrhi::BindingSetHandle sets[2] = { GetSortSet(0, keys, payloads), GetSortSet(1, keys, payloads) };
@@ -197,7 +211,7 @@ namespace Strata
 		parameters.CountIndex = countIndex;
 		parameters.MaxKeys = capacity;
 		nvrhi::ComputeState setup;
-		setup.pipeline = m_SetupPipeline;
+		setup.pipeline = m_Pipelines.Setup;
 		setup.bindings = { m_SetupSet };
 		commandList->setComputeState(setup);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
@@ -233,11 +247,11 @@ namespace Strata
 		{
 			parameters.Shift = pass * 4;
 			nvrhi::IBindingSet* set = sets[pass % 2];
-			run(m_CountPipeline, set, 0, true);
-			run(m_ReducePipeline, set, c_ReduceArgumentsOffset, true);
-			run(m_ScanPipeline, set, 0, false);
-			run(m_ScanAddPipeline, set, c_ReduceArgumentsOffset, true);
-			run(m_ScatterPipeline, set, 0, true);
+			run(m_Pipelines.Count, set, 0, true);
+			run(m_Pipelines.Reduce, set, c_ReduceArgumentsOffset, true);
+			run(m_Pipelines.Scan, set, 0, false);
+			run(m_Pipelines.ScanAdd, set, c_ReduceArgumentsOffset, true);
+			run(m_Pipelines.Scatter, set, 0, true);
 		}
 		// The constants are written again by the next setup.
 		commandList->setBufferState(m_Constants, nvrhi::ResourceStates::UnorderedAccess);

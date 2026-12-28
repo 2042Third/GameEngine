@@ -885,8 +885,8 @@ namespace Strata
 		const uint32_t width = m_ViewportSize.x;
 		const uint32_t height = m_ViewportSize.y;
 		const std::string& name = m_Specification.DebugName;
-		nvrhi::TextureHandle edges = CreateRenderTarget(m_Device, width, height, nvrhi::Format::RG8_UNORM, name + ".MorphologicalEdges", false);
-		nvrhi::TextureHandle weights = CreateRenderTarget(m_Device, width, height, nvrhi::Format::RGBA8_UNORM, name + ".MorphologicalWeights", false);
+		nvrhi::TextureHandle edges = CreateRenderTarget(m_Device, width, height, c_MorphologicalEdgesFormat, name + ".MorphologicalEdges", false);
+		nvrhi::TextureHandle weights = CreateRenderTarget(m_Device, width, height, c_MorphologicalWeightsFormat, name + ".MorphologicalWeights", false);
 		nvrhi::FramebufferHandle edgesFramebuffer = edges ? m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(edges)) : nullptr;
 		nvrhi::FramebufferHandle weightsFramebuffer = weights ? m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(weights)) : nullptr;
 		if (!edgesFramebuffer || !weightsFramebuffer)

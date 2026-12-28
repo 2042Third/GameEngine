@@ -5430,7 +5430,9 @@ editor, previewed in the Scene view while the scene is edited.
   `Scene::ReleaseInBackground` (stopped on the main thread, destroyed by a background job). Owners that render the scenes
   they load build their render proxies over frames before the swap (`SceneLoadOptions::Prepare` with
   `RenderScene::PrepareLoadedScene`, state `Preparing`: the editor with a GPU, `GameRuntimeOptions::PrepareRenderScenes`
-  for StrataRuntime with a window), so the frame that shows a scene builds none. The GPU copy is made a frame before the
+  for StrataRuntime with a window), so the frame that shows a scene builds none, and have the pipelines it will draw with
+  compiled meanwhile (`GameRuntimeOptions::PrepareRenderer`; "Nothing compiles in a frame" in
+  [Scene renderer and lighting](#scene-renderer-and-lighting)). The GPU copy is made a frame before the
   swap too (the call that makes it returns false): work added to the swap frame of a scene's first show belongs in
   the preparation instead, where it is spread over frames. So does what the first frame would only ask for: the captures
   of the scene's reflection probes are held whole before the swap (`ReflectionProbePreload`: the nearest
@@ -7492,7 +7494,33 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   the framebuffer's formats and samples are (`PipelineCache::IsSame`: a new field of NVRHI's description joins it and its
   test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on a worker with
   `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
-  Particle simulation (compiled with its own steps) and the ray tracing structures keep pipelines of their own.
+  The ray tracing structures and the editor's UI keep pipelines of their own.
+- **Nothing compiles in a frame:** where the driver has a pipeline nowhere stored (a first start, a new driver, a new
+  build), one takes it 20 ms to 1.5 s, and the first frame of a level needs fifty: First Person's stood still for 5.3 s after
+  2.9 s in the renderer's constructor. Three things keep that from the players, in this order:
+  - *Side by side.* What a pass draws with is asked for in one place, an `Add<Pass>Pipelines(PipelineRequests&)` function
+    that also makes the pass's layouts, and `PipelineRequests::Create` has all of it compiled on the workers at once and waits.
+    Never create the pipelines of a pass one after the other, and gather those of passes that always come together.
+  - *While the scene loads.* `SceneRenderer::PreparePipelines` (called every frame by `GameRenderer::PrepareScene` and
+    `ViewportRenderer::PrepareScene` while a loaded scene is `Preparing`) asks for what the scene's frames will draw with:
+    its materials' kinds from the scene's GPU copy, its lights, sky, probes and decals, and what its Post Process and the
+    quality turn on, through the same `GetFrameFeatures`, `CompletePipelineKey` and `Add` functions as the frame. **A new pass, or a
+    new form of a scene pipeline, joins `PreparePipelines`** (`SceneRendererPipelines.cpp`), a module's through
+    `ISceneEffectPass::AddPipelines` or `ISceneOverlayPass::AddPipelines`; `GPU.SceneRenderer.Pipelines` renders prepared
+    scenes after `PipelineCache::Clear` and names what a frame still waited for (`GetWaitCount`, `GetLastWait`): give it a
+    scene that has the new thing. Effects and skinned meshes are prepared in every scene of a project that has one, and the
+    UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: global
+    illumination's own passes, what prepares itself beside the running frames (traced and planar reflections), and kinds of
+    materials that no mesh of the scene has yet. StrataRuntime prepares nothing for a run of `--frames`, whose last frame
+    has to show the scene on a machine that compiled nothing yet too.
+  - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
+    pipelines are read from before the device is made and written to once nothing new came for five seconds, and at the
+    end (`Renderer/PipelineCacheFile`): `Pipelines.cache` in the game's data folder, and in the editor's user data (in
+    `STRATA_SESSION_DIR` when it is set; none for a scripted run). It is the driver's data given back to the driver, so it is
+    read only if no one else could have written it, whole, of this build and for this GPU and driver
+    (`IsPipelineCacheDataOf`); otherwise it counts as none. With it, First Person's 85 pipelines take 11 ms together.
+  What only tools draw with (the grid, outlines, tints, debug shapes) is made for renderers with an entity-ID buffer, or by the
+  first frame that has such a thing.
 - Image-based lighting comes from the first active `SkyLightComponent`: an equirectangular HDR map (`EnvironmentMap`) or,
   with `Source = Procedural`, `IBL/ProceduralSky.comp` (zenith, horizon and ground colors as linear radiance, and the
   sun's disk where the directional light the scene is lit by comes from, 45 degrees up without one). Either source only

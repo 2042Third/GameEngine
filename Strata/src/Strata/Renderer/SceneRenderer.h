@@ -1161,6 +1161,14 @@ namespace Strata
 		// environment changes (and the text renderer's glyph atlases keep their fonts).
 		bool Render(Scene& scene, const SceneCamera& camera, nvrhi::IFramebuffer* target = nullptr, const SceneRenderOptions& options = {});
 
+		// Has the pipelines the frames of `scene` will draw with compiled on workers, at most `maxPending` at a time, and returns true
+		// once they are there: called every frame while a loaded scene waits to be shown (after RenderScene::PrepareLoadedScene, whose
+		// copy of the scene says what its materials are; without one there is nothing to go by, and it returns true), so that the
+		// frame that shows it compiles nothing. `target`: the formats of what Render will draw into, null for the output texture.
+		// Draws nothing and changes nothing of the renderer's image. Planar reflections, traced reflections and global illumination
+		// have pipelines of their own that this leaves to them.
+		bool PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target, uint32_t maxPending);
+
 		// RGBA8 UNORM with sRGB-encoded values (display-ready), valid after Render without a target (null until a frame
 		// needed it, see Render).
 		nvrhi::ITexture* GetOutputTexture() const { return m_OutputTexture; }
@@ -1543,6 +1551,27 @@ namespace Strata
 			// their shaders.
 			bool Ripples = false;
 			bool operator==(const PipelineKey&) const = default;
+		};
+
+		// What a frame gives the keys of its draws (CompletePipelineKey): what its scene holds and what its view shows.
+		struct PipelineForms
+		{
+			bool AreaLights = false; // The scene has a rect light
+			bool NearProbes = false; // The field's near probes are in use
+			bool Decals = false;     // Decals are in view
+			bool Clipped = false;    // The frame has a clip plane
+			bool Ripples = false;    // The scene has a rippling material
+		};
+
+		// What the scene's Post Process, the quality and the device ask of every frame, before what a frame can deliver.
+		struct FrameFeatures
+		{
+			bool TemporalAntiAliasing = false;
+			bool MotionBlur = false;
+			bool SpatialReflections = false; // Also what traced reflections show until their rays are ready
+			bool TracedReflections = false;
+			bool CheckerboardReflections = false;
+			bool GlobalIllumination = false;
 		};
 
 		struct ShadowLight
@@ -2223,6 +2252,15 @@ namespace Strata
 		// The prepass's surfaces: the normal-mapped view-space normal (octahedral), the roughness and the metallic factor.
 		static constexpr nvrhi::Format c_SurfaceFormat = nvrhi::Format::RGBA16_FLOAT;
 		static constexpr nvrhi::Format c_LocalShadowFormat = nvrhi::Format::D32; // Of the point, spot and rect lights' atlas
+		static constexpr nvrhi::Format c_ShadowMapFormat = nvrhi::Format::D32;   // Of the sun's cascades
+		static constexpr nvrhi::Format c_DepthFormat = nvrhi::Format::D32;
+		static constexpr nvrhi::Format c_NormalFormat = nvrhi::Format::RG16_FLOAT;
+		static constexpr nvrhi::Format c_EntityIDFormat = nvrhi::Format::R32_UINT;
+		// Motion vectors in UV units: 11 significant bits keep a motion to about 2^-11 of its length.
+		static constexpr nvrhi::Format c_VelocityFormat = nvrhi::Format::RG16_FLOAT;
+		static constexpr nvrhi::Format c_ReactiveFormat = nvrhi::Format::R8_UNORM; // SceneEffectFrame::TranslucentFramebuffer's mask
+		static constexpr nvrhi::Format c_MorphologicalEdgesFormat = nvrhi::Format::RG8_UNORM;
+		static constexpr nvrhi::Format c_MorphologicalWeightsFormat = nvrhi::Format::RGBA8_UNORM;
 		// The formats of the HDR image (and of the bloom chain and the temporal history) and of the display images.
 		static constexpr nvrhi::Format c_HDRFormat = nvrhi::Format::RGBA16_FLOAT;
 		static constexpr nvrhi::Format c_OutputFormat = nvrhi::Format::RGBA8_UNORM;
@@ -2240,6 +2278,16 @@ namespace Strata
 		// PipelineKey::Ripples of a key that is whole but for it: only where the scene has a rippling material and the pass reads normals.
 		// What makes one key from another asks again: the prepass reads them only with the surface target.
 		bool NeedsRipples(const PipelineKey& key) const;
+		static bool ReadsRipples(const PipelineKey& key);
+		// The key a frame with `forms` draws `key`'s submeshes with: only the forms its pass has.
+		static PipelineKey CompletePipelineKey(PipelineKey key, const PipelineForms& forms);
+		FrameFeatures GetFrameFeatures(const PostProcessComponent& postProcess, const SceneRenderOptions& options) const;
+		// The formats GetScenePassFramebuffer's framebuffer has, which need not exist (the scene's passes, not the tools').
+		nvrhi::FramebufferInfo GetScenePassFormats(const PipelineKey& key) const;
+		// Of PreparePipelines: what the scene's submeshes are drawn with.
+		void AddScenePipelines(PipelineRequests& pipelines, const Scene& scene, const RenderScene& renderScene, const RenderSceneGPU& mirror,
+			const FrameFeatures& features, bool motion, bool sunShadows, bool localShadows);
+		bool NeedsToolPipelines(const SceneRenderOptions& options) const; // AddToolPipelines'
 		// A pipeline's description from a key as m_ScenePipelines holds it (with what GetScenePipeline takes from the frame).
 		nvrhi::GraphicsPipelineDesc DescribeScenePipeline(const PipelineKey& key);
 		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of

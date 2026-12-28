@@ -11,6 +11,7 @@
 #include "Editor/ViewportToolSettings.h"
 
 #include <Strata/Asset/AssetManager.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Math/Math.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -423,6 +424,15 @@ namespace Strata
 		m_OutlinedScene = scene;
 		m_OutlinedHierarchyVersion = scene->GetHierarchyVersion();
 		m_OutlinedValid = true;
+	}
+
+	bool ViewportRenderer::PrepareScene(Scene& scene, const ViewportSettings& settings)
+	{
+		SceneRenderOptions options;
+		options.PreviewEnvironment = settings.PreviewLighting;
+		options.ShowGrid = settings.ShowGrid;
+		// Half the workers: the others go on loading what the scene uses.
+		return m_Renderer->PreparePipelines(scene, options, nullptr, std::max(JobSystem::GetWorkerThreadCount() / 2, 1u));
 	}
 
 	bool ViewportRenderer::Render(EditorContext& context, const glm::uvec2& size, const ViewportView& view, const ViewportSettings& settings, bool overlays,

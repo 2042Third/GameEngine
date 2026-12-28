@@ -4,6 +4,7 @@
 #include "Strata/Core/Profiling.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace Strata
 {
@@ -86,10 +87,20 @@ namespace Strata
 
 	PipelineCache::~PipelineCache()
 	{
+		Clear();
+	}
+
+	void PipelineCache::Clear()
+	{
 		for (const GraphicsEntry& entry : m_GraphicsPipelines)
 			entry.Job.Wait();
 		for (const ComputeEntry& entry : m_ComputePipelines)
 			entry.Job.Wait();
+		m_GraphicsPipelines.clear();
+		m_ComputePipelines.clear();
+		m_BindingLayouts.clear();
+		m_InputLayouts.clear();
+		m_Specializations.clear();
 	}
 
 	nvrhi::BindingLayoutHandle PipelineCache::GetBindingLayout(const nvrhi::BindingLayoutDesc& desc)
@@ -153,6 +164,20 @@ namespace Strata
 		return nullptr;
 	}
 
+	void PipelineCache::CountWait(const nvrhi::ComputePipelineDesc& desc)
+	{
+		m_Waits++;
+		m_LastWait = desc.CS ? desc.CS->getDesc().debugName : std::string();
+	}
+
+	void PipelineCache::CountWait(const nvrhi::GraphicsPipelineDesc& desc)
+	{
+		m_Waits++;
+		m_LastWait = desc.VS ? desc.VS->getDesc().debugName : std::string();
+		if (desc.PS)
+			m_LastWait += " + " + desc.PS->getDesc().debugName;
+	}
+
 	nvrhi::ComputePipelineHandle PipelineCache::GetComputePipeline(const nvrhi::ComputePipelineDesc& desc)
 	{
 		ComputeEntry* entry = FindCompute(desc);
@@ -160,14 +185,14 @@ namespace Strata
 		{
 			if (!entry->Job.IsComplete())
 			{
-				m_Waits++;
+				CountWait(desc);
 				entry->Job.Wait();
 			}
 			if (*entry->Pipeline)
 				return *entry->Pipeline;
 		}
 		else
-			m_Waits++;
+			CountWait(desc);
 		ST_PROFILE_SCOPE("PipelineCache.CreateCompute");
 		nvrhi::ComputePipelineHandle pipeline = m_Device->createComputePipeline(desc);
 		if (!pipeline)
@@ -224,14 +249,14 @@ namespace Strata
 		{
 			if (!entry->Job.IsComplete())
 			{
-				m_Waits++;
+				CountWait(desc);
 				entry->Job.Wait(); // Runs here if no worker started it yet
 			}
 			if (*entry->Pipeline)
 				return *entry->Pipeline;
 		}
 		else
-			m_Waits++;
+			CountWait(desc);
 		ST_PROFILE_SCOPE("PipelineCache.CreateGraphics");
 		nvrhi::GraphicsPipelineHandle pipeline = m_Device->createGraphicsPipeline(desc, framebufferInfo);
 		if (!pipeline)
@@ -280,12 +305,12 @@ namespace Strata
 	void PipelineRequests::Add(const nvrhi::ComputePipelineDesc& desc, nvrhi::ComputePipelineHandle& outPipeline)
 	{
 		// Not &: NVRHI's handles let go of what they hold when their address is taken that way.
-		m_Compute.push_back({ desc, std::addressof(outPipeline) });
+		m_Compute.push_back({ desc, m_Purpose == Purpose::Create ? std::addressof(outPipeline) : nullptr });
 	}
 
 	void PipelineRequests::Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, nvrhi::GraphicsPipelineHandle& outPipeline)
 	{
-		m_Graphics.push_back({ desc, framebufferInfo, std::addressof(outPipeline) });
+		m_Graphics.push_back({ desc, framebufferInfo, m_Purpose == Purpose::Create ? std::addressof(outPipeline) : nullptr });
 	}
 
 	void PipelineRequests::Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo)
@@ -296,6 +321,7 @@ namespace Strata
 	bool PipelineRequests::Create(PipelineCache& pipelines) const
 	{
 		ST_PROFILE_FUNCTION();
+		ST_CORE_VERIFY(m_Purpose == Purpose::Create, "These pipelines were asked for to be prepared: there is nowhere to put them");
 		// A single one is compiled here: a worker could only do the same while this thread waits.
 		if (m_Compute.size() + m_Graphics.size() > 1)
 		{

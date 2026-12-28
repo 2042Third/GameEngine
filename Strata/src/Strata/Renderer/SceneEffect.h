@@ -16,6 +16,7 @@ namespace Strata
 {
 
 	class GPUPassTimer;
+	class PipelineRequests;
 	class Scene;
 	struct VisibleTextureUse;
 	enum class SceneLightingView : uint8_t;
@@ -112,6 +113,15 @@ namespace Strata
 		std::vector<VisibleTextureUse>* VisibleTextures = nullptr;
 	};
 
+	// What a pass's pipelines are made from, before a frame (ISceneEffectPass::AddPipelines): as in SceneEffectFrame.
+	struct SceneEffectPipelineContext
+	{
+		Scene* EffectScene = nullptr;
+		nvrhi::FramebufferInfo Framebuffer; // SceneEffectFrame::TranslucentFramebuffer's formats
+		nvrhi::IBindingLayout* SceneBindingLayout = nullptr;
+		nvrhi::IBindingLayout* BindlessLayout = nullptr;
+	};
+
 	// A pass a module adds to every SceneRenderer inside its HDR frame: simulation and per-view work in compute after the
 	// reflections (depth, light clusters, shadows and the GI field are ready), drawing after the blended submeshes of the
 	// transparent pass, all before temporal anti-aliasing, bloom and tone mapping. The renderer knows nothing of the module:
@@ -133,6 +143,9 @@ namespace Strata
 		// Adds what the latest frame did to `stats` (called once per frame, after DrawTranslucent's place, also in frames
 		// whose Prepare returned false).
 		virtual void ContributeStats(SceneEffectStats& stats) = 0;
+		// Asks for the pipelines the scene's effects will be simulated and drawn with, while the scene still loads
+		// (SceneRenderer::PreparePipelines): what is left out is compiled by the first frame that needs it, which then shows late.
+		virtual void AddPipelines(const SceneEffectPipelineContext& /*context*/, PipelineRequests& /*pipelines*/) {}
 	};
 
 	struct SceneEffectPassContext

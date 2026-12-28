@@ -45,11 +45,6 @@ namespace Strata
 	namespace
 	{
 
-		constexpr nvrhi::Format c_DepthFormat = nvrhi::Format::D32;
-		constexpr nvrhi::Format c_NormalFormat = nvrhi::Format::RG16_FLOAT;
-		constexpr nvrhi::Format c_EntityIDFormat = nvrhi::Format::R32_UINT;
-		// Motion vectors in UV units: 11 significant bits keep a motion to about 2^-11 of its length.
-		constexpr nvrhi::Format c_VelocityFormat = nvrhi::Format::RG16_FLOAT;
 		constexpr nvrhi::Format c_EnvironmentFormat = nvrhi::Format::RGBA16_FLOAT;
 
 		constexpr uint32_t c_EnvironmentCubeSize = 512;
@@ -2008,7 +2003,7 @@ namespace Strata
 		desc.width = size;
 		desc.height = size;
 		desc.dimension = nvrhi::TextureDimension::Texture2DArray;
-		desc.format = nvrhi::Format::D32;
+		desc.format = c_ShadowMapFormat;
 		desc.isRenderTarget = true;
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
 		desc.keepInitialState = true;
@@ -2731,7 +2726,7 @@ namespace Strata
 			m_EntityIDTexture = CreateRenderTarget(m_Device, width, height, c_EntityIDFormat, name + ".EntityIDs", false);
 		m_HDRTexture = CreateRenderTarget(m_Device, width, height, c_HDRFormat, name + ".HDR", false);
 		if (!m_EffectPasses.empty())
-			m_ReactiveTexture = CreateRenderTarget(m_Device, width, height, nvrhi::Format::R8_UNORM, name + ".Reactive", false);
+			m_ReactiveTexture = CreateRenderTarget(m_Device, width, height, c_ReactiveFormat, name + ".Reactive", false);
 		if (!m_DepthTexture || !m_NormalTexture || (m_Specification.EntityIDs && !m_EntityIDTexture) || !m_HDRTexture
 			|| (!m_EffectPasses.empty() && !m_ReactiveTexture))
 			return fail("render targets");
@@ -2882,31 +2877,20 @@ namespace Strata
 
 	bool SceneRenderer::NeedsRipples(const PipelineKey& key) const
 	{
-		return key.BoxProjected && m_SceneGPU->HasRipplingMaterials()
+		return ReadsRipples(key) && m_SceneGPU->HasRipplingMaterials();
+	}
+
+	bool SceneRenderer::ReadsRipples(const PipelineKey& key)
+	{
+		return key.BoxProjected
 			&& ((key.PassType == Pass::Prepass && key.Surface) || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass);
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
 	{
-		// The forward passes of a frame whose scene has a rect light take the shaders' forms that shade them, and its prepass with
-		// the surface target the form that marks light surfaces.
-		PipelineKey key = requested;
-		key.AreaLights = m_AreaLightsFrame && (key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
-			|| (key.PassType == Pass::Prepass && key.Surface && key.Velocity));
-		// Those with the field's gather of a frame whose near probes are in use take its near twins.
-		key.NearProbes = m_NearFieldFrame && key.Field;
-		// The opaque pass of a frame with decals in view takes the forms that lay them.
-		key.Decals = m_DecalsFrame && key.PassType == Pass::Opaque;
-		const bool castersPass = key.PassType == Pass::Shadow || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadow
-			|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBack || key.PassType == Pass::LocalShadowBackMasked;
-		key.Clipped = m_ClipPlane.has_value() && !castersPass;
-		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
-		// none): the others share one pipeline.
-		key.BoxProjected = requested.BoxProjected
-			&& (key.PassType == Pass::Prepass || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass
-				|| key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked || key.PassType == Pass::LocalShadowMasked
-				|| key.PassType == Pass::LocalShadowBackMasked);
-		key.Ripples = NeedsRipples(key);
+		const PipelineForms forms = { m_AreaLightsFrame, m_NearFieldFrame, m_DecalsFrame, m_ClipPlane.has_value(),
+			requested.BoxProjected && m_SceneGPU->HasRipplingMaterials() };
+		const PipelineKey key = CompletePipelineKey(requested, forms);
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)
@@ -3532,7 +3516,7 @@ namespace Strata
 		desc.renderState.rasterState.setCullNone();
 		// The fullscreen triangle lies at depth 0 (the far plane with reversed-Z): it covers only empty pixels.
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-		pipelines.Add(desc, m_ForwardFramebuffer->getFramebufferInfo(), atmosphere ? m_AtmosphereSkyboxPipeline : m_SkyboxPipeline);
+		pipelines.Add(desc, GetScenePassFormats({ .PassType = Pass::Opaque }), atmosphere ? m_AtmosphereSkyboxPipeline : m_SkyboxPipeline);
 	}
 
 	bool SceneRenderer::RenderFrame(Scene& scene, const SceneCamera& camera, nvrhi::IFramebuffer* target, const SceneRenderOptions& options)
@@ -3624,28 +3608,23 @@ namespace Strata
 			m_Stats.ExposureLog2Luminance = m_MeteredLog2Luminance;
 			m_Stats.ExposureKeyStops = m_MeteredKeyStops;
 		}
-		const bool temporalWanted = m_Specification.TemporalAntiAliasing && postProcess.AntiAliasing && postProcess.AntiAliasingMethod == AntiAliasingMode::TAA;
+		const FrameFeatures features = GetFrameFeatures(postProcess, options);
+		const bool temporalWanted = features.TemporalAntiAliasing;
 		const TemporalAntiAliasingSettings temporalSettings = GetTemporalAntiAliasingSettings(postProcess);
 
 		// Screen-space reflections, as the quality scales what the scene asks for (RendererQualitySettings::Reflections): the
 		// Spatial modes trace every frame from the previous frame's color copy, along the motion vectors they ask for.
-		const ReflectionsQuality reflectionsQuality = m_Specification.Quality.Reflections;
-		const bool reflectionsAsked = postProcess.ScreenSpaceReflections && reflectionsQuality != ReflectionsQuality::Off;
 		// The traced modes trace once every mesh in reach was met; until then, and on devices without ray queries, they are the spatial ones.
-		// Rays whose light would count nothing (an intensity of 0) are never asked for.
-		m_TracedReflectionsWanted = reflectionsAsked && RendererQuality::IsTracedReflections(reflectionsQuality)
-			&& postProcess.ScreenSpaceReflectionsIntensity > 0.0f && Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery;
+		m_TracedReflectionsWanted = features.TracedReflections;
 		const bool traceReflections = m_TracedReflectionsWanted && m_RayTracingPrograms && PrepareTracedReflectionPipelines() && m_RayTracingScene
 			&& m_RayTracingPause == 0 && IsRaySceneReady() && m_RayTracingScene->IsReadyFor(renderScene);
-		const bool spatialReflectionsWanted = reflectionsAsked && !traceReflections
-			&& RendererQuality::IsSpatialReflections(RendererQuality::GetReflectionsWithoutRays(reflectionsQuality));
+		const bool spatialReflectionsWanted = features.SpatialReflections && !traceReflections;
 
 		// Motion: the history holds the renderer's previous frame when that frame copied it (its latest frame asked for motion
 		// too) and drew this render scene or the one it is a clone of (the same slots).
 		// Motion blur asks for motion vectors on every frame it is wanted, so the motion history goes on. Traced reflections read
 		// none, but the screen-space ones before them do: with the same prepass, nothing is compiled when the rays take over.
-		const bool motionBlurWanted = options.MotionBlur && !options.HDROutput && postProcess.MotionBlur && postProcess.MotionBlurShutterAngle > 0.0f;
-		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || traceReflections || motionBlurWanted || m_Lent.Motion;
+		m_MotionFrame = options.MotionVectors || options.ShowMotionVectors || temporalWanted || spatialReflectionsWanted || traceReflections || features.MotionBlur || m_Lent.Motion;
 		const bool motionHistory = m_MotionFrame && m_MotionRender != 0 && m_MotionRender == m_RenderCount
 			&& (m_Lent.Motion ? m_Lent.MotionHistory : m_MotionSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_MotionSceneId);
 		bool motionFailed = false;
@@ -3726,7 +3705,7 @@ namespace Strata
 		}
 		else
 		{
-			reflectionsWanted = m_TemporalFrame && m_TemporalFrames > 1 && reflectionsAsked && reflectionsQuality == ReflectionsQuality::Checkerboard;
+			reflectionsWanted = m_TemporalFrame && m_TemporalFrames > 1 && features.CheckerboardReflections;
 			m_ReflectionFrame = reflectionsWanted && EnsureScreenReflectionResources();
 		}
 		m_Stats.ScreenSpaceReflections = m_ReflectionFrame && !m_TracedReflectionFrame;
@@ -3753,7 +3732,7 @@ namespace Strata
 		// for its views (at the row's layout; a view at Off shows what High gives); a frame that wants none releases it, so
 		// nothing is kept.
 		const GlobalIlluminationLevel giLevel = m_Specification.Quality.GlobalIllumination;
-		const bool giAsked = postProcess.GlobalIllumination && giLevel != GlobalIlluminationLevel::Off;
+		const bool giAsked = features.GlobalIllumination;
 		const bool giWanted = giAsked || IsGlobalIlluminationView(options.LightingView);
 		bool giFailed = false;
 		m_GIFrame = false;
@@ -4546,7 +4525,7 @@ namespace Strata
 				degraded = true;
 			commandList->endMarker();
 		}
-		if (motionBlurWanted && m_Stats.MotionHistory && !cameraCut)
+		if (features.MotionBlur && m_Stats.MotionHistory && !cameraCut)
 		{
 			gpuTimer.Next(gpuStages.MotionBlur);
 			commandList->beginMarker("MotionBlur");
@@ -5042,6 +5021,11 @@ namespace Strata
 		return false;
 	}
 
+	bool SceneRenderer::NeedsToolPipelines(const SceneRenderOptions& options) const
+	{
+		return m_Specification.EntityIDs || options.ShowGrid || (options.DebugShapes && !options.DebugShapes->IsEmpty());
+	}
+
 	void SceneRenderer::AddToolPipelines(PipelineRequests& pipelines)
 	{
 		// Blended over the image; depth-tested passes compare against the scene depth without writing it.
@@ -5059,7 +5043,7 @@ namespace Strata
 		desc.renderState.rasterState.setCullNone();
 		desc.renderState.blendState.setRenderTarget(0, blend);
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-		const nvrhi::FramebufferInfo& info = m_OverlayFramebuffer->getFramebufferInfo();
+		const nvrhi::FramebufferInfo info = nvrhi::FramebufferInfo().addColorFormat(c_OutputFormat).setDepthFormat(c_DepthFormat); // m_OverlayFramebuffer's
 		pipelines.Add(desc, info, m_GridPipeline);
 
 		desc.PS = m_OutlinePixelShader;
@@ -5101,7 +5085,7 @@ namespace Strata
 	{
 		// What only tools draw with: a game's frame, whose overlays are its UI, compiles none of it (150 ms where the driver has none of
 		// them stored). An editor's first frame has them all compiled, before the first selection or shape needs one.
-		if (!m_GridPipeline && (m_Specification.EntityIDs || options.ShowGrid || (options.DebugShapes && !options.DebugShapes->IsEmpty())))
+		if (!m_GridPipeline && NeedsToolPipelines(options))
 		{
 			PipelineRequests pipelines;
 			AddToolPipelines(pipelines);

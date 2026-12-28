@@ -229,6 +229,10 @@ namespace Strata
 		bool Render(EditorContext& context, const glm::uvec2& size, const ViewportView& view, const ViewportSettings& settings, bool overlays,
 			const RendererQualitySettings& quality, const PlacementPreview* placement = nullptr);
 
+		// Has what the view will draw a loaded scene with compiled on workers while the scene waits to be shown, at the quality of the
+		// latest Render: true once it is (SceneRenderer::PreparePipelines).
+		bool PrepareScene(Scene& scene, const ViewportSettings& settings);
+
 		// Whether the next Renders draw the scene's planar reflections (on by default). Each takes one more view of the scene and its
 		// memory, so of the Scene view's views only the active one draws them.
 		void SetPlanarReflections(bool drawn) { m_PlanarReflections = drawn; }

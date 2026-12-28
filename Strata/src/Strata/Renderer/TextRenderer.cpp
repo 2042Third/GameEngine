@@ -258,6 +258,23 @@ namespace Strata
 				return choose(pipelines);
 		}
 
+		PipelineRequests requests;
+		Pipelines pipelines;
+		AddPipelines(framebufferInfo, requests, pipelines);
+		const bool created = requests.Create(Renderer::GetPipelines());
+		ST_CORE_VERIFY(created, "TextRenderer: failed to create the text pipelines");
+		m_Pipelines.emplace_back(framebufferInfo, pipelines);
+		return choose(pipelines);
+	}
+
+	void TextRenderer::AddPipelines(const nvrhi::FramebufferInfo& framebufferInfo, PipelineRequests& requests) const
+	{
+		Pipelines pipelines;
+		AddPipelines(framebufferInfo, requests, pipelines);
+	}
+
+	void TextRenderer::AddPipelines(const nvrhi::FramebufferInfo& framebufferInfo, PipelineRequests& requests, Pipelines& outPipelines) const
+	{
 		nvrhi::BlendState::RenderTarget blend;
 		blend.setBlendEnable(true)
 			.setSrcBlend(nvrhi::BlendFactor::SrcAlpha)
@@ -274,16 +291,12 @@ namespace Strata
 		desc.renderState.blendState.setRenderTarget(0, blend);
 		// World-space text is hidden behind scene geometry (reversed-Z) without changing the depth.
 		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
-		Pipelines pipelines;
-		pipelines.World = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
+		requests.Add(desc, framebufferInfo, outPipelines.World);
 		nvrhi::GraphicsPipelineDesc jittered = desc;
 		SetJitteredDepthBias(jittered.renderState.rasterState);
-		pipelines.JitteredWorld = Renderer::GetPipelines().GetGraphicsPipeline(jittered, framebufferInfo);
+		requests.Add(jittered, framebufferInfo, outPipelines.JitteredWorld);
 		desc.renderState.depthStencilState.setDepthTestEnable(false);
-		pipelines.Screen = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
-		ST_CORE_VERIFY(pipelines.World && pipelines.JitteredWorld && pipelines.Screen, "TextRenderer: failed to create the text pipelines");
-		m_Pipelines.emplace_back(framebufferInfo, pipelines);
-		return choose(pipelines);
+		requests.Add(desc, framebufferInfo, outPipelines.Screen);
 	}
 
 	void TextRenderer::Draw(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, bool screenSpace, bool jitteredDepth)

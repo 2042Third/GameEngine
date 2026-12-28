@@ -865,8 +865,9 @@ namespace Strata
 		// Advances the scene being opened and makes it the edited scene once it is ready (Update).
 		void UpdateSceneLoad(SceneWorkBudget* budget = nullptr);
 		// SceneLoadOptions::Prepare of the editor's scene loads (opened and switched to in play mode): the loaded scene's
-		// render proxies while the editor renders (RenderScene::PrepareLoadedScene), nothing without a GPU.
-		static std::function<bool(Scene&, SceneWorkBudget&)> GetScenePreparation();
+		// render proxies (RenderScene::PrepareLoadedScene) and the active view's pipelines while the editor renders, nothing
+		// without a GPU.
+		std::function<bool(Scene&, SceneWorkBudget&)> GetScenePreparation();
 		// Makes a scene that was opened the edited one: the editor camera, the trim of what the previous scene used (sparing
 		// what the load brought in, `loaded`).
 		void FinishOpenScene(Ref<Scene> scene, AssetHandle handle, std::span<const AssetHandle> loaded);

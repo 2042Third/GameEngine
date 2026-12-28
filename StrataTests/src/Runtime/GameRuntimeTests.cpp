@@ -544,6 +544,27 @@ TEST_SUITE("Runtime.Game")
 		CHECK(next->GetPendingCount() == 0);
 		CHECK(next->GetStats().Proxies == nextCubes);
 
+		// The renderer is asked about each scene until it is ready for it, and the scene waits for that.
+		game.reset();
+		uint32_t asked = 0;
+		std::vector<std::string> prepared;
+		options.PrepareRenderer = [&asked, &prepared](Scene& scene)
+		{
+			if (++asked % 3 != 0)
+				return false;
+			prepared.push_back(scene.GetName());
+			return true;
+		};
+		game = GameRuntime::Create(manifest, &error, options);
+		REQUIRE_MESSAGE(game, error);
+		REQUIRE(game->WaitForStart());
+		CHECK(asked >= 3);
+		REQUIRE_FALSE(prepared.empty());
+		CHECK(prepared.back() == "Start");
+		game->GetScene()->RequestSceneLoad(UUID(0x1012));
+		UpdateUntil(*game, [&]() { return game->GetSceneHandle() == UUID(0x1012); });
+		CHECK(prepared.back() == "Next");
+
 		// A headless game (the default) draws nothing, so it builds no proxies.
 		game.reset();
 		Scope<GameRuntime> headless = GameRuntime::Create(manifest, &error);

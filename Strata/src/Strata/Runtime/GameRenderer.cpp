@@ -1,12 +1,15 @@
 #include "stpch.h"
 #include "Strata/Runtime/GameRenderer.h"
 
+#include "Strata/Core/JobSystem.h"
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
+
+#include <algorithm>
 
 namespace Strata
 {
@@ -111,6 +114,7 @@ namespace Strata
 		ApplyQuality();
 		if (!scene || !target || size.x == 0 || size.y == 0)
 			return false;
+		m_TargetFormats = target->getFramebufferInfo();
 
 		// Another scene (a level was loaded) starts at its own brightness instead of adapting from the previous one, and its
 		// temporal anti-aliasing without the previous one's history.
@@ -172,11 +176,20 @@ namespace Strata
 		m_LastScene.reset();
 		if (!target || size.x == 0 || size.y == 0)
 			return false;
+		m_TargetFormats = target->getFramebufferInfo();
 		m_MessageText.GetComponent<TextComponent>().Text.clear();
 		SceneCamera camera;
 		camera.Projection = Math::PerspectiveReverseZ(camera.VerticalFOV, static_cast<float>(size.x) / static_cast<float>(size.y), camera.Near, camera.Far);
 		camera.ClearColor = c_EmptyBackground;
 		return m_Renderer->Render(*m_MessageScene, camera, target);
+	}
+
+	bool GameRenderer::PrepareScene(Scene& scene)
+	{
+		ApplyQuality();
+		// Half the workers: the others go on loading what the scene uses.
+		const uint32_t maxPending = std::max(JobSystem::GetWorkerThreadCount() / 2, 1u);
+		return m_Renderer->PreparePipelines(scene, {}, m_TargetFormats ? &*m_TargetFormats : nullptr, maxPending);
 	}
 
 	void GameRenderer::UpdateMessage(const Scene& scene, const glm::uvec2& size)

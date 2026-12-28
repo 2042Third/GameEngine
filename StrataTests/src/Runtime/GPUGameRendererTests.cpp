@@ -1,3 +1,4 @@
+#include "Asset/AssetTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "TestHelpers.h"
 
@@ -5,11 +6,14 @@
 #include "Strata/Core/Log.h"
 #include "Strata/Core/ProjectSettings.h"
 #include "Strata/Core/SettingsRegistry.h"
+#include "Strata/Renderer/PipelineCache.h"
+#include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Runtime/GameGraphicsService.h"
 #include "Strata/Runtime/GameRenderer.h"
+#include "Strata/Scene/SceneWorkBudget.h"
 
 #include <nlohmann/json.hpp>
 
@@ -128,6 +132,50 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 		CHECK(renderer.IsShowingMessage());
 		camera.SetActive(true);
 		REQUIRE(renderer.Render(scene, target.Framebuffer, size));
+		CHECK_FALSE(renderer.IsShowingMessage());
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A game that prepared the scene it loads shows it without compiling anything")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ScopedJobSystem jobs(3, 1);
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::DefaultMaterial));
+		WindowTarget target(gpu.GetNvrhiDevice());
+		const glm::uvec2 size(c_Size, c_Size);
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		pipelines.Clear();
+		GameRenderer renderer;
+
+		Ref<Scene> scene = CreateRef<Scene>("Level");
+		scene->CreateEntity("PostProcess").AddComponent<PostProcessComponent>();
+		AddMesh(*scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f), "Cube");
+		AddSun(*scene, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		Entity camera = scene->CreateEntity("Camera");
+		camera.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 3.0f);
+		camera.AddComponent<CameraComponent>();
+		scene->CreateEntity("Hud").AddComponent<TextComponent>().Text = "HUD";
+
+		// Frames go on while the scene loads, as the game's do.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+		bool ready = false;
+		while (!ready && std::chrono::steady_clock::now() < deadline)
+		{
+			REQUIRE(renderer.RenderEmpty(target.Framebuffer, size));
+			SceneWorkBudget budget = SceneWorkBudget::ForFrame(scene->GetSettings());
+			const bool complete = RenderScene::PrepareLoadedScene(*scene, budget);
+			ready = renderer.PrepareScene(*scene) && complete;
+		}
+		REQUIRE(ready);
+		const uint32_t waits = pipelines.GetWaitCount();
+		for (uint32_t frame = 0; frame < 6; frame++)
+		{
+			REQUIRE(renderer.Render(scene, target.Framebuffer, size));
+			CHECK_MESSAGE(pipelines.GetWaitCount() == waits, "frame ", frame, " waited for ", pipelines.GetLastWait());
+		}
 		CHECK_FALSE(renderer.IsShowingMessage());
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
