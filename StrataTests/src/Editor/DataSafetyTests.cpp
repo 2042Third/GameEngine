@@ -279,6 +279,71 @@ TEST_SUITE("Editor.DataSafety")
 		CHECK(editor.Context().GetEditScene()->GetName() == "Untitled");
 		CHECK_FALSE(editor.Context().GetEditScene()->FindEntityByName("Unsaved"));
 		CHECK_FALSE(editor.Context().IsSceneModified());
+		// It starts lit, on a ground and with a camera, as a new project does; New Empty Scene with nothing.
+		for (const char* name : { "Main Camera", "Sun", "Sky", "Ground" })
+			CHECK_MESSAGE(editor.Context().GetEditScene()->FindEntityByName(name), name);
+		REQUIRE(editor.Click("Menu.File"));
+		editor.Frames(1);
+		REQUIRE(editor.Click("Menu.File.NewEmptyScene"));
+		editor.Frames(2);
+		CHECK(editor.Context().GetEditScene()->GetEntityCount() == 0);
+	}
+
+	TEST_CASE("Saving a scene that has no file asks for its name in the editor, in the project's Scenes")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveAs"));
+		editor.Frames(2);
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		editor.Run("entity.create", { { "name", "First" } });
+		const auto openFileMenu = [&editor](std::string_view item)
+		{
+			REQUIRE(editor.Click("Menu.File"));
+			editor.Frames(1);
+			REQUIRE(editor.Click(item));
+			editor.Frames(2);
+		};
+		const std::filesystem::path scenes = editor.Context().GetProject()->GetAssetDirectory() / "Scenes";
+
+		openFileMenu("Menu.File.SaveScene");
+		REQUIRE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		CHECK(UI::ItemProbe::Find("SaveScene.Name")->Text == "Untitled");
+		CHECK(UI::ItemProbe::Find("SaveScene.Folder")->Text == "Assets/Scenes");
+		// Cancel saves nothing.
+		REQUIRE(editor.Click("SaveScene.Cancel"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name").has_value());
+		CHECK_FALSE(editor.Context().GetSceneHandle().IsValid());
+
+		// The name has the keyboard: typing replaces it, and names no file can have are refused with the reason.
+		openFileMenu("Menu.File.SaveScene");
+		REQUIRE(editor.ReplaceText("SaveScene.Name", "My/Level"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Save")->Enabled);
+		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Text.find("A name cannot hold") == 0);
+		REQUIRE(editor.ReplaceText("SaveScene.Name", "My Level"));
+		editor.Frames(2);
+		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Text == "Saves the scene as Assets/Scenes/My Level.stscene.");
+		REQUIRE(editor.Click("SaveScene.Save"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && !editor.Context().IsSceneModified(); }));
+		CHECK(FileSystem::IsRegularFile(scenes / "My Level.stscene"));
+		CHECK(editor.Context().GetEditScene()->GetName() == "My Level");
+
+		// The unsaved changes question's Save asks the same way, says that the name is taken, and goes on once it is saved.
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		editor.Run("entity.create", { { "name", "Second" } });
+		openFileMenu("Menu.File.NewEmptyScene");
+		REQUIRE(editor.Click("UnsavedChanges.Save"));
+		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("SaveScene.Name").has_value(); }));
+		editor.Frames(2);
+		REQUIRE(editor.ReplaceText("SaveScene.Name", "My Level"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Save")->Enabled);
+		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Text.find("There is a 'My Level' in Assets/Scenes already") == 0);
+		REQUIRE(editor.ReplaceText("SaveScene.Name", "Another"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("SaveScene.Save"));
+		REQUIRE(editor.FramesUntil([&editor]() { return editor.Context().GetEditScene()->GetEntityCount() == 0; }));
+		CHECK(FileSystem::IsRegularFile(scenes / "Another.stscene"));
 	}
 
 	TEST_CASE("Closing the project after a failed project file write asks about it, and Retry writes it first")

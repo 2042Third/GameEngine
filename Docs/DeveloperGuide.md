@@ -5917,6 +5917,9 @@ editor, previewed in the Scene view while the scene is edited.
   value back, also one that was selected while it ran (`UI/RunningDrag.h`, which the Inspector's rows and the UI Rect
   drawer's follow). It works in a modal dialog too (Array's fields), where every other shortcut waits. While the mouse
   holds any other item, undo and redo do nothing.
+  Saving a scene without a file, and Save Scene As, ask in the editor (`UI/SaveSceneDialog`): a name and a folder of the project,
+  `Scenes` at first (a copy: its own scene's folder), since a scene saved outside the assets is lost to the project; a name that is taken
+  is refused with the reason. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
@@ -6051,12 +6054,12 @@ editor, previewed in the Scene view while the scene is edited.
 - **`lighting.addPlanarReflection`** and **`lighting.fitPlanarReflection`** (`Commands/PlanarReflectionCommands.cpp`, `MayDefer`:
   they wait while the surface's mesh loads) lay a Planar Reflection on a flat face (["Planar reflections in the
   editor"](#planar-reflections-in-the-editor)), one undo step each, refused while playing.
-- **`lighting.addWater`** (`Commands/WaterCommands.cpp`, `MayDefer`: it waits for the built-in plane) makes a lake: a plane of `size` meters
-  (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
-  and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
 - **`lighting.addMirror`** (`Commands/MirrorCommands.cpp`, `MayDefer`) hangs a mirror on a wall: a plate 2 cm thick whose glass is `size` meters ([1, 1.6]) with the
   built-in Mirror material, its back at `point`, looking along `direction`, and a Planar Reflection fitted to its face as its child; one undo step, refused while playing.
   The Create menu's Mirror lays it on the wall under the mouse; on a floor, or over nothing, it stands there and looks at the camera.
+- **`lighting.addWater`** (`Commands/WaterCommands.cpp`, `MayDefer`: it waits for the built-in plane) makes a lake: a plane of `size` meters
+  (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
+  and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
   surface under the mouse, so that uneven ground does not show through; under a parent with a mesh it lies as far above that one's top.
 - **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::Search`, which judges a probe a
   frame on a background thread, so that the command is deferred then), or for the probes in `entities`, at once, in one
@@ -6197,7 +6200,8 @@ editor, previewed in the Scene view while the scene is edited.
 - **Templates and recent projects:** `project.create {template}` and `scene.new {template}` start from
   `Editor/ProjectTemplates` (`project.templates` lists them): `empty` (the commands' default, what they always did) or
   `basic3d` (a saved, lit start scene `Scenes/Main.stscene`: Main Camera with an audio listener, Sun and the physical
-  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it). Its
+  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it).
+  File > New Scene starts from `basic3d` too, New Empty Scene from `empty`. The start scene's
   Ground, a kilometer across, reaches the horizon (beyond a 20 m plane the atmosphere's own ground showed as a beige band;
   the sky's `GroundAlbedo` is the stone's 0.15, so the sliver below the horizon matches), and has a
   dark stone material of the project, `Materials/Ground.stmat` (made by `EditorContext::NewScene` when the project has

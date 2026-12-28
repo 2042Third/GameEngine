@@ -20,6 +20,7 @@
 #include "UI/PreferencesDialog.h"
 #include "UI/ProjectDialogs.h"
 #include "UI/RecoveryDialog.h"
+#include "UI/SaveSceneDialog.h"
 #include "UI/ScriptDialogs.h"
 #include "UI/SettingsPages.h"
 #include "UI/StartLocomotionDialog.h"
@@ -348,10 +349,10 @@ namespace Strata
 		bool HasScriptBuild();
 
 		// File > Save, Ctrl+S and the unsaved-changes question's Save: scene.save (or, for a scene never saved, scene.saveAs with
-		// the path the file dialog gives) through the command runner, since the save writes in the background. `then` runs
-		// once the save ended, with whether it succeeded. Returns whether a save started.
-		bool SaveScene(std::function<void(bool saved)> then = {});
-		bool SaveSceneAs(std::function<void(bool saved)> then = {});
+		// the name SaveSceneDialog asks for) through the command runner, since the save writes in the background. `then` runs
+		// once the save ended, with whether it succeeded; never when the person gave no name.
+		void SaveScene(std::function<void(bool saved)> then = {});
+		void SaveSceneAs(std::function<void(bool saved)> then = {});
 		// The status bar's pill of saves in flight ("Saving 'World1M' 45%"); clicking it opens the Activity panel.
 		void DrawSavingPill();
 		// File > Open Scene...: the file dialog in the project's asset directory, then OpenSceneFile.
@@ -412,6 +413,7 @@ namespace Strata
 		// Like the Export dialog, its completions refer to it.
 		RecoveryDialog m_RecoveryDialog;
 		CreatePrefabDialog m_CreatePrefabDialog;
+		SaveSceneDialog m_SaveSceneDialog;
 		ArrayDialog m_ArrayDialog;
 		bool m_ScreenshotRequested = false;
 		std::vector<std::shared_ptr<ScreenshotCapture>> m_ScreenshotsToRead; // Armed by their polls (editor.screenshot)

@@ -1892,47 +1892,34 @@ namespace Strata
 		return state;
 	}
 
-	bool EditorLayer::SaveScene(std::function<void(bool saved)> then)
+	void EditorLayer::SaveScene(std::function<void(bool saved)> then)
 	{
 		if (m_Context.IsPlaying())
 		{
 			ST_WARN("Stop playing before saving: changes made while playing are discarded");
-			return false;
+			return;
 		}
 		if (!m_Context.GetSceneHandle().IsValid())
-			return SaveSceneAs(std::move(then));
+		{
+			SaveSceneAs(std::move(then));
+			return;
+		}
 		// The save writes in the background: its outcome comes in a later frame (failures as a notification of their own).
 		m_CommandRunner.Run(m_Context, m_Commands, "scene.save", nlohmann::json::object(), [then = std::move(then)](const EditorCommandResult& result)
 		{
 			if (then)
 				then(result.Success);
 		}, CommandOrigin { CommandSource::UI });
-		return true;
 	}
 
-	bool EditorLayer::SaveSceneAs(std::function<void(bool saved)> then)
+	void EditorLayer::SaveSceneAs(std::function<void(bool saved)> then)
 	{
 		if (!m_Context.HasProject())
 		{
 			ST_WARN("Open or create a project to save scenes");
-			return false;
+			return;
 		}
-		const std::filesystem::path assetDirectory = m_Context.GetProject()->GetAssetDirectory();
-		std::optional<std::filesystem::path> path = FileDialogs::SaveFile({ { "Strata Scene", "stscene" } }, m_Context.GetEditScene()->GetName() + ".stscene", assetDirectory);
-		if (!path)
-			return false;
-		const std::filesystem::path relative = FileSystem::GetRelativePath(*path, assetDirectory);
-		if (relative.empty())
-		{
-			ST_ERROR("Scenes must be saved inside the project's asset directory ({})", FileSystem::ToUTF8(assetDirectory));
-			return false;
-		}
-		m_CommandRunner.Run(m_Context, m_Commands, "scene.saveAs", { { "path", FileSystem::ToUTF8(relative) } }, [then = std::move(then)](const EditorCommandResult& result)
-		{
-			if (then)
-				then(result.Success);
-		}, CommandOrigin { CommandSource::UI });
-		return true;
+		m_SaveSceneDialog.Request(m_Context, std::move(then));
 	}
 
 	bool EditorLayer::ShowOpenSceneDialog()
@@ -2332,8 +2319,18 @@ namespace Strata
 				UI::ItemProbe::Record("Menu.File.ShowLauncher", !m_Context.HasProject());
 				ImGui::Separator();
 				if (ImGui::MenuItem("New Scene", nullptr, false, !m_Context.IsPlaying()))
-					RequestDiscardChanges([this]() { RunEditorCommand(m_Context, m_Commands, "scene.new", { { "force", true } }); });
+				{
+					RequestDiscardChanges([this]()
+					{
+						RunEditorCommand(m_Context, m_Commands, "scene.new", { { "force", true }, { "template", ProjectTemplates::c_Basic3D } });
+					});
+				}
+				UI::ItemTooltip("Starts as a new project does: a ground under a sun and a sky, and a camera");
 				UI::ItemProbe::Record("Menu.File.NewScene", !m_Context.IsPlaying());
+				if (ImGui::MenuItem("New Empty Scene", nullptr, false, !m_Context.IsPlaying()))
+					RequestDiscardChanges([this]() { RunEditorCommand(m_Context, m_Commands, "scene.new", { { "force", true } }); });
+				UI::ItemTooltip("Starts with nothing: no light, no camera");
+				UI::ItemProbe::Record("Menu.File.NewEmptyScene", !m_Context.IsPlaying());
 				const bool canOpenScene = m_Context.HasProject() && !m_Context.IsPlaying();
 				if (ImGui::MenuItem("Open Scene...", KeymapInput::GetShortcutText(KeymapActions::c_OpenScene), false, canOpenScene))
 					ShowOpenSceneDialog();
@@ -2451,6 +2448,9 @@ namespace Strata
 				ViewportPanel::DrawLayoutMenuItems(m_Context, m_Commands, "Menu.View.Layout");
 				ImGui::EndMenu();
 			}
+			if (ImGui::MenuItem("Reset Layout"))
+				m_ResetLayout = true;
+			ImGui::Separator();
 			// As F9: the picture to judge light by, which the Scene view's toolbar keeps at the end of its debug views.
 			SceneView& activeView = m_Context.GetViewport().GetActiveView();
 			const std::string unavailable = GetPathTracedViewUnavailable();
@@ -2463,9 +2463,6 @@ namespace Strata
 			UI::ItemTooltip(unavailable.empty() ? std::string("The Scene view with light followed as it truly travels: grainy at first, then clearing while nothing "
 				"moves. The normal picture is what the game shows; this is what to compare it with") : unavailable);
 			UI::ItemProbe::Record("Menu.View.PathTraced", unavailable.empty(), 0, pathTraced ? "Checked" : "");
-			if (ImGui::MenuItem("Reset Layout"))
-				m_ResetLayout = true;
-			ImGui::Separator();
 			// The Measure tool's rulers stay until cleared: here in every keymap (the Scene view's tool menu has it too).
 			const bool rulers = !m_Context.GetViewport().GetRulers().empty();
 			if (ImGui::MenuItem("Clear Rulers", nullptr, false, rulers))
@@ -3643,6 +3640,8 @@ namespace Strata
 		if (m_UnsavedChangesModalFrame == ImGui::GetFrameCount())
 			return;
 		m_UnsavedChangesModalFrame = ImGui::GetFrameCount();
+		// The question's Save asks for a name for a scene that has no file yet, at the level the question was asked at.
+		m_SaveSceneDialog.Draw(m_Context, m_Commands, m_CommandRunner);
 		if (m_OpenUnsavedChangesModal)
 		{
 			UI::OpenModal(c_UnsavedChangesModal);
