@@ -11,7 +11,6 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
-#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -108,19 +107,27 @@ TEST_SUITE("Core.JobSystem")
 		// However much is asked for, no other thread compiles. Polled rather than waited for: a waiting thread would run the job
 		// itself.
 		std::mutex mutex;
-		std::set<std::thread::id> ran;
+		uint32_t running = 0;
+		uint32_t mostRunning = 0;
 		std::atomic<bool> elsewhere = false;
 		std::atomic<uint32_t> done = 0;
 		constexpr uint32_t c_Jobs = 64;
+		const std::thread::id caller = std::this_thread::get_id();
 		for (uint32_t index = 0; index < c_Jobs; index++)
 		{
 			JobSystem::SubmitCompilation([&]
 			{
-				if (JobSystem::IsWorkerThread() || JobSystem::IsBackgroundThread())
+				if (JobSystem::IsWorkerThread() || JobSystem::IsBackgroundThread() || std::this_thread::get_id() == caller)
 					elsewhere = true;
 				{
 					std::scoped_lock<std::mutex> lock(mutex);
-					ran.insert(std::this_thread::get_id());
+					running++;
+					mostRunning = std::max(mostRunning, running);
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				{
+					std::scoped_lock<std::mutex> lock(mutex);
+					running--;
 				}
 				done++;
 			});
@@ -132,8 +139,8 @@ TEST_SUITE("Core.JobSystem")
 		CHECK_FALSE(elsewhere);
 		{
 			std::scoped_lock<std::mutex> lock(mutex);
-			CHECK(ran.size() <= threads);
-			CHECK_FALSE(ran.contains(std::this_thread::get_id()));
+			CHECK(mostRunning >= 1);
+			CHECK(mostRunning <= threads);
 		}
 		CHECK(JobSystem::GetPendingJobCount() == 0);
 
@@ -170,6 +177,31 @@ TEST_SUITE("Core.JobSystem")
 			CHECK(compile());
 			CHECK(Tests::WaitUntil([&alive] { return *alive == 0; }, std::chrono::seconds(60)));
 		}
+	}
+
+	TEST_CASE("One thread calls the graphics driver's compiler until that takes long, then the others help")
+	{
+		// What the driver has stored takes one thread moments; the others' memory is for what it has not.
+		ScopedJobSystem jobSystem(4, 2);
+		REQUIRE(JobSystem::GetCompilerThreadCount() > 1);
+		std::atomic<bool> finish = false;
+		std::atomic<bool> helped = false;
+		std::atomic<std::chrono::steady_clock::rep> helpedAt = 0;
+		const auto start = std::chrono::steady_clock::now();
+		const JobHandle slow = JobSystem::SubmitCompilation([&finish] { finish.wait(false); });
+		const JobHandle next = JobSystem::SubmitCompilation([&helped, &helpedAt]
+		{
+			helpedAt = std::chrono::steady_clock::now().time_since_epoch().count();
+			helped = true;
+		});
+		// While the first one still runs: another thread took it, and not at once.
+		const bool ran = Tests::WaitUntil([&helped] { return helped.load(); }, std::chrono::seconds(60));
+		finish = true;
+		finish.notify_all();
+		slow.Wait();
+		next.Wait();
+		CHECK(ran);
+		CHECK(std::chrono::steady_clock::time_point(std::chrono::steady_clock::duration(helpedAt)) - start >= std::chrono::milliseconds(50));
 	}
 
 	TEST_CASE("The background threads leave hardware threads to the frame")

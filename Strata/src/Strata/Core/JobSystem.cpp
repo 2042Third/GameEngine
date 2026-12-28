@@ -87,8 +87,13 @@ namespace Strata
 		// that nothing is stored of is there after 2.4 s with eight, 2.6 s with six, 3.0 s with four and 6 s with two (First Person
 		// on the reference machine).
 		constexpr uint32_t c_MaxCompilerThreads = 6;
-		// A pool that starts its threads on demand ends one that found no job for this long.
-		constexpr std::chrono::seconds c_ThreadIdleTime(1);
+		// A pool that starts its threads on demand ends one that found no job for this long. Short, so that the compilers of a game's
+		// renderer are gone before its level needs the memory: with a second, the runtime's peak was 10 to 30 MB higher.
+		constexpr std::chrono::milliseconds c_ThreadIdleTime(100);
+		// Such a pool works with one thread until it was busy for this long. What the driver has stored is there by then, and only what
+		// it has not is worth the memory of the others: a first start takes up to 0.2 s longer for it, and the exported stress game's
+		// peak is about 600 MB instead of 640 (580 with the main thread compiling everything).
+		constexpr std::chrono::milliseconds c_ThreadPatience(100);
 
 		int64_t GetClockNanoseconds(std::chrono::steady_clock::time_point time)
 		{
@@ -175,7 +180,8 @@ namespace Strata
 		class JobPool
 		{
 		public:
-			// `onDemand`: a thread starts when a job finds none waiting, and ends once it found no job for c_ThreadIdleTime.
+			// `onDemand`: a thread starts when a job finds none waiting, and ends once it found no job for c_ThreadIdleTime. One alone
+			// takes jobs until the pool was busy for c_ThreadPatience.
 			void Start(uint32_t threadCount, const std::string& namePrefix, PoolKind kind, bool onDemand = false)
 			{
 				m_Stopping = false;
@@ -225,6 +231,8 @@ namespace Strata
 					std::scoped_lock<std::mutex> lock(m_Mutex);
 					if (!m_Stopped)
 					{
+						if (m_RunningJobs == 0 && GetPendingCountLocked() == 0)
+							m_BusySince = std::chrono::steady_clock::now();
 						m_Queues[GetQueueIndex(priority)].push_back(job);
 						if (m_OnDemand && !m_Stopping)
 							StartMissingThreadLocked();
@@ -324,21 +332,49 @@ namespace Strata
 				return false;
 			}
 
+			// Of a pool on demand: waits until the calling thread may take a job, or the pool stops. False when none came for so long
+			// that the thread ends.
+			bool WaitOnDemandLocked(std::unique_lock<std::mutex>& lock)
+			{
+				auto end = std::chrono::steady_clock::now() + c_ThreadIdleTime;
+				while (!m_Stopping)
+				{
+					const auto now = std::chrono::steady_clock::now();
+					if (GetPendingCountLocked() > 0)
+					{
+						const auto helpersStart = m_BusySince + c_ThreadPatience;
+						if (m_RunningJobs == 0 || now >= helpersStart)
+							return true;
+						m_Condition.wait_until(lock, helpersStart);
+						end = std::chrono::steady_clock::now() + c_ThreadIdleTime;
+					}
+					else if (now >= end)
+						return false;
+					else
+						m_Condition.wait_until(lock, end);
+				}
+				return true;
+			}
+
 			void ThreadMain(uint32_t index)
 			{
 				ThreadActivity& activity = m_Activity[index];
-				const auto hasWork = [this]() { return m_Stopping || GetPendingCountLocked() > 0; };
+				bool tookJob = false;
 				while (true)
 				{
 					JobRef job;
 					{
 						std::unique_lock<std::mutex> lock(m_Mutex);
+						if (std::exchange(tookJob, false))
+							m_RunningJobs--;
 						m_WaitingThreads++;
-						const bool idle = m_OnDemand && !m_Condition.wait_for(lock, c_ThreadIdleTime, hasWork);
-						if (!m_OnDemand)
-							m_Condition.wait(lock, hasWork);
+						bool ends = false;
+						if (m_OnDemand)
+							ends = !WaitOnDemandLocked(lock);
+						else
+							m_Condition.wait(lock, [this]() { return m_Stopping || GetPendingCountLocked() > 0; });
 						m_WaitingThreads--;
-						if (idle)
+						if (ends)
 						{
 							m_Running[index] = false;
 							return;
@@ -347,13 +383,16 @@ namespace Strata
 						// When stopping, keep draining until every queue is empty.
 						if (!PopLocked(job))
 							return;
+						m_RunningJobs++;
+						tookJob = true;
 					}
 					// A job that a waiting thread ran, or a dropped helper, is only taken off the queue.
-					if (job->Claimed.exchange(true, std::memory_order_acq_rel))
-						continue;
-					activity.BeginJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
-					ExecuteJob(*job);
-					activity.EndJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
+					if (!job->Claimed.exchange(true, std::memory_order_acq_rel))
+					{
+						activity.BeginJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
+						ExecuteJob(*job);
+						activity.EndJob(GetClockNanoseconds(std::chrono::steady_clock::now()));
+					}
 				}
 			}
 		private:
@@ -365,6 +404,8 @@ namespace Strata
 			std::unique_ptr<ThreadActivity[]> m_Activity; // One per thread, indexed like m_Threads
 			std::string m_NamePrefix;
 			PoolKind m_Kind = PoolKind::Workers;
+			std::chrono::steady_clock::time_point m_BusySince; // When the latest job came that found nothing queued or running
+			uint32_t m_RunningJobs = 0; // Taken off the queues and not done
 			uint32_t m_WaitingThreads = 0;
 			bool m_OnDemand = false;
 			bool m_Stopping = false;

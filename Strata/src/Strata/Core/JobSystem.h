@@ -112,10 +112,10 @@ namespace Strata
 		// background).
 		static JobHandle Submit(std::function<void()> job, JobPriority priority = JobPriority::Normal);
 		static JobHandle SubmitIO(std::function<void()> job, JobPriority priority = JobPriority::Normal);
-		// Queues a call into the graphics driver's compiler (PipelineCache) on the few threads of its own, which start when there is
-		// something to compile and end soon after. The driver keeps the memory each thread that ever compiled took for as long as
-		// the thread lives: compiled on every worker of the reference machine, a game's pipelines cost it up to 370 MB for the whole
-		// session.
+		// Queues a call into the graphics driver's compiler (PipelineCache) on the few threads of its own. They start when there is
+		// something to compile and end soon after; one alone compiles until that took a while (what the driver has stored takes
+		// moments), then the others help. The driver keeps the memory each thread that ever compiled took for as long as the thread
+		// lives: compiled on every worker of the reference machine, a game's pipelines cost it up to 370 MB for the whole session.
 		static JobHandle SubmitCompilation(std::function<void()> job, JobPriority priority = JobPriority::Normal);
 		// Queues a part of background work in progress on the background threads: ahead of the background work that has not
 		// started (JobPriority::Background's jobs, such as the imports a scan queued), with ParallelFor's background helpers.

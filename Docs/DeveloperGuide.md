@@ -7504,7 +7504,8 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
     the pipelines of a pass one after the other, and gather those of passes that always come together. The driver is called on
     the job system's compiler threads alone (`JobSystem::SubmitCompilation`: half the workers, at most six) and on the thread
     that waits: NVIDIA's keeps about 17 MB for every thread that ever compiled, for as long as the thread lives. So they
-    start when there is something to compile and end a second after the last of it.
+    start when there is something to compile and end a tenth of a second after the last of it, and the first works alone until
+    that took a tenth of a second: with what the driver has stored, the others are never needed.
   - *While the scene loads.* `SceneRenderer::PreparePipelines` (called every frame by `GameRenderer::PrepareScene` and
     `ViewportRenderer::PrepareScene` while a loaded scene is `Preparing`) asks for what the scene's frames will draw with:
     its materials' kinds from the scene's GPU copy, its lights (also those that are off), sky, probes and decals, and what its
