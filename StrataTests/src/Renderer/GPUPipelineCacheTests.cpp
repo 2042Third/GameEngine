@@ -12,6 +12,7 @@
 #include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -254,6 +255,99 @@ TEST_SUITE("GPU.Renderer.PipelineCache")
 				CHECK(cache.GetComputePipeline(getPass(unused)));
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Pipelines asked for together are compiled side by side, and prepared a few at a time")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		constexpr uint32_t c_Workers = 2;
+		ScopedJobSystem jobs(c_Workers, 1);
+		PipelineCache cache(gpu.GetNvrhiDevice());
+		const nvrhi::FramebufferInfo depth32 = nvrhi::FramebufferInfo().setDepthFormat(nvrhi::Format::D32);
+		constexpr std::array c_Functions = { nvrhi::ComparisonFunc::Never, nvrhi::ComparisonFunc::Less, nvrhi::ComparisonFunc::Equal,
+			nvrhi::ComparisonFunc::Greater, nvrhi::ComparisonFunc::Always };
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Compute;
+		layout.bindings = { nvrhi::BindingLayoutItem::VolatileConstantBuffer(0), nvrhi::BindingLayoutItem::Texture_SRV(2), nvrhi::BindingLayoutItem::Texture_UAV(0),
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::MotionBlurParameters)) };
+		nvrhi::ComputePipelineDesc computeDesc;
+		computeDesc.CS = Renderer::GetShaderLibrary().Get("PostProcess/MotionBlurNeighbors.comp");
+		REQUIRE(computeDesc.CS);
+		computeDesc.bindingLayouts = { cache.GetBindingLayout(layout) };
+
+		nvrhi::ComputePipelineHandle compute;
+		std::array<nvrhi::GraphicsPipelineHandle, c_Functions.size()> graphics;
+		PipelineRequests requests;
+		CHECK(requests.IsEmpty());
+		CHECK(requests.Create(cache)); // Nothing to make
+		requests.Add(computeDesc, compute);
+		for (size_t index = 0; index < c_Functions.size(); index++)
+		{
+			nvrhi::GraphicsPipelineDesc desc = DepthOnly();
+			desc.renderState.depthStencilState.setDepthFunc(c_Functions[index]);
+			requests.Add(desc, depth32, graphics[index]);
+		}
+		CHECK_FALSE(requests.IsEmpty());
+
+		// While every worker is busy: what is prepared waits for one, two at a time, and the caller for nothing.
+		std::atomic<uint32_t> busy = 0;
+		std::atomic<bool> finish = false;
+		std::vector<JobHandle> blockers;
+		for (uint32_t worker = 0; worker < c_Workers; worker++)
+		{
+			blockers.push_back(JobSystem::Submit([&busy, &finish]()
+			{
+				busy++;
+				finish.wait(false);
+			}));
+		}
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+		while (busy < c_Workers && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		CHECK(busy == c_Workers);
+		if (busy == c_Workers)
+		{
+			CHECK_FALSE(requests.Prepare(cache, 2));
+			CHECK_FALSE(requests.Prepare(cache, 2));
+			CHECK(cache.GetPendingCount() == 2);
+			CHECK_FALSE(compute); // Create alone fills the handles
+		}
+		finish = true;
+		finish.notify_all();
+		JobSystem::WaitAll(blockers);
+		bool ready = false;
+		while (!ready && std::chrono::steady_clock::now() < deadline)
+		{
+			ready = requests.Prepare(cache, 2);
+			CHECK(cache.GetPendingCount() <= 2);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		CHECK(ready);
+		CHECK(cache.GetPendingCount() == 0);
+		CHECK(cache.GetWaitCount() == 0);
+
+		// What was prepared is there: nothing holds up the caller.
+		CHECK(requests.Create(cache));
+		CHECK(cache.GetWaitCount() == 0);
+		CHECK(compute);
+		for (const nvrhi::GraphicsPipelineHandle& pipeline : graphics)
+			CHECK(pipeline);
+		CHECK(cache.GetCreatedCounts().GraphicsPipelines == c_Functions.size());
+		CHECK(cache.GetCreatedCounts().ComputePipelines == 1);
+
+		// What was not is waited for, each once, and made once.
+		PipelineCache other(gpu.GetNvrhiDevice());
+		CHECK(requests.Create(other));
+		CHECK(other.GetWaitCount() <= c_Functions.size() + 1);
+		CHECK(other.GetCreatedCounts().GraphicsPipelines == c_Functions.size());
+		CHECK(other.GetCreatedCounts().ComputePipelines == 1);
+		// One whose shader is missing takes nothing from the others.
+		compute = nullptr;
+		requests.AddMissing();
+		CHECK_FALSE(requests.Create(other));
+		CHECK(compute);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

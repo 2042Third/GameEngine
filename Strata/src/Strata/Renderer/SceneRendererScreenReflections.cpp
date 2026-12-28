@@ -27,8 +27,6 @@ namespace Strata
 	namespace
 	{
 
-		// The normal-mapped view-space normal (octahedral), the roughness and the metallic factor of the prepass's surfaces.
-		constexpr nvrhi::Format c_SurfaceFormat = nvrhi::Format::RGBA16_FLOAT;
 		// The reflected luminance (pre-exposed, within half floats as the HDR target is) multiplied by the confidence, and the
 		// confidence.
 		constexpr nvrhi::Format c_ScreenReflectionFormat = nvrhi::Format::RGBA16_FLOAT;
@@ -47,37 +45,35 @@ namespace Strata
 		return m_ScreenReflectionTexture ? m_ScreenReflectionTexture.Get() : Renderer::GetBlackTexture();
 	}
 
+	void SceneRenderer::AddScreenReflectionPipelines(PipelineRequests& pipelines)
+	{
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Compute;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(22),
+			nvrhi::BindingLayoutItem::Texture_SRV(23),
+			nvrhi::BindingLayoutItem::Texture_SRV(24),
+			nvrhi::BindingLayoutItem::Texture_SRV(25),
+			nvrhi::BindingLayoutItem::Texture_SRV(26),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
+			nvrhi::BindingLayoutItem::Sampler(8),
+			nvrhi::BindingLayoutItem::Texture_UAV(0),
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
+		};
+		m_ScreenReflectionLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflections.comp", m_ScreenReflectionLayout, m_ScreenReflectionPipeline);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsLightSurfaces.comp", m_ScreenReflectionLayout, m_ScreenReflectionLightSurfacePipeline);
+	}
+
 	bool SceneRenderer::EnsureScreenReflectionResources()
 	{
 		if (!m_ScreenReflectionPipeline)
 		{
-			nvrhi::BindingLayoutDesc layout;
-			layout.visibility = nvrhi::ShaderType::Compute;
-			layout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(22),
-				nvrhi::BindingLayoutItem::Texture_SRV(23),
-				nvrhi::BindingLayoutItem::Texture_SRV(24),
-				nvrhi::BindingLayoutItem::Texture_SRV(25),
-				nvrhi::BindingLayoutItem::Texture_SRV(26),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
-				nvrhi::BindingLayoutItem::Sampler(8),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
-			};
-			m_ScreenReflectionLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = shaders.Get("Effects/ScreenSpaceReflections.comp");
-			desc.bindingLayouts = { m_ScreenReflectionLayout };
-			ST_CORE_VERIFY(desc.CS && m_ScreenReflectionLayout, "SceneRenderer: the screen-space reflection shaders are missing");
-			m_ScreenReflectionPipeline = Renderer::GetPipelines().GetComputePipeline(desc);
-			nvrhi::ComputePipelineDesc lightSurfaceDesc = desc;
-			lightSurfaceDesc.CS = shaders.Get("Effects/ScreenSpaceReflectionsLightSurfaces.comp");
-			ST_CORE_VERIFY(lightSurfaceDesc.CS, "SceneRenderer: the screen-space reflection shaders are missing");
-			m_ScreenReflectionLightSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(lightSurfaceDesc);
-			ST_CORE_VERIFY(m_ScreenReflectionPipeline && m_ScreenReflectionLightSurfacePipeline,
-				"SceneRenderer: failed to create the screen-space reflection pipelines");
+			PipelineRequests pipelines;
+			AddScreenReflectionPipelines(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the screen-space reflection pipelines");
 		}
 		if (m_ScreenReflectionSets[0])
 			return true;
@@ -134,6 +130,20 @@ namespace Strata
 		return true;
 	}
 
+	void SceneRenderer::LoadSurfaceShaders()
+	{
+		if (m_PrepassSurfacePixelShader)
+			return;
+		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
+		const bool entityIDs = m_Specification.EntityIDs;
+		m_PrepassSurfacePixelShader = shaders.Get(entityIDs ? "Scene/DepthPrepassSurface.frag" : "Scene/DepthPrepassNoEntityIDsSurface.frag");
+		m_PrepassSurfaceAreaPixelShader = shaders.Get(entityIDs ? "Scene/DepthPrepassSurfaceLightSurfaces.frag"
+			: "Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag");
+		m_PrepassSurfaceStillPixelShader = shaders.Get(entityIDs ? "Scene/DepthPrepassSurfaceStill.frag" : "Scene/DepthPrepassNoEntityIDsSurfaceStill.frag");
+		ST_CORE_VERIFY(m_PrepassSurfacePixelShader && m_PrepassSurfaceAreaPixelShader && m_PrepassSurfaceStillPixelShader,
+			"SceneRenderer: the prepass's surface shaders are missing");
+	}
+
 	bool SceneRenderer::EnsureSurfaceTarget(bool motion)
 	{
 		if (!m_SurfaceTexture)
@@ -153,17 +163,7 @@ namespace Strata
 		nvrhi::FramebufferHandle& framebuffer = motion ? m_SurfacePrepassFramebuffer : m_SurfaceStillFramebuffer;
 		if (framebuffer)
 			return true;
-		if (!m_PrepassSurfacePixelShader)
-		{
-			ShaderLibrary& shaders = Renderer::GetShaderLibrary();
-			const bool entityIDs = m_Specification.EntityIDs;
-			m_PrepassSurfacePixelShader = shaders.Get(entityIDs ? "Scene/DepthPrepassSurface.frag" : "Scene/DepthPrepassNoEntityIDsSurface.frag");
-			m_PrepassSurfaceAreaPixelShader = shaders.Get(entityIDs ? "Scene/DepthPrepassSurfaceLightSurfaces.frag"
-				: "Scene/DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag");
-			m_PrepassSurfaceStillPixelShader = shaders.Get(entityIDs ? "Scene/DepthPrepassSurfaceStill.frag" : "Scene/DepthPrepassNoEntityIDsSurfaceStill.frag");
-			ST_CORE_VERIFY(m_PrepassSurfacePixelShader && m_PrepassSurfaceAreaPixelShader && m_PrepassSurfaceStillPixelShader,
-				"SceneRenderer: the prepass's surface shaders are missing");
-		}
+		LoadSurfaceShaders();
 		nvrhi::FramebufferDesc desc;
 		desc.addColorAttachment(m_NormalTexture);
 		if (m_EntityIDTexture)
@@ -199,37 +199,48 @@ namespace Strata
 		commandList->dispatch((desc.width + 7) / 8, (desc.height + 7) / 8, 1);
 	}
 
+	void SceneRenderer::AddSpatialReflectionPipelines(PipelineRequests& pipelines)
+	{
+		nvrhi::BindingLayoutDesc traceLayout;
+		traceLayout.visibility = nvrhi::ShaderType::Compute;
+		traceLayout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(22),
+			nvrhi::BindingLayoutItem::Texture_SRV(23),
+			nvrhi::BindingLayoutItem::Texture_SRV(24),
+			nvrhi::BindingLayoutItem::Texture_SRV(25),
+			nvrhi::BindingLayoutItem::Texture_SRV(26),
+			nvrhi::BindingLayoutItem::Texture_SRV(27),
+			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
+			nvrhi::BindingLayoutItem::Sampler(8),
+			nvrhi::BindingLayoutItem::Texture_UAV(0),
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
+		};
+		m_SpatialReflectionLayout = Renderer::GetPipelines().GetBindingLayout(traceLayout);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatial.comp", m_SpatialReflectionLayout, m_SpatialReflectionPipeline);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp", m_SpatialReflectionLayout, m_SpatialReflectionLightSurfacePipeline);
+		nvrhi::BindingLayoutDesc resolveLayout;
+		resolveLayout.visibility = nvrhi::ShaderType::Compute;
+		resolveLayout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(22),
+			nvrhi::BindingLayoutItem::Texture_SRV(23),
+			nvrhi::BindingLayoutItem::Texture_SRV(25),
+			nvrhi::BindingLayoutItem::Texture_SRV(26),
+			nvrhi::BindingLayoutItem::Texture_UAV(0)
+		};
+		m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(resolveLayout);
+		AddComputePipeline(pipelines, "Effects/ReflectionResolve.comp", m_ReflectionResolveLayout, m_ReflectionResolvePipeline);
+	}
+
 	bool SceneRenderer::EnsureSpatialReflectionResources()
 	{
-		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 		if (!m_SpatialReflectionPipeline)
 		{
-			nvrhi::BindingLayoutDesc traceLayout;
-			traceLayout.visibility = nvrhi::ShaderType::Compute;
-			traceLayout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(22),
-				nvrhi::BindingLayoutItem::Texture_SRV(23),
-				nvrhi::BindingLayoutItem::Texture_SRV(24),
-				nvrhi::BindingLayoutItem::Texture_SRV(25),
-				nvrhi::BindingLayoutItem::Texture_SRV(26),
-				nvrhi::BindingLayoutItem::Texture_SRV(27),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
-				nvrhi::BindingLayoutItem::Sampler(8),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
-			};
-			m_SpatialReflectionLayout = Renderer::GetPipelines().GetBindingLayout(traceLayout);
-			nvrhi::ShaderHandle traceShader = shaders.Get("Effects/ScreenSpaceReflectionsSpatial.comp");
-			nvrhi::ShaderHandle lightSurfaceTraceShader = shaders.Get("Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp");
-			ST_CORE_VERIFY(traceShader && lightSurfaceTraceShader && m_SpatialReflectionLayout,
-				"SceneRenderer: the spatial screen-space reflection shaders are missing");
-			m_SpatialReflectionPipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(traceShader)
-				.addBindingLayout(m_SpatialReflectionLayout));
-			m_SpatialReflectionLightSurfacePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc()
-				.setComputeShader(lightSurfaceTraceShader).addBindingLayout(m_SpatialReflectionLayout));
-			ST_CORE_VERIFY(EnsureReflectionResolvePipeline() && m_SpatialReflectionPipeline && m_SpatialReflectionLightSurfacePipeline,
-				"SceneRenderer: failed to create the spatial screen-space reflection pipelines");
+			PipelineRequests pipelines;
+			AddSpatialReflectionPipelines(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the spatial screen-space reflection pipelines");
 		}
 		if (m_SpatialReflectionSet)
 			return true;
@@ -357,29 +368,6 @@ namespace Strata
 		state.bindings = { m_ReflectionResolveSet };
 		commandList->setComputeState(state);
 		commandList->dispatch(groupsX, groupsY, 1);
-	}
-
-	bool SceneRenderer::EnsureReflectionResolvePipeline()
-	{
-		if (!m_ReflectionResolvePipeline)
-		{
-			nvrhi::BindingLayoutDesc layout;
-			layout.visibility = nvrhi::ShaderType::Compute;
-			layout.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-				nvrhi::BindingLayoutItem::Texture_SRV(22),
-				nvrhi::BindingLayoutItem::Texture_SRV(23),
-				nvrhi::BindingLayoutItem::Texture_SRV(25),
-				nvrhi::BindingLayoutItem::Texture_SRV(26),
-				nvrhi::BindingLayoutItem::Texture_UAV(0)
-			};
-			m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-			nvrhi::ShaderHandle shader = Renderer::GetShaderLibrary().Get("Effects/ReflectionResolve.comp");
-			ST_CORE_VERIFY(shader && m_ReflectionResolveLayout, "SceneRenderer: the reflections' resolve shader is missing");
-			m_ReflectionResolvePipeline = Renderer::GetPipelines().GetComputePipeline(nvrhi::ComputePipelineDesc().setComputeShader(shader)
-				.addBindingLayout(m_ReflectionResolveLayout));
-		}
-		return m_ReflectionResolvePipeline != nullptr;
 	}
 
 	nvrhi::ComputePipelineDesc SceneRenderer::GetTraceReflectionDesc(size_t form) const

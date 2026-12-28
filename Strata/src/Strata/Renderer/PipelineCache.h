@@ -5,6 +5,7 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <cstdint>
 #include <span>
 #include <utility>
 #include <vector>
@@ -41,10 +42,12 @@ namespace Strata
 		nvrhi::GraphicsPipelineHandle GetGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo);
 
 		// Has the pipeline compiled on a worker, unless it is there or on its way. True once GetGraphicsPipeline returns without
-		// compiling or waiting (also after a failure: GetGraphicsPipeline then tries once more and reports it).
-		bool PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo);
+		// compiling or waiting (also after a failure: GetGraphicsPipeline then tries once more and reports it). While `maxPending`
+		// pipelines are on their way (GetPendingCount), a further one is not asked for yet: a later call does.
+		bool PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, uint32_t maxPending = c_Unlimited);
 		// The same for GetComputePipeline.
-		bool PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc);
+		bool PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc, uint32_t maxPending = c_Unlimited);
+		static constexpr uint32_t c_Unlimited = UINT32_MAX;
 
 		// What was created since the start, for tests and the pictures of what a renderer costs: requests a cached object answered
 		// are not counted.
@@ -59,6 +62,10 @@ namespace Strata
 		const Counts& GetCreatedCounts() const { return m_Created; }
 		// The two Prepare functions' calls since the start, whatever answered them: whether something prepared at all.
 		uint64_t GetPrepareRequestCount() const { return m_PrepareRequests; }
+		// Pipelines asked for with a Prepare function that no worker finished yet.
+		uint32_t GetPendingCount() const;
+		// Pipelines the main thread compiled or waited for, since the start: each held up a frame, or a renderer's construction.
+		uint32_t GetWaitCount() const { return m_Waits; }
 
 		// Whether two pipelines of these descriptions are the same (exposed for tests: a field this misses would hand a pass
 		// another pass's pipeline).
@@ -96,6 +103,10 @@ namespace Strata
 
 		GraphicsEntry* FindGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo);
 		ComputeEntry* FindCompute(const nvrhi::ComputePipelineDesc& desc);
+		// The Prepare functions, which count what is asked for ahead of its need; PipelineRequests::Create starts what is needed now.
+		bool StartGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, uint32_t maxPending);
+		bool StartCompute(const nvrhi::ComputePipelineDesc& desc, uint32_t maxPending);
+		friend class PipelineRequests;
 
 		nvrhi::IDevice* m_Device;
 		// Searched from the front: a few hundred entries told apart by their first pointers, and renderers keep what they were
@@ -107,6 +118,46 @@ namespace Strata
 		std::vector<SpecializationEntry> m_Specializations;
 		Counts m_Created;
 		uint64_t m_PrepareRequests = 0;
+		uint32_t m_Waits = 0;
+	};
+
+	// Pipelines asked for together, so that a pass names what it draws with in one place, for the frame that needs it and for what
+	// prepares it: Create has all of them compiled side by side, on the workers and the calling thread, and returns once they are
+	// there; Prepare asks for them and never waits. One after the other, the pipelines of a renderer took 2.9 s and those of a
+	// level's first frame 5.3 s where the driver had none of them stored (First Person on the reference machine).
+	class PipelineRequests
+	{
+	public:
+		// `outPipeline` receives the pipeline in Create, and stays where it is until then.
+		void Add(const nvrhi::ComputePipelineDesc& desc, nvrhi::ComputePipelineHandle& outPipeline);
+		void Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, nvrhi::GraphicsPipelineHandle& outPipeline);
+		// For what is only prepared: Create compiles it, and whoever draws with it asks the cache.
+		void Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo);
+		// For a pipeline that cannot be asked for (its shader is missing): Create returns false, and its handle stays null.
+		void AddMissing() { m_Missing = true; }
+		bool IsEmpty() const { return m_Compute.empty() && m_Graphics.empty(); }
+
+		// Fills every handle. False where the device could not create one, whose handle is null.
+		bool Create(PipelineCache& pipelines) const;
+		// True once every pipeline is there. At most `maxPending` of the cache's pipelines are left waiting for a worker or
+		// compiling at a time, so that a program goes on drawing meanwhile: the others are asked for by later calls.
+		bool Prepare(PipelineCache& pipelines, uint32_t maxPending) const;
+	private:
+		struct ComputeRequest
+		{
+			nvrhi::ComputePipelineDesc Desc;
+			nvrhi::ComputePipelineHandle* Pipeline = nullptr;
+		};
+		struct GraphicsRequest
+		{
+			nvrhi::GraphicsPipelineDesc Desc;
+			nvrhi::FramebufferInfo Framebuffer;
+			nvrhi::GraphicsPipelineHandle* Pipeline = nullptr;
+		};
+
+		std::vector<ComputeRequest> m_Compute;
+		std::vector<GraphicsRequest> m_Graphics;
+		bool m_Missing = false;
 	};
 
 }

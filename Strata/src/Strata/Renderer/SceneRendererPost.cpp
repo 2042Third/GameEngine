@@ -87,7 +87,7 @@ namespace Strata
 		return seconds;
 	}
 
-	void SceneRenderer::CreatePostResources()
+	void SceneRenderer::CreatePostResources(PipelineRequests& pipelines)
 	{
 		nvrhi::BindingLayoutDesc tonemapLayout;
 		tonemapLayout.visibility = nvrhi::ShaderType::Pixel;
@@ -130,8 +130,8 @@ namespace Strata
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::ExposureParameters))
 		};
 		m_ExposureBindingLayout = Renderer::GetPipelines().GetBindingLayout(exposureLayout);
-		m_HistogramPipeline = CreateComputePipeline("PostProcess/Histogram.comp", m_ExposureBindingLayout);
-		m_ExposurePipeline = CreateComputePipeline("PostProcess/Exposure.comp", m_ExposureBindingLayout);
+		AddComputePipeline(pipelines, "PostProcess/Histogram.comp", m_ExposureBindingLayout, m_HistogramPipeline);
+		AddComputePipeline(pipelines, "PostProcess/Exposure.comp", m_ExposureBindingLayout, m_ExposurePipeline);
 		m_HistogramBuffer = m_Device->createBuffer(nvrhi::BufferDesc()
 			.setByteSize(RenderData::c_HistogramBins * sizeof(uint32_t))
 			.setStructStride(sizeof(uint32_t))
@@ -163,7 +163,7 @@ namespace Strata
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(RenderData::BloomParameters))
 		};
 		m_BloomBindingLayout = Renderer::GetPipelines().GetBindingLayout(bloomLayout);
-		m_BloomPipeline = CreateComputePipeline("PostProcess/Bloom.comp", m_BloomBindingLayout);
+		AddComputePipeline(pipelines, "PostProcess/Bloom.comp", m_BloomBindingLayout, m_BloomPipeline);
 		// The lens flare reads the bloom chain's level 1, the depth (the starburst's taps, point fetches) and the exposure.
 		nvrhi::BindingLayoutDesc lensFlareLayout;
 		lensFlareLayout.visibility = nvrhi::ShaderType::Compute;
@@ -177,7 +177,7 @@ namespace Strata
 		};
 		m_LensFlareLayout = Renderer::GetPipelines().GetBindingLayout(lensFlareLayout);
 		ST_CORE_VERIFY(m_LensFlareLayout, "SceneRenderer: failed to create the lens flare's layout");
-		m_LensFlarePipeline = CreateComputePipeline("PostProcess/LensFlare.comp", m_LensFlareLayout);
+		AddComputePipeline(pipelines, "PostProcess/LensFlare.comp", m_LensFlareLayout, m_LensFlarePipeline);
 
 		nvrhi::BindingLayoutDesc fxaaLayout;
 		fxaaLayout.visibility = nvrhi::ShaderType::Pixel;
@@ -222,9 +222,9 @@ namespace Strata
 		};
 		m_MotionBlurLayout = Renderer::GetPipelines().GetBindingLayout(motionBlurLayout);
 		ST_CORE_VERIFY(m_MotionBlurLayout, "SceneRenderer: failed to create the motion blur's layout");
-		m_MotionBlurTilesPipeline = CreateComputePipeline("PostProcess/MotionBlurTiles.comp", m_MotionBlurLayout);
-		m_MotionBlurNeighborsPipeline = CreateComputePipeline("PostProcess/MotionBlurNeighbors.comp", m_MotionBlurLayout);
-		m_MotionBlurPipeline = CreateComputePipeline("PostProcess/MotionBlur.comp", m_MotionBlurLayout);
+		AddComputePipeline(pipelines, "PostProcess/MotionBlurTiles.comp", m_MotionBlurLayout, m_MotionBlurTilesPipeline);
+		AddComputePipeline(pipelines, "PostProcess/MotionBlurNeighbors.comp", m_MotionBlurLayout, m_MotionBlurNeighborsPipeline);
+		AddComputePipeline(pipelines, "PostProcess/MotionBlur.comp", m_MotionBlurLayout, m_MotionBlurPipeline);
 		// Depth of field: one layout for its five passes, as the motion blur's; the composite's bilinear reads use the linear
 		// clamping sampler at Include/Scene.slang's slot 8.
 		nvrhi::BindingLayoutDesc depthOfFieldLayout;
@@ -242,13 +242,13 @@ namespace Strata
 		};
 		m_DepthOfFieldLayout = Renderer::GetPipelines().GetBindingLayout(depthOfFieldLayout);
 		ST_CORE_VERIFY(m_DepthOfFieldLayout, "SceneRenderer: failed to create the depth of field's layout");
-		m_DepthOfFieldPreparePipeline = CreateComputePipeline("PostProcess/DepthOfFieldPrepare.comp", m_DepthOfFieldLayout);
-		m_DepthOfFieldTilesPipeline = CreateComputePipeline("PostProcess/DepthOfFieldTiles.comp", m_DepthOfFieldLayout);
-		m_DepthOfFieldDilatePipeline = CreateComputePipeline("PostProcess/DepthOfFieldDilate.comp", m_DepthOfFieldLayout);
-		m_DepthOfFieldGatherPipeline = CreateComputePipeline("PostProcess/DepthOfFieldGather.comp", m_DepthOfFieldLayout);
-		m_DepthOfFieldCompositePipeline = CreateComputePipeline("PostProcess/DepthOfFieldComposite.comp", m_DepthOfFieldLayout);
-		ST_CORE_VERIFY(m_TonemapBindingLayout && m_TonemapInputLayout && m_TonemapConstantBuffer && m_ExposureBindingLayout && m_HistogramPipeline
-			&& m_ExposurePipeline && m_HistogramBuffer && m_ExposureBuffer && exposureReadbacks && m_BloomBindingLayout && m_BloomPipeline && m_FXAABindingLayout && m_CopyBindingLayout,
+		AddComputePipeline(pipelines, "PostProcess/DepthOfFieldPrepare.comp", m_DepthOfFieldLayout, m_DepthOfFieldPreparePipeline);
+		AddComputePipeline(pipelines, "PostProcess/DepthOfFieldTiles.comp", m_DepthOfFieldLayout, m_DepthOfFieldTilesPipeline);
+		AddComputePipeline(pipelines, "PostProcess/DepthOfFieldDilate.comp", m_DepthOfFieldLayout, m_DepthOfFieldDilatePipeline);
+		AddComputePipeline(pipelines, "PostProcess/DepthOfFieldGather.comp", m_DepthOfFieldLayout, m_DepthOfFieldGatherPipeline);
+		AddComputePipeline(pipelines, "PostProcess/DepthOfFieldComposite.comp", m_DepthOfFieldLayout, m_DepthOfFieldCompositePipeline);
+		ST_CORE_VERIFY(m_TonemapBindingLayout && m_TonemapInputLayout && m_TonemapConstantBuffer && m_ExposureBindingLayout
+			&& m_HistogramBuffer && m_ExposureBuffer && exposureReadbacks && m_BloomBindingLayout && m_FXAABindingLayout && m_CopyBindingLayout,
 			"SceneRenderer: failed to create the post-processing resources");
 	}
 
