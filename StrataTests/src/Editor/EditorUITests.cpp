@@ -2363,6 +2363,23 @@ TEST_SUITE("Editor.UI")
 		CHECK(viewport->GetShownMouseHint().empty());
 	}
 
+	TEST_CASE("Opening another project while the game plays shows its scene, not the Game view Play had brought forward")
+	{
+		HarnessEditor editor({}, WithFeatureProject("EditorUIPlayThenOpen"));
+		editor.Frames(2);
+		const GameViewPanel* game = editor.Layer->GetPanels().Get<GameViewPanel>(EditorPanels::c_Game);
+		REQUIRE(game);
+		CHECK_FALSE(game->IsShown());
+		REQUIRE(editor.Click("Toolbar.Play"));
+		REQUIRE(editor.FramesUntil([game]() { return game->IsShown(); }));
+		editor.RunToCompletion("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("EditorUIPlayThenOpen") / "Next") }, { "name", "Next" },
+			{ "template", "basic3d" }, { "force", true } });
+		editor.Frames(3);
+		CHECK_FALSE(editor.Context().IsPlaying());
+		CHECK_FALSE(game->IsShown());
+		CHECK(UI::ItemProbe::Find("Viewport.Image").has_value());
+	}
+
 	TEST_CASE("The View menu shows the path-traced picture and goes back to the normal one, as F9 does")
 	{
 		HarnessEditor editor({}, WithFeatureProject("EditorUIPathTracedMenu"));

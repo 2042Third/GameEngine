@@ -1230,6 +1230,7 @@ namespace Strata
 		else
 		{
 			HandleShortcuts();
+			ShowSceneAfterPlay();
 			const uint64_t records = m_Context.GetUndoStack().GetRecordCount();
 			DrawDockspace();
 			DockNewToolPanels();
@@ -1995,10 +1996,15 @@ namespace Strata
 	void EditorLayer::StopPlay()
 	{
 		RunEditorCommand(m_Context, m_Commands, "play.stop");
-		// Back to the Scene view when Play had brought the Game view forward.
-		if (m_PlayShowedGame && !m_Context.IsPlaying() && m_Panels.IsOpen(EditorPanels::c_Viewport))
-			m_Panels.Focus(EditorPanels::c_Viewport);
+	}
+
+	void EditorLayer::ShowSceneAfterPlay()
+	{
+		if (!m_PlayShowedGame || m_Context.IsPlaying())
+			return;
 		m_PlayShowedGame = false;
+		if (m_Panels.IsOpen(EditorPanels::c_Viewport))
+			m_Panels.Focus(EditorPanels::c_Viewport);
 	}
 
 	void EditorLayer::ShowPanel(std::string_view panel)

@@ -369,6 +369,8 @@ namespace Strata
 		void StartPlay();
 		// play.stop from the UI (the toolbar, Ctrl+P): brings the Scene view back when Play brought the Game view forward.
 		void StopPlay();
+		// Back to the Scene view when Play had brought the Game view forward, however the game ended (another project opened too).
+		void ShowSceneAfterPlay();
 		// File > Export Game... and the toolbar's Export button: the Export dialog, showing a running export.
 		void ShowExportDialog();
 		// Scripts > External Editor... and editor.showDialog: the program that opens script files, and the editors found.
