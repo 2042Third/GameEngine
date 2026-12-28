@@ -10167,8 +10167,9 @@ probe-field levels and local lights follow.
     level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
     pipelines, it seems), so the perf cases wait until it has come to rest and say both. In the First Person kit and the Showcase
     (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
-    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
-    anew every frame), `GPU.RayCharacters` 0.03 a character that moves.
+    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.12 in the kit and the Showcase, still or not (the top level is built
+    anew every frame, and that build is all of it; medians said 0.28 to 0.34, because interruptions landed in the stage: "Reading a
+    stage's time" under GPU timing), `GPU.RayCharacters` 0.03 a character that moves.
     Memory: 45.4 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
     shader for both was not tried), and the copy of the frame before's validity; 6.2 MiB at LowTraced; the scene's structures besides.
   - **Half the probes a frame** (measured in a process's first seconds, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
@@ -12457,6 +12458,15 @@ samples}` and `viewport.comparePathTraced` are its only users.
   when it opens it (on the host, `GPUTimestampPool::ResetCompleted`, never in a frame's command list, where a list executed
   earlier could write the slot before the reset ran), resolves the frame's timestamps once the GPU completed what was
   submitted in it, and drops a frame whose timestamps were never written.
+- **Reading a stage's time.** On the reference machine something outside the engine takes the graphics card for 0.36 ms about 300
+  times a second at 3840x2160 (0.32 ms at 1920x1080), about a tenth of its time, at any frame rate and size, with MAILBOX and IMMEDIATE
+  alike and in a borderless full-screen window too (the desktop's compositor, it seems). It lands in whichever stage is running, so a
+  stage's median steps between fixed levels from one run to the next (`GPU.AO` 0.68, 1.08 or 1.46 ms for the same view): a change of a
+  tenth of a millisecond is not judged by medians. Compare a stage's 15th percentile over a second or two of one view, the lowest
+  of two or more interleaved runs of each build, all in one hold of the GPU lock. And once or twice in most runs, for 0.05 to 0.3 seconds
+  (once 1.5) and also while nothing moves, the stages that live on memory (`GPU.AO`, `GPU.Shadows`, `GPU.Prepass`,
+  `GPU.Transparent`, `GPU.TAA`) take 1.3 to 4 times as long while `GPU.Opaque` keeps its time: frames of 5 to 8 ms among ones of 3
+  to 5. Version 0.10.0 has them as well; the clocks, the uploads and the stage counts are the same during them, and what causes them is not known.
 - Never wait for timestamps in a frame: `SceneRenderer::GetGPUStats` and the frame profiler's GPU times arrive 2-3 frames
   late. Tests and tools that need the last frame's call `SceneRenderer::ResolveGPUStats(true)`.
 - A timestamp recorded inside a render pass instance may be written when the pass ends on tile-based drivers (MoltenVK):
