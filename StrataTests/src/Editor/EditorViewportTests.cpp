@@ -1421,6 +1421,12 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(view.ShowsNormalPicture());
 		// Kept across sessions is what is seen: the next one does not start with a picture that was put aside.
 		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::None);
+		EditorViewport viewport;
+		const nlohmann::json untouched = viewport.GetSettingsJson();
+		viewport.GetActiveView().FlipPathTraced();
+		CHECK(viewport.GetSettingsJson() != untouched);
+		viewport.GetActiveView().FlipPathTraced();
+		CHECK(viewport.GetSettingsJson() == untouched);
 		view.FlipPathTraced();
 		CHECK_FALSE(view.ShowsNormalPicture());
 		view.FlipPathTraced();
