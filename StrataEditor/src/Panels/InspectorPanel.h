@@ -160,7 +160,7 @@ namespace Strata
 		// removed through script.add/script.remove. Without a loaded module the stored overrides are shown read-only.
 		// The entity's scripts and their fields; an instance's overridden fields are marked (PropertyLabelOptions::Overridden)
 		// with Apply to Prefab and Revert on a right-click.
-		void DrawScripts(EditorContext& context, const EditorCommandRegistry& commands, Entity entity, const PrefabView* prefab);
+		void DrawScripts(EditorPanelContext& panelContext, Entity entity, const PrefabView* prefab);
 		void DrawSceneSettings(EditorPanelContext& panelContext);
 		// The collision layers the scene runs with: how many the project names, and a link to their page in Project Settings.
 		void DrawCollisionLayersLink(EditorPanelContext& panelContext);

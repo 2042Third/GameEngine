@@ -998,6 +998,23 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK(editor.Get(shade).GetParent().GetUUID() == instance);
 	}
 
+	TEST_CASE("The Inspector of a script that is not built offers to build it")
+	{
+		AuthoringEditor editor;
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("InspectorNotBuilt") / "Game") }, { "name", "Game" } });
+		const UUID player = editor.Create("Player");
+		editor.Run("component.add", { { "entity", UUIDToJson(player) }, { "component", "Script" } });
+		editor.Run("selection.set", { { "entities", { UUIDToJson(player) } } });
+		editor.Frames(3);
+		REQUIRE(UI::ItemProbe::Find("Inspector.Script.NotBuilt").has_value());
+		REQUIRE(UI::ItemProbe::Find("Inspector.Script.Build").has_value());
+		CHECK(UI::ItemProbe::Find("Inspector.Script.Build")->Enabled);
+		// With the module there is nothing to build before the fields show.
+		editor.Run("script.load", { { "path", FileSystem::ToUTF8(GetTestScriptModule(STRATA_TEST_SCRIPTS_FAULTS)) } });
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Script.NotBuilt").has_value());
+	}
+
 	TEST_CASE("An instance's overridden script fields are marked, and revert from their label's menu")
 	{
 		AuthoringEditor editor;

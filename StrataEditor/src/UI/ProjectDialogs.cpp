@@ -445,7 +445,7 @@ namespace Strata
 			Outcome(problem, colors.Warning, width);
 		else
 			Outcome(fmt::format("Copies the sample to {} and opens the copy; the sample itself stays as it is. The game you export from it and "
-				"its players' saves take the name too. {} to play it.", UI::DisplayPath(target), KeymapInput::WithShortcut("Build its scripts", KeymapActions::c_BuildScripts)), colors.TextSecondary, width);
+				"its players' saves take the name too. {} builds its scripts the first time, which takes a while.", UI::DisplayPath(target), KeymapInput::WithShortcut("Play", KeymapActions::c_Play)), colors.TextSecondary, width);
 		ImGui::Spacing();
 
 		PlaceDialogButtons(width, "Cancel", "Copy and Open");
