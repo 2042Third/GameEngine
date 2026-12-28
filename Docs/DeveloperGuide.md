@@ -11479,8 +11479,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     their light is kept; a puddle that leaves no copies; a view without perspective; and the way without rays or when they
     fail. A lived-in room of bumpy concrete, varnished crates, a painted barrel, a window and a bulb is judged by frames in a row, still and
     strafing, each material against the same frames without reflections. The planes' composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU`
-    (1.19 ms, target 1.8) and `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.07 ms, target 2) are
-    provisional.
+    (1.37 ms, target 1.8; its cubes' small faces send rays as curved surfaces do, which steadied them for 0.2 ms) and
+    `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.12 ms, target 2) are provisional.
   - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures take 0.07
     to 0.13 on top): at the Outpost's apron 1.81 / 0.96 / 0.60 (`TracedHigh` 1.96 / 1.02 / 0.63, screen-space 1.16 / 0.51 /
     0.28), in First Person's room 1.45 / 0.80 / 0.51 (3.18 / 1.63 / 0.95, screen-space 0.76 / 0.34 / 0.20) and with global
