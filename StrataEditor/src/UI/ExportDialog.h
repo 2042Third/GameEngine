@@ -19,7 +19,7 @@ namespace Strata
 	// File > Export Game... and the main toolbar's Export button: exports the open project as a playable game. The dialog
 	// has the fields of project.export (the directory, with Browse; the window's width, height and fullscreen; whether to
 	// copy the runtime and the script symbols; whether to prune unused assets), which start as the command's defaults except
-	// that a person's game starts in fullscreen, says what leaving out the unused assets saves, and runs the command through
+	// that a person's game starts in fullscreen and goes without the scripts' debug symbols, says what leaving out the unused assets saves, and runs the command through
 	// the command runner, so the editor keeps running while the export works on an I/O thread.
 	// It also offers the project's loading scene (a project setting: picking one runs project.setExportSettings at once).
 	// Meanwhile it shows the export's progress as a strata-band bar with its stage and a Cancel button; afterwards what was
@@ -68,6 +68,9 @@ namespace Strata
 		std::string GetProblem(EditorPanelContext& context);
 		// Whether the open scene has changes its file does not: Export saves them first.
 		bool NeedsSave(const EditorPanelContext& context) const;
+		// Whether the scripts are built first, as Play builds them (EditorContext::GetPlayBuildReason, which looks at the source
+		// files: asked when the dialog opens and once a build ended, not every frame).
+		bool NeedsBuild(const EditorPanelContext& context);
 	private:
 		bool m_OpenRequested = false;
 		bool m_Open = false;
@@ -81,7 +84,7 @@ namespace Strata
 		int m_Height;
 		bool m_Fullscreen;
 		bool m_IncludeRuntime;
-		bool m_IncludeScriptSymbols; // Off in Dist editors, like project.export's default
+		bool m_IncludeScriptSymbols;
 		bool m_Prune;
 
 		// What the directory check found for the text m_CheckedDirectory, in the project m_CheckedProject.
@@ -105,7 +108,21 @@ namespace Strata
 		std::string m_Savings;
 		bool m_SavingsAreProblem = false;
 
+		// What NeedsBuild was found for.
+		struct BuildSource
+		{
+			uint64_t LastBuild = 0;
+			bool ModuleLoaded = false;
+			bool ScenesUseScripts = false;
+
+			bool operator==(const BuildSource&) const = default;
+		};
+		std::optional<BuildSource> m_NeedsBuildOf;
+		bool m_NeedsBuild = false;
+		bool m_ListOpen = false; // The loading scene's list was open in the last frame
+
 		// The export this dialog runs or ran.
+		std::weak_ptr<GameExport> m_Before; // The one before it, until its own starts
 		bool m_Exporting = false;
 		bool m_Finished = false;
 		bool m_Succeeded = false;

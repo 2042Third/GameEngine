@@ -3234,9 +3234,13 @@ namespace Strata
 			{
 				notification.Level = NotificationLevel::Success;
 				notification.Title = "Game exported";
-				const double seconds = exporter.GetResult().Seconds;
-				notification.Message = fmt::format("{} ({} assets, {})", FileSystem::ToUTF8(exporter.GetOptions().Directory), exporter.GetResult().AssetCount,
-					seconds < 1.0 ? fmt::format("{:.0f} ms", seconds * 1000.0) : fmt::format("{:.1f} s", seconds));
+				// The dialog says the same (ExportDialog); a long export is hidden meanwhile, and this is then all a person gets.
+				const std::filesystem::path& directory = exporter.GetOptions().Directory;
+				const std::filesystem::path& executable = exporter.GetResult().Executable;
+				const std::string folder = FileSystem::ToUTF8(FileSystem::RemoveTrailingSeparators(directory).filename());
+				notification.Message = executable.empty() ? fmt::format("The game's data is in the folder '{}', without the program that plays it.", folder)
+					: fmt::format("Start '{}' in the folder '{}' to play it. Players need the whole folder.", FileSystem::ToUTF8(executable.filename()), folder);
+				notification.Folder = directory;
 				break;
 			}
 			case GameExportState::Failed:

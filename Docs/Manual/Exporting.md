@@ -11,8 +11,8 @@ explains how the engine does it.
 - **Stop** the game if it plays.
 - Choose the **start scene**, the scene the game starts with, in **Project Settings > Game**
   ([Settings.md](Settings.md#project-settings)), and there the game's **Title**, **Version** and **Icon** if you like.
-- Let the scripts **build**: the export takes the script module the editor runs, and refuses while a build runs or when
-  the module changed since it was loaded.
+- Scripts that are not built, or that changed since, are built with it (**Build and Export**), as Play builds them. When the build fails nothing is
+  exported, and **Problems** lists the errors.
 - **Players may see less than the editor shows you**: while the project's Graphics Quality is High, the default, the game
   starts each player with what suits their graphics card, and most of them without global illumination. See
   [What a player starts with](Graphics.md#what-a-player-starts-with), also for how to look at it yourself.
@@ -30,8 +30,8 @@ explains how the engine does it.
 - The game's identity (title, version, company, icon) as Project Settings set it, with a link there.
 - **Include the program that plays it**: the game's executable, which players start (on by default). Without it only the game's data is
   written, for a folder that has the executable already.
-- **Include the scripts' debug symbols**: the scripts' debug symbols (a `.pdb` file on Windows), so that a crash in a shipped
-  script can be found in a debugger.
+- **Include the scripts' debug symbols**: a `.pdb` file on Windows, with which a debugger finds the line where a script crashed on a player's
+  machine. Off by default: players do not need it, and it goes into the folder you give them.
 - **Leave out unused assets**: packs only what the scenes use (also through prefabs and materials). Scripts that load
   assets by path, which no scene shows, need those assets listed in **Project Settings > Export**: otherwise the game
   will not find them. Off by default, so that nothing is missing; the line below it says how much it would save now, from
@@ -41,7 +41,7 @@ explains how the engine does it.
 **Hide** keeps it running out of the way (File > Export Game... shows it again), **Cancel Export** stops it. A scene or
 prefab saved during the export that names assets the export did not plan for fails it, naming the document: export
 again. When it is done the dialog names the file that starts the game, says what to give to players (the whole folder)
-and how large it is, and **Open Folder** opens the folder. What fails is said in the dialog, with the reason.
+and how large it is, and **Open Folder** opens the folder; a notification says the same when the dialog was hidden. What fails is said in the dialog, with the reason.
 
 ## What the folder holds
 
@@ -52,7 +52,7 @@ The files are named after the project (here `MyGame`; **File > Project Settings.
 | `MyGame.exe` (`MyGame` on Linux and macOS) | The game's executable, Strata's runtime renamed (with **Include the program that plays it**). On Windows it carries the game's icon and its title, version, company and copyright (the file's Properties) |
 | `MyGame.stgame` | The manifest: the start and loading scenes, the window, the game's identity and the project's settings (collision layers, input actions, graphics quality, timing...) |
 | `MyGame.stpak` | Every asset the game uses, compressed, in the order the game first needs them |
-| The script module (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS) | Your scripts, as the editor last built them; with **Include the scripts' debug symbols**, also its `.pdb` |
+| The script module (`.dll` on Windows, `.so` on Linux, `.dylib` on macOS) | Your scripts, as the editor built them; with **Include the scripts' debug symbols**, also its `.pdb` |
 | `MyGame.png` | The game's icon, when it has one |
 | `ThirdPartyNotices.md` | The notices of the open-source code in Strata, which a game must ship (with **Include the program that plays it**) |
 | `MyGame.desktop` (Linux, with **Include the program that plays it**) | A desktop entry: copy it to `~/.local/share/applications` to list the game among the applications |

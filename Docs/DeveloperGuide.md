@@ -5335,7 +5335,8 @@ editor, previewed in the Scene view while the scene is edited.
   game's identity and the project's settings sections: [Project settings](#project-settings)), the game's icon
   and the runtime executable renamed after the game. It checks what it can before it starts (a usable directory outside
   the project, among others) and fails at once otherwise; the editor stays editable meanwhile, and a document saved
-  during the export that references what its plan did not hold fails it, naming the document (export again).
+  during the export that references what its plan did not hold fails it, naming the document (export again). It packs the script module as it is loaded; with
+  `build` it builds scripts that need it first, as `play.start` does (the dialog always passes it: "Build and Export").
   `project.exportStatus` reports its progress and stage, `project.cancelExport` stops it, `project.setExportSettings
   {alwaysInclude, loadingScene}` names the assets and folders scripts load by path and the scene the game plays while its
   start scene loads (saved in the project file; not the start scene, which the game would start twice: refused, and

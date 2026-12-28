@@ -90,8 +90,7 @@ namespace Strata
 			return fmt::format("{:.1f} MB", static_cast<double>(bytes) / c_MiB);
 		}
 
-		// What a successful export wrote.
-		// What to do with it comes first: which file starts it, and what a player needs. `executable` is empty without the runtime.
+		// What a successful export wrote. What to do with it comes first: which file starts it, and what a player needs. `executable` is empty without the runtime.
 		std::string DescribeExport(uint64_t assetCount, uint64_t packBytes, double seconds, const std::filesystem::path& directory, const std::filesystem::path& executable,
 			size_t excluded)
 		{
@@ -111,7 +110,8 @@ namespace Strata
 		// People play games in fullscreen; the command keeps a window, which tests and agents look at.
 		m_Fullscreen = true;
 		m_IncludeRuntime = defaults.IncludeRuntime;
-		m_IncludeScriptSymbols = defaults.IncludeScriptSymbols;
+		// The folder is what a person gives to players, who do not need them.
+		m_IncludeScriptSymbols = false;
 		m_Prune = defaults.Prune;
 	}
 
@@ -126,12 +126,17 @@ namespace Strata
 			m_SuggestedDirectory = UI::DisplayPath(project->GetProjectDirectory().parent_path() / FileSystem::FromUTF8(project->GetConfig().Name + " Build"));
 			m_Directory = m_SuggestedDirectory;
 		}
-		// A finished export's outcome is shown until the dialog opens again.
+		// A finished export's outcome is shown until the dialog opens again, and why it failed too: what was wrong then may be
+		// right now, and the project another one.
 		if (!m_Exporting)
+		{
 			m_Finished = false;
+			m_Outcome.clear();
+		}
 		// The file system and the project may have changed while the dialog was closed.
 		m_CheckedDirectory.reset();
 		m_SavingsOf.reset();
+		m_NeedsBuildOf.reset();
 		m_OpenRequested = true;
 	}
 
@@ -202,9 +207,27 @@ namespace Strata
 		const EditorContext& editor = context.Context;
 		if (editor.IsPlaying())
 			return "Stop the game before exporting it.";
-		if (editor.IsSceneModified() && !editor.GetSceneHandle().IsValid() && !editor.IsEditingPrefab())
+		if (editor.IsEditingPrefab() && editor.IsSceneModified())
+			return "The prefab being edited has unsaved changes, and an export packs files: cancel, save it (File > Save Prefab), then export.";
+		if (editor.IsParkedSceneModified())
+			return "The scene behind the prefab has unsaved changes, and an export packs files: cancel, go back to the scene and save it, then export.";
+		if (editor.IsSceneModified() && !editor.GetSceneHandle().IsValid())
 			return "The open scene has no file yet, and an export packs files: cancel, save it (File > Save Scene), then export.";
 		return GetDirectoryProblem(context);
+	}
+
+	bool ExportDialog::NeedsBuild(const EditorPanelContext& context)
+	{
+		const EditorContext& editor = context.Context;
+		if (editor.GetScriptBuilder().IsRunning())
+			return true;
+		const BuildSource source { editor.GetScriptBuilder().GetLastResult().ID, editor.GetScriptEngine() && editor.GetScriptEngine()->IsModuleLoaded(), editor.DoScenesUseScripts() };
+		if (m_NeedsBuildOf != source)
+		{
+			m_NeedsBuildOf = source;
+			m_NeedsBuild = editor.GetPlayBuildReason().has_value();
+		}
+		return m_NeedsBuild;
 	}
 
 	void ExportDialog::Draw(EditorPanelContext& context)
@@ -220,6 +243,7 @@ namespace Strata
 		if (!m_Open)
 			return;
 		const float width = ImGui::GetFontSize() * c_WidthInFontSizes;
+		const bool listWasOpen = std::exchange(m_ListOpen, false);
 		const Ref<GameExport>& current = context.Context.GetGameExport();
 		const bool running = current && !current->IsFinished();
 		// The dialog's own export shows its progress until its command answered (a frame after the export ended).
@@ -238,8 +262,14 @@ namespace Strata
 		{
 			// Closing the dialog leaves the export running; Cancel stops it (whoever started it).
 			PlaceButtons(width, { "Cancel Export", "Hide" });
-			if (UI::DialogButton("Export.Cancel", "Cancel Export", false, running))
-				RunEditorCommand(context.Context, context.Commands, "project.cancelExport");
+			const bool building = !running && context.Context.GetScriptBuilder().IsRunning();
+			if (UI::DialogButton("Export.Cancel", "Cancel Export", false, running || building))
+			{
+				if (building)
+					context.Context.CancelScriptBuild();
+				else
+					RunEditorCommand(context.Context, context.Commands, "project.cancelExport");
+			}
 			ImGui::SameLine();
 			if (UI::DialogButton("Export.Hide", "Hide"))
 				open = false;
@@ -261,6 +291,7 @@ namespace Strata
 				// The form again, with the directory checked again: the export may have failed because of it.
 				m_Finished = false;
 				m_CheckedDirectory.reset();
+				m_NeedsBuildOf.reset();
 			}
 			ImGui::SameLine();
 			if (UI::DialogButton("Export.Close", "Close", true))
@@ -270,11 +301,14 @@ namespace Strata
 		{
 			const std::string problem = GetProblem(context);
 			const bool editing = ImGui::IsAnyItemActive();
-			// The export packs the saved files: a scene with changes is saved with it, in the one click a person means.
+			// The export packs the saved files and the built scripts: a scene with changes is saved with it, and scripts that
+			// changed are built, in the one click a person means.
 			const bool save = NeedsSave(context);
-			const char* exportLabel = save ? "Save and Export" : "Export";
+			const bool build = NeedsBuild(context);
+			const char* exportLabel = save && build ? "Save, Build and Export" : save ? "Save and Export" : build ? "Build and Export" : "Export";
 			PlaceButtons(width, { "Cancel", exportLabel });
-			if (UI::DialogButton("Export.Cancel", "Cancel") || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !editing))
+			// Escape closes an open list first (ImGui did, before this frame), then the dialog.
+			if (UI::DialogButton("Export.Cancel", "Cancel") || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !editing && !listWasOpen))
 				open = false;
 			ImGui::SameLine();
 			const bool submit = UI::DialogButton("Export.Export", exportLabel, true, problem.empty()) || (IsEnterPressed() && !editing && problem.empty());
@@ -364,15 +398,14 @@ namespace Strata
 		UI::ItemProbe::Record("Export.Savings", true, 0, m_Savings);
 		ImGui::Spacing();
 
+		// What stands in the way now comes before why the last export failed.
 		const std::string problem = GetProblem(context);
-		if (!m_Outcome.empty() && !m_Succeeded)
-			Caption(m_Outcome, colors.Error, width);
-		else if (!problem.empty())
-			Caption(problem, colors.Warning, width);
-		else
-			Caption(fmt::format("Writes the game to {}: {}{} and its scripts as last built. The editor keeps running while it works.",
-				m_Directory, m_IncludeRuntime ? "its program, " : "", m_Prune ? "the assets in use" : "its assets"),
-				colors.TextSecondary, width);
+		const bool failed = problem.empty() && !m_Outcome.empty() && !m_Succeeded;
+		const std::string caption = !problem.empty() ? problem : failed ? m_Outcome
+			: fmt::format("Writes the game to {}: {}{} and its scripts{}. The editor keeps running while it works.",
+				m_Directory, m_IncludeRuntime ? "its program, " : "", m_Prune ? "the assets in use" : "its assets", NeedsBuild(context) ? ", which it builds first" : "");
+		Caption(caption, !problem.empty() ? colors.Warning : failed ? colors.Error : colors.TextSecondary, width);
+		UI::ItemProbe::Record("Export.Caption", problem.empty(), 0, caption);
 	}
 
 	void ExportDialog::UpdateSavings(EditorPanelContext& context)
@@ -477,6 +510,7 @@ namespace Strata
 		const ImVec2 min = ImGui::GetCursorScreenPos();
 		ImGui::SetNextItemWidth(fieldWidth);
 		const bool open = ImGui::BeginCombo("##LoadingScene", preview.c_str());
+		m_ListOpen = open;
 		// Its own rectangle: while the list is open, its entries come after it.
 		UI::ItemProbe::RecordRect("Export.LoadingScene", min, ImVec2(min.x + fieldWidth, min.y + ImGui::GetFrameHeight()), true, 0, preview);
 		if (!open && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
@@ -518,15 +552,18 @@ namespace Strata
 	void ExportDialog::DrawProgress(EditorPanelContext& context, float width)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
-		const Ref<GameExport>& exporter = context.Context.GetGameExport();
+		// The dialog's own export builds the scripts before there is an export to ask.
+		const Ref<GameExport>& latest = context.Context.GetGameExport();
+		const Ref<GameExport> exporter = m_Exporting && latest && latest->IsFinished() && latest == m_Before.lock() ? nullptr : latest;
 		const float progress = exporter ? exporter->GetProgress() : 0.0f;
-		const std::string stage = exporter ? exporter->GetStage() : std::string();
+		const std::string stage = exporter ? exporter->GetStage() : std::string("Building the scripts");
 		const std::filesystem::path directory = exporter ? exporter->GetOptions().Directory : m_ExportedDirectory;
 		Caption(fmt::format("Exporting to {}", UI::DisplayPath(directory)), colors.TextSecondary, width);
 		ImGui::Spacing();
 		UI::StrataProgressBar("Export.Progress", progress, fmt::format("{:.0f}%", std::floor(progress * 100.0f)), width);
 		ImGui::Spacing();
 		Caption(stage, colors.Text, width);
+		UI::ItemProbe::Record("Export.Stage", true, 0, stage);
 	}
 
 	void ExportDialog::DrawOutcome(float width)
@@ -537,12 +574,12 @@ namespace Strata
 			UI::StrataProgressBar("Export.Progress", 1.0f, "Done", width);
 			ImGui::Spacing();
 			Caption(m_Outcome, colors.Success, width);
-			UI::ItemProbe::Record("Export.Outcome", true, 0, m_Outcome);
 		}
 		else
 		{
 			Caption(m_Outcome, colors.Error, width);
 		}
+		UI::ItemProbe::Record("Export.Outcome", m_Succeeded, 0, m_Outcome);
 	}
 
 	void ExportDialog::StartExport(EditorPanelContext& context)
@@ -554,7 +591,9 @@ namespace Strata
 			{ "fullscreen", m_Fullscreen },
 			{ "includeRuntime", m_IncludeRuntime },
 			{ "includeScriptSymbols", m_IncludeScriptSymbols },
-			{ "prune", m_Prune } };
+			{ "prune", m_Prune },
+			{ "build", true } }; // Whatever the button said: a source may have changed since
+		m_Before = context.Context.GetGameExport();
 		m_Outcome.clear();
 		m_Succeeded = false;
 		m_Exporting = true;
