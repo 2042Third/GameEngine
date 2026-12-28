@@ -2363,6 +2363,25 @@ TEST_SUITE("Editor.UI")
 		CHECK(viewport->GetShownMouseHint().empty());
 	}
 
+	TEST_CASE("The View menu shows the path-traced picture and goes back to the normal one, as F9 does")
+	{
+		HarnessEditor editor({}, WithFeatureProject("EditorUIPathTracedMenu"));
+		editor.Frames(2);
+		const auto choose = [&editor]()
+		{
+			REQUIRE(editor.Click("Menu.View"));
+			editor.Frames(1);
+			REQUIRE(editor.Click("Menu.View.PathTraced"));
+			editor.Frames(2);
+		};
+		const SceneView& view = editor.Context().GetViewport().GetActiveView();
+		choose();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		choose();
+		CHECK(view.ShowsNormalPicture());
+	}
+
 	TEST_CASE("The game view says what the game asked of its window, which play mode does not apply")
 	{
 		ScopedAudioEngine audio;

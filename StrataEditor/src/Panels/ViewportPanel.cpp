@@ -1354,6 +1354,8 @@ namespace Strata
 		{
 			note = GetPathTracedLegendNote(renderer->GetSceneRenderer().GetStats(), renderer->CountTexturesBelowWanted(), sceneView.ShowsNormalPicture(),
 				KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), GetPathTracedViewUnavailable());
+			if (note.empty())
+				return;
 		}
 
 		// At the image's bottom left, above a tool's bar there (the tools draw first).

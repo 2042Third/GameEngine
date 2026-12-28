@@ -2451,6 +2451,18 @@ namespace Strata
 				ViewportPanel::DrawLayoutMenuItems(m_Context, m_Commands, "Menu.View.Layout");
 				ImGui::EndMenu();
 			}
+			// As F9: the picture to judge light by, which the Scene view's toolbar keeps at the end of its debug views.
+			SceneView& activeView = m_Context.GetViewport().GetActiveView();
+			const std::string unavailable = GetPathTracedViewUnavailable();
+			const bool pathTraced = activeView.GetSettings().DebugView == ViewportDebugView::PathTraced && !activeView.ShowsNormalPicture();
+			if (ImGui::MenuItem("Path Traced Picture", KeymapInput::GetShortcutText(KeymapActions::c_FlipPathTraced), pathTraced, unavailable.empty()))
+			{
+				activeView.FlipPathTraced();
+				m_Panels.Focus(EditorPanels::c_Viewport);
+			}
+			UI::ItemTooltip(unavailable.empty() ? std::string("The Scene view with light followed as it truly travels: grainy at first, then clearing while nothing "
+				"moves. The normal picture is what the game shows; this is what to compare it with") : unavailable);
+			UI::ItemProbe::Record("Menu.View.PathTraced", unavailable.empty(), 0, pathTraced ? "Checked" : "");
 			if (ImGui::MenuItem("Reset Layout"))
 				m_ResetLayout = true;
 			ImGui::Separator();

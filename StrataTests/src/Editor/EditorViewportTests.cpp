@@ -1390,6 +1390,9 @@ TEST_SUITE("Editor.Viewport")
 		stats.PathTracing.Missing = {};
 		stats.PathTracing.Samples = 512;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");
+		// Nothing traced to flip back to (another scene was opened): no note at all.
+		stats.PathTracing.Samples = 0;
+		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}).empty());
 		// A picture that could not be made says so, whatever else is known.
 		stats.PathTracing.Failed = true;
 		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", {}) == "The path-traced picture could not be made, most likely for want of graphics memory "
