@@ -43,7 +43,7 @@ namespace Strata
 		// Draws the page in `width`, every frame while it shows.
 		virtual void Draw(EditorPanelContext& context, float width) = 0;
 
-		// Scrolls to a field at the next Draw. Pages short enough to be seen whole do nothing.
+		// Scrolls to a field at the next Draw and marks it. Pages short enough to be seen whole do nothing.
 		virtual void ShowField(std::string_view field) { static_cast<void>(field); }
 	};
 
@@ -111,6 +111,8 @@ namespace Strata
 		};
 
 		void BuildEntries(const SettingsRegistry& registry);
+		// The first field of a page whose name, else whose explanation, has the words searched for (in lower case); empty: none.
+		static std::string FindField(const Entry& entry, const std::string& search);
 		void DrawList(float height);
 		void DrawPage(EditorPanelContext& context, const EditorSettingsPageRegistry& pages);
 	private:

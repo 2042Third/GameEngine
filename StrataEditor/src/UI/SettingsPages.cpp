@@ -23,6 +23,7 @@
 #include <Strata/Reflection/Property.h>
 #include <Strata/Reflection/PropertyJson.h>
 
+#include <imgui_internal.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -540,6 +541,17 @@ namespace Strata
 		ImGui::EndChild();
 	}
 
+	std::string SettingsBrowser::FindField(const Entry& entry, const std::string& search)
+	{
+		if (!entry.Section)
+			return {};
+		const std::vector<SettingsField>& fields = entry.Section->Fields;
+		auto found = std::find_if(fields.begin(), fields.end(), [&search](const SettingsField& field) { return StringUtils::ToLower(field.Title).find(search) != std::string::npos; });
+		if (found == fields.end())
+			found = std::find_if(fields.begin(), fields.end(), [&search](const SettingsField& field) { return StringUtils::ToLower(field.Description).find(search) != std::string::npos; });
+		return found != fields.end() ? found->Name : std::string();
+	}
+
 	void SettingsBrowser::DrawList(float height)
 	{
 		const UI::ThemeColors& colors = UI::GetThemeColors();
@@ -547,8 +559,14 @@ namespace Strata
 		const float width = ImGui::GetFontSize() * c_ListWidthInFontSizes;
 		if (ImGui::BeginChild("##Pages", ImVec2(width, height), ImGuiChildFlags_None))
 		{
-			UI::SearchField(fmt::format("{}.Search", prefix).c_str(), m_Search, "Search", -1.0f);
+			const std::string field = fmt::format("{}.Search", prefix);
+			ImGui::PushID(field.c_str());
+			const bool typing = ImGui::GetActiveID() == ImGui::GetID("##Search");
+			ImGui::PopID();
+			UI::SearchField(field.c_str(), m_Search, "Search", -1.0f);
 			const std::string search = StringUtils::ToLower(m_Search);
+			// Enter opens the first page found, as in the other searches.
+			bool opens = typing && !search.empty() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
 			// The names first; words only the explanations use ("ray tracing") find their pages while no name has them.
 			const bool named = std::any_of(m_Entries.begin(), m_Entries.end(), [&search](const Entry& entry) { return entry.SearchText.find(search) != std::string::npos; });
 			const std::string* category = nullptr;
@@ -567,8 +585,12 @@ namespace Strata
 				const bool selected = entry.Id == m_Selected;
 				ImGui::PushID(entry.Id.c_str());
 				UI::PushSelectionColors(selected);
-				if (ImGui::Selectable(entry.Title.c_str(), selected, ImGuiSelectableFlags_NoAutoClosePopups))
+				if (ImGui::Selectable(entry.Title.c_str(), selected, ImGuiSelectableFlags_NoAutoClosePopups) || opens)
+				{
 					m_Selected = entry.Id;
+					m_ShowField = search.empty() ? std::string() : FindField(entry, search);
+					opens = false;
+				}
 				UI::PopSelectionColors();
 				ImGui::PopID();
 				UI::ItemProbe::Record(fmt::format("{}.Page.{}", prefix, entry.Id), true, 0, entry.Title);

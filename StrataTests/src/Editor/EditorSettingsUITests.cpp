@@ -274,6 +274,18 @@ TEST_SUITE("Editor.UI.ProjectSettings")
 		CHECK(IsDrawn("ProjectSettings.Page.Renderer.Quality"));
 		CHECK_FALSE(IsDrawn("ProjectSettings.Page.Export"));
 		CHECK_FALSE(IsDrawn("ProjectSettings.NothingFound"));
+		// Enter opens the page and shows the row that is meant, colored for a moment.
+		Press(editor, ImGuiKey_Enter);
+		editor.Frames(3);
+		REQUIRE(UI::ItemProbe::Find("ProjectSettings.Title"));
+		CHECK(UI::ItemProbe::Find("ProjectSettings.Title")->Text == "Graphics Quality");
+		size_t marked = 0;
+		for (const RendererQuality::RowTraits& row : RendererQuality::GetRowTraits())
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(fmt::format("ProjectSettings.Renderer.Quality.Row.{}", row.Field));
+			marked += item && item->Color != 0 ? 1 : 0;
+		}
+		CHECK(marked == 1);
 		REQUIRE(editor.ReplaceText("ProjectSettings.Search", "xylophone"));
 		editor.Frames(2);
 		REQUIRE(IsDrawn("ProjectSettings.NothingFound"));
