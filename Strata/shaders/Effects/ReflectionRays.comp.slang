@@ -88,6 +88,15 @@ uint GetReach(float2 place, float2 most, float3 position, float3 normal)
 	return reach;
 }
 
+// Where a way through a place starts so that it stays on the plane: a pixel at a face's edge is moved off it, for the way along that edge, rounded
+// to pixels, runs over what lies beside it now and then. A floor's far strip at a wall's foot was taken for a narrow board.
+float2 GetInside(float2 place, float2 aside, float3 position, float3 normal)
+{
+	bool one = GoesOnAt(place + aside, position, normal);
+	bool other = GoesOnAt(place - aside, position, normal);
+	return one == other ? place : one ? place + aside : place - aside;
+}
+
 // Which way a direction on the surface runs in the picture, a pixel long.
 float2 GetWayInPicture(float3 position, float3 direction)
 {
@@ -105,13 +114,15 @@ float GetFlatWidth(int2 pixel, float depth, float3 normal, float scale)
 	float3 level = cross(mul(u_Frame.View, float4(0.0, 1.0, 0.0, 0.0)).xyz, normal);
 	if (dot(level, level) < 1.0e-4) // The top of a thing: along the world's axes
 		level = mul(u_Frame.View, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+	const float2 ways[2] = { GetWayInPicture(position, level), GetWayInPicture(position, cross(normal, level)) };
 	uint least = c_WidthSteps;
 	for (uint look = 0u; look < 2u; look++)
 	{
-		float2 most = GetWayInPicture(position, look == 0u ? level : cross(normal, level)) * (c_PictureWhole * scale);
-		uint reach = GetReach(float2(pixel), most, position, normal);
+		float2 most = ways[look] * (c_PictureWhole * scale);
+		float2 from = GetInside(float2(pixel), ways[1u - look] * 1.5, position, normal);
+		uint reach = GetReach(from, most, position, normal);
 		if (reach < c_WidthSteps)
-			least = min(least, reach + GetReach(float2(pixel), -most, position, normal));
+			least = min(least, reach + GetReach(from, -most, position, normal));
 	}
 	return float(least) * (c_PictureWhole / float(c_WidthSteps));
 }

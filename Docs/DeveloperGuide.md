@@ -11378,30 +11378,31 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     `GetMaterialRoughness`, not by the waves a pixel cannot show), an unlit surface or a light's own panel (the prepass writes
     `c_SurfaceUnlitMarker` and `c_SurfaceLightMarker` as their metalness).
   - **Which ray** (`Effects/ReflectionRays.comp`, `Include/TracedReflections.slang`): a flat surface's pixels send the
-    mirror's, whatever its roughness: together they make a sharp picture of what lies behind it. A pixel is flat where the
-    triangles' normals 9 pixels away (at 1080 rows) are its own on at least one side of each pair of opposite ones
-    (`IsFlatAround`): a floor stays flat up to a crease, a wall or a low-poly edge, a ball is nowhere. Above roughness 0.2
-    the flat face must also be wide in the picture (`GetFlatWidth`, measured both ways through the pixel, level and
-    upright along the face, so that all of a box's side gets one answer): of a narrow one's light all but nothing comes
-    from the few fill rays, and patches of it jump. Up to 48 pixels (at 1080 rows) a face sends rays as curved surfaces
-    do, from 64 on the picture's, between them some pixels of each. Such rays' bright light is held back, so a small face
-    that mirrors a window is dimmer than it should be, and calm. Narrower than 8 pixels (a gap's side, a door's edge) it
-    sends none and shows the probe's light. Bumps of a normal map do not count above roughness 0.2
-    (`c_MirrorRayRoughness`), where the rays leave the triangle and the bumps turn the gather's lobe; below it a pixel
-    whose bumps turn it leaves the picture and sends its own bent ray, which the gather of curved surfaces serves: ripples
-    and wet normal maps. Above roughness 0.1 (`c_FillRoughness`) one pixel in sixteen (one in 32 from 1,600 rows on) sends
-    a ray of its lobe instead, about the triangle's normal, to find what the picture does not hold (`SendsFillRay`;
-    `ReflectionFill.comp` reckons with the very start it left from, `GetFlatRayStart`). Where the lobe of something far is
-    at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of rough floors leave from a
-    lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels wide then meets as many
-    of them wherever it lies, and does not blink as the camera moves. Curved surfaces send the mirror's ray up to
-    roughness 0.2 and above it one drawn from the lobe, from every other pixel (a chessboard), at one of sixteen parts of
-    the lobe by the pixel's place and one of sixteen patterns by its block's. The lobe's last 8% (`c_LobeShareTaken`) stay
-    out: its few rays lie far apart. What planar reflections cover sends rays too, for the surface beside it
-    (`IsCoveredRay` keeps them out of that pixel). A ray's start moves off the wall that a floor ends at
-    (`GetFootOffset`), as far as the levels of detail that rays met this frame may lie off the drawn ones
-    (`RayTracingScene::GetLevelError`): from inside the wall the ray would leave through its back, a line of sky along its
-    foot.
+    mirror's, whatever its roughness: together they make a sharp picture of what lies behind it. A pixel is flat where
+    the triangles' normals 9 pixels away (at 1080 rows) are its own on at least one side of each pair of opposite ones
+    (`GetForm`): a floor stays flat up to a crease, a wall or a low-poly edge, a ball is nowhere. Above roughness
+    0.2 the flat face must also be wide in the picture (`GetFlatWidth`, measured both ways through the pixel, level and
+    upright along the face, so that all of a box's side gets one answer, and from a little inside the face for a pixel
+    at its edge, whose way along that edge would leave the face by rounding, `GetInside`): of a narrow one's light all
+    but nothing comes from the few fill rays, and patches of it jump. Up to 48 pixels (at 1080 rows) a face sends rays
+    as curved surfaces do, from 64 on the picture's, between them some pixels of each. Such rays' bright light is held
+    back, so a small face that mirrors a window is dimmer than it should be, and calm. Narrower than 8 pixels (a gap's
+    side, a door's edge) it sends none and shows the probe's light. Bumps of a normal map do not count above roughness
+    0.2 (`c_MirrorRayRoughness`), where the rays leave the triangle and the bumps turn the gather's lobe; below it a
+    pixel whose bumps turn it leaves the picture and sends its own bent ray, which the gather of curved surfaces serves:
+    ripples and wet normal maps. Above roughness 0.1 (`c_FillRoughness`) one pixel in sixteen (one in 32 from 1,600 rows
+    on) sends a ray of its lobe instead, about the triangle's normal, to find what the picture does not hold
+    (`SendsFillRay`; `ReflectionFill.comp` reckons with the very start it left from, `GetFlatRayStart`). Where the lobe
+    of something far is at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of rough
+    floors leave from a lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels
+    wide then meets as many of them wherever it lies, and does not blink as the camera moves. Curved surfaces send the
+    mirror's ray up to roughness 0.2 and above it one drawn from the lobe, from every other pixel (a chessboard), at one
+    of sixteen parts of the lobe by the pixel's place and one of sixteen patterns by its block's. The lobe's last 8%
+    (`c_LobeShareTaken`) stay out: its few rays lie far apart. What planar reflections cover sends rays too, for the
+    surface beside it (`IsCoveredRay` keeps them out of that pixel). A ray's start moves off the wall that a floor ends
+    at (`GetFootOffset`), as far as the levels of detail that rays met this frame may lie off the drawn ones
+    (`RayTracingScene::GetLevelError`): from inside the wall the ray would leave through its back, a line of sky along
+    its foot.
   - **The trace** (`Effects/TracedReflections.comp`) only sends them and lights what they meet. A thread takes 2x2 pixels, so that few
     wait idle for the others' rays. Keep it small: with the choice of the rays in the same shader its form with global illumination's
     field took 1.0 ms more or less at 3840x2160 by a few lines that did not run, and with an array of rays around the ray
