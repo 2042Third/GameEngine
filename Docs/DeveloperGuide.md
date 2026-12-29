@@ -10199,9 +10199,16 @@ probe-field levels and local lights follow.
   - **Steady light:** exact hits have sharp edges, and a small patch of sun is met or missed by one of a probe's 64 rays.
     - The traced probes' cycle holds `c_GIHistoryRayTurns` (64) turns, so a still view says that it settled 48 frames later (32 for
       the turns, 16 more before the first cycle, whose bounces read the field as it stands then).
-    - While histories are under 32 frames (`GetRayBoost`: the first frames after a cut or a jump, a sun that is dragged or turns by
-      more than 0.035 degrees a frame) every ray is four: the stage takes 3.6 to 3.8 ms then. `SceneRendererStats::GIRayBoost`
-      tells it.
+    - While a frame lets the histories hold fewer than 32 frames (`GetRayBoost` of `HistoryLimits.x`: the bounces' climb after a cut or
+      a jump, 12 to 38 frames; a sun that is dragged or turns by more than about 0.035 degrees a frame) cascade 0 traces four rays
+      for one and cascade 1 two, and the cascades beyond half of theirs (`GetSubRays`). `SceneRendererStats::GIRayBoost` and
+      `editor.perf`'s `rayBoost` tell it. The limit is the sun's turn a frame, so a slower machine reaches it at a slower day.
+      Measured in the First Person room at 3840 x 2160 with the sun turning a degree a frame: 3.6 ms for 2.5 at rest at HighTraced, 6.6
+      for 4.3 at UltraTraced, 0.74 for 0.49 at LowTraced (marched 5.2, 7.9 and 1.3); in the driver's dear state (Cost, below) 5 to 7 for
+      4.1, no less than the march.
+      Every cascade's rays four times cost 13.7 there, for no steadier light. Tried and not kept: cascade 0 alone (a slow sun's mean
+      error 5.9% for 3.3), all but cascade 0 (steps of 64% under a dragged sun, for 23), and two rays for one in cascade 0 too (a block
+      stepped by 2.8% under a sun of 0.2 degrees a frame, for 1.7).
     - While nothing but the sun and the sky has changed for `c_GIHistorySteadyFrames`, the tests that throw a probe's history away
       (History, above) are four times as far (`c_GIHistorySteadyTests`): two turns in a row that catch the sun's patch looked like
       light that had changed, the history started over, and a single block of the wall jumped by up to 6.4% (now 1.7%).

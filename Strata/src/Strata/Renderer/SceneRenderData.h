@@ -1201,11 +1201,14 @@ namespace Strata
 		// The atmosphere's environment, computed anew as the sun moves on: a sky whose sun stands this much further (8 degrees) is a jump.
 		// While the sun turns, its own turn keeps the histories shorter than that asks.
 		constexpr float c_GIHistorySkyJumpRadians = 0.14f;
-		// Traced probes whose histories keep fewer than c_GIRayBoostFrames frames (a cut, a light that jumped, a sun that turns by
-		// more than about 0.035 degrees a frame) trace c_GIRayBoost times as many sub-rays per axis: four times the rays, for what the
-		// frames no longer average.
+		// While the frame lets the traced probes' histories hold fewer than c_GIRayBoostFrames frames (HistoryLimits.x: the bounces' climb
+		// after a cut or a jump of the light, a sun that turns by more than about 0.035 degrees a frame), the finest cascade traces four
+		// rays for one and the next one two, for what the frames no longer average: they meet a room's lit patches. The cascades beyond
+		// trace half of theirs, which cost several times as much each and change little (GlobalIllumination::GetSubRays).
 		constexpr float c_GIRayBoostFrames = 32.0f;
 		constexpr uint32_t c_GIRayBoost = 2;
+		// GIProbePassParameters::SubRays of traced probes: every other one of the SubRays x SubRays, as a chessboard's fields.
+		constexpr uint32_t c_GISubRaysHalved = 0x100;
 		// Where something moves the field's history is short: a probe within c_GIHistoryMoverReach.x cascade-0 spacings of a
 		// moving proxy's bounds (a mover that moved since the frame before, here or where it was: GIHistoryRegion) keeps
 		// (r / c_GIHistoryMoverNoise)^2 frames, r its largest face's frame-to-frame spread over its light, at least
@@ -1392,7 +1395,7 @@ namespace Strata
 			uint32_t DirectionsPerAxis;
 			uint32_t MinimumLevel;    // The finest voxel level its samples read
 			uint32_t Level;           // VoxelInject: the level it lights
-			uint32_t SubRays;         // CascadeMarch: each texel is the mean of SubRays x SubRays rays spread over it
+			uint32_t SubRays;         // CascadeMarch, CascadeRays: each texel is the mean of SubRays x SubRays rays spread over it (c_GISubRaysHalved)
 		};
 		static_assert(sizeof(GIProbePassParameters) == 64);
 

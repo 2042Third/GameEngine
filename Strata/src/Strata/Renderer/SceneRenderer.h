@@ -972,8 +972,8 @@ namespace Strata
 		// The turn of the field's rays this frame (GlobalIllumination::GetFrameRotation's frame): 0 where the history started again,
 		// one more each frame, held while the light jumps frame after frame (a dragged sun).
 		uint32_t GITurn = 0;
-		// How many times as many sub-rays per axis the frame's probes traced (GlobalIllumination::GetRayBoost; 1 while they march, 0
-		// before the first light).
+		// How many times as many sub-rays per axis the frame's finest probes traced (GlobalIllumination::GetRayBoost; 1 while they march,
+		// 0 before the first light).
 		uint32_t GIRayBoost = 0;
 		// Copies of the scene's color the frame made for transmissive surfaces and spatial reflections (CopySceneColor: 1 when
 		// it made one, else 0).

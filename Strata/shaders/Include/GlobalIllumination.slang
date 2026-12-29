@@ -77,6 +77,7 @@
 #define ST_GI_HISTORY_STATE_TEXELS 7u     // c_GIHistoryStateTexels
 #define ST_GI_HISTORY_RAY_TURNS 64u       // c_GIHistoryRayTurns
 #define ST_GI_HISTORY_TURNS 32u           // c_GIHistoryTurns
+#define ST_GI_SUB_RAYS_HALVED 0x100u      // c_GISubRaysHalved
 
 // A probe's move off the surface it sits on (ProbeValidity.comp), stored in its validity texel's gba (RGBA8) as 128 + round(127 o)
 // over 255, o the move over half a spacing (so no move is stored exactly), and read back in meters.

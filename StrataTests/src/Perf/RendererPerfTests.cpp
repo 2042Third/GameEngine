@@ -201,15 +201,15 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	// Runs a traced level's frames until its stage's time has come to rest. On the reference machine it halves 9 to 12 s after a
-	// process begins to trace (the same picture at the same clocks: the driver's pipelines, it seems; under some file names it never
-	// does: Docs/DeveloperGuide.md, "Global illumination": GI on rays, Cost), for each level's pipelines
+	// Runs a traced level's frames until its stage's time has come to rest. On the reference machine it halves 9 to 25 s after a
+	// process begins to trace (the same picture at the same clocks: the driver's pipelines, it seems; latest in the first process under
+	// a new file name: Docs/DeveloperGuide.md, "Global illumination": GI on rays, Cost), for each level's pipelines
 	// apart; what lasts is what is budgeted. At rest: c_LeastSeconds from the first frame on, and three measured blocks a second
 	// apart within c_Spread of each other. Returns the first block's milliseconds.
 	double RunUntilTracedStageRests(GPUContext& gpu, const std::string& key, const std::function<void()>& render)
 	{
-		constexpr double c_LeastSeconds = 20.0;
-		constexpr double c_MostSeconds = 60.0;
+		constexpr double c_LeastSeconds = 30.0;
+		constexpr double c_MostSeconds = 70.0;
 		constexpr double c_Spread = 0.05;
 		const auto start = std::chrono::steady_clock::now();
 		const auto getSeconds = [&start] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); };
@@ -244,7 +244,8 @@ namespace
 	// sunlit patch and window) or the yard: the medians of GPU.RadianceCascades (the voxels' light, the probe cascades and the field) as `key`
 	// and of GPU.Opaque (the forward pass with the field's gather) as `key`.Opaque, on devices that write timestamps. `level`
 	// replaces the preset's global illumination (Ultra: High's and the near probes; Low: its smaller field of larger voxels).
-	void MeasureGlobalIllumination4K(const std::string& key, bool yard, GlobalIlluminationLevel level = GlobalIlluminationLevel::High)
+	// `sunDegrees`: the sun room's sun turns by so much every measured frame, and the stage alone is measured.
+	void MeasureGlobalIllumination4K(const std::string& key, bool yard, GlobalIlluminationLevel level = GlobalIlluminationLevel::High, float sunDegrees = 0.0f)
 	{
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -302,6 +303,31 @@ namespace
 		{
 			const double first = RunUntilTracedStageRests(gpu, key, [&] { REQUIRE(renderer.Render(scene, camera)); });
 			MESSAGE(key, ": GPU.RadianceCascades ", first, " ms in the process's first frames of the level");
+		}
+		if (sunDegrees > 0.0f)
+		{
+			float yaw = 30.0f;
+			const auto turn = [&]
+			{
+				yaw += sunDegrees;
+				for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+				{
+					transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, yaw));
+					Entity(entity, &scene).MarkModified<TransformComponent>();
+				}
+				REQUIRE(renderer.Render(scene, camera));
+			};
+			Perf::CheckBudgetsConfirmed({ key }, [&]
+			{
+				(void)Perf::MeasureFrames(gpu, c_WarmupFrames, c_MeasuredFrames, turn);
+				CHECK(renderer.GetStats().GlobalIlluminationRays == traced);
+				CHECK(renderer.GetStats().GIRayBoost == (traced ? RenderData::c_GIRayBoost : 1u));
+				const double giMs = MedianGPUStageMs("GPU.RadianceCascades");
+				MESSAGE(key, ": GPU.RadianceCascades ", giMs, " ms median while the sun turns ", sunDegrees, " degrees a frame");
+				return Perf::MetricValues { { key, giMs } };
+			});
+			CHECK(gpu.GetNewErrorCount() == 0);
+			return;
 		}
 		Perf::CheckBudgetsConfirmed({ key, key + ".Opaque" }, [&]
 		{
@@ -1218,6 +1244,13 @@ TEST_SUITE("PerfGPU.Renderer")
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardTraced", true, GlobalIlluminationLevel::HighTraced);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltraTraced", false, GlobalIlluminationLevel::UltraTraced);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIlluminationLowTraced4K", false, GlobalIlluminationLevel::LowTraced);
+	}
+
+	TEST_CASE("Traced global illumination's cost at 3840x2160 while the sun turns")
+	{
+		// A sun dragged, or a day of a few minutes: the histories are short and the rays more (GlobalIllumination::GetRayBoost).
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomTracedBoosted", false, GlobalIlluminationLevel::HighTraced, 0.1f);
+		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltraTracedBoosted", false, GlobalIlluminationLevel::UltraTraced, 0.1f);
 	}
 
 	TEST_CASE("Low global illumination's cost at 3840x2160")

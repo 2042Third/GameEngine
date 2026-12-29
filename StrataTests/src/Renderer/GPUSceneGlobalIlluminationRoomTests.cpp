@@ -4371,6 +4371,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				setSun(yaw);
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 				CHECK(renderer->GetStats().GITurn == settledTurn + 1);
+				CHECK(renderer->GetStats().GIRayBoost == (IsGIRaysRun() ? RenderData::c_GIRayBoost : 1u));
 				ReadbackImage image;
 				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
 				std::vector<float> means = BlockMeans(image);
@@ -4663,7 +4664,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				if (renderer->GetStats().GlobalIlluminationSettled && firstSettled == 0)
 					firstSettled = frame;
 				if (firstSettled != 0)
+				{
 					CHECK(renderer->GetStats().GlobalIlluminationSettled);
+					CHECK(renderer->GetStats().GIRayBoost == 1);
+				}
 				ReadbackImage image;
 				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
 				means.push_back(BlockMeans(image));

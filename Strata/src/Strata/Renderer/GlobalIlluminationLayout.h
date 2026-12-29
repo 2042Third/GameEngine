@@ -327,9 +327,12 @@ namespace Strata
 		// the first cycle's frames as they are (0 to `turns` - 1: its first frame is 0) and later ones `turns`
 		// plus the frame modulo the cycle, so the value stays small enough for a float to keep exactly however long the view stands.
 		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart, uint32_t turns);
-		// How many times as many sub-rays per axis a traced frame gives every probe whose histories keep at most `longest` frames
-		// (RenderData::c_GIRayBoost): what the frames do not average the rays must.
+		// How many times as many sub-rays per axis a traced frame gives the finest cascade's probes when it lets the histories hold at
+		// most `longest` frames (RenderData::c_GIRayBoost): what the frames do not average the rays must.
 		uint32_t GetRayBoost(float longest);
+		// GIProbePassParameters::SubRays of a cascade (0 the finest) of `subRays` a texel and axis, with the frame's boost (marched frames have
+		// none: 1).
+		uint32_t GetSubRays(uint32_t subRays, uint32_t cascade, uint32_t boost);
 	}
 
 }

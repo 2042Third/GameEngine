@@ -1071,6 +1071,23 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		const float change = GlobalIllumination::GetLightChange(before, after);
 		CHECK(change > 0.0f);
 		CHECK(GlobalIllumination::GetRayBoost(static_cast<float>(RenderData::c_GIHistoryJumpFrames) / change) == 1);
+		// Four rays for one in the finest cascade, two in the next, half as many beyond, but never none.
+		const auto getRays = [](uint32_t subRays, uint32_t cascade, uint32_t boost)
+		{
+			const uint32_t pushed = GlobalIllumination::GetSubRays(subRays, cascade, boost);
+			const uint32_t axis = pushed & ~RenderData::c_GISubRaysHalved;
+			return (pushed & RenderData::c_GISubRaysHalved) != 0 ? axis * axis / 2 : axis * axis;
+		};
+		for (uint32_t cascade = 0; cascade < 4; cascade++)
+		{
+			CHECK(getRays(1, cascade, 1) == 1);
+			CHECK(getRays(2, cascade, 1) == 4);
+		}
+		CHECK(getRays(1, 0, RenderData::c_GIRayBoost) == 4);
+		CHECK(getRays(1, 1, RenderData::c_GIRayBoost) == 2);
+		CHECK(getRays(2, 1, RenderData::c_GIRayBoost) == 8);
+		CHECK(getRays(2, 2, RenderData::c_GIRayBoost) == 2);
+		CHECK(getRays(1, 3, RenderData::c_GIRayBoost) == 1);
 	}
 
 	TEST_CASE("Bounces settle by the scene's brightest albedo")

@@ -1985,7 +1985,7 @@ namespace Strata
 				top ? -1.0f : (rays ? cascade.RayEnd : cascade.IntervalEnd) + cascade.Overlap, cascade.LeadIn);
 			pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 			pass.MinimumLevel = cascade.MinimumLevel;
-			pass.SubRays = cascade.SubRays * boost;
+			pass.SubRays = GlobalIllumination::GetSubRays(cascade.SubRays, k, boost);
 			return pass;
 		};
 		// constants: GIProbePassParameters, or GINearProbePassParameters for the near cascades' passes.
@@ -2077,7 +2077,7 @@ namespace Strata
 					(rays ? cascade.RayEnd : cascade.IntervalEnd) + cascade.Overlap, cascade.LeadIn);
 				pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 				pass.MinimumLevel = cascade.MinimumLevel;
-				pass.SubRays = cascade.SubRays * boost;
+				pass.SubRays = GlobalIllumination::GetSubRays(cascade.SubRays, k, boost);
 				nearPass.Near = glm::uvec4(last ? 1u : 0u, 0u, 0u, 0u);
 				return nearPass;
 			};

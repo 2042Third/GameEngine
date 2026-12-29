@@ -693,6 +693,17 @@ namespace Strata
 			return longest < RenderData::c_GIRayBoostFrames ? RenderData::c_GIRayBoost : 1u;
 		}
 
+		uint32_t GetSubRays(uint32_t subRays, uint32_t cascade, uint32_t boost)
+		{
+			if (boost <= 1)
+				return subRays;
+			if (cascade == 0)
+				return boost * subRays;
+			if (cascade == 1)
+				return (boost * subRays) | RenderData::c_GISubRaysHalved; // At twice as many an axis: twice the rays
+			return subRays > 1 ? subRays | RenderData::c_GISubRaysHalved : subRays;
+		}
+
 	}
 
 }

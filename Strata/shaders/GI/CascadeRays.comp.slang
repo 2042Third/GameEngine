@@ -28,7 +28,9 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	float end = u_Pass.Interval.z;
 	bool top = end < 0.0;
 	bool first = u_Pass.Grid.w == 0u;
-	uint subRays = max(u_Pass.SubRays, 1u);
+	uint subRays = max(u_Pass.SubRays & 0xffu, 1u);
+	// Halved: a chessboard's white fields, the texel beside this one the black ones.
+	uint step = (u_Pass.SubRays & ST_GI_SUB_RAYS_HALVED) != 0u ? 2u : 1u;
 	// Half the angle a ray stands for: 4 pi over the rays, as a cone.
 	float spread = 3.545 / float(a * subRays);
 	float4 own = float4(0.0, 0.0, 0.0, 0.0);
@@ -36,10 +38,12 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	uint passed = 0u;
 	float3 passing = float3(0.0, 0.0, 1.0); // The direction of a sub-ray that met nothing
 	[loop]
-	for (uint sub = 0u; sub < subRays * subRays; sub++)
+	for (uint sub = 0u; sub < subRays * subRays; sub += step)
 	{
+		uint2 field = uint2(sub % subRays, sub / subRays);
+		field.x += step == 2u ? (field.y + texel.x + texel.y) & 1u : 0u;
 		// The sub-ray's direction: OctahedralDecode of its point in the texel (GetTileDirection's arithmetic at that point).
-		float2 position = (float2(texel) + (float2(sub % subRays, sub / subRays) + 0.5) / float(subRays)) / float(a) * 2.0 - 1.0;
+		float2 position = (float2(texel) + (float2(field) + 0.5) / float(subRays)) / float(a) * 2.0 - 1.0;
 		float3 n = float3(position, 1.0 - abs(position.x) - abs(position.y));
 		float fold = max(-n.z, 0.0);
 		n.x += n.x >= 0.0 ? -fold : fold;
