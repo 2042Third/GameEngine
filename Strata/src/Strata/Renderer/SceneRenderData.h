@@ -1161,7 +1161,7 @@ namespace Strata
 		// probe's 64 rays, which 32 turns do not even out between one probe and the next. Twice the turns cost a still view nothing
 		// but the frames until it has settled.
 		constexpr uint32_t c_GIHistoryRayTurns = 64;
-		// Once the light's inputs stand still, a turn's per-frame faces repeat every c_GIHistoryTurns frames (the rotation steps
+		// Once the light's inputs stand still, a turn's per-frame faces repeat every GetGIHistoryTurns frames (the rotation steps
 		// with the turn), and a running mean swings with the part of a cycle it holds and keeps the bounces' climb for hundreds of
 		// frames (the sun room drifted 2.4% after it said it was settled). From c_GIHistoryCycleDelayFrames after the climb (a
 		// margin: the climb's last frames still carry its step through the bounces) cascade 0's probes average whole cycles, and

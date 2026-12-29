@@ -44,8 +44,8 @@ float3 HashRayDirection(float3 direction)
 }
 
 // The previous frame's field at a hit, SampleIrradianceField's mean in expectation: one of its eight probes, drawn by the weights
-// SampleIrradianceField gives them before their visibility, and drawn again where it does not see the hit. A probe adds up hundreds
-// of rays in 32 turns, so what one of them drew never shows; all eight at every hit were half the cost of the rays.
+// SampleIrradianceField gives them before their visibility, and drawn again where it does not see the hit. A probe adds up thousands
+// of rays in a cycle of turns, so what one of them drew never shows; all eight at every hit were half the cost of the rays.
 float3 PickFieldLight(float3 position, float3 geometricNormal, float3 normal, float3 random)
 {
 	float fieldWeight = GetFieldWeight(position);

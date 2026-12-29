@@ -5392,7 +5392,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// fall evenly over the whole 0.2 m toward it (0.862 at the back wall's 20 cm, the deepest), with no crease. The bound is
 		// about 0.9 of the deepest. Low is reported (0.36 by the ceiling, 1 cm from it).
 		// With rays 0.363 at High (the red wall by the ceiling, a few pixels: the crease's average holds the march's bound) and 0.274
-		// at Low, which bounces on (the green wall by the ceiling).
+		// at Low, which bounces on (the green wall by the ceiling). High's is within a hundredth of its bound: a failure by that much on
+		// another driver is rounding, more is not.
 		const float c_MinRatio = PerTracer(0.52f, 0.36f);
 		const float c_LowMinRatio = PerTracer(0.045f, 0.24f);
 		constexpr float c_MinCrease = 0.77f;
@@ -5689,7 +5690,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// most 0.25, 90% within 1.5 times) is still open: wave 10's bent merge met most of it and was not kept
 		// (Docs/DeveloperGuide.md, "Global illumination": The bent merge, tried and not kept).
 		constexpr size_t c_MinPoints = 1100;
-		// With rays (measured: 0.217, 93.0%, 3, 0.80, the median of all points 0.94) gate line 2 is met.
+		// With rays (measured: 0.194, 95.3%, 0, 0.82, the median of all points 0.92) gate line 2 is met.
 		const float c_MaxMeanAbsLog2 = PerTracer(0.45f, 0.25f);
 		const float c_MinWithin15 = PerTracer(0.76f, 0.9f);
 		const uint32_t c_MaxUnderQuarter = PerTracer(40u, 6u);
@@ -5945,7 +5946,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		const float c_MinShare = PerTracer(0.5f, 0.15f);
 		constexpr float c_MaxEdge = 1.05f;
 		// With rays the probes in the gap see the sunlit ground outside it exactly, just below their horizon, where their harmonics' lobe
-		// still takes a twentieth of it: 0.405 and 0.181 in the inner bands from 4 m, 4.4 and 3.4 times the tracer's. From 6 m, where no
+		// still takes a twentieth of it: 0.415 and 0.184 in the inner bands from 4 m, 4.5 and 3.4 times the tracer's. From 6 m, where no
 		// probe lives in the gap, 0.0702 and 0.0546, as marched.
 		const float c_MaxReference = PerTracer(1.25f, 4.9f);
 		constexpr float c_MinReference = 0.5f;
@@ -6343,7 +6344,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		constexpr float c_Distances[] = { 0.5f, 1.0f, 2.0f, 4.0f, 6.0f };
 		constexpr float c_Depths[] = { 0.25f, 0.75f };
 		// With rays the near views' probes in the gap read too bright ("A thin gap takes field light beyond the finest voxels"): the
-		// largest 6.16 and 3.12 times the smallest.
+		// largest 6.30 and 3.11 times the smallest.
 		const float c_MaxSpread[] = { PerTracer(1.7f, 7.0f), PerTracer(1.25f, 3.5f) };
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
@@ -6535,8 +6536,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_LaterFrames = 32;
 		constexpr float c_Bound = 0.02f;
-		// Ultra's residual at most this share of High's (measured 0.72; with rays High's own 1.47% leaves the near probes' 1.42% little to gain: no more than High's)
-		const float c_Gain = PerTracer(0.8f, 1.0f);
+		// Ultra's residual at most this share of High's (measured 0.72; with rays 0.64: 1.16% against 1.82%)
+		constexpr float c_Gain = 0.8f;
 		SceneTestAssets assets;
 		Scene scene;
 		BuildSunRoom(scene, assets, DefaultRoom());

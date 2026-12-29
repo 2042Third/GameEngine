@@ -61,7 +61,7 @@ namespace
 	{
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(MeasureSpecification());
 		renderer->SetViewportSize(c_MeasureSize.x, c_MeasureSize.y);
-		MeasuredView view = RenderMeasuredView(*renderer, scene, camera, FieldViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
+		MeasuredView view = RenderMeasuredView(*renderer, scene, camera, FieldViewOptions(), RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		renderer.reset();
 		Renderer::GetDeferredReleases().Collect();
 		return view;

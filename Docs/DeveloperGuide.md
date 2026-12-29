@@ -9545,7 +9545,7 @@ probe-field levels and local lights follow.
   in the sun room (flag at 13), 15 in the Cornell box (18), 3 in the yard (17, its plaster 0.70: outdoors little light
   comes back) and 27 in a closed box glowing at the clamp (39), before the history. Captures wait at most
   `c_GIMaxSettleFrames + 16` frames for it (`ProjectThumbnail::c_MaxGIFrames`, 150), the project picture too: at most about
-  a second of GPU time for a 3840 x 2160 capture at High (9-10 ms a frame), 1.5 s at Ultra. Still frames
+  1.4 seconds of GPU time for a 3840 x 2160 capture at High (9-10 ms a frame), 2.2 s at Ultra. Still frames
   are no longer identical to the bit (the history's rays turn every frame); the same frames are, in every run. Cost at 3840 x 2160 at High in the sun
   room, inside one binary (`PerfGPU.Renderer`'s "Global illumination's bounces' cost at 3840x2160": the gain 0 against
   1, ten interleaved blocks a run, the median of each side, five runs under `PerfLock`, 2026-12-04):
@@ -9624,7 +9624,7 @@ probe-field levels and local lights follow.
     pattern (up to 12% of a face in the sun room, measured with GI-2's merge: The bent merge, below). A running mean swings
     with the part of a cycle it holds, and it keeps the bounces' climb for hundreds of frames: the sun room's view still drifted 2.4% 64 frames
     after it said it was settled (bound 0.7%). So once the light's inputs have stood still for the climb and
-    `c_GIHistoryCycleDelayFrames` (5) more (`GlobalIllumination::GetHistoryCycleFrame`, `HistoryLimits.w`), cascade 0's
+    `c_GIHistoryCycleDelayFrames` (5; traced 21) more (`GlobalIllumination::GetHistoryCycleFrame`, `HistoryLimits.w`), cascade 0's
     probes average whole cycles: the first means restart at each cycle's first frame; during the first cycle what is drawn
     eases toward its mean so far, and at every cycle's end it takes the cycle's mean whole and holds it, bit for bit, while
     the next cycle collects. A probe in the cycles keeps its stage in the fraction of its state's negated frame count
@@ -9680,8 +9680,8 @@ probe-field levels and local lights follow.
     light stops jumping. Light
     that changes by less keeps at most `c_GIHistoryJumpFrames` jumps of its change (the longest is 4 / change frames): a
     sun on its course trails by about two jumps whatever its speed.
-  - **Settled:** `GlobalIlluminationSettled` waits for the bounces (`GISettleFrames`) and then `c_GIHistorySettleFrames`
-    (48) frames of history with the light's inputs unchanged; from then on no 32 px block of a still gi view changes by
+  - **Settled:** `GlobalIlluminationSettled` waits for the bounces (`GISettleFrames`) and then `GetGIHistorySettleFrames`
+    (48 frames, traced 96) of history with the light's inputs unchanged; from then on no 32 px block of a still gi view changes by
     more than `c_GISettleChange` (0.25%) a frame in the sun room, the yard and a glowing closed box (0.07-0.11%), 0.27% in
     the Cornell box (its probes beside the panel), and 64 frames later every block is within 0.45% of what it showed
     (2.33% in the Cornell box, whose orphan rays catch the panel in some turns only; 1.26% before them). One bounce
@@ -10237,16 +10237,21 @@ probe-field levels and local lights follow.
     window without a change.
   - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 2.1 ms at
     HighTraced in the sun room and the yard (marched 5.1 and 5.2), 3.6 to 3.9 at UltraTraced (7.5) and 0.38 at LowTraced (1.2); the sun room with
-    eight moving boxes, a character and three lamps 2.5. That is what lasts: for the first 7 to 12 s after a process begins to trace a
-    level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
-    pipelines, it seems), so the perf cases wait until it has come to rest and say both. Some programs never leave the first state:
-    the same test executable, byte for byte, came to rest at 2.10 ms under one file name and at 3.06 (4.75 at UltraTraced, 0.67 at
-    LowTraced) under another, in turns and every time, and an older build was half stuck under that name too. So a traced budget that
-    fails by half in every scene is measured again under another name before the code is searched, and a player's card may stay at the
-    higher cost. In the First Person kit and the Showcase
-    (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
-    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
-    anew every frame), `GPU.RayCharacters` 0.03 a character that moves.
+    eight moving boxes, a character and three lamps 2.5; while the sun turns fast more (`...TracedBoosted`: Steady light, above).
+    That is what lasts: for the first 7 to 25 s after a process begins to trace a level it takes 3.5 to 3.8 ms (5.3 at
+    UltraTraced), then halves with the same picture at the same clocks (the driver's pipelines, it seems), so the perf cases wait
+    until it has come to rest and say both. The first process under a new file name takes longest: a copy of the test executable
+    failed the sun room's budget at 2.8 to 3.0 ms in its first run and passed with 2.2 in its second, under two names in a row.
+    One name stayed at 3.06 ms in every run (4.75 at UltraTraced, 0.67 at LowTraced). So a traced budget that fails by half in
+    every scene is measured a second time under the same name before the code is searched, and a player's card may stay at the
+    higher cost for a while. In real scenes at 3840 x 2160 (High's other rows), rendered by the test executable: the First Person
+    room 2.5 ms, the Showcase's hut 2.6 (marched 5.4), 4.3 at UltraTraced (7.9) and 0.49 at LowTraced (1.3), after 15 to 20 s at
+    3.8 to 4.6. Programs may take much longer to fall, or not fall at all: the editor's Game view stayed at 3.8 to 4.0 ms in the
+    First Person room for the minute it was watched, in two starts (marched 5.3), and came to 2.4 and 2.7 in the Showcase after
+    70 and 8 s; the exported games took 3.2 to 3.6 and 3.0 to 3.5 ms over their first 40 s. So count on 3 to 4 ms in a player's
+    first minutes. What makes the driver change is not known. The structures and characters are timed apart: `GPU.RayScene` 0.04
+    to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built anew every
+    frame), `GPU.RayCharacters` 0.03 a character that moves.
     Memory: 45.7 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
     shader for both was not tried), and the copy of the frame before's validity; 6.2 MiB at LowTraced; the scene's structures besides.
   - **Half the probes a frame** (measured in a process's first seconds, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
@@ -10262,14 +10267,21 @@ probe-field levels and local lights follow.
     cards). Where exact hits behave otherwise, better or worse, a case states both limits, `PerTracer(march, rays)`, with the reason
     and the measured value beside it: never loosen the march's for the rays.
   - **What the traced levels still miss** of the march's limits (rays against the limit): a moving prop that nears a point (4.8% a
-    frame against 3.5) and a box that waits in a closed room (4.5% a frame against 3); single probes in the first frames after a
-    cut (1.54 times the light of a sun's patch against 1.5); the Cornell box's far corners at High (0.36 of their neighbours, a few
-    pixels under the ceiling, against 0.52); the ground deep under a car from 4 m (4.5 and 3.4 times the tracer's against 1.25: the
-    probes in the gap see the sunlit ground outside just under their horizon; from 6 m it keeps 0.17 and 0.29 of that against 0.5)
-    and its change as the camera walks up (6.3 and 3.1 against 1.7 and 1.25). The thin-wall room reads 2.7 times the tracer's from
-    8 m, but not for its wall: there the field fades to the light without GI. From 6.4 m the same wall reads 1.05 (the march 0.47).
+    frame against 3.5) and a box that waits in a closed room (3.5% a frame against 3); single probes in the first frames after a
+    cut (1.54 times the light of a sun's patch against 1.5); the Cornell box's far corners at High (0.363 of their neighbours, a few
+    pixels under the ceiling, against 0.52; the rays' own bound is 0.36, so a failure by under a hundredth is another driver's
+    rounding); the floor where the Cornell box's sphere stands (0.64 of the floor beside it); the ground deep under a car from 4
+    m (4.5 and 3.4 times the tracer's against 1.25: the probes in the gap see the sunlit ground outside just under their horizon;
+    from 6 m it keeps 0.17 and 0.29 of that against 0.5) and its change as the camera walks up (6.3 and 3.1 against 1.7 and
+    1.25). The thin-wall room reads 2.7 times the tracer's from 8 m, but not for its wall: there the field fades to the light
+    without GI. From 6.4 m the same wall reads 1.05 (the march 0.47).
     To look at with them: soft bands of light and shade on smooth walls near openings (the Showcase's hut, whose left wall holds
-    0.74 of the path tracer's light, 0.78 at UltraTraced).
+    0.74 of the path tracer's light, 0.78 at UltraTraced), and in that wall's far corner a dark slab with a straight upper edge, from the
+    floor to two thirds of the height, where the path tracer has a slight, smooth shade: 0.51 of its light (0.64 without ambient
+    occlusion, 0.67 at UltraTraced). It is the merge's parallax between two rows of probes; where the rays start has no part in it. The
+    shade behind the First Person room's crates is lighter than the tracer's, and lighter than with a first interval of 1 m.
+    As the camera strafes through that room the picture's blocks move from frame to frame by 1.18 times what they do marched (1.32
+    codes for 1.12, and 1.35 without global illumination), and as marched as a day passes (0.21 for 0.20).
 - **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is left
   is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads 0.975
   at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing

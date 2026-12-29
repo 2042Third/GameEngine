@@ -146,7 +146,7 @@ namespace
 			{
 				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
 				renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
-				const MeasuredView view = RenderMeasuredView(*renderer, scene, cameras[camera], options, RenderData::c_GIMaxSettleFrames + 4);
+				const MeasuredView view = RenderMeasuredView(*renderer, scene, cameras[camera], options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 				REQUIRE(renderer->GetStats().GlobalIllumination == (light != static_cast<uint32_t>(AuditLight::GIOff)));
 				renderer.reset();
 				Renderer::GetDeferredReleases().Collect();
@@ -321,7 +321,7 @@ namespace
 			options.PreExposure = c_AuditPreExposure;
 			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
 			renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
-			const MeasuredView view = RenderMeasuredView(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+			const MeasuredView view = RenderMeasuredView(*renderer, scene, camera, options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 			for (size_t index = 0; index < points.size(); index++)
 			{
 				const std::optional<glm::vec3> value = view.Read(points[index].Point, points[index].Normal);
@@ -336,7 +336,7 @@ namespace
 			{
 				// The specular view of the same frames, over the pixels that show the sphere.
 				options.LightingView = SceneLightingView::Specular;
-				const MeasuredView specular = RenderMeasuredView(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+				const MeasuredView specular = RenderMeasuredView(*renderer, scene, camera, options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 				float sum = 0.0f;
 				size_t pixels = 0;
 				for (uint32_t y = 0; y < specular.Image.Height; y++)
@@ -402,7 +402,7 @@ namespace
 		const SceneCamera camera = MeasureCamera(cameraPosition, center, 50.0f, c_AuditSize);
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
 		renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
-		const MeasuredView view = RenderMeasuredView(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+		const MeasuredView view = RenderMeasuredView(*renderer, scene, camera, options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		CHECK(renderer->GetStats().RoomLights == 1);
 		renderer.reset();
 		Renderer::GetDeferredReleases().Collect();
@@ -497,7 +497,7 @@ namespace
 		options.AdaptationSeconds = c_CharacterFrameSeconds;
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(AuditSpecification());
 		renderer->SetViewportSize(c_AuditSize.x, c_AuditSize.y);
-		RenderMeasuredView(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+		RenderMeasuredView(*renderer, scene, camera, options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		static_assert(c_CharacterMovingFrames % 2 == 0, "the last frame puts the sphere back at its center");
 		for (uint32_t frame = 1; frame <= c_CharacterMovingFrames; frame++)
 		{
@@ -544,7 +544,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// light. The bounds hold those values. The floor in the field alone (the gi view) from 3.5 m reads 0.33 in the ruin and
 		// 0.24 in Room 1, as the walls do; bounded at about 0.9 of it. With rays the walls read 0.93 and 0.95, the floor 1.00 and
 		// 0.96 and the floor in the field 0.98 and 0.95: at least 0.9 of the reference each (a second interval that ended 1 m sooner,
-		// c_RayIntervalEnds, left the ruin's walls 0.85).
+		// c_RayIntervalEnds, left the ruin's walls 0.85) and at most 1.1 times it.
 		// The probe alone (GI off) lights the walls and the floor within 1.4 times the reference (0.11's goal; measured 1.06 to
 		// 1.22). Each face by itself (0.95 to 1.16 in the ruin, 1.10 to 1.44 in Room 1, the window's own wall last) and the
 		// walls' p90 (1.23 and 1.69) are bounded at about 1.1 times the measure. Until 0.11 the whole room took the light of its middle, from bakes that had not settled: the far walls read 2.02
@@ -571,6 +571,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 			CHECK(farWalls.Count >= 100);
 			CHECK(nearWalls.Median >= bounds.MinNearWalls);
 			CHECK(nearFloor.Median >= bounds.MinNearFloor);
+			if (IsGIRaysRun())
+			{
+				CHECK(nearWalls.Median <= 1.1f);
+				CHECK(nearFloor.Median <= 1.1f);
+			}
 			CHECK(fieldFloor.Count >= 20);
 			CHECK(fieldFloor.Median >= bounds.MinFieldFloor);
 			constexpr float c_MaxProbeRatio = 1.4f;
