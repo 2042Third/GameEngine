@@ -1882,15 +1882,17 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			sky.EnvironmentMap = assets.Add(CreateEnvironmentTexture(glm::vec3(4.0f), glm::vec3(0.1f)), "Gradient");
 		Entity mirror = scene.AddBox(assets, scene.Mirror, glm::vec3(0.0f, 2.0f, -3.0f), glm::vec3(6.0f, 4.0f, 0.1f));
 		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 1.0f), glm::vec3(0.0f, 1.0f, -3.0f));
-		for (const float ripples : { 0.0f, 0.4f })
+		// Still, in waves of many pixels, and in waves finer than a pixel in the distance: there one ray a pixel must not pick a slope.
+		for (const auto& [ripples, waves] : { std::pair(0.0f, 2.0f), std::pair(0.4f, 2.0f), std::pair(0.4f, 0.3f) })
 		{
 			CAPTURE(ripples);
+			CAPTURE(waves);
 			MaterialProperties water;
 			water.BaseColor = glm::vec4(0.02f, 0.03f, 0.03f, 1.0f);
 			water.Metallic = 0.0f;
 			water.Roughness = 0.05f;
 			water.Ripples = ripples;
-			water.RippleSize = 2.0f;
+			water.RippleSize = waves;
 			scene.Floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(water);
 			scene.Floor.MarkModified<MeshRendererComponent>();
 			SceneRenderer renderer(ReflectionSpecification("Water", ReflectionsQuality::Traced));
@@ -1931,15 +1933,16 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			REQUIRE(pixels > 2000);
 			const glm::dvec2 varies = glm::sqrt(squares / static_cast<double>(pixels)) * static_cast<double>(pixels) / light;
 			const double alike = together / std::max(std::sqrt(squares.x * squares.y), 1.0e-12);
-			MESSAGE(fmt::format("Ripples {}: over {} pixels the water's light varies by {:.3f} of it (traced {:.3f}), alike by {:.3f}; {:.3f} times the light", ripples, pixels, varies.x,
+			MESSAGE(fmt::format("Ripples {} of {} m: over {} pixels the water's light varies by {:.3f} of it (traced {:.3f}), alike by {:.3f}; {:.3f} times the light", ripples, waves, pixels, varies.x,
 				varies.y, alike, light.x / light.y));
-			CHECK(light.x / light.y == doctest::Approx(1.0).epsilon(ripples > 0.0f ? 0.15 : 0.05));
-			if (ripples > 0.0f)
-			{
-				CHECK(varies.y > 0.1);
-				CHECK(varies.x / varies.y == doctest::Approx(1.0).epsilon(0.2));
-				CHECK(alike > 0.8);
-			}
+			// Waves come out a tenth darker than the path tracer's: a ray here takes all slopes in its pixel for one and a wider lobe, as the water's own
+			// pixels do, where the path tracer looks at a quarter as much with each of many. Looking at a quarter here has the light right to 3%, and
+			// other waves in every pixel (the last limit tells).
+			const bool still = ripples == 0.0f;
+			const bool fine = waves < 1.0f;
+			CHECK(std::abs(light.x / light.y - (still ? 0.98 : 0.89)) < 0.03);
+			CHECK(std::abs(varies.x / varies.y - (still ? 0.93 : fine ? 1.03 : 0.85)) < 0.05);
+			CHECK(alike > (still ? 0.92 : fine ? 0.76 : 0.875));
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

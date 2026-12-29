@@ -369,6 +369,74 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	// Waves turn what a mirror shows of them at every pixel: a ray that met a slope finer than its pixel would sparkle as the view moves.
+	TEST_CASE("Rippling water in a mirror is as steady as the water itself, near and far")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		for (const float waves : { 2.0f, 0.4f })
+		{
+			CAPTURE(waves);
+			SceneTestAssets assets;
+			Scene scene;
+			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::PlaneMesh, BuiltinAssets::DefaultMaterial })
+				REQUIRE(assets.Manager->LoadAssetSync(builtin));
+			PostProcessComponent& post = AddTemporalPostProcess(scene, TemporalAntiAliasingPreset::Sharp);
+			post.Tonemapper = TonemapOperator::Filmic;
+			scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap = assets.Add(CreateEnvironmentTexture(glm::vec3(2.0f), glm::vec3(0.1f)), "Gradient");
+			MaterialProperties water;
+			water.BaseColor = glm::vec4(0.02f, 0.04f, 0.05f, 1.0f);
+			water.Roughness = 0.05f;
+			water.Ripples = 0.4f;
+			water.RippleSize = waves;
+			Entity pond = AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(water), glm::vec3(0.0f), "Water");
+			pond.GetComponent<TransformComponent>().Scale = glm::vec3(60.0f);
+			MaterialProperties silver;
+			silver.BaseColor = glm::vec4(0.95f, 0.95f, 0.95f, 1.0f);
+			silver.Metallic = 1.0f;
+			silver.Roughness = 0.03f;
+			Entity mirror = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(silver), glm::vec3(0.0f, 2.2f, -4.0f), "Mirror");
+			mirror.GetComponent<TransformComponent>().Scale = glm::vec3(7.0f, 4.0f, 0.2f);
+			for (const float step : { 0.0f, c_StepAside })
+			{
+				CAPTURE(step);
+				std::vector<SurfaceSteadiness> measured; // The mirror and the water, of each mode
+				for (const SteadyMode& mode : { SteadyMode { "SpatialHigh", ReflectionsQuality::SpatialHigh, GlobalIlluminationLevel::Off },
+						 SteadyMode { "Traced", ReflectionsQuality::Traced, GlobalIlluminationLevel::Off } })
+				{
+					GetPostProcess(scene).ScreenSpaceReflections = mode.Reflections != ReflectionsQuality::Off;
+					SceneRenderer renderer(SteadySpecification(mode));
+					renderer.SetViewportSize(c_Size.x, c_Size.y);
+					const auto lookFrom = [&](int frame)
+					{
+						const glm::vec3 eye(step * static_cast<float>(frame), 2.6f, 4.0f);
+						return LookInto(eye, eye + glm::vec3(0.0f, -1.4f, -8.0f));
+					};
+					WaitUntilReady(gpu, renderer, scene, lookFrom(-32));
+					const PresentedFrames frames = RecordPresentedFrames(renderer, scene, lookFrom);
+					for (const Entity& surface : { mirror, pond })
+					{
+						const SurfaceSteadiness steady = frames.Measure({ static_cast<uint32_t>(surface.GetHandle()) + 1 });
+						MESSAGE(fmt::format("waves {} m, {}, {}, {}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.1f}, second difference {:.2f}, block jump {:.2f}", waves, mode.Name,
+							step > 0.0f ? "strafing" : "still", surface == mirror ? "mirror" : "water", steady.Pixels, steady.MeanRange, steady.P99Range, steady.LargestBlock,
+							steady.MeanSecondDifference, steady.P99BlockJump));
+						measured.push_back(steady);
+					}
+				}
+				const SurfaceSteadiness& spatial = measured[0];
+				const SurfaceSteadiness& mirrored = measured[2];
+				const SurfaceSteadiness& direct = measured[3];
+				REQUIRE(mirrored.Pixels > 30'000);
+				CHECK(mirrored.MeanRange <= direct.MeanRange);
+				CHECK(mirrored.MeanSecondDifference <= direct.MeanSecondDifference);
+				CHECK(mirrored.P99BlockJump <= 0.5 * spatial.P99BlockJump); // Whose rays lose the water at the edge of the screen
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	// One face has one way of finding its light, to its edges and however small it is: with two that find another amount, a plain glossy box
 	// shows a square in its middle.
 	TEST_CASE("A small plain face shows an even share of the light that the same place of a large one shows")
