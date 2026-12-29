@@ -18,7 +18,9 @@ struct RoomData
 
 struct RoomBuffer
 {
-	uint4 RoomCounts; // x: rooms in the list (0 in a scene with rooms when all of them are out of view)
+	// x: the rooms in the list that the view's rays may cross (0 in a scene with rooms when all of them are out of view), which come first;
+	// y: with those that only other rays cross, in frames that have such rays (else the same)
+	uint4 RoomCounts;
 	float4 ScreenBounds; // UVs of the image the rooms lie in, xy its top-left and zw its bottom-right
 	RoomData Rooms[ST_MAX_ROOMS];
 };
@@ -74,10 +76,10 @@ OutdoorRay MakeOutdoorRay(float3 start, float3 direction, float distance)
 	return ray;
 }
 
-// Finds the rooms a new ray crosses (one whose walk may begin past its start: Position).
-void FindRooms(inout OutdoorRay ray)
+// Finds the rooms a new ray crosses (one whose walk may begin past its start: Position) among the list's first.
+void FindRoomsAmong(inout OutdoorRay ray, uint listed)
 {
-	uint count = min(u_Rooms[0].RoomCounts.x, ST_MAX_ROOMS);
+	uint count = min(listed, ST_MAX_ROOMS);
 	for (uint room = 0u; room < count; room++)
 	{
 		float2 span = GetRoomSpan(room, ray.Start, ray.Direction);
@@ -94,6 +96,18 @@ void FindRooms(inout OutdoorRay ray)
 			ray.Span = span;
 		}
 	}
+}
+
+// For a ray from the camera.
+void FindRooms(inout OutdoorRay ray)
+{
+	FindRoomsAmong(ray, u_Rooms[0].RoomCounts.x);
+}
+
+// For a ray from anywhere to anywhere.
+void FindEveryRoom(inout OutdoorRay ray)
+{
+	FindRoomsAmong(ray, u_Rooms[0].RoomCounts.y);
 }
 
 // The next piece of the ray outside every room, from `from` to `to`; empty (from >= to) when there is none left. The pieces

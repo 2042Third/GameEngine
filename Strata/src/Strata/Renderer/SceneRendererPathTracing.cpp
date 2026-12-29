@@ -117,7 +117,6 @@ namespace Strata
 		release(m_PathTracing->Target);
 		release(m_PathTracing->Accumulation);
 		release(m_PathTracing->Lamps);
-		release(m_PathTracing->NoAtmosphere);
 		m_PathTracing.reset();
 	}
 
@@ -175,13 +174,7 @@ namespace Strata
 		showSet.bindings = { nvrhi::BindingSetItem::Texture_SRV(0, accumulation), nvrhi::BindingSetItem::PushConstants(0, sizeof(float)) };
 		m_PathTracing->ShowSet = m_Device->createBindingSet(showSet, m_PathShowLayout);
 		m_PathTracing->Target = m_Device->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(m_HDRTexture));
-		m_PathTracing->NoAtmosphere = m_Device->createBuffer(nvrhi::BufferDesc()
-			.setByteSize(sizeof(RenderData::AtmosphereConstants))
-			.setIsConstantBuffer(true)
-			.setInitialState(nvrhi::ResourceStates::ConstantBuffer)
-			.setKeepInitialState(true)
-			.setDebugName(m_Specification.DebugName + ".PathTracingNoAtmosphere"));
-		if (!m_PathTracing->ShowSet || !m_PathTracing->Target || !m_PathTracing->NoAtmosphere)
+		if (!m_PathTracing->ShowSet || !m_PathTracing->Target)
 			return false;
 		m_PathTracing->Accumulation = accumulation;
 		m_PathTracing->Size = m_ViewportSize;
@@ -257,19 +250,19 @@ namespace Strata
 	bool SceneRenderer::EnsurePathTraceSet(std::string& outError)
 	{
 		PathTracingState& state = *m_PathTracing;
-		const bool haze = m_AerialFrame && m_Atmosphere;
+		const AirBindings air = GetAirBindings();
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
 			nvrhi::BindingSetItem::Texture_UAV(0, state.Accumulation),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(90, state.Lamps),
-			nvrhi::BindingSetItem::Texture_SRV(91, haze ? m_Atmosphere->Transmittance.Get() : Renderer::GetBlackTexture()),
-			nvrhi::BindingSetItem::Texture_SRV(92, haze ? m_Atmosphere->MultipleScattering.Get() : Renderer::GetBlackTexture()),
-			nvrhi::BindingSetItem::ConstantBuffer(6, haze ? m_Atmosphere->Constants : state.NoAtmosphere),
+			nvrhi::BindingSetItem::Texture_SRV(91, air.Transmittance),
+			nvrhi::BindingSetItem::Texture_SRV(92, air.MultipleScattering),
+			nvrhi::BindingSetItem::ConstantBuffer(6, air.Constants),
 			nvrhi::BindingSetItem::PushConstants(5, sizeof(PathTraceParameters))
 		};
 		if (state.TraceSet && *state.TraceSet->getDesc() == desc)
 			return true;
-		state.TraceSet = m_Device->createBindingSet(desc, m_PathTraceLayout);
+		state.TraceSet = air.Constants ? m_Device->createBindingSet(desc, m_PathTraceLayout) : nullptr;
 		if (!state.TraceSet)
 			outError = "failed to create the path-traced view's binding set (see the previous error)";
 		return state.TraceSet != nullptr;

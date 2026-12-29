@@ -11003,7 +11003,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` (`GetOutdoorAir` once, then `SeeThrough` for what it
   scatters and what it lets through) and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the sky holds its own air)
   call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the outdoor pieces of a ray
-  (`MakeOutdoorRay`, `FindRooms`, then `NextOutdoorPiece` until its end): intervals in the boxes by the slab test, their union
+  (`MakeOutdoorRay`, `FindRooms`, or `FindEveryRoom` for one that does not start at the camera, then `NextOutdoorPiece` until its end): intervals in the boxes by the slab test, their union
   by repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
   ends at the first test.
   The union changes continuously with the camera, so nothing jumps in a doorway, between rooms that overlap (fitted neighbors
@@ -11015,8 +11015,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   keeps the plain lookup.
 - **A scene without an active room takes the old path, bit for bit** (`FrameConstants::SkyParams.z`, whether the scene has a
   room at all, listed or not: culling the list by the view must never change which path runs). Lists for rays from the camera
-  leave out the rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) list every room, and so must a pass whose
-  rays go elsewhere: a mirrored view's, or a ray traced from a surface (`Gather` without the view's matrix). Particles are
+  leave out the rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) and the path-traced view list every room, and so must
+  whatever else has only rays that go elsewhere (`Gather` without the view's matrix). A frame of both kinds, one with traced reflections,
+  lists the view's rooms and after them the others, as far as they fit (`others`; `RoomCounts` x and y): no room out of view takes the place
+  of one in it, and the camera's rays neither test nor pay for them. Particles are
   lit at their centers with the view's list, so one whose center lies outside the view keeps the haze of a room that does
   too.
 - **Cost:** a pixel tests every listed room when its ray passes the part of the image they cover
@@ -11481,6 +11483,14 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   - **What a hit shows** is `ShadeHit`'s ("Light at a hit"): the sun and its shadow, up to four lamps each with its
     shadow (`c_TracedReflectionLamps`), rect lights, emission, and the light around it, from global illumination's field in
     frames that join it (`TracedReflectionsField.comp`).
+    It is as bright as the camera sees the same place: where a room's reflections are too dark, its drawn walls are, and the light to look
+    for is the diffuse one's ("How close it comes").
+  - **The air along the rays** (`Effects/ReflectionAir.comp`, `SceneRenderer::AddReflectionAir`): in frames with haze or height fog a pass
+    after the trace dims what each ray brought and adds the air's own light, before the picture and the gather read it, so that all that is
+    made of the rays has it. It is the path tracer's (`Include/PathAir.slang`), with the haze added up at the middles of two steps instead of
+    places drawn anew, which would flicker. The fog's start distance counts from the camera, through the surface. Rays cross rooms that the
+    view does not, which the frame lists after the view's own ("Rooms"). A pass of its own because the trace may not grow; without haze and
+    fog it does not run.
   - **The mirror's picture** (`Effects/ReflectionPicture.comp`, `Include/ReflectionPicture.slang`): levels of the flat
     surfaces' mirror rays, each half the size of the one before, down to texels half the view's height wide
     (`RendererQuality::GetReflectionPictureSize`, which the memory estimate uses too). A texel holds the light, the plane it
@@ -11557,13 +11567,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     `SceneRendererStats::TracedReflectionsPending` says it waits; captures, thumbnails and tests wait for it. When the
     structures fail in the very frame that counts on them, that frame shows the probes and the sky, says it waits, and the
     next ones draw the stand-in until a new attempt succeeds.
-  - **What is not there yet:** the air between a surface and what it reflects (haze, fog), particles, what decals paint on the
-    hit, the ripples of water a ray meets, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
+  - **What is not there yet:** particles, what decals paint on the hit (a stain on a wall is missing from the puddle below it, where
+    screen-space reflections show it), the ripples of water a ray meets, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
     meet"), and reflections in reflections: a mirror seen in a mirror shows the probes and the sky. Characters and foliage are
     there, in their pose.
   - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
     the direct view of the same place (in a room also with global illumination), and against the path tracer rough floors,
-    curved metal, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform,
+    curved metal, fog and haze with rooms in and out of view, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform,
     ramps, bumps and ripples, a wall's foot, a corner and views with enough rows for fewer rays (1,024 at roughness 0.25,
     1,600); the fade, lamps, a tube and the sun's glint without flakes, still and strafing, at 160 and 1,600 rows, and
     with how much of their light is kept; a puddle that leaves no copies; a view without perspective; and the way without
@@ -11806,7 +11816,7 @@ samples}` and `viewport.comparePathTraced` are its only users.
   stand for it, as in the frame's reflections; the camera sees it shine. A tagged mesh whose light is off or gone glows by
   itself. A glowing bulb that is not tagged adds its light to the lamp's, and only paths that happen to meet it bring it: bright
   dots.
-- **The outdoor air** (`Include/PathAir.slang`) lies along every piece of a path, not only before the camera, and rooms keep
+- **The outdoor air** (`Include/PathAir.slang`, which traced reflections share) lies along every piece of a path, not only before the camera, and rooms keep
   it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
   the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
   also fills the frame's volume (`Include/AtmosphereAir.slang`), at places drawn anew by every sample, and the sky keeps its

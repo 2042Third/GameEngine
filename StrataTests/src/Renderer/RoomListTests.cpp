@@ -12,6 +12,8 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 
@@ -139,6 +141,53 @@ TEST_SUITE("Renderer.RoomList")
 		rooms.Gather(scene, camera, nullptr);
 		REQUIRE(rooms.GetRooms().size() == RenderData::c_MaxRooms);
 		CHECK(glm::length(ToRoom(rooms.GetRooms()[4], glm::vec3(0.0f, 0.0f, 20.0f), camera)) < 1e-3f);
+		CHECK(rooms.GetViewCount() == RenderData::c_MaxRooms);
+	}
+
+	TEST_CASE("A view with rays that go elsewhere lists the rooms outside it after its own, which keep their places, distance and bounds")
+	{
+		Scene scene;
+		const glm::vec3 camera(0.0f);
+		const glm::mat4 view = Math::PerspectiveReverseZ(glm::radians(60.0f), 1.0f, 0.1f, 10000.0f) * glm::lookAt(camera, glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		AddRoom(scene, glm::vec3(0.0f, 0.0f, 9.0f), glm::vec3(1.0f));   // Behind the camera, nearer than those in view
+		AddRoom(scene, glm::vec3(0.0f, 0.0f, 5.0f), glm::vec3(1.0f));
+		AddRoom(scene, glm::vec3(0.0f, 0.0f, -30.0f), glm::vec3(1.0f));
+		AddRoom(scene, glm::vec3(0.0f, 0.0f, -20.0f), glm::vec3(1.0f));
+		scene.UpdateWorldTransforms();
+		RoomList alone;
+		alone.Gather(scene, camera, &view);
+		CHECK(alone.GetViewCount() == 2);
+		REQUIRE(alone.GetRooms().size() == 2);
+		RoomList rooms;
+		rooms.Gather(scene, camera, &view, true);
+		CHECK(rooms.GetViewCount() == 2);
+		REQUIRE(rooms.GetRooms().size() == 4);
+		const float places[] = { -20.0f, -30.0f, 5.0f, 9.0f };
+		for (size_t index = 0; index < std::size(places); index++)
+			CHECK(glm::length(ToRoom(rooms.GetRooms()[index], glm::vec3(0.0f, 0.0f, places[index]), camera)) < 1e-3f);
+		CHECK(rooms.GetNearestDistance() == alone.GetNearestDistance());
+		CHECK(rooms.GetScreenBounds() == alone.GetScreenBounds());
+
+		// More than fit: none in view gives its place to one outside.
+		for (uint32_t index = 0; index < RenderData::c_MaxRooms; index++)
+			AddRoom(scene, glm::vec3(0.0f, 0.0f, 3.0f + 0.01f * static_cast<float>(index)), glm::vec3(1.0f));
+		scene.UpdateWorldTransforms();
+		rooms.Gather(scene, camera, &view, true);
+		CHECK(rooms.GetViewCount() == 2);
+		REQUIRE(rooms.GetRooms().size() == RenderData::c_MaxRooms);
+		CHECK(glm::length(ToRoom(rooms.GetRooms()[1], glm::vec3(0.0f, 0.0f, -30.0f), camera)) < 1e-3f);
+		CHECK(rooms.GetScreenBounds() == alone.GetScreenBounds());
+
+		// Only outside: the view's own part is as empty as without them.
+		Scene behind;
+		AddRoom(behind, glm::vec3(0.0f, 0.0f, 9.0f), glm::vec3(1.0f));
+		behind.UpdateWorldTransforms();
+		rooms.Gather(behind, camera, &view, true);
+		CHECK(rooms.HasRooms());
+		CHECK(rooms.GetViewCount() == 0);
+		CHECK(rooms.GetRooms().size() == 1);
+		CHECK(rooms.GetNearestDistance() == std::numeric_limits<float>::max());
+		CHECK(rooms.GetScreenBounds().x > rooms.GetScreenBounds().z);
 	}
 
 	TEST_CASE("The rooms' part of the image holds every ray that crosses one, and all of it when a room reaches the camera")

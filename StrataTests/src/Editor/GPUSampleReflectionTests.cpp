@@ -144,6 +144,9 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			REQUIRE(post.AntiAliasingMethod == AntiAliasingMode::TAA);
 			REQUIRE(post.AutoExposure);
 			const float compensation = post.Exposure;
+			const auto fogs = scene.GetRegistry().view<HeightFogComponent>();
+			REQUIRE(fogs.size() == 1);
+			HeightFogComponent& fog = scene.GetRegistry().get<HeightFogComponent>(fogs.front());
 			SampleSurface crates { "crates", {} };
 			SampleSurface walls { "walls", {} };
 			const auto drawn = scene.GetRegistry().view<NameComponent, MeshRendererComponent>();
@@ -189,10 +192,19 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 							continue;
 						}
 						CHECK(with.P99Range <= 1.25 * without.P99Range + 1.0);
-						// A known limit: a glint a few pixels wide in a groove of the close crate comes and goes with TracedHigh.
-						const bool glint = view.Size.y > 1000 && reflections == ReflectionsQuality::TracedHigh;
-						CHECK(with.LargestBlock <= (glint ? 17.0 : 1.25 * without.LargestBlock + 1.0));
 						CHECK(with.MeanSecondDifference <= 1.25 * without.MeanSecondDifference + 0.1);
+						if (view.Size.y < 1000 || reflections != ReflectionsQuality::TracedHigh)
+						{
+							CHECK(with.LargestBlock <= 1.25 * without.LargestBlock + 1.0);
+							continue;
+						}
+						// A known limit: a glint a few pixels wide in a groove of the close crate comes and goes with TracedHigh. It is the sky in the
+						// window, which the fog outside makes an eighth brighter, as the path tracer does: without fog it stays below its first limit.
+						CHECK(with.LargestBlock <= 19.0);
+						const float density = fog.Density;
+						fog.Density = 0.0f;
+						CHECK(MeasureView(gpu, sample, view, reflections, surfaces)[index].LargestBlock <= 17.0);
+						fog.Density = density;
 					}
 				}
 			}

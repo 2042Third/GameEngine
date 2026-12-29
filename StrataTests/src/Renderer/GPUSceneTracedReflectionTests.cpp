@@ -1708,6 +1708,103 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("What a floor reflects lies behind the fog and the haze along its rays, and rooms keep both out, in view or not")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		struct Air
+		{
+			const char* Name;
+			bool Haze;      // Else fog
+			bool Rooms;
+			float Distance; // To what the floor shows
+			float Roughness;
+		};
+		// The haze is the atmosphere's, as thick as it gets. The camera's far plane at 100 meters ends it, along these rays too.
+		for (const Air& air : { Air { "fog", false, false, 12.0f, 0.0f }, Air { "fog on a rough floor", false, false, 12.0f, 0.3f }, Air { "fog and rooms", false, true, 12.0f, 0.0f },
+				 Air { "haze", true, false, 60.0f, 0.0f }, Air { "haze and rooms", true, true, 60.0f, 0.0f } })
+		{
+			CAPTURE(air.Name);
+			SceneTestAssets assets;
+			FloorScene scene(assets, air.Roughness);
+			const float size = air.Distance / 12.0f;
+			scene.Floor.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f * air.Distance);
+			// Dark, so that what the air adds shows, one of them above the view.
+			const glm::vec3 low(-3.0f * size, 2.0f * size, -air.Distance);
+			const glm::vec3 high(3.0f * size, 9.0f * size, -air.Distance);
+			scene.AddBox(assets, Glowing(glm::vec3(0.3f, 0.02f, 0.02f)), low, glm::vec3(4.0f, 4.0f, 2.0f) * size);
+			scene.AddBox(assets, Glowing(glm::vec3(0.02f, 0.3f, 0.02f)), high, glm::vec3(4.0f, 4.0f, 2.0f) * size);
+			if (air.Haze)
+			{
+				AddSun(scene.Contents, glm::normalize(glm::vec3(0.3f, -0.6f, -0.5f)), 3.0f, false);
+				for (auto [entity, sky] : scene.Contents.GetRegistry().view<SkyLightComponent>().each())
+				{
+					sky.Source = SkyLightSource::Atmosphere;
+					sky.AerialPerspective = true;
+					sky.AerialPerspectiveScale = SkyLightComponent::c_MaxAerialPerspectiveScale;
+				}
+			}
+			else
+			{
+				HeightFogComponent& fog = scene.Contents.CreateEntity("Fog").AddComponent<HeightFogComponent>();
+				fog.Density = 0.06f;
+				fog.HeightFalloff = 0.05f;
+				fog.ColorFromSky = false;
+				fog.Color = glm::vec3(0.1f, 0.15f, 0.4f);
+			}
+			if (air.Rooms)
+			{
+				// From the boxes to halfway before them.
+				for (const glm::vec3& center : { low, high })
+				{
+					Entity room = scene.Contents.CreateEntity("Room");
+					room.GetComponent<TransformComponent>().Translation = center + glm::vec3(0.0f, 0.0f, 3.0f * size);
+					room.MarkModified<TransformComponent>();
+					ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+					probe.Extents = glm::vec3(2.5f, 2.5f, 5.0f) * size;
+					probe.Room = true;
+				}
+			}
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f) * size, glm::vec3(0.0f, -1.2f, 0.0f) * size);
+			SceneRenderer renderer(ReflectionSpecification("Air", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			if (air.Rooms) // The one above the view is not the view's
+				CHECK(renderer.GetStats().Rooms == 1);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<FloorRay> rays = FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor));
+			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(256));
+			for (const glm::vec3& center : { low, high })
+			{
+				std::vector<float> apart;
+				glm::dvec3 shown(0.0);
+				glm::dvec3 expected(0.0);
+				for (const FloorRay& ray : rays)
+				{
+					if (!FindBox(ray.Origin, ray.Direction, center, glm::vec3(3.4f, 3.4f, 2.0f) * size))
+						continue;
+					const size_t pixel = static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x;
+					apart.push_back(std::abs(GetLuminance(picture[pixel]) / GetLuminance(reference[pixel]) - 1.0f));
+					shown += picture[pixel];
+					expected += reference[pixel];
+				}
+				REQUIRE(apart.size() > 200);
+				std::sort(apart.begin(), apart.end());
+				const glm::dvec3 ratio = shown / expected;
+				MESSAGE(fmt::format("{}, {}: {} pixels, median {:.4f} off traced, 95th percentile {:.4f}; the light over it {:.3f} {:.3f} {:.3f}, {:.3f} {:.3f} {:.3f} nits", air.Name,
+					center == low ? "in view" : "above the view", apart.size(), apart[apart.size() / 2], apart[apart.size() * 19 / 20], ratio.r, ratio.g, ratio.b,
+					expected.r / static_cast<double>(apart.size()), expected.g / static_cast<double>(apart.size()), expected.b / static_cast<double>(apart.size())));
+				CHECK(apart[apart.size() / 2] < 0.05f);
+				for (int channel = 0; channel < 3; channel++)
+					CHECK(std::abs(ratio[channel] - 1.0) < (air.Roughness > 0.0f ? 0.08 : 0.02)); // Blurred, a box's light goes beside it
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A copy of the scene goes on tracing, another scene waits for its own structures")
 	{
 		GPUContext gpu;

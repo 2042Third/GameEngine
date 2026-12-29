@@ -58,7 +58,7 @@ namespace Strata
 		return box;
 	}
 
-	void RoomList::Gather(Scene& scene, const glm::vec3& cameraPosition, const glm::mat4* viewProjection)
+	void RoomList::Gather(Scene& scene, const glm::vec3& cameraPosition, const glm::mat4* viewProjection, bool others)
 	{
 		m_Candidates.clear();
 		m_Rooms.clear();
@@ -73,24 +73,28 @@ namespace Strata
 			if (!box)
 				continue;
 			m_HasRooms = true;
-			if (view && !view->IsSphereVisible(glm::vec3(box->Center), glm::length(box->Extents)))
+			const bool inView = !view || view->IsSphereVisible(glm::vec3(box->Center), glm::length(box->Extents));
+			if (!inView && !others)
 				continue;
-			m_Candidates.push_back(Candidate { *box, ReflectionProbeOrder::DistanceToBox(camera, box->Center, box->Axes, box->Extents), entity });
+			m_Candidates.push_back(Candidate { *box, ReflectionProbeOrder::DistanceToBox(camera, box->Center, box->Axes, box->Extents), entity, inView });
 		}
 		std::sort(m_Candidates.begin(), m_Candidates.end(), [](const Candidate& a, const Candidate& b)
 		{
+			if (a.InView != b.InView)
+				return a.InView;
 			return a.Distance != b.Distance ? a.Distance < b.Distance : a.Entity < b.Entity;
 		});
 		if (m_Candidates.size() > RenderData::c_MaxRooms)
 			m_Candidates.resize(RenderData::c_MaxRooms);
+		m_ViewCount = static_cast<uint32_t>(std::count_if(m_Candidates.begin(), m_Candidates.end(), [](const Candidate& candidate) { return candidate.InView; }));
 		// A little nearer than it is: the shaders' distances are rounded.
-		m_NearestDistance = m_Candidates.empty() ? std::numeric_limits<float>::max() : static_cast<float>(m_Candidates.front().Distance * c_NearestShare);
+		m_NearestDistance = m_ViewCount == 0 ? std::numeric_limits<float>::max() : static_cast<float>(m_Candidates.front().Distance * c_NearestShare);
 		glm::vec2 low(c_Everywhere);
 		glm::vec2 high(-c_Everywhere);
 		bool everywhere = !viewProjection;
 		for (const Candidate& candidate : m_Candidates)
 		{
-			everywhere = everywhere || !ProjectBox(candidate.Box, glm::dmat4(*viewProjection), low, high);
+			everywhere = everywhere || (candidate.InView && !ProjectBox(candidate.Box, glm::dmat4(*viewProjection), low, high));
 			// A camera-relative point times a row: where it lies between the box's two faces along the row's axis, -1 to 1.
 			const glm::dvec3 center = candidate.Box.Center - camera;
 			RenderData::RoomData room;

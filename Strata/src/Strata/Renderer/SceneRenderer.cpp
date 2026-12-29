@@ -4338,7 +4338,7 @@ namespace Strata
 			commandList->beginMarker("Reflections");
 			ConvertReflectionProbes(commandList);
 			if (m_TracedReflectionFrame)
-				degraded = !TraceReflections(commandList, postProcess) || degraded;
+				degraded = !TraceReflections(commandList, postProcess, frame.FogParams.x > 0.0f || frame.FogParams.z > 0.0f) || degraded;
 			else if (m_ReflectionFrame && m_SpatialReflectionResources)
 				TraceSpatialReflections(commandList, postProcess);
 			else if (m_ReflectionFrame)
