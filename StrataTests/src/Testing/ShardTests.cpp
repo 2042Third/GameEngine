@@ -215,6 +215,9 @@ namespace
 			{
 				if (suite.find_first_of("*?") != std::string::npos)
 					problems.push_back(fmt::format("{} leaves {} out of its RaysTest: name each suite in full", run.Name, suite));
+				// A suite renamed or moved to another entry: under its new name it runs on rays again, or nowhere says why it does not.
+				else if (!MatchesAny(suite, suites) || !MatchesAny(suite, run.Suites) || MatchesAny(suite, run.Exclude))
+					problems.push_back(fmt::format("{} leaves {} out of its RaysTest, which it does not run", run.Name, suite));
 			}
 		}
 		return problems;
@@ -325,6 +328,13 @@ TEST_SUITE("Testing.Shards")
 		CHECK(marchedOnly[0] == "GPU.SceneRenderer.GlobalIlluminationVoxels runs in GPU, which names no RaysTest");
 		CHECK(check(R"([ { "Test": "GI", "RaysTest": "Rays", "Suites": [ "GPU*" ], "RaysExclude": [ "*Voxels" ] } ])").size() == 1);
 		CHECK(check(R"([ { "Test": "Renderer", "Suites": [ "GPU.Renderer" ], "RaysExclude": [ "GPU.Renderer" ] } ])").size() == 1);
+		// Suites it leaves out for nothing: one no binary has, one it does not match and one it excludes itself.
+		const std::vector<std::string> renamed = check(R"([ { "Test": "GI", "RaysTest": "Rays", "Suites": [ "*GlobalIllumination*" ], "RaysExclude": [ "GPU.SceneRenderer.GlobalIlluminationVoxel" ] } ])");
+		REQUIRE(renamed.size() == 1);
+		CHECK(renamed[0] == "GI leaves GPU.SceneRenderer.GlobalIlluminationVoxel out of its RaysTest, which it does not run");
+		CHECK(check(R"([ { "Test": "GI", "RaysTest": "Rays", "Suites": [ "*GlobalIllumination*" ], "RaysExclude": [ "GPU.Renderer" ] } ])").size() == 1);
+		CHECK(check(R"([ { "Test": "GI", "RaysTest": "Rays", "Suites": [ "*GlobalIllumination*" ], "Exclude": [ "*Voxels" ], "RaysExclude": [ "GPU.SceneRenderer.GlobalIlluminationVoxels" ] },
+			{ "Test": "Voxels", "RaysTest": "VoxelRays", "Suites": [ "*Voxels" ] } ])").size() == 1);
 	}
 
 	TEST_CASE("Suites of a named run belong to no CTest")
