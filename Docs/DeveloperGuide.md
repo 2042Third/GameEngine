@@ -998,7 +998,9 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   `CompletedSubmissions` and `SwapchainCreations` (`GraphicsDevice::GetCounters`, all 64-bit), `FramesInFlight` and
   `PooledFrameQueries` (the device's frame pacing), `FrameNumber` (`Renderer::GetFrameNumber`), `BindlessSlots` and
   `BindlessCapacity`, `DeferredReleases`, `StagingBuffersCreated`, `StagingIdleMB`, `StagingPendingMB`,
-  `TimestampSlots` (the GPU profiler's) and `UploadBatches`.
+  `TimestampSlots` (the GPU profiler's) and `UploadBatches`. The log's last column, `Window.Changes`
+  (`GameWindowService::GetChangeCount`), counts how often the game changed its window: `SwapchainCreations` grows in the same row
+  when that frame was drawn as the window was then (`StrataRuntime.ThirdPersonOptionsFrame`).
   NVRHI's descriptor pools and binding sets and the renderer's binding-set and pipeline caches have no count of their
   own: they are judged only through the device's and the process's memory.
 - **Report** (printed, and `report.json`, `samples.csv` and the program's output `program.log` in `--out`): the exit

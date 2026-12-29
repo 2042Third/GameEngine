@@ -1457,6 +1457,19 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_THIRD_PERSON_DIR}/Windowed.csv" any --nonzero Scene.Animation
 			--nonzero Scene.UI --nonzero Render.UI --nonzero GPUBusyMs --nonzero GPU.TAA --nonzero GPU.Reflections)
 	set_tests_properties(StrataRuntime.ThirdPersonWindowedPerf PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataThirdPersonWindowed)
+	# The same game for a player who switched vsync off: its scripts apply that in their first update, and the frame of that
+	# update is drawn with it (GraphicsModule::FollowWindow), so its swapchain is made in the very frame the window changes.
+	file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Samples/ThirdPersonOptions/$<CONFIG>/settings.json.save"
+		CONTENT "{\n\t\"MasterVolume\": 0.0,\n\t\"Fullscreen\": false,\n\t\"VSync\": false\n}\n")
+	add_test(NAME StrataRuntime.ThirdPersonOptions
+		COMMAND "${STRATA_THIRD_PERSON_DIR}/Build/ThirdPerson${CMAKE_EXECUTABLE_SUFFIX}" --resolution 640x360 --seconds 1
+			--perf-log "${STRATA_THIRD_PERSON_DIR}/Options.csv" --save-directory "${CMAKE_CURRENT_BINARY_DIR}/Samples/ThirdPersonOptions/$<CONFIG>")
+	set_tests_properties(StrataRuntime.ThirdPersonOptions PROPERTIES LABELS "gpu" TIMEOUT 60 FIXTURES_REQUIRED StrataThirdPersonExport
+		FIXTURES_SETUP StrataThirdPersonOptions)
+	add_test(NAME StrataRuntime.ThirdPersonOptionsFrame
+		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_THIRD_PERSON_DIR}/Options.csv" any
+			--together Window.Changes Renderer.SwapchainCreations)
+	set_tests_properties(StrataRuntime.ThirdPersonOptionsFrame PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataThirdPersonOptions)
 	# The First Person Kit: its main menu opens the settings (closed with Esc; a graphics preset chosen and reset) and plays
 	# the level; there the player walks with W, runs, walks with the left stick, aims at the ground and a wall (no prompt),
 	# looks with the right stick and then picks up and drops a crate with the gamepad's X (the prompts name the pad's

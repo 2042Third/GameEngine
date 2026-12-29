@@ -1182,12 +1182,15 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "check-perf-log")
 	{
-		// <csv> <rows> [--nonzero <column>... --column <column>... --max <column> <value>... --last-max <column> <value>...]:
+		// <csv> <rows> [--nonzero <column>... --column <column>... --max <column> <value>... --last-max <column> <value>...
+		// --together <column> <other>...]:
 		// succeeds if the file is a perf log of StrataRuntime --perf-log with exactly <rows> rows ("any": however many the game
 		// ran) of consecutive frames and every built-in stage among its columns (Runtime/PerfLogReader.h), each --nonzero
 		// column is above 0 in at least one row (e.g. a stage that must have run), each --column is there (a column group's),
 		// each --max column is at most its value in every row and each --last-max column at most its value in the last row
 		// (a count that may be above it while the game starts, e.g. bodies waiting for their mesh colliders, but not after).
+		// --together: two counts, of which <other> grows in every row in which <column> does, and <column> does so at least once
+		// (e.g. a swapchain made in the very frames that changed the window).
 		if (argc < 4)
 			return 2;
 		const std::string_view rowsText(argv[3]);
@@ -1208,10 +1211,41 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		for (int index = 4; index < argc; index++)
 		{
 			const std::string_view option(argv[index]);
-			if ((option != "--nonzero" && option != "--column" && option != "--max" && option != "--last-max") || index + 1 >= argc)
+			if ((option != "--nonzero" && option != "--column" && option != "--max" && option != "--last-max" && option != "--together") || index + 1 >= argc)
 				return 2;
 			const char* columnName = argv[++index];
 			const std::optional<size_t> column = table->FindColumn(columnName);
+			if (option == "--together")
+			{
+				if (index + 1 >= argc)
+					return 2;
+				const char* otherName = argv[++index];
+				const std::optional<size_t> other = table->FindColumn(otherName);
+				if (!column || !other)
+				{
+					std::fprintf(stderr, "'%s': no column '%s'\n", argv[2], column ? otherName : columnName);
+					return 1;
+				}
+				const auto growsIn = [&](size_t row, size_t of) { return table->Rows[row][of] > (row > 0 ? table->Rows[row - 1][of] : 0.0); };
+				size_t grown = 0;
+				for (size_t row = 0; row < table->Rows.size(); row++)
+				{
+					if (!growsIn(row, *column))
+						continue;
+					grown++;
+					if (!growsIn(row, *other))
+					{
+						std::fprintf(stderr, "'%s': '%s' grew in row %zu and '%s' did not\n", argv[2], columnName, row, otherName);
+						return 1;
+					}
+				}
+				if (grown == 0)
+				{
+					std::fprintf(stderr, "'%s': '%s' never grew\n", argv[2], columnName);
+					return 1;
+				}
+				continue;
+			}
 			if (option == "--max" || option == "--last-max")
 			{
 				if (index + 1 >= argc)

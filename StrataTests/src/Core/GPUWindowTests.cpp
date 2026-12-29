@@ -134,7 +134,8 @@ TEST_SUITE("GPU.Window")
 		// Nothing changes until the requests apply.
 		CHECK(window->IsVSync());
 		CHECK(window->GetFramebufferSize() != glm::uvec2(400, 300));
-		service.ApplyRequests();
+		CHECK(service.ApplyRequests());
+		CHECK(service.GetChangeCount() == 1);
 		CHECK_FALSE(service.HasPendingRequests());
 		CHECK(window->GetFramebufferSize() == glm::uvec2(400, 300)); // Pixels, whatever the display's scale
 		CHECK_FALSE(window->IsVSync());
@@ -143,6 +144,11 @@ TEST_SUITE("GPU.Window")
 		CHECK(state.Height == 300);
 		CHECK_FALSE(state.VSync);
 		CHECK(state.Mode == GameWindowMode::Windowed);
+
+		// The same again changes nothing.
+		CHECK(service.SetVSync(false));
+		CHECK_FALSE(service.ApplyRequests());
+		CHECK(service.GetChangeCount() == 1);
 
 		// Zero sizes leave the window as it is.
 		window->SetResolution(0, 100);

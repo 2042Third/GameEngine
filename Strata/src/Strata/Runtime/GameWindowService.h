@@ -37,6 +37,8 @@ namespace Strata
 		// focus (Alt+Tab) and no frame runs until it is back, focused again: read later, the loss never happened.
 		void OnFocusLost() { m_FocusLost = true; }
 		bool HasPendingRequests() const;
+		// How many times ApplyRequests changed the window.
+		uint64_t GetChangeCount() const { return m_ChangeCount; }
 	private:
 		Window* m_Window = nullptr;
 		std::optional<GameWindowMode> m_PendingMode;
@@ -44,6 +46,7 @@ namespace Strata
 		std::optional<uint32_t> m_PendingHeight;
 		std::optional<bool> m_PendingVSync;
 		bool m_FocusLost = false; // Since the last ApplyRequests
+		uint64_t m_ChangeCount = 0;
 		// The resolution applied last, and the framebuffer's size after the last change: the same resolution asked for again
 		// is applied only when the window was resized since.
 		std::optional<glm::uvec2> m_AppliedResolution;

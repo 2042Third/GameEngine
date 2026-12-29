@@ -248,8 +248,17 @@ namespace Strata
 			specification.Columns.push_back(std::move(columns));
 			// What the game's renderer drew, after them (empty in headless runs, which render nothing).
 			specification.Columns.push_back(GameRenderer::MakePerfLogColumns(m_Renderer.get()));
-			// What the renderer and its device hold and have counted, last: long runs watch them for growth (Tools/Soak.py).
+			// What the renderer and its device hold and have counted: long runs watch them for growth (Tools/Soak.py).
 			specification.Columns.push_back(GameRenderer::MakeDevicePerfLogColumns());
+			// How often the game changed its window: beside Renderer.SwapchainCreations, whether that frame was drawn as the window was
+			// then (StrataRuntime.ThirdPersonOptionsFrame).
+			specification.Columns.push_back({ { "Window.Changes" }, [this](FramePerfRow& row)
+			{
+				if (m_WindowService)
+					row.Add(static_cast<double>(m_WindowService->GetChangeCount()), 0);
+				else
+					row.AddEmpty();
+			} });
 			m_PerfLog = FramePerfLog::Create(m_Options.PerfLogPath, FrameProfiler::Get(), specification, &error);
 			if (!m_PerfLog)
 			{

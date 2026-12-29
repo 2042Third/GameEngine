@@ -151,6 +151,7 @@ namespace Strata
 			}
 			if (changed)
 			{
+				m_ChangeCount++;
 				m_FramebufferAfterApply = m_Window->GetFramebufferSize();
 				const GameWindowState state = GetState();
 				ST_CORE_INFO("Game window: {} {}x{}, vsync {}", GetModeName(state.Mode), state.Width, state.Height, state.VSync ? "on" : "off");
