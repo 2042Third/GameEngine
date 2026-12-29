@@ -27,6 +27,8 @@
 				"GPU.SceneRenderer.AreaLightCornell / Until area lights reach the GI, a GI scene counts a light surface's emission again (measured)",
 				"GPU.SceneRenderer.GPUDriven / The GI's voxels",
 				"GPU.SceneRenderer.TracedReflections / In a room with global illumination reflections show the light it brings",
+				"GPU.SceneRenderer.TracedReflections / In a lived-in room with global illumination every material is as steady from frame to frame as without reflections",
+				"GPU.SceneRenderer.TracedReflections / The First Person sample's crates stand as still as without reflections, and hardly jump as the view strafes",
 				"GPU.SceneRenderer.PlanarReflections / The mirrored view is lit by the global illumination of the view it belongs to",
 				"GPU.SceneRenderer.PlanarReflections / Drawing the mirrored views leaves the frame as it is: histories, metered exposure and traced light",
 				"GPU.SceneRenderer.RayTracing / Hits read global illumination's field, and its near probes, where the frame joins them",

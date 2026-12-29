@@ -9,8 +9,9 @@
 //
 // Reads GatheredReflections, whose light and weights it adds up before it divides: what one pattern's places missed another's found. Writes
 // rgb the light and a how many pixels wide the lobe is. Pixels that no ray serves (a planar reflection's, too rough ones) do not count, so
-// the light keeps its strength beside them. Bright light is held back in the average (HoldBrightBack) and given back by
-// Effects/ReflectionSpread.comp, but for the mirror's picture's, which is even already.
+// the light keeps its strength beside them. Bright light is held back in the average (HoldBrightBack), below a knee of its
+// surroundings', and given back; what is written is held back again, for Effects/ReflectionSpread.comp. Not the mirror's picture's, which
+// is even already.
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness

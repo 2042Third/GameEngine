@@ -8,8 +8,8 @@
 // Which rays the traced reflections send (SceneRenderer::TraceReflections, before Effects/TracedReflections.comp), from the prepass's depth and
 // surface target. Flat surfaces send the mirror's ray, whatever their roughness: a picture without noise, which the gather blurs by the
 // lobe, and a few of the lobe's, which find what that picture does not hold. Curved ones, and smooth ones with bumps, whose rays make no
-// picture, send the mirror's where they are smooth, else one of their lobe from every other pixel (Include/TracedReflections.slang). The
-// same in every frame: no history, no random numbers by the frame.
+// picture, send the mirror's where they are smooth, else one of their lobe from every other pixel (Include/TracedReflections.slang); so do
+// narrow rough ones (GetForm). The same in every frame: no history, no random numbers by the frame.
 //
 // A pass of its own, so that the one that traces holds little while its rays are under way.
 //
@@ -37,6 +37,11 @@ float3 GetViewPosition(int2 pixel, float depth)
 	return position.xyz / position.w;
 }
 
+// What a surface is where a pixel lies, and so which rays it sends.
+static const uint c_CurvedForm = 0u; // One of its lobe, or the mirror's where it is smooth
+static const uint c_FlatForm = 1u;   // The picture's
+static const uint c_HairForm = 2u;   // None
+
 // Whether a smooth surface's normal map turns its mirror's ray by more than its lobe hides (stored normals are half floats).
 bool IsBent(float4 surface, float3 normal)
 {
@@ -44,46 +49,90 @@ bool IsBent(float4 surface, float3 normal)
 	return !HasLobeRays(roughness) && length(OctahedralDecode(surface.xy) - normal) > 0.002 + 0.1 * roughness * roughness;
 }
 
-// Whether a flat surface reaches far enough across the view, both ways, for its mirror rays to make a picture worth reading: a crate's board
-// or a door's panel mirrors a few pixels of the room, so nearly all of its light would come from the few rays that look for what the picture
-// misses, and one of them that meets a window or not would show as a patch that jumps. Such things send rays as curved ones do.
-bool IsWideAround(int2 pixel, float depth, float3 normal, float scale)
+// A flat rough surface narrower than this many pixels (at 1080 rows), as a crate's board, mirrors a few pixels of the room: all but nothing of
+// its light comes from the few rays that look for the rest, and patches of it jump with every offset of temporal anti-aliasing and as the view
+// moves. It sends rays as a curved one does, whose bright light is held back: a little darker, and calm.
+// From the first width on some pixels, from the second on all make the picture, by a pattern of 4x4 pixels that the resolve levels: with a single
+// limit a face just as wide would change its light whole with every offset. What is left shows on polished metal before a window that is as wide
+// as this in a standing view: patches of it change by up to 7% there.
+static const float c_PictureFrom = 48.0;
+static const float c_PictureWhole = 64.0;
+// Hairs, a gap's side or a door's edge, send none and show the probe's light: their pixels come and go with the offset, and what a single ray
+// meets through the gap would light the wall beside it in some frames.
+static const float c_HairWidth = 8.0;
+
+static const uint c_WidthSteps = 64u; // A pixel each at 1080 rows: an offset moves an edge by one, and coarser steps would make more of it
+static const uint c_WidthStride = 16u; // Looked at one after the other: a gap wider than this ends the face, whatever lies behind it on its plane
+
+bool GoesOnAt(float2 place, float3 position, float3 normal)
 {
-	static const int2 c_Ways[2] = { int2(96, 32), int2(-32, 96) };
-	static const float c_Reaches[4] = { 1.0, -1.0, 0.6, -0.6 };
-	float3 position = GetViewPosition(pixel, depth);
-	for (uint way = 0u; way < 2u; way++)
-	{
-		bool reaches = false;
-		for (uint index = 0u; index < 4u && !reaches; index++)
-		{
-			int2 other = pixel + int2(round(float2(c_Ways[way]) * (scale * c_Reaches[index])));
-			if (any(other < 0) || any(other >= int2(u_Frame.ViewportSize.xy)))
-			{
-				reaches = true; // Past the view's edge nobody knows
-				break;
-			}
-			float otherDepth = u_Depth.Load(int3(other, 0)).r;
-			if (otherDepth <= 0.0 || length(normal - OctahedralDecode(u_Normals.Load(int3(other, 0)).rg)) > 0.02)
-				continue;
-			float3 between = GetViewPosition(other, otherDepth) - position;
-			reaches = abs(dot(between, normal)) < 0.02 * length(between);
-		}
-		if (!reaches)
-			return false;
-	}
-	return true;
+	int2 other = int2(round(place));
+	if (any(other < 0) || any(other >= int2(u_Frame.ViewportSize.xy)))
+		return false;
+	float depth = u_Depth.Load(int3(other, 0)).r;
+	if (depth <= 0.0 || length(normal - OctahedralDecode(u_Normals.Load(int3(other, 0)).rg)) > 0.02)
+		return false;
+	float3 between = GetViewPosition(other, depth) - position;
+	return abs(dot(between, normal)) <= 0.02 * length(between);
 }
 
-// Whether the surface goes on flat around a pixel: its mirror rays then make a picture without a grain, which the gather blurs. It may end
-// or break at one side of the pixel, as a ramp does at a floor: only a surface that turns at both sides bends through it.
-bool IsFlatAround(int2 pixel, float depth)
+// How far a plane goes on from a place on it, in steps of the most that is asked for (0 to c_WidthSteps).
+uint GetReach(float2 place, float2 most, float3 position, float3 normal)
 {
+	float2 step = most / float(c_WidthSteps);
+	uint reach = 0u;
+	while (reach < c_WidthSteps && GoesOnAt(place + step * float(reach + c_WidthStride), position, normal))
+		reach += c_WidthStride;
+	for (uint finer = c_WidthStride >> 1; finer > 0u && reach < c_WidthSteps; finer >>= 1)
+		reach += GoesOnAt(place + step * float(reach + finer), position, normal) ? finer : 0u;
+	return reach;
+}
+
+// Which way a direction on the surface runs in the picture, a pixel long.
+float2 GetWayInPicture(float3 position, float3 direction)
+{
+	float2 way = u_Frame.CameraForward.w > 0.5 ? direction.xy : direction.xy * -position.z + position.xy * direction.z;
+	way *= float2(u_Frame.Projection[0][0] * u_Frame.ViewportSize.x, -u_Frame.Projection[1][1] * u_Frame.ViewportSize.y);
+	return way / max(length(way), 1.0e-6);
+}
+
+// The width is measured across the whole face through the pixel, level and upright along it, as the edges of nearly everything built run: all
+// of a box's side then gets one answer. Two answers on one face show, for one finds a little less light than the other: along slanted lines a
+// plain box had a square in its middle and patches in its corners.
+float GetFlatWidth(int2 pixel, float depth, float3 normal, float scale)
+{
+	float3 position = GetViewPosition(pixel, depth);
+	float3 level = cross(mul(u_Frame.View, float4(0.0, 1.0, 0.0, 0.0)).xyz, normal);
+	if (dot(level, level) < 1.0e-4) // The top of a thing: along the world's axes
+		level = mul(u_Frame.View, float4(1.0, 0.0, 0.0, 0.0)).xyz;
+	uint least = c_WidthSteps;
+	for (uint look = 0u; look < 2u; look++)
+	{
+		float2 most = GetWayInPicture(position, look == 0u ? level : cross(normal, level)) * (c_PictureWhole * scale);
+		uint reach = GetReach(float2(pixel), most, position, normal);
+		if (reach < c_WidthSteps)
+			least = min(least, reach + GetReach(float2(pixel), -most, position, normal));
+	}
+	return float(least) * (c_PictureWhole / float(c_WidthSteps));
+}
+
+// From how wide a face on a pixel is of the picture. The pixels that send the picture's rays come first.
+float GetLeastWidth(int2 pixel)
+{
+	static const uint c_Pattern[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
+	return lerp(c_PictureFrom, c_PictureWhole, (float(c_Pattern[(pixel.y & 3) * 4 + (pixel.x & 3)]) + 1.0) / 16.0);
+}
+
+// Which form the surface has around a pixel. Where it goes on flat its mirror rays make a picture without a grain, which the gather blurs. It
+// may end or break at one side of the pixel, as a ramp does at a floor: only a surface that turns at both sides bends through it.
+uint GetForm(int2 pixel, float depth, out float width)
+{
+	width = c_PictureWhole;
 	static const int2 c_Around[4] = { int2(9, 3), int2(-9, -3), int2(-3, 9), int2(3, -9) }; // Opposite ones side by side
 	float3 normal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
 	float4 surface = u_Surface.Load(int3(pixel, 0));
 	if (IsBent(surface, normal))
-		return false;
+		return c_CurvedForm;
 	float scale = max(u_Frame.ViewportSize.y / 1080.0, 0.25);
 	bool goesOn = false;
 	bool turns = false;
@@ -92,7 +141,7 @@ bool IsFlatAround(int2 pixel, float depth)
 		if (index == 2u)
 		{
 			if (turns && !goesOn)
-				return false;
+				return c_CurvedForm;
 			goesOn = false;
 			turns = false;
 		}
@@ -113,11 +162,15 @@ bool IsFlatAround(int2 pixel, float depth)
 		if (turn >= 0.008)
 			turns = true;
 		else if (IsBent(u_Surface.Load(int3(other, 0)), otherNormal))
-			return false;
+			return c_CurvedForm;
 		else
 			goesOn = true;
 	}
-	return (goesOn || !turns) && (!HasLobeRays(surface.z) || IsWideAround(pixel, depth, normal, scale));
+	if (turns && !goesOn)
+		return c_CurvedForm;
+	if (HasLobeRays(surface.z))
+		width = GetFlatWidth(pixel, depth, normal, scale);
+	return width < c_HairWidth ? c_HairForm : c_FlatForm;
 }
 
 // How far a ray's start is moved off the thing that the surface ends at (view space). The ray tracing scene's levels of detail lie a little off
@@ -164,7 +217,7 @@ bool SendsRay(int2 pixel, float roughness, bool flat, bool covered)
 	return !sparse || all((pixel & 1) == 0) || SendsFillRay(pixel);
 }
 
-// A thread takes 2x2 pixels, which mostly lie on one flat surface or none: the first one's flatness is that of the others on its plane.
+// A thread takes 2x2 pixels, which mostly lie on one flat surface or none: the first one's form is that of the others on its plane.
 [numthreads(8, 8, 1)]
 void main(uint3 dispatchID : SV_DispatchThreadID)
 {
@@ -172,7 +225,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
 	float pixelSize = 2.0 / (abs(u_Frame.Projection[1][1]) * u_Frame.ViewportSize.y); // At a distance of one meter; at any without perspective
 	bool tested = false;
-	bool testedFlat = false;
+	uint testedForm = c_CurvedForm;
+	float testedWidth = 0.0;
 	float3 testedPosition = float3(0.0);
 	float3 testedNormal = float3(0.0);
 	for (uint corner = 0u; corner < 4u; corner++)
@@ -193,15 +247,20 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float3 position = GetViewPosition(pixel, depth);
 		float3 geometricNormal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
 		bool isTested = tested && dot(geometricNormal, testedNormal) > 0.99999 && GetPlaneAgreement(position, geometricNormal, testedPosition, testedNormal) > 0.9;
-		bool flat = isTested ? testedFlat : IsFlatAround(pixel, depth);
+		uint form = testedForm;
+		float width = testedWidth;
+		if (!isTested)
+			form = GetForm(pixel, depth, width);
+		bool flat = form == c_FlatForm && width >= GetLeastWidth(pixel);
 		if (!tested)
 		{
 			tested = true;
-			testedFlat = flat;
+			testedForm = form;
+			testedWidth = width;
 			testedPosition = position;
 			testedNormal = geometricNormal;
 		}
-		if (covered && !flat)
+		if ((covered && !flat) || form == c_HairForm)
 		{
 			o_Traced[pixel] = float4(0.0);
 			continue;

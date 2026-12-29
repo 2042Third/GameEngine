@@ -58,28 +58,37 @@ void st_Main()
 	// Sampled before the discards: a quad whose other pixels discarded has no implicit derivatives (texture levels of
 	// detail) left (Architecture.Shaders).
 	const bool masked = (material.Flags & ST_MATERIAL_ALPHA_MASK) != 0u;
-	MaterialUV uv = GetMaterialUV(material, instance, v_TexCoord, v_RelativePosition, st_FrontFacing);
 	float alpha = 1.0;
-	if (masked)
+	float3 relativePosition = v_RelativePosition;
+	float2 texCoord = v_TexCoord;
+#ifdef ST_PREPASS_SURFACE
+	// Traced reflections' rays leave along this normal, spread as wide as this roughness. Read under temporal anti-aliasing's offset, a bump
+	// would send a pixel's ray another way in each frame, to a bright window in some and past it in others, and the surface would flicker. So
+	// materials whose roughness factor is above the mirror rays' are read where the pixel's middle lies without the offset. Smoother ones keep
+	// it: it smooths a sharp reflection's edges. (The factor alone decides: a map that is smooth in places is read at the middle there too.)
+	const bool steady = u_Frame.TemporalParams.w > 0.0 && (material.Flags & ST_MATERIAL_UNLIT) == 0u && material.Roughness > c_MirrorRayRoughness && !IsRippling(material);
+	float3 vertexNormal = v_Normal;
+	float4 vertexTangent = v_Tangent;
+	if (steady)
+	{
+		if (masked) // At the drawn place, as the forward pass cuts it: the only materials that look their coordinates up twice
+			alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, GetMaterialUV(material, instance, v_TexCoord, v_RelativePosition, st_FrontFacing)).a;
+		float2 toMiddle = float2(0.5, -0.5) * u_Frame.JitterParams.xy * u_Frame.ViewportSize.xy; // In pixels
+		relativePosition += ddx(v_RelativePosition) * toMiddle.x + ddy(v_RelativePosition) * toMiddle.y;
+		texCoord += ddx(v_TexCoord) * toMiddle.x + ddy(v_TexCoord) * toMiddle.y;
+		vertexNormal += ddx(v_Normal) * toMiddle.x + ddy(v_Normal) * toMiddle.y;
+		vertexTangent += ddx(v_Tangent) * toMiddle.x + ddy(v_Tangent) * toMiddle.y;
+	}
+#else
+	const bool steady = false;
+#endif
+	MaterialUV uv = GetMaterialUV(material, instance, texCoord, relativePosition, st_FrontFacing);
+	if (masked && !steady)
 		alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, uv).a;
 #ifdef ST_PREPASS_SURFACE
 	float4 surface = float4(0.0, 0.0, 1.0, c_SurfaceUnlitMarker);
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
-		// Traced reflections' rays leave along this normal, spread as wide as this roughness. Read under temporal anti-aliasing's offset, a bump
-		// would send a pixel's ray another way in each frame, to a bright window in some and past it in others, and the surface would flicker. So
-		// rough surfaces are read where the pixel's middle lies without the offset. Smooth ones keep it: it smooths a sharp reflection's edges.
-		float3 relativePosition = v_RelativePosition;
-		float3 vertexNormal = v_Normal;
-		float4 vertexTangent = v_Tangent;
-		if (u_Frame.TemporalParams.w > 0.0 && material.Roughness > c_MirrorRayRoughness && !IsRippling(material))
-		{
-			float2 toMiddle = float2(0.5, -0.5) * u_Frame.JitterParams.xy * u_Frame.ViewportSize.xy; // In pixels
-			relativePosition += ddx(v_RelativePosition) * toMiddle.x + ddy(v_RelativePosition) * toMiddle.y;
-			vertexNormal += ddx(v_Normal) * toMiddle.x + ddy(v_Normal) * toMiddle.y;
-			vertexTangent += ddx(v_Tangent) * toMiddle.x + ddy(v_Tangent) * toMiddle.y;
-			uv = GetMaterialUV(material, instance, v_TexCoord + ddx(v_TexCoord) * toMiddle.x + ddy(v_TexCoord) * toMiddle.y, relativePosition, st_FrontFacing);
-		}
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, false);
 		ShadingNormal shading = GetShadingNormal(material, uv, relativePosition, vertexNormal, vertexTangent, st_FrontFacing);
 		// The roughness the forward pass shades (its specular anti-aliasing, the same derivatives of the same normal), so

@@ -38,15 +38,16 @@
 #define ST_INSTANCE_LIGHT_SURFACE 4u
 // Its mesh renderer receives no decals (MeshRendererComponent::ReceiveDecals off): the decal forms skip their loop
 #define ST_INSTANCE_NO_DECALS 8u
-// The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
-static const float c_SurfaceLightMarker = -1.0;
-// The same of an unlit surface's, which reflects nothing but sends light where it is reflected.
-static const float c_SurfaceUnlitMarker = -0.25;
 
 // Traced reflections (Include/TracedReflections.slang): surfaces up to this roughness send the mirror's ray, whose neighbors' rays fill the
 // lobe (on a flat surface they leave side by side); rougher ones send one of the lobe's own, as sixteen pixels together cover it whatever
 // the surface's curvature. Both make the same lobe, so a floor whose roughness varies across the limit shows no line.
 static const float c_MirrorRayRoughness = 0.2;
+
+// The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
+static const float c_SurfaceLightMarker = -1.0;
+// The same of an unlit surface's, which reflects nothing but sends light where it is reflected.
+static const float c_SurfaceUnlitMarker = -0.25;
 
 // The pixels of the first c_MarkedRipples rippling materials hold a mark there instead: which waves run over them
 // (MaterialData::RippleIndex), for what follows their planar reflections, the metallic factor, in thirds, and the material's own
