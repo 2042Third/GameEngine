@@ -15,11 +15,10 @@
 #include <cmath>
 #include <string>
 
-// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections; DG "Reflections"): with temporal anti-aliasing the
-// prepass also writes the surface target (Scene/DepthPrepassSurface.frag), a compute pass traces the reflections at half
-// resolution against the frame's depth and fetches what the previous frame's resolved image showed where the rays hit
-// (Effects/ScreenSpaceReflections.comp, in GPU.Reflections), and the forward pass mixes them over the probes' and the sky's
-// specular light (Scene/Forward.frag, SRV 18).
+// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections; DG "Reflections"): the prepass also writes the surface target
+// (Scene/DepthPrepassSurface.frag), compute passes (GPU.Reflections) close the narrow gaps of the frame's depth, trace the reflections against
+// it, fetching what the previous frame showed where the rays hit, and average neighbors' rays, and the forward pass mixes them over the
+// probes' and the sky's specular light (Scene/Forward.frag, SRV 18).
 
 namespace Strata
 {
@@ -45,6 +44,98 @@ namespace Strata
 		return m_ScreenReflectionTexture ? m_ScreenReflectionTexture.Get() : Renderer::GetBlackTexture();
 	}
 
+	void SceneRenderer::CreateReflectionResolveLayout()
+	{
+		if (m_ReflectionResolveLayout)
+			return;
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Compute;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(22),
+			nvrhi::BindingLayoutItem::Texture_SRV(23),
+			nvrhi::BindingLayoutItem::Texture_SRV(25),
+			nvrhi::BindingLayoutItem::Texture_SRV(26),
+			nvrhi::BindingLayoutItem::Texture_UAV(0)
+		};
+		m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+	}
+
+	nvrhi::BindingSetHandle SceneRenderer::CreateReflectionResolveSet(nvrhi::ITexture* traced, nvrhi::ITexture* resolved)
+	{
+		nvrhi::BindingSetDesc desc;
+		desc.bindings = {
+			nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+			nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+			nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
+			nvrhi::BindingSetItem::Texture_SRV(25, traced),
+			nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
+			nvrhi::BindingSetItem::Texture_UAV(0, resolved)
+		};
+		return m_Device->createBindingSet(desc, m_ReflectionResolveLayout);
+	}
+
+	void SceneRenderer::AddReflectionDepthPipeline(PipelineRequests& pipelines)
+	{
+		nvrhi::BindingLayoutDesc layout;
+		layout.visibility = nvrhi::ShaderType::Compute;
+		layout.bindings = {
+			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
+			nvrhi::BindingLayoutItem::Texture_SRV(22),
+			nvrhi::BindingLayoutItem::Sampler(10),
+			nvrhi::BindingLayoutItem::Texture_UAV(0),
+			nvrhi::BindingLayoutItem::Texture_UAV(1)
+		};
+		m_ReflectionDepthLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		AddComputePipeline(pipelines, "Effects/ReflectionDepth.comp", m_ReflectionDepthLayout, m_ReflectionDepthPipeline);
+	}
+
+	bool SceneRenderer::EnsureReflectionDepths()
+	{
+		if (m_ReflectionDepthSet)
+			return true;
+		const auto makeDepth = [&](const char* name, glm::uvec2 size)
+		{
+			nvrhi::TextureDesc desc;
+			desc.width = size.x;
+			desc.height = size.y;
+			desc.format = nvrhi::Format::R32_FLOAT;
+			desc.isUAV = true;
+			desc.debugName = m_Specification.DebugName + name;
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			return m_Device->createTexture(desc);
+		};
+		nvrhi::TextureHandle depth = makeDepth(".ReflectionDepth", m_ViewportSize);
+		nvrhi::TextureHandle nearest = makeDepth(".ReflectionNearestDepth", RenderData::GetReflectionNearestDepthSize(m_ViewportSize));
+		if (!depth || !nearest)
+			return false;
+		nvrhi::BindingSetDesc desc;
+		desc.bindings = {
+			nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
+			nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
+			nvrhi::BindingSetItem::Sampler(10, m_PointClampSampler),
+			nvrhi::BindingSetItem::Texture_UAV(0, depth),
+			nvrhi::BindingSetItem::Texture_UAV(1, nearest)
+		};
+		m_ReflectionDepthSet = m_Device->createBindingSet(desc, m_ReflectionDepthLayout);
+		if (!m_ReflectionDepthSet)
+			return false;
+		m_ReflectionDepthTexture = std::move(depth);
+		m_ReflectionNearestTexture = std::move(nearest);
+		return true;
+	}
+
+	void SceneRenderer::MakeReflectionDepths(nvrhi::ICommandList* commandList)
+	{
+		nvrhi::ComputeState state;
+		state.pipeline = m_ReflectionDepthPipeline;
+		state.bindings = { m_ReflectionDepthSet };
+		commandList->setComputeState(state);
+		const nvrhi::TextureDesc& cells = m_ReflectionNearestTexture->getDesc(); // A group each
+		commandList->dispatch(cells.width, cells.height, 1);
+	}
+
 	void SceneRenderer::AddScreenReflectionPipelines(PipelineRequests& pipelines)
 	{
 		nvrhi::BindingLayoutDesc layout;
@@ -57,6 +148,8 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(25),
 			nvrhi::BindingLayoutItem::Texture_SRV(26),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
+			nvrhi::BindingLayoutItem::Texture_SRV(29),
+			nvrhi::BindingLayoutItem::Texture_SRV(30),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
@@ -64,6 +157,9 @@ namespace Strata
 		m_ScreenReflectionLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflections.comp", m_ScreenReflectionLayout, m_ScreenReflectionPipeline);
 		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsLightSurfaces.comp", m_ScreenReflectionLayout, m_ScreenReflectionLightSurfacePipeline);
+		AddReflectionDepthPipeline(pipelines);
+		CreateReflectionResolveLayout();
+		AddComputePipeline(pipelines, "Effects/ReflectionResolveHalf.comp", m_ReflectionResolveLayout, m_ReflectionResolveHalfPipeline);
 	}
 
 	bool SceneRenderer::EnsureScreenReflectionResources()
@@ -92,10 +188,13 @@ namespace Strata
 		reflectionDesc.initialState = nvrhi::ResourceStates::ShaderResource;
 		reflectionDesc.keepInitialState = true;
 		m_ScreenReflectionTexture = m_Device->createTexture(reflectionDesc);
-		if (!EnsureSurfaceTarget(true) || !EnsurePlanarSurfaceBuffer() || !m_ScreenReflectionTexture || !CreateScreenReflectionSets())
+		reflectionDesc.debugName = m_Specification.DebugName + ".TracedReflections";
+		m_TracedReflectionTexture = m_Device->createTexture(reflectionDesc);
+		if (!EnsureSurfaceTarget(true) || !EnsurePlanarSurfaceBuffer() || !EnsureReflectionDepths() || !m_ScreenReflectionTexture || !m_TracedReflectionTexture || !CreateScreenReflectionSets())
 		{
 			// No command list used what was made yet: the next frame that wants them tries again.
 			m_ScreenReflectionTexture = nullptr;
+			m_TracedReflectionTexture = nullptr;
 			m_Errors.Report(fmt::format("failed to create the screen-space reflections' targets for a {}x{} viewport; rendering without them", width,
 				height));
 			return false;
@@ -118,15 +217,19 @@ namespace Strata
 				nvrhi::BindingSetItem::Texture_SRV(25, m_HistoryTextures[index]),
 				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(28, m_PlanarSurfaceBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(29, m_ReflectionNearestTexture),
+				nvrhi::BindingSetItem::Texture_SRV(30, m_ReflectionDepthTexture),
 				nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
-				nvrhi::BindingSetItem::Texture_UAV(0, m_ScreenReflectionTexture),
+				nvrhi::BindingSetItem::Texture_UAV(0, m_TracedReflectionTexture),
 				nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
 			};
 			sets[index] = m_Device->createBindingSet(set, m_ScreenReflectionLayout);
 		}
-		if (!sets[0] || !sets[1])
+		nvrhi::BindingSetHandle resolveSet = CreateReflectionResolveSet(m_TracedReflectionTexture, m_ScreenReflectionTexture);
+		if (!sets[0] || !sets[1] || !resolveSet)
 			return false;
 		m_ScreenReflectionSets = std::move(sets);
+		m_ReflectionResolveSet = std::move(resolveSet);
 		return true;
 	}
 
@@ -179,17 +282,28 @@ namespace Strata
 		return framebuffer != nullptr;
 	}
 
-	void SceneRenderer::TraceScreenReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings)
+	RenderData::ScreenReflectionParameters SceneRenderer::GetScreenReflectionParameters(const PostProcessComponent& settings, float historyScale) const
 	{
-		ST_PROFILE_FUNCTION();
 		const auto finiteIn = [](float value, float fallback) { return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : fallback; };
+		const ScreenReflectionSteps steps = RendererQuality::GetScreenReflectionSteps(m_Specification.Quality.Reflections);
 		RenderData::ScreenReflectionParameters parameters;
 		parameters.Intensity = finiteIn(settings.ScreenSpaceReflectionsIntensity, 0.0f);
 		parameters.MaxRoughness = finiteIn(settings.ScreenSpaceReflectionsMaxRoughness, 0.0f);
-		// The trace reads the history's newest image, the previous frame's, at its own pre-exposure.
-		parameters.HistoryScale = m_PreExposure / m_HistoryPreExposure;
-		parameters.Frame = m_TemporalFrames;
+		parameters.HistoryScale = historyScale;
+		parameters.Steps = steps.Steps;
+		parameters.RefineSteps = steps.RefineSteps;
+		parameters.MaxCandidates = steps.MaxCandidates;
+		parameters.ColorLevels = m_SceneColorTexture ? m_SceneColorTexture->getDesc().mipLevels : 1; // Checkerboard reads none
+		parameters.FetchAll = m_Specification.SpatialReflectionSkips ? 0u : 1u;
+		return parameters;
+	}
 
+	void SceneRenderer::TraceScreenReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings)
+	{
+		ST_PROFILE_FUNCTION();
+		// The trace reads the history's newest image, the previous frame's, at its own pre-exposure.
+		RenderData::ScreenReflectionParameters parameters = GetScreenReflectionParameters(settings, m_PreExposure / m_HistoryPreExposure);
+		MakeReflectionDepths(commandList);
 		nvrhi::ComputeState state;
 		state.pipeline = m_AreaLightsFrame ? m_ScreenReflectionLightSurfacePipeline : m_ScreenReflectionPipeline;
 		state.bindings = { m_ScreenReflectionSets[m_HistoryIndex] };
@@ -197,6 +311,7 @@ namespace Strata
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		const nvrhi::TextureDesc& desc = m_ScreenReflectionTexture->getDesc();
 		commandList->dispatch((desc.width + 7) / 8, (desc.height + 7) / 8, 1);
+		ResolveScreenReflections(commandList, m_ReflectionResolveHalfPipeline);
 	}
 
 	void SceneRenderer::AddSpatialReflectionPipelines(PipelineRequests& pipelines)
@@ -213,34 +328,16 @@ namespace Strata
 			nvrhi::BindingLayoutItem::Texture_SRV(27),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(28),
 			nvrhi::BindingLayoutItem::Texture_SRV(29),
+			nvrhi::BindingLayoutItem::Texture_SRV(30),
 			nvrhi::BindingLayoutItem::Sampler(8),
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
-			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
+			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
 		};
 		m_SpatialReflectionLayout = Renderer::GetPipelines().GetBindingLayout(traceLayout);
 		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatial.comp", m_SpatialReflectionLayout, m_SpatialReflectionPipeline);
 		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp", m_SpatialReflectionLayout, m_SpatialReflectionLightSurfacePipeline);
-		nvrhi::BindingLayoutDesc nearestLayout;
-		nearestLayout.visibility = nvrhi::ShaderType::Compute;
-		nearestLayout.bindings = {
-			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-			nvrhi::BindingLayoutItem::Texture_SRV(22),
-			nvrhi::BindingLayoutItem::Sampler(10),
-			nvrhi::BindingLayoutItem::Texture_UAV(0)
-		};
-		m_ReflectionNearestLayout = Renderer::GetPipelines().GetBindingLayout(nearestLayout);
-		AddComputePipeline(pipelines, "Effects/ReflectionNearestDepth.comp", m_ReflectionNearestLayout, m_ReflectionNearestPipeline);
-		nvrhi::BindingLayoutDesc resolveLayout;
-		resolveLayout.visibility = nvrhi::ShaderType::Compute;
-		resolveLayout.bindings = {
-			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
-			nvrhi::BindingLayoutItem::Texture_SRV(22),
-			nvrhi::BindingLayoutItem::Texture_SRV(23),
-			nvrhi::BindingLayoutItem::Texture_SRV(25),
-			nvrhi::BindingLayoutItem::Texture_SRV(26),
-			nvrhi::BindingLayoutItem::Texture_UAV(0)
-		};
-		m_ReflectionResolveLayout = Renderer::GetPipelines().GetBindingLayout(resolveLayout);
+		AddReflectionDepthPipeline(pipelines);
+		CreateReflectionResolveLayout();
 		AddComputePipeline(pipelines, "Effects/ReflectionResolve.comp", m_ReflectionResolveLayout, m_ReflectionResolvePipeline);
 	}
 
@@ -253,26 +350,14 @@ namespace Strata
 			const bool created = pipelines.Create(Renderer::GetPipelines());
 			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the spatial screen-space reflection pipelines");
 		}
-		if (m_SpatialReflectionSet)
+		if (m_SpatialReflectionResources)
 			return true;
-		// The previous frame's color: the scene-color copy's blurred levels, beside which the full-resolution copy is made.
+		// The previous frame's color: the scene-color copy's blurred levels.
 		if (!EnsureSceneColorResources())
 			return false;
 
 		// Made after the motion resources of the frame (the velocity target), which go with the other targets as these do.
 		ST_CORE_ASSERT(m_VelocityTexture, "Spatial screen-space reflections need the motion vectors");
-		auto makeTarget = [&](nvrhi::Format format, const char* name, glm::uvec2 size)
-		{
-			nvrhi::TextureDesc desc;
-			desc.width = size.x;
-			desc.height = size.y;
-			desc.format = format;
-			desc.isUAV = true;
-			desc.debugName = m_Specification.DebugName + name;
-			desc.initialState = nvrhi::ResourceStates::ShaderResource;
-			desc.keepInitialState = true;
-			return m_Device->createTexture(desc);
-		};
 		if (m_TracedReflectionResources)
 		{
 			std::vector<nvrhi::ResourceHandle> released;
@@ -280,40 +365,24 @@ namespace Strata
 			Renderer::ReleaseDeferred(std::move(released));
 		}
 		ST_CORE_ASSERT(!m_ScreenReflectionTexture, "The Checkerboard mode's targets are released before the spatial ones are made");
-		nvrhi::TextureHandle traced = makeTarget(c_ScreenReflectionFormat, ".TracedReflections", m_ViewportSize);
-		nvrhi::TextureHandle resolved = makeTarget(c_ScreenReflectionFormat, ".ScreenReflections", m_ViewportSize);
-		nvrhi::TextureHandle color = makeTarget(m_SceneColorFormat, ".ReflectionColor", m_ViewportSize);
-		nvrhi::TextureHandle nearest = makeTarget(nvrhi::Format::R32_FLOAT, ".ReflectionNearestDepth",
-			RenderData::GetReflectionNearestDepthSize(m_ViewportSize));
-
-		nvrhi::BindingSetHandle colorCopySet;
-		nvrhi::BindingSetHandle traceSet;
-		nvrhi::BindingSetHandle resolveSet;
-		nvrhi::BindingSetHandle nearestSet;
-		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && traced && resolved && color && nearest)
+		const auto makeTarget = [&](const char* name)
 		{
-			// The full-resolution color copy, with the scene-color copy's pipeline (a destination of the source's size).
-			colorCopySet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
-				.addItem(nvrhi::BindingSetItem::Texture_SRV(0, m_HDRTexture))
-				.addItem(nvrhi::BindingSetItem::Texture_UAV(0, color)), m_SceneColorLayout);
-			nearestSet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
-				.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer))
-				.addItem(nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture))
-				.addItem(nvrhi::BindingSetItem::Sampler(10, m_PointClampSampler))
-				.addItem(nvrhi::BindingSetItem::Texture_UAV(0, nearest)), m_ReflectionNearestLayout);
-			traceSet = CreateSpatialReflectionSet(color, nearest, traced);
-			nvrhi::BindingSetDesc resolveDesc;
-			resolveDesc.bindings = {
-				nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
-				nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
-				nvrhi::BindingSetItem::Texture_SRV(23, m_SurfaceTexture),
-				nvrhi::BindingSetItem::Texture_SRV(25, traced),
-				nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
-				nvrhi::BindingSetItem::Texture_UAV(0, resolved)
-			};
-			resolveSet = m_Device->createBindingSet(resolveDesc, m_ReflectionResolveLayout);
-		}
-		if (!colorCopySet || !nearestSet || !traceSet || !resolveSet)
+			nvrhi::TextureDesc desc;
+			desc.width = m_ViewportSize.x;
+			desc.height = m_ViewportSize.y;
+			desc.format = c_ScreenReflectionFormat;
+			desc.isUAV = true;
+			desc.debugName = m_Specification.DebugName + name;
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			return m_Device->createTexture(desc);
+		};
+		nvrhi::TextureHandle traced = makeTarget(".TracedReflections");
+		nvrhi::TextureHandle resolved = makeTarget(".ScreenReflections");
+		nvrhi::BindingSetHandle resolveSet;
+		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && EnsureReflectionDepths() && traced && resolved)
+			resolveSet = CreateReflectionResolveSet(traced, resolved);
+		if (!resolveSet)
 		{
 			// What was made goes with this scope (no command list used it yet): the next frame that wants them tries again.
 			m_Errors.Report(fmt::format("failed to create the spatial screen-space reflections' targets for a {}x{} viewport; rendering without them",
@@ -322,18 +391,89 @@ namespace Strata
 		}
 		m_TracedReflectionTexture = std::move(traced);
 		m_ScreenReflectionTexture = std::move(resolved);
-		m_ReflectionColorTexture = std::move(color);
-		m_ReflectionNearestTexture = std::move(nearest);
-		m_ReflectionNearestSet = std::move(nearestSet);
-		m_ReflectionColorCopySet = std::move(colorCopySet);
-		m_SpatialReflectionSet = std::move(traceSet);
 		m_ReflectionResolveSet = std::move(resolveSet);
 		m_SpatialReflectionResources = true;
-		m_ReflectionColorRender = 0; // The new copy holds nothing yet
+		m_ReflectionColorRender = 0; // No picture is kept yet
 		return true;
 	}
 
-	nvrhi::BindingSetHandle SceneRenderer::CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* nearest, nvrhi::ITexture* traced)
+	bool SceneRenderer::EnsureReflectionColorSource()
+	{
+		bool made = true;
+		if (m_TemporalFrame)
+		{
+			for (uint32_t index = 0; index < 2 && made; index++)
+			{
+				nvrhi::BindingSetHandle& levels = m_ReflectionLevelSets[index];
+				if (!levels)
+				{
+					levels = m_Device->createBindingSet(nvrhi::BindingSetDesc()
+						.addItem(nvrhi::BindingSetItem::Texture_SRV(0, m_HistoryTextures[index]))
+						.addItem(nvrhi::BindingSetItem::Texture_UAV(0, m_SceneColorTexture, nvrhi::Format::UNKNOWN, nvrhi::TextureSubresourceSet(0, 1, 0, 1))),
+						m_SceneColorLayout);
+				}
+				nvrhi::BindingSetHandle& trace = m_SpatialReflectionSets[c_ReflectionHistory + index];
+				if (!trace)
+					trace = CreateSpatialReflectionSet(m_HistoryTextures[index]);
+				made = levels && trace;
+			}
+		}
+		else if (!m_SpatialReflectionSets[c_ReflectionColorCopy])
+		{
+			nvrhi::TextureDesc desc;
+			desc.width = m_ViewportSize.x;
+			desc.height = m_ViewportSize.y;
+			desc.format = m_SceneColorFormat;
+			desc.isUAV = true;
+			desc.debugName = m_Specification.DebugName + ".ReflectionColor";
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			nvrhi::TextureHandle color = m_Device->createTexture(desc);
+			nvrhi::BindingSetHandle copySet;
+			nvrhi::BindingSetHandle traceSet;
+			if (color)
+			{
+				// With the scene-color copy's pipeline (a destination of the source's size).
+				copySet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
+					.addItem(nvrhi::BindingSetItem::Texture_SRV(0, m_HDRTexture))
+					.addItem(nvrhi::BindingSetItem::Texture_UAV(0, color)), m_SceneColorLayout);
+				traceSet = CreateSpatialReflectionSet(color);
+			}
+			made = copySet && traceSet;
+			if (made)
+			{
+				m_ReflectionColorTexture = std::move(color);
+				m_ReflectionColorCopySet = std::move(copySet);
+				m_SpatialReflectionSets[c_ReflectionColorCopy] = std::move(traceSet);
+			}
+		}
+		if (!made)
+		{
+			m_Errors.Report(fmt::format("failed to create what spatial screen-space reflections read of a {}x{} frame; rendering without them", m_ViewportSize.x,
+				m_ViewportSize.y));
+		}
+		return made;
+	}
+
+	void SceneRenderer::KeepReflectionColor(nvrhi::ICommandList* commandList, uint64_t sceneId)
+	{
+		if (m_TemporalResolved)
+			m_ReflectionSource = c_ReflectionHistory + m_HistoryIndex;
+		else
+		{
+			m_ReflectionSource = c_ReflectionColorCopy;
+			nvrhi::ComputeState state;
+			state.pipeline = m_SceneColorPipeline;
+			state.bindings = { m_ReflectionColorCopySet };
+			commandList->setComputeState(state);
+			commandList->dispatch((m_ViewportSize.x + 7) / 8, (m_ViewportSize.y + 7) / 8, 1);
+		}
+		m_ReflectionColorRender = m_RenderCount + 1;
+		m_ReflectionColorSceneId = sceneId;
+		m_ReflectionColorPreExposure = m_PreExposure;
+	}
+
+	nvrhi::BindingSetHandle SceneRenderer::CreateSpatialReflectionSet(nvrhi::ITexture* color)
 	{
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
@@ -345,10 +485,11 @@ namespace Strata
 			nvrhi::BindingSetItem::Texture_SRV(26, m_NormalTexture),
 			nvrhi::BindingSetItem::Texture_SRV(27, m_SceneColorTexture),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(28, m_PlanarSurfaceBuffer),
-			nvrhi::BindingSetItem::Texture_SRV(29, nearest),
+			nvrhi::BindingSetItem::Texture_SRV(29, m_ReflectionNearestTexture),
+			nvrhi::BindingSetItem::Texture_SRV(30, m_ReflectionDepthTexture),
 			nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
-			nvrhi::BindingSetItem::Texture_UAV(0, traced),
-			nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::SpatialReflectionParameters))
+			nvrhi::BindingSetItem::Texture_UAV(0, m_TracedReflectionTexture),
+			nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
 		};
 		return m_Device->createBindingSet(desc, m_SpatialReflectionLayout);
 	}
@@ -357,33 +498,23 @@ namespace Strata
 	{
 		ST_PROFILE_FUNCTION();
 		constexpr uint32_t c_GroupSize = 8;
-		const auto finiteIn = [](float value, float fallback) { return std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : fallback; };
-		const ScreenReflectionSteps steps = RendererQuality::GetScreenReflectionSteps(m_Specification.Quality.Reflections);
-		RenderData::SpatialReflectionParameters parameters;
-		parameters.Intensity = finiteIn(settings.ScreenSpaceReflectionsIntensity, 0.0f);
-		parameters.MaxRoughness = finiteIn(settings.ScreenSpaceReflectionsMaxRoughness, 0.0f);
-		// The copy is the previous frame's, at its own pre-exposure.
-		parameters.HistoryScale = m_PreExposure / m_ReflectionColorPreExposure;
-		parameters.Steps = steps.Steps;
-		parameters.RefineSteps = steps.RefineSteps;
-		parameters.MaxCandidates = steps.MaxCandidates;
-		parameters.FetchAll = m_Specification.SpatialReflectionSkips ? 0u : 1u;
-		parameters.ColorLevels = m_SceneColorTexture->getDesc().mipLevels;
+		// The picture is the previous frame's, at its own pre-exposure.
+		RenderData::ScreenReflectionParameters parameters = GetScreenReflectionParameters(settings, m_PreExposure / m_ReflectionColorPreExposure);
+		MakeReflectionDepths(commandList);
 		nvrhi::ComputeState state;
-		state.pipeline = m_ReflectionNearestPipeline;
-		state.bindings = { m_ReflectionNearestSet };
-		commandList->setComputeState(state);
-		const nvrhi::TextureDesc& nearestDesc = m_ReflectionNearestTexture->getDesc();
-		commandList->dispatch((nearestDesc.width + c_GroupSize - 1) / c_GroupSize, (nearestDesc.height + c_GroupSize - 1) / c_GroupSize, 1);
-
 		state.pipeline = m_AreaLightsFrame ? m_SpatialReflectionLightSurfacePipeline : m_SpatialReflectionPipeline;
-		state.bindings = { m_SpatialReflectionSet };
+		state.bindings = { m_SpatialReflectionSets[m_ReflectionSource] };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		const uint32_t groupsX = (m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize;
 		const uint32_t groupsY = (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize;
 		commandList->dispatch(groupsX, groupsY, 1);
 
+		ResolveScreenReflections(commandList, m_ReflectionResolvePipeline);
+	}
+
+	void SceneRenderer::ResolveScreenReflections(nvrhi::ICommandList* commandList, nvrhi::IComputePipeline* pipeline)
+	{
 		// A capture without the resolve (SceneRendererSpecification::SpatialReflectionResolve) shows each pixel's traced
 		// reflection as the march found it: the traced target holds what the resolve writes, premultiplied alike.
 		if (!m_Specification.SpatialReflectionResolve)
@@ -391,10 +522,12 @@ namespace Strata
 			commandList->copyTexture(m_ScreenReflectionTexture, nvrhi::TextureSlice(), m_TracedReflectionTexture, nvrhi::TextureSlice());
 			return;
 		}
-		state.pipeline = m_ReflectionResolvePipeline;
+		nvrhi::ComputeState state;
+		state.pipeline = pipeline;
 		state.bindings = { m_ReflectionResolveSet };
 		commandList->setComputeState(state);
-		commandList->dispatch(groupsX, groupsY, 1);
+		const nvrhi::TextureDesc& desc = m_ScreenReflectionTexture->getDesc();
+		commandList->dispatch((desc.width + 7) / 8, (desc.height + 7) / 8, 1);
 	}
 
 	nvrhi::ComputePipelineDesc SceneRenderer::GetTraceReflectionDesc(size_t form) const
@@ -853,10 +986,14 @@ namespace Strata
 			release(set);
 		release(m_TracedReflectionTexture);
 		release(m_ReflectionColorTexture);
+		release(m_ReflectionDepthTexture);
 		release(m_ReflectionColorCopySet);
 		release(m_ReflectionNearestTexture);
-		release(m_ReflectionNearestSet);
-		release(m_SpatialReflectionSet);
+		release(m_ReflectionDepthSet);
+		for (nvrhi::BindingSetHandle& set : m_SpatialReflectionSets)
+			release(set);
+		for (nvrhi::BindingSetHandle& set : m_ReflectionLevelSets)
+			release(set);
 		release(m_ReflectionResolveSet);
 		m_SpatialReflectionResources = false;
 		m_ReflectionColorRender = 0;

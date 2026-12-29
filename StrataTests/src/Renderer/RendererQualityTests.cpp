@@ -507,7 +507,7 @@ TEST_SUITE("Renderer.Quality")
 		}
 		CHECK_FALSE(RendererQuality::ReflectionsQualityFromString("spatial").has_value());
 		const ScreenReflectionSteps checkerboard = RendererQuality::GetScreenReflectionSteps(ReflectionsQuality::Checkerboard);
-		CHECK((checkerboard.Steps == 24u && checkerboard.RefineSteps == 6u && checkerboard.MaxCandidates == 1u));
+		CHECK((checkerboard.Steps == 24u && checkerboard.RefineSteps == 6u && checkerboard.MaxCandidates == 2u));
 		const ScreenReflectionSteps spatial = RendererQuality::GetScreenReflectionSteps(ReflectionsQuality::Spatial);
 		CHECK((spatial.Steps == 32u && spatial.RefineSteps == 6u && spatial.MaxCandidates == 2u));
 		const ScreenReflectionSteps spatialHigh = RendererQuality::GetScreenReflectionSteps(ReflectionsQuality::SpatialHigh);
@@ -966,13 +966,12 @@ TEST_SUITE("Renderer.Quality")
 		RendererQualitySettings oddSky = high;
 		oddSky.EnvironmentResolution = 300;
 		CHECK(MemoryBytes(oddSky, { 3840, 2160 }, "EnvironmentResolution") == texelsOfLevels(256) * 6 * 8);
-		// Screen-space reflections, for a scene that asks for them: Checkerboard's RGBA16F surface target and half-resolution
-		// reflections; the spatial modes' RGBA16F surface target, traced and resolved reflections, their R11G11B10F full-resolution
-		// color copy, the half-resolution copy's six levels (1920 x 1080 down to 60 x 33 at 3840 x 2160) and the march's 32-bit depth of
-		// every 8x8 pixels; none when off.
-		CHECK(MemoryBytes(medium, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 8 + 1920ull * 1080 * 8);
-		CHECK(MemoryMiB(medium, { 3840, 2160 }, "Reflections") == 79);
-		CHECK(MemoryBytes(medium, { 1921, 1081 }, "Reflections") == 1921ull * 1081 * 8 + 961ull * 541 * 8);
+		// Screen-space reflections, for a scene that asks for them: the RGBA16F surface target, the 32-bit depth that rays are marched
+		// against and the one of every 8x8 pixels; Checkerboard's half-resolution traced and resolved reflections, or the spatial modes'
+		// viewport-sized ones and the half-resolution color copy's six levels (1920 x 1080 down to 60 x 33 at 3840 x 2160); none when off.
+		CHECK(MemoryBytes(medium, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 12 + 1920ull * 1080 * 16 + 480ull * 270 * 4);
+		CHECK(MemoryMiB(medium, { 3840, 2160 }, "Reflections") == 127);
+		CHECK(MemoryBytes(medium, { 1921, 1081 }, "Reflections") == 1921ull * 1081 * 12 + 961ull * 541 * 16 + 241ull * 136 * 4);
 		const uint64_t halfCopy4K = 1920ull * 1080 + 960 * 540 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33;
 		CHECK(MemoryBytes(high, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 28 + halfCopy4K * 4 + 480ull * 270 * 4);
 		CHECK(MemoryMiB(high, { 3840, 2160 }, "Reflections") == 232);

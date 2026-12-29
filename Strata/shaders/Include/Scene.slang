@@ -154,9 +154,8 @@ struct FrameConstants
 	float4 MaterialParams;
 	// x: 1 when u_PreviousInstances and u_PreviousJoints hold the renderer's previous frame; y: the pre-exposure, a power of two
 	// every writer of the HDR target multiplies its luminance by (SceneRenderer: values near 100,000 lux stay within half
-	// floats); z: the frame's rotation of per-pixel noise (local shadows' PCF, the checkerboard screen-space reflections) in
-	// turns, 0 without temporal anti-aliasing; w: 1 where the prepass writes the surface target (normal, roughness) of rough surfaces as
-	// without temporal anti-aliasing's offset (frames with traced reflections: Scene/DepthPrepass.frag)
+	// floats); z: unused; w: 1 where the prepass writes the surface target (normal, roughness) of rough surfaces as
+	// without temporal anti-aliasing's offset (frames with screen-space or traced reflections: Scene/DepthPrepass.frag)
 	float4 TemporalParams;
 	// Temporal anti-aliasing's offset of the frame's samples in clip units (in Projection, ViewProjection and their inverses; 0
 	// without it): xy this frame's, zw the renderer's previous frame's

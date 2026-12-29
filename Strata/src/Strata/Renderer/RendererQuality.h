@@ -99,9 +99,9 @@ namespace Strata
 	};
 
 	// Reflections of the scene (PostProcessComponent::ScreenSpaceReflections asks for them; the row scales or turns off what
-	// a scene asks): Off; Checkerboard, Strata 0.6.0's trace (half resolution, a pixel of each 2x2 block per frame, the TAA's
-	// history as its color: only with TAA); Spatial and SpatialHigh, every pixel at full resolution with a spatial resolve and
-	// the previous frame's color (with or without TAA); Traced and TracedHigh, a ray per pixel through the scene itself, which
+	// a scene asks): Off; Checkerboard, half resolution (the same pixel of each 2x2 block in every frame, resolved within the frame, the
+	// TAA's history as its color: only with TAA); Spatial and SpatialHigh, every pixel at full resolution with the same resolve and
+	// the previous frame's picture (with or without TAA); Traced and TracedHigh, a ray per pixel through the scene itself, which
 	// also reflects what the screen does not show, on graphics cards that trace rays (elsewhere, and until the scene is ready to
 	// trace, they are Spatial and SpatialHigh). The values never change meaning (the section stores their names).
 	enum class ReflectionsQuality : uint8_t
@@ -150,7 +150,7 @@ namespace Strata
 	{
 		uint32_t Steps = 24;
 		uint32_t RefineSteps = 6;
-		uint32_t MaxCandidates = 1; // Crossings Spatial's march may refine and reject before a ray finds nothing (Checkerboard's takes the first)
+		uint32_t MaxCandidates = 1; // Crossings the march may refine and reject before a ray finds nothing
 	};
 
 	// The costly knobs of a renderer: what a person, project or player chooses for a machine, never a scene's look (that
@@ -200,8 +200,8 @@ namespace Strata
 		// is filtered from stays 512): 512 keeps mirror-like reflections of the sky sharp at 4K. Six levels at both sizes, RGBA16F:
 		// 4 MiB at 256, 16 MiB at 512 per set of maps (the atmosphere keeps two).
 		uint32_t EnvironmentResolution = 256;
-		// The reflections' mode (ReflectionsQuality): Spatial and SpatialHigh add a full-resolution trace, resolve and
-		// color copy (about 150 MiB more than Checkerboard at 3840x2160; DG "Reflections"); Traced and TracedHigh trace rays.
+		// The reflections' mode (ReflectionsQuality): Spatial and SpatialHigh trace and resolve at full resolution and read
+		// blurred levels of the picture (about 105 MiB more than Checkerboard at 3840x2160; DG "Reflections"); Traced and TracedHigh trace rays.
 		ReflectionsQuality Reflections = ReflectionsQuality::Checkerboard;
 		// The motion blur's gather samples, for scenes whose Post Process turns it on (8 at Medium; Off at Low turns it off).
 		MotionBlurSamples MotionBlurQuality = MotionBlurSamples::Samples8;

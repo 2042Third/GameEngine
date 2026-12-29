@@ -38,13 +38,6 @@ float3 SRGBToLinear(float3 color)
 	return select((color <= float3(0.04045)), low, high);
 }
 
-// Per-pixel noise in [0, 1) whose neighbors differ evenly (interleaved gradient noise): screen-space reflections' start
-// offsets, turned each frame by TemporalParams.z.
-float InterleavedGradientNoise(float2 pixel)
-{
-	return frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
-}
-
 // Largest value written to half-float color targets (the format's maximum is 65504; anything above becomes Inf).
 static const float c_MaxHDRValue = 65000.0;
 

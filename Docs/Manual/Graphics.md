@@ -32,8 +32,8 @@ what each one costs:
 | Planar reflections (scenes with mirrors; how many at once, and their size) | 1, half size | 1, half size | 2, half size | 2, full size |
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
-| Memory of one view, 1920 x 1080 (see below) | 136 MiB | 384 MiB | 1.09 GiB | 2.53 GiB |
-| Memory of one view, 3840 x 2160 | 263 MiB | 643 MiB | 2.48 GiB | 3.3 GiB |
+| Memory of one view, 1920 x 1080 (see below) | 136 MiB | 396 MiB | 1.09 GiB | 2.53 GiB |
+| Memory of one view, 3840 x 2160 | 263 MiB | 691 MiB | 2.48 GiB | 3.3 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -78,9 +78,9 @@ what each one costs:
   Custom's, and so are **Three** and **Four** at half the size, for a scene with more mirrors in one view: every further one costs about
   0.5 ms and 200 MiB there (three 2.1 ms, four 2.5), and as much of the processor's time. In the editor mirrors show in the active view only: click the view to see them there.
 - **Reflections** apply only to scenes whose Post Process turns them on (its **Reflections**): on the screen's own picture, or
-  with rays (below). Of the screen-space ones, Medium keeps 0.6.0's half-resolution
-  trace, which needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
-  steps), for GPU time in the `GPU.Reflections` stage and memory: 20 MiB at 1920 x 1080 and 79 MiB at 3840 x 2160 at
+  with rays (below). Of the screen-space ones, Medium traces one pixel
+  of every four and needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
+  steps), for GPU time in the `GPU.Reflections` stage and memory: 31 MiB at 1920 x 1080 and 127 MiB at 3840 x 2160 at
   Medium, 58 MiB and 232 MiB at High and Ultra. Low turns them off. With them, a scene's look changes with the preset:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
 - **Traced reflections** (the **Reflections** row's **Traced** and **TracedHigh**, set by hand or with the button below: no
@@ -203,7 +203,7 @@ still, walking and turning. A whole frame also draws the scene itself, which cos
 | --- | --- | --- | --- | --- |
 | The whole frame, without global illumination | 1.5 to 2.7 | 2.1 to 3.7 | 2.6 to 6.0 | 3.0 to 6.9 |
 | Ambient occlusion samples (`GPU.AO`) | 0.3 to 0.5 | 0.3 to 1.1 | 0.4 to 1.3 | 0.7 to 2.0 |
-| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.02 to 0.2 | 0.2 to 1.2 | 0.2 to 1.5 |
+| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.2 to 0.5 | 0.4 to 1.6 | 0.4 to 1.9 |
 | Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.05 to 0.4 | 0.05 to 0.5 | 0.5 to 1.1 | 0.7 to 1.2 |
 | Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.7 | 0.2 to 0.8 |
 
@@ -213,7 +213,7 @@ tenth of the time.
 1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
    HighTraced takes about 3 ms less than High.
-2. **Reflections**, in scenes that use them: 0.2 to 1.2 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
+2. **Reflections**, in scenes that use them: 0.4 to 1.6 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
    traced ones 0.4 to 2.5, up to 5.5 with TracedHigh and global illumination in a room, on a card with ray tracing.
 3. **Ambient occlusion samples**: up to 1.1 ms at Medium, 1.3 at High (which reads smaller copies of the depth and so costs only a little
    more) and 2.0 at Ultra at 3840 x 2160, less on smaller displays.

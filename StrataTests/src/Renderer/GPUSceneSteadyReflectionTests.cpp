@@ -208,6 +208,46 @@ namespace
 		}
 	};
 
+	// Wet ground before what screen-space rays find in some frames and miss in others: a fence of dark boards with the bright sky in the slits
+	// between them, and thin bright slats before a dark wall, each no wider than a pixel or two.
+	struct WetYard
+	{
+		Scene Contents;
+		std::vector<uint32_t> Ground;
+
+		WetYard(SceneTestAssets& assets, float roughness)
+		{
+			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::DefaultMaterial })
+				REQUIRE(assets.Manager->LoadAssetSync(builtin));
+			PostProcessComponent& post = AddTemporalPostProcess(Contents, TemporalAntiAliasingPreset::Sharp);
+			post.Tonemapper = TonemapOperator::Filmic;
+			Contents.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap =
+				assets.Add(CreateEnvironmentTexture(glm::vec3(2.5f, 2.6f, 2.8f), glm::vec3(0.3f)), "Sky");
+
+			MaterialProperties water;
+			water.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
+			water.Roughness = roughness;
+			Ground.push_back(static_cast<uint32_t>(AddBox("Ground", assets.AddMaterial(water), glm::vec3(0.0f, -0.5f, -20.0f), glm::vec3(60.0f, 1.0f, 60.0f)).GetHandle()) + 1);
+
+			const AssetHandle board = assets.AddMaterial(UnlitColor({ 0.03f, 0.025f, 0.02f, 1.0f }));
+			for (int row = 0; row < 12; row++)
+				AddBox("Board", board, glm::vec3(-3.0f, 0.13f + 0.2f * static_cast<float>(row), -8.0f), glm::vec3(5.6f, 0.185f, 0.04f));
+
+			AddBox("Wall", assets.AddMaterial(UnlitColor({ 0.02f, 0.02f, 0.02f, 1.0f })), glm::vec3(3.0f, 1.3f, -8.3f), glm::vec3(5.6f, 2.6f, 0.1f));
+			const AssetHandle slat = assets.AddMaterial(UnlitColor({ 3.0f, 2.7f, 2.2f, 1.0f }));
+			for (int row = 0; row < 8; row++)
+				AddBox("Slat", slat, glm::vec3(3.0f, 0.25f + 0.3f * static_cast<float>(row), -8.0f), glm::vec3(5.0f, 0.015f, 0.03f));
+		}
+
+	private:
+		Entity AddBox(const char* name, AssetHandle material, const glm::vec3& center, const glm::vec3& size)
+		{
+			Entity box = AddMesh(Contents, BuiltinAssets::CubeMesh, material, center, name);
+			box.GetComponent<TransformComponent>().Scale = size;
+			return box;
+		}
+	};
+
 	struct SteadyMode
 	{
 		const char* Name;
@@ -270,6 +310,26 @@ namespace
 				steady.Pixels, steady.MeanRange, steady.P99Range, steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
 		}
 		return materials;
+	}
+
+	// The wet ground's frames in a row, the camera `step` meters farther to its side each frame.
+	SurfaceSteadiness MeasureYard(GPUContext& gpu, WetYard& yard, const SteadyMode& mode, float step)
+	{
+		GetPostProcess(yard.Contents).ScreenSpaceReflections = mode.Reflections != ReflectionsQuality::Off;
+		SceneRenderer renderer(SteadySpecification(mode));
+		renderer.SetViewportSize(c_Size.x, c_Size.y);
+		const auto lookFrom = [&](int frame)
+		{
+			const glm::vec3 moved(step * static_cast<float>(frame), 0.0f, 0.0f);
+			return LookInto(glm::vec3(0.0f, 1.0f, 0.0f) + moved, glm::vec3(0.0f, 0.1f, -5.0f) + moved);
+		};
+		WaitUntilReady(gpu, renderer, yard.Contents, lookFrom(-32));
+		REQUIRE(renderer.Render(yard.Contents, lookFrom(-32))); // Checkerboard traces from the second frame on
+		REQUIRE(renderer.GetStats().ScreenSpaceReflections == (mode.Reflections != ReflectionsQuality::Off));
+		const SurfaceSteadiness steady = RecordPresentedFrames(renderer, yard.Contents, lookFrom).Measure(yard.Ground);
+		MESSAGE(fmt::format("{} {}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.1f}, second difference {:.2f}, block jump {:.2f}", mode.Name, step > 0.0f ? "strafing" : "still",
+			steady.Pixels, steady.MeanRange, steady.P99Range, steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
+		return steady;
 	}
 
 	constexpr float c_StepAside = 0.025f; // 1.5 m/s at 60 frames a second
@@ -496,6 +556,39 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			return false;
 		}));
 		CHECK(compared > 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("GPU.SceneRenderer.SSR")
+{
+	TEST_CASE("Slits between dark boards and thin bright slats stand still in wet ground")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		for (const float roughness : { 0.04f, 0.2f })
+		{
+			CAPTURE(roughness);
+			WetYard yard(assets, roughness);
+			for (const float step : { 0.0f, c_StepAside })
+			{
+				const SurfaceSteadiness without = MeasureYard(gpu, yard, { "no reflections", ReflectionsQuality::Off, GlobalIlluminationLevel::Off }, step);
+				for (const SteadyMode& mode : { SteadyMode{ "Checkerboard", ReflectionsQuality::Checkerboard, GlobalIlluminationLevel::Off },
+					SteadyMode{ "Spatial", ReflectionsQuality::Spatial, GlobalIlluminationLevel::Off }, SteadyMode{ "SpatialHigh", ReflectionsQuality::SpatialHigh, GlobalIlluminationLevel::Off } })
+				{
+					const std::string what = fmt::format("{}, {}", mode.Name, step > 0.0f ? "strafing" : "still");
+					CAPTURE(what);
+					const SurfaceSteadiness with = MeasureYard(gpu, yard, mode, step);
+					REQUIRE(with.Pixels > 10000);
+					// A reflection has edges as what it shows does, and they move with the frame's offset too. Before wave 11's fix the blocks stood 46
+					// to 72 codes above, the second differences 2.4 to 7.4 and the jumps 22 to 72 (strafing 6.6 to 29).
+					CHECK(with.LargestBlock <= without.LargestBlock + 18.0);
+					CHECK(with.MeanSecondDifference <= without.MeanSecondDifference + 0.8);
+					CHECK(with.P99BlockJump <= without.P99BlockJump + (step > 0.0f ? 5.0 : 7.0));
+				}
+			}
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

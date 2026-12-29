@@ -17,9 +17,9 @@
 #include <utility>
 #include <vector>
 
-// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections; RendererQualitySettings::Reflections Checkerboard:
-// Effects/ScreenSpaceReflections.comp, Spatial: ScreenSpaceReflectionsSpatial.comp and ReflectionResolve.comp): a mirror floor
-// under a red cube, against what the CPU predicts its reflection to be.
+// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections; RendererQualitySettings::Reflections Spatial:
+// Effects/ScreenSpaceReflectionsSpatial.comp and ReflectionResolve.comp, Checkerboard: their half-resolution forms): a mirror
+// floor under a red cube, against what the CPU predicts its reflection to be.
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -825,7 +825,7 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 
 	TEST_CASE("A march that skips what lies clear of the nearest depths around it finds what one that looks at every pixel finds")
 	{
-		// The march asks Effects/ReflectionNearestDepth.comp's cells first and fetches a step's own depth only where something could be
+		// The march asks Effects/ReflectionDepth.comp's cells first and fetches a step's own depth only where something could be
 		// crossed. A cell that missed a pixel would lose thin things and edges: rows of posts and cubes stand near and far, some a pixel wide,
 		// over a mirror floor, in a viewport whose last cells are cut. Seen three ways: standing still, with a post so close to the camera that
 		// nothing lies clear in front of it; moving with TAA, whose jitter takes thin things in and out of the cells every frame, each

@@ -1,8 +1,10 @@
 #include "Include/Common.slang"
 
 #include "Include/Scene.slang"
+#include "Include/TracedReflections.slang"
+#include "Include/HalfReflections.slang"
 
-// The spatial resolve of screen-space reflections at Spatial and SpatialHigh (SceneRenderer::TraceSpatialReflections, after
+// The spatial resolve of screen-space reflections (SceneRenderer::ResolveScreenReflections, after
 // Effects/ScreenSpaceReflectionsSpatial.comp, in GPU.Reflections), which needs no history: per pixel, the 5x5 neighborhood's
 // traced reflections (premultiplied by their confidence) averaged as a ratio estimator under the separable kernel
 // (0.5, 1, 1, 1, 0.5). Over five pixels that kernel gives each of the march's four offsets of an axis (its 4x4 order) the
@@ -19,7 +21,12 @@
 // pixels, which keeps no screen door either). One dispatch of 8x8 groups, each loading the 12x12 pixels
 // around its own; a group whose rays and neighbors found nothing (the sky, matte surfaces, floors that mirror what is off the
 // screen) ends after loading the traces: its every pixel is 0. Writes the texture the forward pass reads at SRV 18 (rgb times the confidence, a the confidence);
-// background pixels write 0.
+// background pixels write 0. With ST_HALF_TRACE (registered as Effects/ReflectionResolveHalf.comp) it is Checkerboard's, whose trace holds
+// a ray for a pixel of every 2x2 block (GetHalfTracePixel): the same over those pixels.
+//
+// What is many times as bright as the rays around it is held back while they are averaged and given back afterwards, as traced reflections do
+// (Include/TracedReflections.slang; here nothing below the knee changes): the one ray in twenty-five that met a glint of the sun makes a dim spot, not a square that lights up in
+// the frames whose offset lets it.
 //
 // Effects/ReflectionResolveTraced.comp resolves traced reflections with the same kernel and weights.
 
@@ -36,6 +43,11 @@ static const float c_PlaneSharpness = 50.0; // exp(-50 x the distance from the c
 static const float c_NormalPower = 8.0;
 static const float c_MinRoughness = 0.045;  // PBR.slang's lower bound of the perceptual roughness
 
+// The knee of the light held back lies this many times over what most rays found (their harmonic mean) and lower the more of them found nothing,
+// but not below a floor.
+static const float c_KneeOverSurroundings = 4.0;
+static const float c_LowestKnee = 0.125;
+
 groupshared float4 s_Traced[c_Tile * c_Tile];
 groupshared uint s_Found; // Whether a ray of the tile's pixels found something
 groupshared float4 s_NormalAlpha[c_Tile * c_Tile]; // xyz: the view-space shading normal, w: alpha^2 (0 for the background)
@@ -43,9 +55,65 @@ groupshared float4 s_DirectionDepth[c_Tile * c_Tile]; // xyz: the view-space mir
 groupshared float4 s_Position[c_Tile * c_Tile]; // xyz: the view-space position
 groupshared float4 s_Geometric[c_Tile * c_Tile]; // xyz: the view-space geometric normal
 
+// The knee for the rays around a pixel that found something: high where most of them met bright light, low where they met dark things, or where
+// they met nothing but for one: a lone find is as often a chance of the frame as a small thing.
+float GetKneeAround(int2 center)
+{
+	float inverse = 0.0;
+	float weights = 0.0;
+	for (int y = -2; y <= 2; y++)
+	{
+		for (int x = -2; x <= 2; x++)
+		{
+			float4 traced = s_Traced[(center.y + y) * c_Tile + center.x + x];
+			if (traced.a <= 0.0)
+				continue;
+			inverse += traced.a / (GetReflectedLuminance(traced.rgb) / traced.a + 0.001);
+			weights += traced.a;
+		}
+	}
+	float share = weights / 25.0;
+	return max(c_KneeOverSurroundings * share * weights / max(inverse, 1.0e-6), c_LowestKnee);
+}
+
+// Light above the knee held back, smoothly toward twice the knee; what is below stays as it is, to the bit, so that rays that found much the
+// same give just that.
+float3 HoldBack(float3 radiance, float knee)
+{
+	float luminance = GetReflectedLuminance(radiance);
+	return luminance <= knee ? radiance : radiance * (knee * (2.0 - knee / luminance) / luminance);
+}
+
+// The light whose held back form this is.
+float3 GiveBack(float3 held, float knee)
+{
+	float luminance = GetReflectedLuminance(held);
+	return luminance <= knee ? held : held * (knee / (max(2.0 - luminance / knee, 0.01) * luminance));
+}
+
+// What a ray found with its bright light held back.
+float4 HoldTraced(float4 traced, float knee)
+{
+	return float4(HoldBack(traced.rgb, knee * max(traced.a, 1.0e-4)), traced.a);
+}
+
+// The pixel whose ray a texel of the trace holds.
+int2 GetTracedPixel(int2 texel)
+{
+#ifdef ST_HALF_TRACE
+	return GetHalfTracePixel(u_Depth, u_Surface, texel, int2(u_Frame.ViewportSize.xy));
+#else
+	return texel;
+#endif
+}
+
 void st_Main()
 {
+#ifdef ST_HALF_TRACE
+	int2 size = (int2(u_Frame.ViewportSize.xy) + 1) / 2;
+#else
 	int2 size = int2(u_Frame.ViewportSize.xy);
+#endif
 	int2 tileOrigin = int2(st_WorkGroupID.xy) * c_Group - 2;
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
 	if (st_LocalInvocationIndex == 0u)
@@ -71,7 +139,7 @@ void st_Main()
 	}
 	for (uint index = st_LocalInvocationIndex; index < uint(c_Tile * c_Tile); index += uint(c_Group * c_Group))
 	{
-		int2 pixel = clamp(tileOrigin + int2(int(index) % c_Tile, int(index) / c_Tile), int2(0), size - 1);
+		int2 pixel = GetTracedPixel(clamp(tileOrigin + int2(int(index) % c_Tile, int(index) / c_Tile), int2(0), size - 1));
 		float depth = u_Depth.Load(int3(pixel, 0)).r;
 		if (depth <= 0.0)
 		{
@@ -114,7 +182,8 @@ void st_Main()
 	float3 centerGeometric = s_Geometric[centerIndex].xyz;
 	// The center's direction toward the camera: its mirror direction reflected back about its normal is the incident one.
 	float3 view = -reflect(s_DirectionDepth[centerIndex].xyz, centerNormal);
-	float4 sum = s_Traced[centerIndex];
+	float knee = GetKneeAround(center);
+	float4 sum = HoldTraced(s_Traced[centerIndex], knee);
 	float weightSum = 1.0;
 	for (int y = -2; y <= 2; y++)
 	{
@@ -136,11 +205,13 @@ void st_Main()
 			// pi alpha_i^2 x D_center(H), with D = alpha_c^2 / (pi denominator^2): the pis cancel.
 			float lobeWeight = min(normalAlpha.w * centerAlpha2 / max(denominator * denominator, 1e-12), 1.0);
 			float weight = c_Kernel[x + 2] * c_Kernel[y + 2] * lobeWeight * planeWeight * normalWeight;
-			sum += s_Traced[sampleIndex] * weight;
+			sum += HoldTraced(s_Traced[sampleIndex], knee) * weight;
 			weightSum += weight;
 		}
 	}
-	o_Reflections[pixel] = sum / weightSum;
+	sum /= weightSum;
+	sum.rgb = GiveBack(sum.rgb, knee * max(sum.a, 1.0e-4));
+	o_Reflections[pixel] = float4(SanitizeHDR(sum.rgb), sum.a);
 }
 
 // --- Entry point ---

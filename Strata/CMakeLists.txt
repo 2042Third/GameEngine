@@ -127,8 +127,7 @@ strata_add_shaders(Strata_Renderer
 		Effects/AODepthMips.comp
 		Effects/GTAO.comp
 		Effects/AODenoise.comp
-		Effects/ScreenSpaceReflections.comp
-		Effects/ReflectionNearestDepth.comp
+		Effects/ReflectionDepth.comp
 		Effects/ScreenSpaceReflectionsSpatial.comp
 		Effects/ReflectionResolve.comp
 		Effects/ReflectionRays.comp
@@ -286,7 +285,8 @@ strata_add_shaders(Strata_Renderer
 		"Scene/ShadowMesh.vert|Scene/LocalShadowMeshSkinned.vert|ST_SKINNED,ST_LOCAL_SHADOW"
 		"Scene/Cull.comp|Scene/CullShadow.comp|ST_CULL_SHADOW"
 		"Scene/Cull.comp|Scene/CullShadowAreaViews.comp|ST_CULL_SHADOW,ST_CULL_AREA_VIEWS"
-		"Effects/ScreenSpaceReflections.comp|Effects/ScreenSpaceReflectionsLightSurfaces.comp|ST_SSR_LIGHT_SURFACES"
+		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflections.comp|ST_HALF_TRACE"
+		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflectionsLightSurfaces.comp|ST_HALF_TRACE,ST_SSR_LIGHT_SURFACES"
 		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp|ST_SSR_LIGHT_SURFACES"
 		"Scene/HZBBuild.comp|Scene/HZBBuildArray.comp|ST_HZB_ARRAY"
 		"Scene/ShadowRanges.comp|Scene/ShadowRangesDownsample.comp|ST_SHADOW_RANGES_DOWNSAMPLE"
@@ -300,6 +300,7 @@ strata_add_shaders(Strata_Renderer
 		"Effects/AODenoise.comp|Effects/AODenoiseHalf.comp|ST_AO_HALF"
 		"Effects/AODenoise.comp|Effects/AODenoiseClipped.comp|ST_CLIP_PLANE"
 		"Effects/AODenoise.comp|Effects/AODenoiseClippedHalf.comp|ST_CLIP_PLANE,ST_AO_HALF"
+		"Effects/ReflectionResolve.comp|Effects/ReflectionResolveHalf.comp|ST_HALF_TRACE"
 		"Effects/SceneColorCopy.comp|Effects/SceneColorCopyFallback.comp|ST_SCENE_COLOR_FALLBACK"
 		"PostProcess/FXAA.frag|PostProcess/FXAAWideSubpixel.frag|ST_FXAA_WIDE_SUBPIXEL"
 		"GI/ProbeValidity.comp|GI/ProbeValidityNear.comp|ST_GI_NEAR_PASS"
