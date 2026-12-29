@@ -10112,7 +10112,10 @@ probe-field levels and local lights follow.
     look-dev camera) against `TraceCornellReference` (6,000 paths): mean |log2| 0.434, 60.9% within 1.25 times and 77.4%
     within 1.5, 36 points under a quarter, the back band (z under -1.5) at p10 0.31 and median 0.79, the faces' medians
     0.85 (back), 1.18 (floor), 1.08 (ceiling), 0.94 (red) and 1.02 (green).
-  - **The triangle tracer** (`StrataTests/src/Renderer/TriangleTracer.h`): a CPU path tracer over a scene's mesh triangles
+  - **The triangle tracer** (`StrataTests/src/Renderer/TriangleTracer.h`; its paths and `TraceCornellReference` are in
+    `StrataTests/Reference/`, a library **optimized in Debug too**, asserts kept, with what else a test computes for millions of
+    rays or texels, such as reading whole pictures (`Reference/Pictures.h`, `TAA::ReadHDR`): unoptimized that took most of
+    the GI suites' time, so put new such loops there): a CPU path tracer over a scene's mesh triangles
     (a median-split hierarchy; materials' base color times one minus metallic and their emission, no texture maps; the
     brightest sun with shadow rays, a constant or procedural sky without the sun's disk; it refuses what it cannot model:
     texture maps, transmission, atmospheres, environment maps, active point, spot and rect lights, skinned meshes and

@@ -131,6 +131,9 @@ target_link_libraries(StrataTests PRIVATE StrataManualToolCore)
 # Renderer.DeviceFault builds the Vulkan structs VK_EXT_device_fault reports, and GPU.Renderer reads the device's extension
 # list through the engine's Vulkan dispatcher.
 target_link_libraries(StrataTests PRIVATE Vulkan::Headers)
+# The references of the light tests, optimized in every configuration.
+add_subdirectory(Reference)
+target_link_libraries(StrataTests PRIVATE StrataTestsReference)
 # The glTF tests compress models with meshoptimizer's encoders (EXT_meshopt_compression), which the engine only decodes.
 target_link_libraries(StrataTests PRIVATE meshoptimizer)
 # The physics tests drive box3d directly too, among them box3d's own cross-platform determinism scenario (its golden hash,
