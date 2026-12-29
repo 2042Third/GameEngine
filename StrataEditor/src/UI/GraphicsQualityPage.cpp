@@ -549,10 +549,10 @@ namespace Strata
 			// What the button is about to set decides what it costs (Docs/DeveloperGuide.md, "Traced reflections").
 			const bool all = data.Effective.Reflections == ReflectionsQuality::SpatialHigh;
 			const bool full = data.Effective.Reflections != ReflectionsQuality::Off && data.Effective.Reflections != ReflectionsQuality::Checkerboard;
-			data.RaysTooltip = fmt::format("Sets Reflections to {}, and Global illumination to its traced level where it is on, as Custom values. Every player "
+			data.RaysTooltip = fmt::format("Sets Reflections to Traced, and Global illumination to its traced level where it is on, as Custom values. Every player "
 				"then starts with these values, also on slow graphics cards. The reflections take {} ms more of a fast graphics card's time at 3840 x 2160, up "
-				"to {} ms more in rooms with global illumination. Rough floors in rooms can come out darker than without rays: compare the two",
-				all ? "TracedHigh" : "Traced", all ? "0.9 to 2.7" : full ? "0.7 to 0.8" : "1.5 to 1.9", all ? "4.4" : full ? "1.7" : "2.4");
+				"to {} ms more in rooms with global illumination",
+				all ? "0.6 to 1.1" : full ? "0.9 to 1.3" : "1.6 to 2.1", all ? "1.6" : full ? "1.7" : "2.4");
 			if (!full)
 				data.RaysTooltip += ". Players without ray tracing then draw High's screen-space reflections, which cost more than these";
 		}

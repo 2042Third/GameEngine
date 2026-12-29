@@ -214,7 +214,8 @@ tenth of the time.
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
    HighTraced takes about 3 ms less than High.
 2. **Reflections**, in scenes that use them: 0.2 to 1.2 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
-   traced ones 0.4 to 2.5, up to 5.5 with TracedHigh and global illumination in a room, on a card with ray tracing.
+   traced ones 0.4 to 2.4, on a card with ray tracing. TracedHigh, which only you choose, costs up to 5.5 in a room with global
+   illumination and shows little more.
 3. **Ambient occlusion samples**: up to 1.1 ms at Medium, 1.3 at High (which reads smaller copies of the depth and so costs only a little
    more) and 2.0 at Ultra at 3840 x 2160, less on smaller displays.
 4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.1 ms at High at 3840 x 2160 while the camera moves, next to

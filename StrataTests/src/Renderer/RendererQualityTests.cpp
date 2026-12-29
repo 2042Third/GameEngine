@@ -846,7 +846,7 @@ TEST_SUITE("Renderer.Quality")
 			const nlohmann::json rays = RendererQuality::WithRays(value, model);
 			CHECK(section.Validate(rays, section.Version).has_value());
 			CHECK(rays["Preset"] == "Custom");
-			CHECK(rays["Reflections"] == (preset == RendererQualityPreset::Ultra ? "TracedHigh" : "Traced"));
+			CHECK(rays["Reflections"] == "Traced"); // Of Ultra too: TracedHigh costs twice as much in a room and is chosen by hand only
 			CHECK(RendererQuality::UsesRays(read(rays)));
 			// Everything else as the preset draws it, global illumination at the traced form of its own level.
 			RendererQualitySettings expected = RendererQuality::GetPreset(preset);
@@ -859,12 +859,20 @@ TEST_SUITE("Renderer.Quality")
 			CHECK(RendererQuality::WithoutRays(rays, model) == RendererQuality::Normalize(value, model));
 		}
 		// A tuning of someone's: only the rows of rays change, and nothing is lost on the way back.
-		const nlohmann::json tuned = ValidValue(section, { { "Preset", "Custom" }, { "ShadowCascades", 2 }, { "Reflections", "SpatialHigh" },
+		const nlohmann::json tuned = ValidValue(section, { { "Preset", "Custom" }, { "ShadowCascades", 2 }, { "Reflections", "Spatial" },
 			{ "GlobalIllumination", "Off" } });
 		nlohmann::json rays = tuned;
-		rays["Reflections"] = "TracedHigh";
+		rays["Reflections"] = "Traced";
 		CHECK(RendererQuality::WithRays(tuned, model) == rays);
 		CHECK(RendererQuality::WithoutRays(rays, model) == tuned);
+		// SpatialHigh chosen by hand asks for no TracedHigh either, and TracedHigh chosen by hand stays, there and on the way back.
+		nlohmann::json far = tuned;
+		far["Reflections"] = "SpatialHigh";
+		CHECK(RendererQuality::WithRays(far, model) == rays);
+		nlohmann::json every = tuned;
+		every["Reflections"] = "TracedHigh";
+		CHECK(RendererQuality::WithRays(every, model) == every);
+		CHECK(RendererQuality::WithoutRays(every, model) == far);
 		// Without rays there is nothing to turn off.
 		CHECK(RendererQuality::WithoutRays(tuned, model) == tuned);
 		// Global illumination alone asks for them too.

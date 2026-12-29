@@ -11442,7 +11442,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     of a cycle. What is left of few rays that meet bright things is made dimmer rather than restless (the knees below).
     "Frames in a row" ("GPU tests") is how it is judged.
   - **How rough:** `Traced` reflects surfaces up to roughness 0.5 and fades out over 0.15 above it (`GetTracedShare`; the
-    roughness alone decides), `TracedHigh` all. The Post Process's maximum roughness, a limit for sharp screen-space
+    roughness alone decides), `TracedHigh` all: the page's Use Ray Tracing sets `Traced` at every preset
+    (`RendererQuality::WithRays`), since the rest costs a room twice as much and shows little. The Post Process's maximum roughness, a limit for sharp screen-space
     rays, does not count; its switch and its intensity do (an intensity of 0 sends none). 0.5 is where a study of the Outpost
     ended: two thirds of the light's error that rays can take away lies below it, and above it a pixel's rays cost more and
     change less. No pixel that a planar reflection covers shows any (as the planes do, water is judged by its material's own roughness,

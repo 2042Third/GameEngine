@@ -1212,10 +1212,7 @@ namespace Strata
 				return result;
 			const RendererQualitySettings settings = FromEffectiveValue(result);
 			if (!IsTracedReflections(settings.Reflections))
-			{
-				result["Reflections"] = ReflectionsQualityToString(settings.Reflections == ReflectionsQuality::SpatialHigh ? ReflectionsQuality::TracedHigh
-					: ReflectionsQuality::Traced);
-			}
+				result["Reflections"] = ReflectionsQualityToString(ReflectionsQuality::Traced);
 			result["GlobalIllumination"] = GlobalIlluminationLevelToString(GetTracedGlobalIllumination(settings.GlobalIllumination));
 			result["Preset"] = PresetToString(RendererQualityPreset::Custom);
 			return result;
