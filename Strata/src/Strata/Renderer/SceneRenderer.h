@@ -1247,6 +1247,9 @@ namespace Strata
 		// confidence). Null until a frame traces them; released with the other targets.
 		nvrhi::ITexture* GetSurfaceTexture() const { return m_SurfaceTexture; }
 		nvrhi::ITexture* GetScreenReflectionTexture() const { return m_ScreenReflectionTexture; }
+		// What the view's surfaces show of planar reflections (Effects/PlanarSurfaces.comp; RGBA16F: the reflected light, pre-exposed, and how
+		// much of the surface's reflections it is), before the frame's own reflections join it. Null until a frame shows one.
+		nvrhi::ITexture* GetPlanarSurfaceTexture() const { return m_PlanarSurfaceTexture; }
 		// How the images in planar reflections moved (Include/PlanarMotion.slang; R32_UINT): null until a frame with motion vectors shows one.
 		nvrhi::ITexture* GetPlanarMotionTexture() const { return m_PlanarMotionTexture; }
 		// Spatial and SpatialHigh's trace before the resolve (the same layout at full resolution); null in the other modes.

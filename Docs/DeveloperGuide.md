@@ -12320,6 +12320,11 @@ samples}` and `viewport.comparePathTraced` are its only users.
   own layer; decals change the roughness and the normal after the prepass, so a puddle painted by a decal does not become a mirror.
 - **Sharp between texels:** where ripples bend the ray off a texel's center, and in a picture smaller than the frame, the picture is
   read with a Catmull-Rom kernel (`SampleMirrorSharp`), held between what its samples have.
+- **Exact on texels:** a flat mirror's rays end on the picture's texels, and what stands still in it does not move, but for the rounding of
+  floats: within 1/256 of a texel (`c_FilterStep` in `PlanarSurfaces.comp`) both are taken as exact. Without that the last bits of an
+  unchanged frame switched between two forms every few seconds on an RTX 5090, though the pass read the same bits, and 32 frames of
+  temporal anti-aliasing made up to 9 codes of it: of the pairs of pictures the tests compare, one in 500 differed. Make weights and
+  motion that are zero but for rounding zero in any pass whose result a history keeps.
 - **What belongs to the mirror** (`Include/PlanarPicture.slang`, `IsPictureSeen`): the picture shows everything above the plane, so past the foot
   of a wall that stands on it lies what is behind the wall, seen from under the floor. No flat mirror shows that, but a blur and a filter
   between texels would: light from outside in a dark room's floor. A texel counts where the camera sees the plane at the place its line of
