@@ -449,7 +449,7 @@ the scene itself: see the end of this section.
 page ([Graphics.md](Graphics.md#ray-tracing)). Rays then find what the screen does not show, also behind the camera and the
 backs of things in front of a mirror, lit by the sun and the four strongest lamps there with their shadows, and rougher surfaces blur it as
 their material says. They go up to roughness 0.5, fading out at 0.65 (TracedHigh: to any), whatever the Max Roughness above says; the
-Intensity applies. What they show lies behind the haze and the fog on its way. Particles, decals and what lies
+Intensity applies. What they show lies behind the haze and the fog on its way, and water in them ripples. Particles, decals and what lies
 behind glass are not in them: a stain that a decal paints on a wall is missing from the puddle below it (give the wall a material of its own
 where that matters, or lay a Planar Reflection on the puddle, which shows both). A mirror in a mirror shows the probes and the sky. A glowing bulb leaves its pool of light on a rough floor that is flat; on ground that rolls and on round things it hardly shows: there, give the
 lamp a point or spot light too, whose highlight every surface shows. Where a Planar Reflection covers a surface whole, it alone shows;

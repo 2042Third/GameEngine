@@ -9,8 +9,9 @@
 // ST_RAY_HIT_FIELD (defined before the include) compiles the gather of global illumination's field in, for frames that join it;
 // ST_GI_FIELD_NEAR_PROBES with it the near probes'. Without it hits take the reflection probes' and the sky's diffuse light.
 //
-// ST_RAY_HIT_RIPPLES compiles the materials' moving ripples in (AddRipples): the path tracer's, whose picture of water is judged
-// beside the normal view's. Global illumination's rays light water as if it were flat, which their diffuse light does not show.
+// ST_RAY_HIT_RIPPLES compiles the materials' moving ripples in (AddRipples), as fine as this share of the ray's footprint: the traced
+// reflections' whole, and a quarter for the path tracer, whose many rays through a pixel average the waves they meet themselves. Global
+// illumination's rays light water as if it were flat, which their diffuse light does not show.
 //
 // What a hit does not have: ambient occlusion of the screen, decals, and fog, which lies along the ray and is its caller's. Nor does
 // it know a reflection probe's capture, in which the forward pass draws no light surfaces' emission and no highlights
@@ -146,10 +147,8 @@ HitSurface GetHitSurface(RayHit hit, float3 direction, RayCone cone)
 #ifdef ST_RAY_HIT_RIPPLES
 	if ((material.Flags & ST_MATERIAL_RIPPLES) != 0u)
 	{
-		// Many rays through a pixel average the waves they meet themselves: only what is far smaller than it is taken out.
-		static const float c_RippleFootprint = 0.25;
 		float hiddenSlopes;
-		surface.Normal = AddRipples(material, surface.Normal, surface.Position, footprintX * c_RippleFootprint, footprintY * c_RippleFootprint, hiddenSlopes);
+		surface.Normal = AddRipples(material, surface.Normal, surface.Position, footprintX * ST_RAY_HIT_RIPPLES, footprintY * ST_RAY_HIT_RIPPLES, hiddenSlopes);
 		surface.Roughness = AddHiddenSlopes(surface.Roughness, hiddenSlopes);
 		surface.HiddenSlopes = hiddenSlopes;
 	}

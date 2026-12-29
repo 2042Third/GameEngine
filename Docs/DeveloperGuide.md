@@ -11482,7 +11482,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     that nothing shows.
   - **What a hit shows** is `ShadeHit`'s ("Light at a hit"): the sun and its shadow, up to four lamps each with its
     shadow (`c_TracedReflectionLamps`), rect lights, emission, and the light around it, from global illumination's field in
-    frames that join it (`TracedReflectionsField.comp`).
+    frames that join it (`TracedReflectionsField.comp`), and the ripples of water, filtered over the ray's footprint (`ST_RAY_HIT_RIPPLES`).
     It is as bright as the camera sees the same place: where a room's reflections are too dark, its drawn walls are, and the light to look
     for is the diffuse one's ("How close it comes").
   - **The air along the rays** (`Effects/ReflectionAir.comp`, `SceneRenderer::AddReflectionAir`): in frames with haze or height fog a pass
@@ -11568,12 +11568,12 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     structures fail in the very frame that counts on them, that frame shows the probes and the sky, says it waits, and the
     next ones draw the stand-in until a new attempt succeeds.
   - **What is not there yet:** particles, what decals paint on the hit (a stain on a wall is missing from the puddle below it, where
-    screen-space reflections show it), the ripples of water a ray meets, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
+    screen-space reflections show it), what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
     meet"), and reflections in reflections: a mirror seen in a mirror shows the probes and the sky. Characters and foliage are
     there, in their pose.
   - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
     the direct view of the same place (in a room also with global illumination), and against the path tracer rough floors,
-    curved metal, fog and haze with rooms in and out of view, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform,
+    curved metal, fog and haze with rooms in and out of view, rippling water in a mirror, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform,
     ramps, bumps and ripples, a wall's foot, a corner and views with enough rows for fewer rays (1,024 at roughness 0.25,
     1,600); the fade, lamps, a tube and the sun's glint without flakes, still and strafing, at 160 and 1,600 rows, and
     with how much of their light is kept; a puddle that leaves no copies; a view without perspective; and the way without
@@ -12078,8 +12078,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
 - **Time is the scene's** (`Scene::GetTime`): the edited scene, a paused game and tests hold it still, and frames of a paused game are equal.
 - **One normal for everything:** `GetShadingNormal` (`Include/MaterialTextures.slang`) adds the waves after the normal map, so the
   prepass's surface target (planar and screen-space reflections, ambient occlusion) and the forward pass's light bend alike; the path tracer adds the same
-  (`ST_RAY_HIT_RIPPLES`), and starts its picture again as they move. The rays of GI and of traced
-  reflections meet water as if it were flat.
+  (`ST_RAY_HIT_RIPPLES`: the share of a ray's footprint that hides waves), and starts its picture again as they move. Traced reflections show
+  them on the water a ray meets. The rays of GI meet water as if it were flat.
 - **What a pixel cannot show becomes roughness.** Each wave is filtered by a Gaussian half a pixel wide over the pixel's footprint, and the
   slopes that takes away widen the specular lobe (`AddHiddenSlopes`): a lake far away is a broad glitter path, neither a mirror nor sparkling
   noise. Slopes are spread as Gauss spread them, without GGX's long tails, so the sun's highlight takes the hidden slopes' share of its width from Beckmann's

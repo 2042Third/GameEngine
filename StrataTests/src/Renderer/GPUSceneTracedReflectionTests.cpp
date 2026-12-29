@@ -1805,6 +1805,81 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Water seen in a mirror ripples as the path tracer shows it, and still water lies still there")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		// The sky is bright overhead and dark at the horizon: a wave shows by what its slope reflects.
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		for (auto [entity, sky] : scene.Contents.GetRegistry().view<SkyLightComponent>().each())
+			sky.EnvironmentMap = assets.Add(CreateEnvironmentTexture(glm::vec3(4.0f), glm::vec3(0.1f)), "Gradient");
+		Entity mirror = scene.AddBox(assets, scene.Mirror, glm::vec3(0.0f, 2.0f, -3.0f), glm::vec3(6.0f, 4.0f, 0.1f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 1.0f), glm::vec3(0.0f, 1.0f, -3.0f));
+		for (const float ripples : { 0.0f, 0.4f })
+		{
+			CAPTURE(ripples);
+			MaterialProperties water;
+			water.BaseColor = glm::vec4(0.02f, 0.03f, 0.03f, 1.0f);
+			water.Metallic = 0.0f;
+			water.Roughness = 0.05f;
+			water.Ripples = ripples;
+			water.RippleSize = 2.0f;
+			scene.Floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(water);
+			scene.Floor.MarkModified<MeshRendererComponent>();
+			SceneRenderer renderer(ReflectionSpecification("Water", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(256));
+			// Along the mirror's rows, whose water is equally far away: how the light varies about the row's mean, in both pictures.
+			double together = 0.0;
+			glm::dvec2 squares(0.0);
+			glm::dvec2 light(0.0);
+			uint32_t pixels = 0;
+			for (uint32_t y = 0; y < c_ViewSize; y++)
+			{
+				std::vector<glm::dvec2> row;
+				glm::dvec2 mean(0.0);
+				for (uint32_t x = 0; x < c_ViewSize; x++)
+				{
+					const PixelRay ray = GetPixelRay(camera, glm::vec2(x, y) + 0.5f, glm::vec2(c_ViewSize));
+					const glm::vec3 place = ray.Origin + ray.Direction * ((-2.95f - ray.Origin.z) / ray.Direction.z);
+					const float below = place.y / std::max(-ray.Direction.y, 1.0e-6f); // How far the mirrored ray goes to the water
+					if (ids[static_cast<size_t>(y) * c_ViewSize + x] != GetID(mirror) || below > 8.0f)
+						continue;
+					row.push_back(glm::dvec2(GetLuminance(picture, x, y), GetLuminance(reference, x, y)));
+					mean += row.back();
+				}
+				mean /= std::max(static_cast<double>(row.size()), 1.0);
+				for (const glm::dvec2& value : row)
+				{
+					together += (value.x - mean.x) * (value.y - mean.y);
+					squares += (value - mean) * (value - mean);
+					light += value;
+				}
+				pixels += static_cast<uint32_t>(row.size());
+			}
+			REQUIRE(pixels > 2000);
+			const glm::dvec2 varies = glm::sqrt(squares / static_cast<double>(pixels)) * static_cast<double>(pixels) / light;
+			const double alike = together / std::max(std::sqrt(squares.x * squares.y), 1.0e-12);
+			MESSAGE(fmt::format("Ripples {}: over {} pixels the water's light varies by {:.3f} of it (traced {:.3f}), alike by {:.3f}; {:.3f} times the light", ripples, pixels, varies.x,
+				varies.y, alike, light.x / light.y));
+			CHECK(light.x / light.y == doctest::Approx(1.0).epsilon(ripples > 0.0f ? 0.15 : 0.05));
+			if (ripples > 0.0f)
+			{
+				CHECK(varies.y > 0.1);
+				CHECK(varies.x / varies.y == doctest::Approx(1.0).epsilon(0.2));
+				CHECK(alike > 0.8);
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A copy of the scene goes on tracing, another scene waits for its own structures")
 	{
 		GPUContext gpu;
