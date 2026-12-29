@@ -9091,9 +9091,10 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and two coarser levels of it in
   one dispatch (0.03 ms at 3840x2160, 0.01 at 1920x1080), and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`)
   reads the level whose texel is at most `AmbientOcclusionSamples::DepthTexelFraction`, 1/32 (Medium: 1/48), of the sample's
-  distance: level 1 from 64 pixels, 2 from 128, so the first half of the steps reads the full depth. At High and Ultra a texel averages what lies near the farthest of the 2x2
-  below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any slant, an edge's texel
-  belongs to the surface behind, and one over background is background. The samples are the same, never fewer.
+  distance: level 1 from 64 pixels, 2 from 128, so the first half of the steps reads the full depth. At High and Ultra a
+  texel averages what lies near the farthest of the 2x2 below it, in device depth, which is linear across the screen: flat
+  ground stays exactly flat at any slant, an edge's texel belongs to the surface behind, and one over background is
+  background. The samples are the same, never fewer.
   - **Cost:** `GPU.AO` over the First Person sample's demo at 3840x2160 falls from 1.23-1.32 to 0.84-0.96 ms at High and
     from 1.90-2.05 to 1.36-1.59 at Ultra, at High from 0.70 to 0.54 at 1440 rows and from 0.34 to 0.30 at 1080, and in the
     Open World from 0.62 to 0.57 at 2160 rows and from 0.14 to 0.13 at 1080 (RTX 5090, driver 621.01, processes interleaved,
@@ -9103,37 +9104,42 @@ lights, Post Process and the sky), and never a resolution below the output's.
     never made that swap, and the same demo cost 1.18 ms.
   - **Picture:** the occlusion stays within 0.0013 RMS of the full depth's, a sixth or less of what High and Ultra themselves
     miss against 16 x 48 samples. In grass it is 0.01, and one-sided: a blade thinner than a texel partly drops out of the far
-    samples, which leaves the grass 0.002 to 0.003 lighter, never darker.
+    samples, which leaves the grass 0.002 to 0.003 lighter, never darker. Medium's levels do not average, and lose no blade.
   - **The fraction is a measured limit.** In motion without anti-aliasing thin things' occlusion flickers more with coarser
     texels. In the worst 32-pixel blocks of the yard's strafe at 3840x2160 (`Tests::YardStrafe`: a crate behind a lamp post)
     the full depth measures 0.55% at High and 0.43% at Ultra, 1/32 0.63 and 0.58, 1/26 0.72 and 0.67, 1/20 0.86 and 0.91, and
     1/10 1.83 and 1.89; a close view of the fence 0.25% at High and 0.28 with 1/32; per pixel 1/32 adds at most 2%. In the
     displayed image the yard's worst blocks go from 1.06 to 1.11% without anti-aliasing and from 1.09 to 1.14% with TAA. 1/20
     would save another ninth to sixth. `GPU.SceneRenderer.AmbientOcclusion` holds the yard, the fence and thin poles to this
-    at both qualities (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra), and
+    at every quality with levels (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra,
+    1.00 and 1.03 at Medium), and
     `PerfGPU.Samples.FirstPersonHigh*.AOMedianMs` holds the time.
   - **Memory:** the levels (R32F, the viewport rounded up to 16 pixels) are made by the first frame that needs them (a view of
-    at least 523 rows, below which no sample lies 64 pixels away, and at Medium 1440: `AmbientOcclusionSamples::ReadsDepthLevels`) and released by
-    `SetQuality` and a resize. When they cannot be made the frame counts as degraded, says so once and reads the full depth, as
-    `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does (tests, and `viewport.capture`'s renderer switch of
-    that name); `RefuseAmbientOcclusionDepthLevels` refuses them for tests.
-  - **Medium reads them too** since 2026-12-29, in its own way: cache misses were half of its time, though it takes fewer samples (with
-    every sample pulled in to a few pixels the pass costs half). Its few samples weigh more, and the averaged levels left a few 8x8
-    blocks beside a room's vertical edges 1 to 2 codes lighter; begun far enough out to avoid that (level 1 at 144 pixels) they saved
-    nothing. So a texel of its levels is **the depth of the first pixel it covers** (`AmbientOcclusionSamples::AveragedLevels` false), and
-    the sample is rebuilt at that pixel: a sample of the full depth, up to 3 pixels beside its place. With level 1 from 96 pixels (1/48) no
-    block of a strafe through the samples changes by a code, and `GPU.AO` falls from 0.81 to 0.62 ms in the dearest views at 3840x2160. At 1080 rows they cost
-    0.01 ms more than they save, so Medium makes them from 1440 on. High and
-    Ultra keep the average, whose thin things are calmer in motion, and their picture. Low's 1 x 4 would gain 0.01 to 0.04 ms in most
-    views, too little for 42 MiB on the cards it is for: it reads the full depth.
-- **One sample function.** Every quality's samples go through `UpdateHorizon`, over the full depth or its levels, and it holds nothing a
-  sample does not need: the view position from the inverse projection's nonzero terms, one unsigned comparison for the viewport's bounds,
-  the level from the distance's exponent. The slice's integral is written with the horizons' own sines and cosines and the normal's,
-  `(sin^2(a) + sin^2(b)) cos(n) + ((a - sin(a) cos(a)) - (b - sin(b) cos(b))) sin(n)` over 2 for the horizons' angles `a` and `b`, the
-  same value as GTAO's arcs without their three sines and cosines and an arc cosine. `GPU.AO` at 3840x2160 over nine views of the First
-  Person kit, the Third-Person Adventure and the Showcase (RTX 5090, driver 621.01, standing and walking, the lowest of two or more processes): Medium 0.37-0.84 ms
-  before, 0.39-0.64 after (with its levels); High 0.58-0.96 before, 0.52-0.85 after; Ultra 0.87-1.60 before, 0.82-1.39 after. Tried and left out, as they gave nothing: levels of linear depth (they save a division a
-  sample), a level 0 that is not copied, and gathered loads in the denoiser, which takes 0.12 to 0.16 ms at every quality.
+    at least 523 rows, below which no sample lies 64 pixels away, and at Medium 1440:
+    `AmbientOcclusionSamples::ReadsDepthLevels`) and released by `SetQuality` and a resize. When they cannot be made the frame
+    counts as degraded, says so once and reads the full depth, as `SceneRendererSpecification::AmbientOcclusionDepthLevels`
+    false does (tests, and `viewport.capture`'s renderer switch of that name); `RefuseAmbientOcclusionDepthLevels` refuses
+    them for tests.
+  - **Medium reads them too** since 2026-12-29, in its own way: cache misses were half of its time, though it takes fewer
+    samples (with every sample pulled in to a few pixels the pass costs half). Its few samples weigh more, and the averaged
+    levels left a few 8x8 blocks beside a room's vertical edges 1 to 2 codes lighter; begun far enough out to avoid that (level
+    1 at 144 pixels) they saved nothing. So a texel of its levels is **the depth of the first pixel it covers**
+    (`AmbientOcclusionSamples::AveragedLevels` false), and the sample is rebuilt at that pixel: a sample of the full depth, up
+    to 3 pixels beside its place. With level 1 from 96 pixels (1/48) no block of a strafe through the samples changes by a code,
+    and `GPU.AO` falls from 0.81 to 0.62 ms in the dearest views at 3840x2160. At 1080 rows they cost 0.01 ms more than they
+    save, so Medium makes them from 1440 on. High and Ultra keep the average, whose thin things are calmer in motion, and their
+    picture. Low's 1 x 4 would gain 0.01 to 0.04 ms in most views, too little for 42 MiB on the cards it is for: it reads the
+    full depth.
+- **One sample function.** Every quality's samples go through `UpdateHorizon`, over the full depth or its levels, and it holds
+  nothing a sample does not need: the view position from the inverse projection's nonzero terms, one unsigned comparison for
+  the viewport's bounds, the level from the distance's exponent. The slice's integral is written with the horizons' own sines
+  and cosines and the normal's, `(sin^2(a) + sin^2(b)) cos(n) + ((a - sin(a) cos(a)) - (b - sin(b) cos(b))) sin(n)` over 2 for
+  the horizons' angles `a` and `b`, the same value as GTAO's arcs without their three sines and cosines and an arc cosine.
+  `GPU.AO` at 3840x2160 over nine views of the First Person kit, the Third-Person Adventure and the Showcase (RTX 5090, driver
+  621.01, standing and walking, the lowest of two or more processes): Medium 0.37-0.84 ms before, 0.39-0.64 after (with its
+  levels); High 0.58-0.96 before, 0.52-0.85 after; Ultra 0.87-1.60 before, 0.82-1.39 after. Tried and left out, as they gave
+  nothing: levels of linear depth (they save a division a sample), a level 0 that is not copied, and gathered loads in the
+  denoiser, which takes 0.12 to 0.16 ms at every quality.
 - **No history:** GTAO's slice rotation and step offset come from a fixed 4x4 pattern (the 4x4 ordered-dither order
   `IsLODFadeDrawn` uses, two orders of it), never from the frame, so every 4x4 block of pixels holds the 16 rotations once.
   `AODenoise` (16x16 groups over a 24x24 group-shared tile of occlusion, linear depth and normal) resolves the pattern with
