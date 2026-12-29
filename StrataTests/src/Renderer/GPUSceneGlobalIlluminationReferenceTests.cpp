@@ -227,10 +227,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		// Gate line 3's room (BuildThinWallRoom: 0.2 m walls, two voxels of level 0 and one of level 1), with every bounce at High:
 		// the west wall's sunlit outside from 8 m outside it, and the north wall's inside from 8 m away through the doorway (both in
 		// voxel level 1 there, where a 0.2 m wall is one voxel lit from both sides). The gate asks both within 1.5 times of the
-		// reference. 0.9.0's field reads the outside at 0.76 (median) and the inside at 2.25: the sunlit outside leaks through.
+		// reference. 0.9.0's field reads the outside at 0.76 (median) and the inside at 2.25: not a leak through the wall but the field's
+		// edge (below).
 		// The open ground beyond reads 1.00: the field's sky and the tracer's agree. The bounds hold those values.
 		constexpr float c_MinOutsideMedian = 0.68f;
-		// With rays 2.61: the leak is the gather's, which looks through the voxels with either tracer.
+		// With rays 2.61.
 		const float c_MaxInsideMedian = PerTracer(2.5f, 2.9f);
 		constexpr float c_OpenTolerance = 0.05f;
 		GPUContext gpu;
@@ -252,6 +253,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		const RatioStatistics outsideStatistics = GetRatioStatistics(MeasureRatios(outsideView, *tracer, outside, 4096, details, hidden));
 		const MeasuredView insideView = RenderFieldView(scene, MeasureCamera({ 0.0f, 1.5f, 4.0f }, { 0.0f, 1.5f, -4.0f }, 70.0f, c_MeasureSize));
 		const RatioStatistics insideStatistics = GetRatioStatistics(MeasureRatios(insideView, *tracer, inside, 4096, details, hidden));
+		// The same points from 6.4 m, where the field has its full weight (FieldFullExtent): 8 m away a quarter of their light is
+		// today's, the open sky's, which is all that c_MaxInsideMedian bounds. The field's own light there is 1.05 of the tracer's
+		// with rays; the march's 0.47.
+		const MeasuredView nearerView = RenderFieldView(scene, MeasureCamera({ 0.0f, 1.5f, 2.4f }, { 0.0f, 1.5f, -4.0f }, 70.0f, c_MeasureSize));
+		const RatioStatistics nearerStatistics = GetRatioStatistics(MeasureRatios(nearerView, *tracer, inside, 4096, details, hidden));
 		// Open ground 15 m from the room, where the sky and the sunlit ground beyond are the only indirect light: the field's sky
 		// against the tracer's.
 		std::vector<NamedPoint> open;
@@ -260,13 +266,16 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationReference")
 		const MeasuredView openView = RenderFieldView(scene, MeasureCamera({ -15.0f, 1.7f, 9.0f }, { -15.0f, 0.0f, 12.0f }, 70.0f, c_MeasureSize));
 		const RatioStatistics openStatistics = GetRatioStatistics(MeasureRatios(openView, *tracer, open, 8192, details, hidden));
 		text += FormatRatioStatistics("outside", outsideStatistics) + "\n" + FormatRatioStatistics("inside", insideStatistics) + "\n"
-			+ FormatRatioStatistics("open ground", openStatistics) + details;
+			+ FormatRatioStatistics("inside, nearer", nearerStatistics) + "\n" + FormatRatioStatistics("open ground", openStatistics) + details;
 		MESSAGE(text);
 		CHECK(outsideStatistics.Count >= outside.size() / 2);
 		CHECK(insideStatistics.Count >= inside.size() / 2);
 		CHECK(openStatistics.Count == open.size());
 		CHECK(outsideStatistics.Median >= c_MinOutsideMedian);
 		CHECK(insideStatistics.Median <= c_MaxInsideMedian);
+		CHECK(nearerStatistics.Count >= inside.size() / 2);
+		CHECK(nearerStatistics.Median >= PerTracer(0.42f, 0.9f));
+		CHECK(nearerStatistics.Median <= 1.1f);
 		CHECK(std::abs(openStatistics.Median - 1.0f) <= c_OpenTolerance);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
