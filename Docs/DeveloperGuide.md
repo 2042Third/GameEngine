@@ -10209,9 +10209,13 @@ probe-field levels and local lights follow.
     no longer waits its limit). One that fades leaves its range, and nothing is settled until it stands still.
   - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 2.1 ms at
     HighTraced in the sun room and the yard (marched 5.1 and 5.2), 3.6 to 3.9 at UltraTraced (7.5) and 0.38 at LowTraced (1.2); the sun room with
-    eight moving boxes, a character and three lamps 2.4. That is what lasts: for the first 7 to 12 s after a process begins to trace a
+    eight moving boxes, a character and three lamps 2.5. That is what lasts: for the first 7 to 12 s after a process begins to trace a
     level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
-    pipelines, it seems), so the perf cases wait until it has come to rest and say both. In the First Person kit and the Showcase
+    pipelines, it seems), so the perf cases wait until it has come to rest and say both. Some programs never leave the first state:
+    the same test executable, byte for byte, came to rest at 2.10 ms under one file name and at 3.06 (4.75 at UltraTraced, 0.67 at
+    LowTraced) under another, in turns and every time, and an older build was half stuck under that name too. So a traced budget that
+    fails by half in every scene is measured again under another name before the code is searched, and a player's card may stay at the
+    higher cost. In the First Person kit and the Showcase
     (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
     apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
     anew every frame), `GPU.RayCharacters` 0.03 a character that moves.

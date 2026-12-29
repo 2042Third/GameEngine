@@ -202,7 +202,8 @@ namespace
 	}
 
 	// Runs a traced level's frames until its stage's time has come to rest. On the reference machine it halves 9 to 12 s after a
-	// process begins to trace (the same picture at the same clocks: the driver's pipelines, it seems), for each level's pipelines
+	// process begins to trace (the same picture at the same clocks: the driver's pipelines, it seems; under some file names it never
+	// does: Docs/DeveloperGuide.md, "Global illumination": GI on rays, Cost), for each level's pipelines
 	// apart; what lasts is what is budgeted. At rest: c_LeastSeconds from the first frame on, and three measured blocks a second
 	// apart within c_Spread of each other. Returns the first block's milliseconds.
 	double RunUntilTracedStageRests(GPUContext& gpu, const std::string& key, const std::function<void()>& render)
