@@ -11477,7 +11477,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     small glossy plates, balls and tubes before a window by up to 14 (without rays 2). First Person stands as still as
     without rays, but for a glint a few pixels wide in a groove of a crate half a meter away at `TracedHigh`. In motion
     the light of windows boils a little where few rays meet them: patches of 8x8 pixels jump, at the 99th percentile over
-    a strafe of 1.5 m/s, by 5.5 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
+    a strafe of 1.5 m/s, by 5.2 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
     and a smoothly painted barrel's pixels range over 7 codes (2.6). Judge a change at the picture's real pre-exposure: a
     scene exposed for night (its pre-exposure near 1) hides what a sunny one's shows.
   - **While there are no rays** (the scene's structures or the pipelines are still being made, a card without ray tracing,
@@ -11501,13 +11501,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     reflections: a lived-in room of bumpy concrete, varnished crates, a painted barrel, a window and a bulb, and First
     Person's own crates (`Editor/GPUSampleReflectionTests.cpp`), which flickered where the made-up ones never did; a
     smoothly painted barrel and plain faces of six widths have limits of their own, the known ones above. The planes'
-    composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.17 ms, target
-    1.8), `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.05 ms, target 2) and
+    composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.21 ms, target
+    1.8), `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.09 ms, target 2) and
     `...Prepass4KStageGPU` (the depth prepass of a room of mapped materials under TAA, which reads their maps without its
     offset: 0.26 ms) are provisional.
   - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures take
     0.07 to 0.13 on top): at the Outpost's apron 1.86 / 1.00 / 0.64 (`TracedHigh` 2.00 / 1.06 / 0.67, screen-space 1.16 /
-    0.51 / 0.28), in First Person's room 1.53 / 0.84 / 0.54 (3.21 / 1.65 / 0.98, screen-space 0.76 / 0.34 / 0.20) and with
+    0.51 / 0.28), in First Person's room 1.55 / 0.85 / 0.55 (3.26 / 1.68 / 0.99, screen-space 0.76 / 0.34 / 0.20) and with
     global illumination, whose field every hit reads, 2.51 / 1.36 / 0.86 (5.48 / 2.79 / 1.65). The prepass takes 0.03 ms
     more in that room at 3840x2160 while rays are traced under TAA (`TemporalParams.w`). Under a planar reflection rays
     still go out for the surface beside it. What costs most is what a thread waits for: the fill's second dispatch took
