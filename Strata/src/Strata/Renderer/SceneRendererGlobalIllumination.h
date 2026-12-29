@@ -135,6 +135,7 @@ namespace Strata
 		struct Cascade
 		{
 			nvrhi::TextureHandle Validity;
+			nvrhi::TextureHandle Origins; // RGBA8, as Validity: where the finest cascade's rays start (ProbeOriginRays.comp; null without rays)
 			nvrhi::TextureHandle WeightsA;
 			nvrhi::TextureHandle WeightsB;
 			nvrhi::TextureHandle Atlas;
@@ -208,6 +209,7 @@ namespace Strata
 		// Frames since the history started again or the light last jumped (GlobalIllumination::LightJumped): while the bounces
 		// build up after either (GetSettleFrames), the history is at most c_GIHistoryJumpFrames long.
 		uint32_t ClimbFrames = 0;
+		uint32_t SteadyObjectFrames = 0; // Since a mover, a material, a character or a lamp last changed (c_GIHistorySteadyFrames)
 		glm::vec4 SolidAngleNorms { 0.0f };        // RenderData::GlobalIlluminationConstants::SolidAngleNorms
 		struct Pass
 		{
@@ -240,7 +242,12 @@ namespace Strata
 		{
 			return { &Inject, &Downsample, &Validity, &Weights, &March, &Reduce, &NearValidity, &NearWeights, &NearMarch, &NearReduce };
 		}
-		std::array<Pass*, 6> GetRayPasses() { return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights }; }
+		Pass TracedOrigins; // Where the finest cascade's rays start (GI/ProbeOriginRays.comp)
+		Pass NearTracedOrigins;
+		std::array<Pass*, 8> GetRayPasses()
+		{
+			return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights, &TracedOrigins, &NearTracedOrigins };
+		}
 		bool RaysBound = false;                      // The rays' pipelines and binding sets were made
 		bool RaysFailed = false;                     // They could not be (reported once): the march stands in
 		uint32_t RaysPause = 0;                      // The frames until they are tried again

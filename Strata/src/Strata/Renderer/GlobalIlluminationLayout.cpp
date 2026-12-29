@@ -20,7 +20,15 @@ namespace Strata
 		// Cornell box against its path-traced reference (High, every bounce; the points' mean |log2| of the ratio, the median ratio)
 		// and High's cost in the sun room at 3840 x 2160: the march's own 0.5, 2 and 8 m 0.353, 0.82 and 3.16 ms; 1, 4 and 16 m 0.217,
 		// 0.94 and 3.46 ms; 2, 8 and 32 m 0.240, 0.95 and 3.68 ms; 2, 4 and 8 m 0.231, 0.98 and 3.69 ms (the march 0.432 and 0.98).
-		constexpr float c_RayIntervalEnds[] = { 1.0f, 4.0f, 16.0f };
+		// 1, 4 and 16 m were the first choice by that box, which is even and lit by one large lamp. A small hut with the sun's patches on
+		// its floor told otherwise: a parent 2 m aside continues a child's ray from 4 m on and sees the patch elsewhere, or not at all,
+		// and squares of light of the parents' spacing lay on the walls. That hut's wall off its path-traced picture ("A smooth wall
+		// beside a sunlit doorway", mean |log2|; its blocks' steps): 0.145 and 0.0353 with 1, 4 and 16 m, 0.083 and 0.0306 with 1, 8 and
+		// 32 m, 0.077 and 0.0275 with 0.6, 10 and 40 m (kept). A second end between 6 and 9 m darkened the audit's rooms, whose openings
+		// lie that far (the ruin's walls 0.85 to 0.91 of the triangle tracer's; 0.93 with these, 0.95 with 11 or 12 m). With 1 m first
+		// the ground beside a character took too much of its color, and with 2 m the Cornell box's corners darkened to 0.32 of their
+		// neighbours (0.36 with these). 4, 16 and 64 m: smoother still, but 2.46 ms where 1, 8 and 32 m cost 2.12.
+		constexpr float c_RayIntervalEnds[] = { 0.6f, 10.0f, 40.0f };
 		constexpr float c_RayIntervalSpacing = 0.5f;
 
 		int64_t FloorDivide(int64_t value, int64_t divisor)
@@ -118,6 +126,8 @@ namespace Strata
 				memory.Field = probes * (c_FieldBytes + c_FieldBoundBytes);
 				memory.FieldDepth = probes * c_FieldDepthBytes;
 				memory.FieldIrradiance = probes * c_FieldIrradianceBytes;
+				if (Rays)
+					memory.Validity += probes * c_ValidityBytes; // Where the rays start
 				if (Rays && Bounces)
 					memory.Validity += probes * c_ValidityBytes; // The frame before's, for the light of the rays' hits
 				memory.FieldHistory = probes * (c_FieldHistoryBytes + (Bounces ? c_FrameFieldBytes : 0)) + (Bounces ? 0 : 8)
@@ -133,6 +143,8 @@ namespace Strata
 			memory.NearProbes += probes * (c_ValidityBytes + c_WeightBytes);
 			if (k == 0)
 				memory.NearProbes += probes * (c_FieldBytes + c_FieldDepthBytes + c_FieldIrradianceBytes + c_FieldHistoryBytes) + 8;
+			if (k == 0 && Rays)
+				memory.NearProbes += probes * c_ValidityBytes; // Where the rays start
 			if (k > 0 || Rays)
 				memory.NearProbes += probes * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis * c_RayBytes;
 		}
@@ -346,9 +358,9 @@ namespace Strata
 			return static_cast<float>(sum);
 		}
 
-		glm::mat3 GetFrameRotation(uint32_t frame)
+		glm::mat3 GetFrameRotation(uint32_t frame, uint32_t turns)
 		{
-			const uint32_t turn = frame % RenderData::c_GIHistoryTurns;
+			const uint32_t turn = turns > 0 ? frame % turns : 0;
 			if (turn == 0)
 				return glm::mat3(1.0f);
 			// The R-sequence in three dimensions: frac(0.5 + n / phi^k), phi the plastic number (the real root of x^4 = x + 1).
@@ -632,13 +644,17 @@ namespace Strata
 			return static_cast<uint32_t>(std::max(frames, 1.0)) + RenderData::c_GISettleMarginFrames;
 		}
 
-		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart)
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart, uint32_t turns)
 		{
 			if (stillFrames < cycleStart)
 				return -1.0f;
 			const uint32_t frame = stillFrames - cycleStart;
-			constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
-			return static_cast<float>(frame < c_Turns ? frame : c_Turns + frame % c_Turns);
+			return static_cast<float>(frame < turns ? frame : turns + frame % turns);
+		}
+
+		uint32_t GetRayBoost(float longest)
+		{
+			return longest < RenderData::c_GIRayBoostFrames ? RenderData::c_GIRayBoost : 1u;
 		}
 
 	}

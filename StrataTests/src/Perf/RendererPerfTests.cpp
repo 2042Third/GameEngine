@@ -1211,7 +1211,8 @@ TEST_SUITE("PerfGPU.Renderer")
 	{
 		// What lasts, once each level's stage has come to rest (RunUntilTracedStageRests). Measured on the reference machine,
 		// 2026-12-25, the medians of three runs: 1.99 ms in the sun room and 1.98 in the yard (3.51 to 3.56 in the first seconds),
-		// Ultra's 3.54, Low's 0.37.
+		// Ultra's 3.54, Low's 0.37. On 2026-12-28, with the rays' starts and longer intervals: 2.09, 2.11, 3.81 and 0.38 (the code
+		// before them the same day 2.07, 2.07, 3.85 and 0.40).
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomTraced", false, GlobalIlluminationLevel::HighTraced);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KYardTraced", true, GlobalIlluminationLevel::HighTraced);
 		MeasureGlobalIllumination4K("PerfGPU.Renderer.GlobalIllumination4KSunRoomUltraTraced", false, GlobalIlluminationLevel::UltraTraced);

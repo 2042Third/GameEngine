@@ -203,12 +203,12 @@ namespace Strata
 		// The same sum over the directions turned by a rotation (the field's history turns them every frame: GetFrameRotation).
 		float GetFaceCosineSum(uint32_t face, uint32_t a, const glm::mat3& rotation);
 		// The rotation the cascades' directions turn by in frame `frame` of the field's history. The rotations repeat every
-		// RenderData::c_GIHistoryTurns frames: turn 0 of each cycle is the identity (a fresh history's first frame is the field
+		// `turns` frames (RenderData::GetGIHistoryTurns): turn 0 of each cycle is the identity (a fresh history's first frame is the field
 		// without history), the others uniform rotations from the 3D R-sequence (Roberts' low discrepancy sequence of the plastic
 		// number) mapped by Shoemake's method, so frames that follow each other point their rays far apart and a cycle covers
 		// the rotations evenly; a still view's running means then average the same cycle over and over and come to rest. A
 		// function of the frame alone (computed in double): the same frames give the same rotations.
-		glm::mat3 GetFrameRotation(uint32_t frame);
+		glm::mat3 GetFrameRotation(uint32_t frame, uint32_t turns);
 
 		// The light a frame's field takes besides the voxels: the sun (FrameConstants::DirectionalLightDirection and Color), the
 		// ambient light, the environment (FrameConstants::EnvironmentParams: intensity, rotation in radians, its prefiltered
@@ -303,9 +303,12 @@ namespace Strata
 
 		// The frame's place in the field history's whole cycles of turns (u_GI.HistoryLimits.w, GI/FieldReduce.comp), the light's
 		// inputs having stood still for `stillFrames` frames and the cycles starting after `cycleStart` of them: -1 before, then
-		// the first cycle's frames as they are (0 to c_GIHistoryTurns - 1: its first frame is 0) and later ones c_GIHistoryTurns
+		// the first cycle's frames as they are (0 to `turns` - 1: its first frame is 0) and later ones `turns`
 		// plus the frame modulo the cycle, so the value stays small enough for a float to keep exactly however long the view stands.
-		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart);
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart, uint32_t turns);
+		// How many times as many sub-rays per axis a traced frame gives every probe whose histories keep at most `longest` frames
+		// (RenderData::c_GIRayBoost): what the frames do not average the rays must.
+		uint32_t GetRayBoost(float longest);
 	}
 
 }

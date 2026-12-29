@@ -241,7 +241,10 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 				CHECK(cascade.IntervalStart == marched.Cascades[k].IntervalStart);
 				CHECK(cascade.IntervalEnd == marched.Cascades[k].IntervalEnd);
 				CHECK(cascade.RayStart == (k == 0 ? 0.0f : traced.Cascades[k - 1].RayEnd));
-				CHECK(cascade.RayEnd == (k + 1 == traced.Cascades.size() ? std::numeric_limits<float>::infinity() : 2.0f * cascade.IntervalEnd));
+				if (k + 1 == traced.Cascades.size())
+					CHECK(cascade.RayEnd == std::numeric_limits<float>::infinity());
+				else
+					CHECK(cascade.RayEnd == doctest::Approx((k == 0 ? 1.2f : 5.0f) * cascade.IntervalEnd));
 			}
 			// The near cascades' rays end where the field's do, the last where the top cascade's start.
 			for (size_t k = 0; k < traced.NearProbes.Cascades.size(); k++)
@@ -257,10 +260,10 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		}
 		// High: cascade 0's 92,160 probes of 64 rays, 8 bytes each, and their validity of the frame before; Ultra: the 75,712 of the
 		// finest near cascade too; Low: 11,520 probes, their validity too, and the frame's faces, which Low's march keeps none of
-		// (48 bytes a probe instead of a texel).
-		CHECK(GetLayout(GlobalIlluminationLevel::HighTraced).GetMemoryBytes() == 244665968 + 47185920 + 368640);
-		CHECK(GetLayout(GlobalIlluminationLevel::UltraTraced).GetMemoryBytes() == 314751628 + 47185920 + 368640 + 38764544);
-		CHECK(GetLayout(GlobalIlluminationLevel::LowTraced).GetMemoryBytes() == 40563320 + 5898240 + 46080 + 552960 - 8);
+		// (48 bytes a probe instead of a texel). And where the rays of cascade 0 and of the finest near cascade start, 4 bytes a probe.
+		CHECK(GetLayout(GlobalIlluminationLevel::HighTraced).GetMemoryBytes() == 244665968 + 47185920 + 2 * 368640);
+		CHECK(GetLayout(GlobalIlluminationLevel::UltraTraced).GetMemoryBytes() == 314751628 + 47185920 + 2 * 368640 + 38764544 + 302848);
+		CHECK(GetLayout(GlobalIlluminationLevel::LowTraced).GetMemoryBytes() == 40563320 + 5898240 + 2 * 46080 + 552960 - 8);
 	}
 
 	TEST_CASE("Directions and solid angles")
@@ -367,51 +370,56 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 	TEST_CASE("The frame's rotation of the field's directions")
 	{
 		// The field's history turns the cascades' directions every frame (GlobalIllumination::GetFrameRotation) through a cycle of
-		// c_GIHistoryTurns rotations: the identity at its start (a fresh renderer's first frame is the field without history),
-		// proper rotations after it, the same for the same frame and for frames a cycle apart (a still view's means average the
-		// cycle over and over and come to rest), and the turns that follow each other within the cycle far apart, their axes
-		// spread over the sphere.
-		constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
-		CHECK(GlobalIllumination::GetFrameRotation(0) == glm::mat3(1.0f));
-		CHECK(GlobalIllumination::GetFrameRotation(c_Turns) == glm::mat3(1.0f));
-		const glm::vec3 probe = glm::normalize(glm::vec3(0.3f, 0.5f, 0.8f));
-		std::vector<glm::vec3> turned;
-		for (uint32_t frame = 0; frame < c_Turns; frame++)
+		// c_GIHistoryTurns rotations (c_GIHistoryRayTurns where rays are traced): the identity at its start (a fresh renderer's first
+		// frame is the field without history), proper rotations after it, the same for the same frame and for frames a cycle apart (a
+		// still view's means average the cycle over and over and come to rest), and the turns that follow each other within the cycle
+		// far apart, their axes spread over the sphere.
+		CHECK(RenderData::GetGIHistoryTurns(false) == RenderData::c_GIHistoryTurns);
+		CHECK(RenderData::GetGIHistoryTurns(true) == RenderData::c_GIHistoryRayTurns);
+		for (const uint32_t turns : { RenderData::c_GIHistoryTurns, RenderData::c_GIHistoryRayTurns })
 		{
-			CAPTURE(frame);
-			const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(frame);
-			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame));
-			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame + c_Turns));
-			CHECK(rotation == GlobalIllumination::GetFrameRotation(frame + 37 * c_Turns));
-			CHECK(glm::determinant(rotation) == doctest::Approx(1.0f).epsilon(1e-5));
-			const glm::mat3 product = glm::transpose(rotation) * rotation;
-			for (int column = 0; column < 3; column++)
+			CAPTURE(turns);
+			CHECK(GlobalIllumination::GetFrameRotation(0, turns) == glm::mat3(1.0f));
+			CHECK(GlobalIllumination::GetFrameRotation(turns, turns) == glm::mat3(1.0f));
+			const glm::vec3 probe = glm::normalize(glm::vec3(0.3f, 0.5f, 0.8f));
+			std::vector<glm::vec3> turned;
+			for (uint32_t frame = 0; frame < turns; frame++)
 			{
-				for (int row = 0; row < 3; row++)
-					CHECK(product[column][row] == doctest::Approx(column == row ? 1.0f : 0.0f).epsilon(1e-5));
+				CAPTURE(frame);
+				const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(frame, turns);
+				CHECK(rotation == GlobalIllumination::GetFrameRotation(frame, turns));
+				CHECK(rotation == GlobalIllumination::GetFrameRotation(frame + turns, turns));
+				CHECK(rotation == GlobalIllumination::GetFrameRotation(frame + 37 * turns, turns));
+				CHECK(glm::determinant(rotation) == doctest::Approx(1.0f).epsilon(1e-5));
+				const glm::mat3 product = glm::transpose(rotation) * rotation;
+				for (int column = 0; column < 3; column++)
+				{
+					for (int row = 0; row < 3; row++)
+						CHECK(product[column][row] == doctest::Approx(column == row ? 1.0f : 0.0f).epsilon(1e-5));
+				}
+				turned.push_back(rotation * probe);
 			}
-			turned.push_back(rotation * probe);
-		}
-		// Turns that follow each other are more than a radian apart (about three texels of cascade 0's 8 x 8 tile; from the cycle's
-		// last turn back to the identity, 0.83), and the cycle's turned directions cover both halves of every axis.
-		for (uint32_t frame = 1; frame < c_Turns; frame++)
-		{
-			CAPTURE(frame);
-			const glm::mat3 between = glm::transpose(GlobalIllumination::GetFrameRotation(frame)) * GlobalIllumination::GetFrameRotation(frame - 1);
-			const float cosine = (between[0][0] + between[1][1] + between[2][2] - 1.0f) * 0.5f;
-			CHECK(cosine < std::cos(1.0f));
-		}
-		for (int axis = 0; axis < 3; axis++)
-		{
-			CAPTURE(axis);
-			uint32_t positive = 0;
-			for (const glm::vec3& direction : turned)
-				positive += direction[axis] > 0.0f ? 1 : 0;
-			CHECK(positive > c_Turns / 4);
-			CHECK(positive < 3 * c_Turns / 4);
+			// Turns that follow each other are more than a radian apart (about three texels of cascade 0's 8 x 8 tile; from the cycle's
+			// last turn back to the identity, 0.83), and the cycle's turned directions cover both halves of every axis.
+			for (uint32_t frame = 1; frame < turns; frame++)
+			{
+				CAPTURE(frame);
+				const glm::mat3 between = glm::transpose(GlobalIllumination::GetFrameRotation(frame, turns)) * GlobalIllumination::GetFrameRotation(frame - 1, turns);
+				const float cosine = (between[0][0] + between[1][1] + between[2][2] - 1.0f) * 0.5f;
+				CHECK(cosine < std::cos(1.0f));
+			}
+			for (int axis = 0; axis < 3; axis++)
+			{
+				CAPTURE(axis);
+				uint32_t positive = 0;
+				for (const glm::vec3& direction : turned)
+					positive += direction[axis] > 0.0f ? 1 : 0;
+				CHECK(positive > turns / 4);
+				CHECK(positive < 3 * turns / 4);
+			}
 		}
 		// The faces' cosine sums under a rotation still read a uniform radiance exactly.
-		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(7);
+		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(7, RenderData::c_GIHistoryTurns);
 		for (uint32_t face = 0; face < 6; face++)
 		{
 			CAPTURE(face);
@@ -960,21 +968,43 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 
 	TEST_CASE("The field history's cycles start after the climb and keep their phase")
 	{
-		// -1 until the light has stood still for the start, then the first cycle's frames, then c_GIHistoryTurns plus the phase:
+		// -1 until the light has stood still for the start, then the first cycle's frames, then the cycle's turns plus the phase:
 		// a phase of 0 is a cycle's first frame, and only the very first cycle reads 0.
-		constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(0, 17) == -1.0f);
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(16, 17) == -1.0f);
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(17, 17) == 0.0f);
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + c_Turns - 1, 17) == static_cast<float>(c_Turns - 1));
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + c_Turns, 17) == static_cast<float>(c_Turns));
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + 3 * c_Turns + 5, 17) == static_cast<float>(c_Turns + 5));
-		CHECK(GlobalIllumination::GetHistoryCycleFrame(0, 0) == 0.0f);
-		// A view that stands for days: the value stays below twice the cycle, which a float keeps exactly.
-		const float late = GlobalIllumination::GetHistoryCycleFrame(std::numeric_limits<uint32_t>::max(), 17);
-		CHECK(late >= static_cast<float>(c_Turns));
-		CHECK(late < static_cast<float>(2 * c_Turns));
-		CHECK(static_cast<uint32_t>(late) % c_Turns == (std::numeric_limits<uint32_t>::max() - 17) % c_Turns);
+		for (const uint32_t turns : { RenderData::c_GIHistoryTurns, RenderData::c_GIHistoryRayTurns })
+		{
+			CAPTURE(turns);
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(0, 17, turns) == -1.0f);
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(16, 17, turns) == -1.0f);
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(17, 17, turns) == 0.0f);
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + turns - 1, 17, turns) == static_cast<float>(turns - 1));
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + turns, 17, turns) == static_cast<float>(turns));
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(17 + 3 * turns + 5, 17, turns) == static_cast<float>(turns + 5));
+			CHECK(GlobalIllumination::GetHistoryCycleFrame(0, 0, turns) == 0.0f);
+			// A view that stands for days: the value stays below twice the cycle, which a float keeps exactly.
+			const float late = GlobalIllumination::GetHistoryCycleFrame(std::numeric_limits<uint32_t>::max(), 17, turns);
+			CHECK(late >= static_cast<float>(turns));
+			CHECK(late < static_cast<float>(2 * turns));
+			CHECK(static_cast<uint32_t>(late) % turns == (std::numeric_limits<uint32_t>::max() - 17) % turns);
+		}
+	}
+
+	TEST_CASE("Short histories trace more rays")
+	{
+		// What the frames do not average the rays must (a cut's first frames, a sun that is dragged or a day that flies by); a still
+		// view and the day's own course keep the level's rays.
+		CHECK(GlobalIllumination::GetRayBoost(1.0f) == RenderData::c_GIRayBoost);
+		CHECK(GlobalIllumination::GetRayBoost(static_cast<float>(RenderData::c_GIHistoryJumpFrames)) == RenderData::c_GIRayBoost);
+		CHECK(GlobalIllumination::GetRayBoost(RenderData::c_GIRayBoostFrames) == 1);
+		CHECK(GlobalIllumination::GetRayBoost(static_cast<float>(RenderData::c_GIHistoryFrames)) == 1);
+		GlobalIllumination::LightInputs before;
+		before.SunDirection = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
+		// A day of 24 minutes at 60 frames a second: 360 degrees in 86400 frames.
+		GlobalIllumination::LightInputs after = before;
+		const float turn = glm::radians(360.0f / 86400.0f);
+		after.SunDirection = glm::vec4(std::sin(turn), -std::cos(turn), 0.0f, 0.0f);
+		const float change = GlobalIllumination::GetLightChange(before, after);
+		CHECK(change > 0.0f);
+		CHECK(GlobalIllumination::GetRayBoost(static_cast<float>(RenderData::c_GIHistoryJumpFrames) / change) == 1);
 	}
 
 	TEST_CASE("Bounces settle by the scene's brightest albedo")
@@ -989,7 +1019,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(GlobalIllumination::GetSettleFrames(186.0f / 255.0f) == 17);
 		CHECK(GlobalIllumination::GetSettleFrames(RenderData::c_GIMaxBounceAlbedo) == RenderData::c_GIMaxBounceSettleFrames);
 		CHECK(GlobalIllumination::GetSettleFrames(1.0f) == RenderData::c_GIMaxBounceSettleFrames);
-		CHECK(RenderData::c_GIMaxSettleFrames == RenderData::c_GIMaxBounceSettleFrames + RenderData::c_GIHistorySettleFrames);
+		CHECK(RenderData::c_GIMaxSettleFrames == RenderData::c_GIMaxBounceSettleFrames + RenderData::c_GIHistoryRaySettleFrames);
 		uint32_t previous = 0;
 		for (int step = 1; step <= 90; step++)
 		{

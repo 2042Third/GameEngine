@@ -18,6 +18,8 @@ namespace Strata::Tests
 		"RayTracing/PathTrace.comp", // SceneRenderOptions::PathTracing (GPU.SceneRenderer.PathTracing)
 		"GI/CascadeRays.comp", // Global illumination's traced levels (the GI suites with --gi-rays)
 		"GI/CascadeRaysNear.comp",
+		"GI/ProbeOriginRays.comp",
+		"GI/ProbeOriginRaysNear.comp",
 		"GI/ProbeWeightsNearRays.comp",
 		"GI/ProbeWeightsRays.comp",
 		"Effects/TracedReflections.comp", // Traced reflections (GPU.SceneRenderer.TracedReflections)

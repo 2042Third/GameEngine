@@ -1,6 +1,7 @@
 #include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/PathTracingTestUtils.h"
 #include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TriangleTracer.h"
@@ -370,8 +371,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		}
 		const float arrived = ReadMean(renderer, camera, c_PreExposure, points);
 		(void)RenderUntilSettled(renderer, scene.Contents, camera, options, RenderData::c_GIMaxSettleFrames);
-		// What the open ground reads without the limb (64 nits, 0.7% of the sunlit ground's own light, which the probes' harmonics
-		// turn upward) is not the limb's.
+		// What the open ground reads without the limb (77 nits, 0.8% of the sunlit ground's own light, which the probes' harmonics
+		// turn upward) is not the limb's. The limb hides a little of it, green and red alike, so its own green measures too low.
 		const glm::vec3 aloneColor = ReadMeanColor(renderer, camera, c_PreExposure, points);
 		const float alone = Luminance(aloneColor);
 		const float limbLight = lit - alone;
@@ -927,6 +928,100 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		MESSAGE("the floor beside the sun's patch: " << values[0] << " nits at Low, " << values[1] << " at LowTraced, " << expected << " by the triangle tracer");
 		CHECK(values[1] >= values[0]);
 		CHECK(values[1] == doctest::Approx(expected).epsilon(0.2));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A smooth wall beside a sunlit doorway has no squares of light")
+	{
+		// A plaster hut, 4 x 6 m and 2.6 m high inside, whose doorway and window let the sun onto its floor: its walls take their light from
+		// two small bright patches, and a probe hands its rays on to parents some meters aside, which see a patch elsewhere or not at
+		// all: squares of light of the parents' spacing lay on the wall. Measured are blocks of 16 x 16 pixels of the west wall, how far
+		// the field's ratio to the path-traced picture steps from a block to the next one and how far it lies from it, in stops:
+		// 0.0275 and 0.077 at High, 0.0257 and 0.067 at Ultra. With the rays' intervals ending at 1, 4 and 16 m (c_RayIntervalEnds)
+		// they were 0.0353 and 0.145, 0.0282 and 0.123.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_PreExposure = 1.0f / 1024.0f;
+		constexpr float c_Albedo = 0.58f;
+		constexpr uint32_t c_Block = 16;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		SetGlobalIllumination(scene, true);
+		const AssetHandle plaster = AddDiffuse(assets, glm::vec3(c_Albedo));
+		AddSlab(scene, AddDiffuse(assets, glm::vec3(0.35f)), { -30.0f, -0.4f, -30.0f }, { 30.0f, 0.0f, 30.0f });
+		AddSlab(scene, plaster, { -2.4f, 0.0f, -3.4f }, { -2.0f, 2.6f, 3.4f });  // West wall
+		AddSlab(scene, plaster, { -2.0f, 0.0f, -3.4f }, { 2.0f, 2.6f, -3.0f });  // North wall
+		AddSlab(scene, plaster, { -2.0f, 0.0f, 3.0f }, { -0.6f, 2.6f, 3.4f });   // South wall, west of the doorway
+		AddSlab(scene, plaster, { 0.4f, 0.0f, 3.0f }, { 2.0f, 2.6f, 3.4f });     // East of it
+		AddSlab(scene, plaster, { -0.6f, 2.1f, 3.0f }, { 0.4f, 2.6f, 3.4f });    // Over it
+		AddSlab(scene, plaster, { 2.0f, 0.0f, -3.4f }, { 2.4f, 2.6f, -1.5f });   // East wall, north of the window
+		AddSlab(scene, plaster, { 2.0f, 0.0f, -0.7f }, { 2.4f, 2.6f, 3.4f });    // South of it
+		AddSlab(scene, plaster, { 2.0f, 0.0f, -1.5f }, { 2.4f, 1.0f, -0.7f });   // Below it
+		AddSlab(scene, plaster, { 2.0f, 1.8f, -1.5f }, { 2.4f, 2.6f, -0.7f });   // Above it
+		AddSlab(scene, plaster, { -2.4f, 2.6f, -3.4f }, { 2.4f, 3.0f, 3.4f });   // Roof
+		AddSun(scene, glm::normalize(glm::vec3(-0.45f, -1.0f, -0.75f)), 100000.0f);
+		AddAuditSky(scene);
+		const SceneCamera camera = MeasureCamera(glm::vec3(1.7f, 1.4f, 0.4f), glm::vec3(-2.0f, 1.25f, 0.2f), 75.0f, c_ImageSize);
+
+		SceneRenderer tracer(ExactSpecification());
+		tracer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+		const std::vector<glm::vec3> reference = TracePicture(gpu, tracer, scene, camera, PathOptions(1024));
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::UltraTraced })
+		{
+			CAPTURE(RendererQuality::GlobalIlluminationLevelToString(level));
+			SceneRenderer renderer(RaySpecification(level));
+			renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+			const MeasuredView view = RenderMeasuredView(renderer, scene, camera, FieldOptions(c_PreExposure), RenderData::c_GIMaxSettleFrames + 4);
+			const glm::uvec2 blocks = c_ImageSize / c_Block;
+			std::vector<std::optional<float>> ratios(static_cast<size_t>(blocks.x) * blocks.y);
+			for (uint32_t index = 0; index < blocks.x * blocks.y; index++)
+			{
+				float field = 0.0f;
+				float traced = 0.0f;
+				bool onWall = true;
+				for (uint32_t pixel = 0; pixel < c_Block * c_Block && onWall; pixel++)
+				{
+					const uint32_t x = index % blocks.x * c_Block + pixel % c_Block;
+					const uint32_t y = index / blocks.x * c_Block + pixel / c_Block;
+					const std::optional<glm::vec3>& position = view.Positions[static_cast<size_t>(y) * c_ImageSize.x + x];
+					// A quarter of a meter short of the corners, whose shade is no square.
+					onWall = position && std::abs(position->x + 2.0f) < 0.01f && position->y > 0.25f && position->y < 2.35f && std::abs(position->z) < 2.75f;
+					field += Luminance(glm::vec3(ReadHalfTexel(view.Image, x, y))) / c_PreExposure;
+					traced += Luminance(reference[static_cast<size_t>(y) * c_ImageSize.x + x]) / c_Albedo;
+				}
+				if (onWall)
+					ratios[index] = std::log2(std::max(field, 1e-3f) / traced);
+			}
+			float steps = 0.0f;
+			float largest = 0.0f;
+			float distances = 0.0f;
+			uint32_t stepCount = 0;
+			uint32_t count = 0;
+			for (uint32_t index = 0; index < ratios.size(); index++)
+			{
+				if (!ratios[index])
+					continue;
+				count++;
+				distances += std::abs(*ratios[index]);
+				for (const uint32_t next : { index % blocks.x + 1 < blocks.x ? index + 1 : index, index + blocks.x < ratios.size() ? index + blocks.x : index })
+				{
+					if (next == index || !ratios[next])
+						continue;
+					const float step = std::abs(*ratios[next] - *ratios[index]);
+					steps += step;
+					largest = std::max(largest, step);
+					stepCount++;
+				}
+			}
+			REQUIRE(count > 150);
+			MESSAGE(std::string(RendererQuality::GlobalIlluminationLevelToString(level)) << ": " << count << " blocks, the mean step between two " << steps / static_cast<float>(stepCount)
+				<< " stops, the largest " << largest << "; " << distances / static_cast<float>(count) << " stops off the path tracer's light");
+			CHECK(steps / static_cast<float>(stepCount) <= (level == GlobalIlluminationLevel::HighTraced ? 0.031f : 0.027f));
+			CHECK(distances / static_cast<float>(count) <= (level == GlobalIlluminationLevel::HighTraced ? 0.09f : 0.078f));
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

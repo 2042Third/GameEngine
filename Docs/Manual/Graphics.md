@@ -118,9 +118,10 @@ what each one costs:
   against the scene itself, on graphics cards with ray tracing; on others they draw as Low, High and Ultra. Rooms come out
   brighter and closer to the truth, lamps and characters light what is around them, and the stage takes about 2 ms instead of 5 at High at
   3840 x 2160 (3.5 to 5.5 ms in the first ten seconds after the game starts, or the setting is chosen), and up to 0.3 ms more for the
-  scene's ray tracing structures. It takes about 45 MiB more per view, which the memory rows count on every card, and the
-  structures, which they do not count. While the sun turns or things move, their light is a little less steady than at the marched
-  levels, the ground deep under a low car looks too bright from close by, and smooth walls near openings may show square patches of light.
+  scene's ray tracing structures. It takes about 46 MiB more per view, which the memory rows count on every card, and the
+  structures, which they do not count. In the first moments after a cut, and while the sun is dragged or turns quickly, the stage takes
+  up to 4 ms, which keeps the light steady. The ground deep under a low car looks too bright from close by, light changes a little
+  less smoothly right beside things that move, and smooth walls near openings may show soft bands of light and shade.
 - **Effects density** is the share of particles fire, smoke, sparks and dust make over time: Low makes half of them,
   which halves the particle work where effects fill the screen (the `GPU.EffectsSimulate`, `GPU.Effects` and
   `GPU.EffectsDraw` stages), and thin smoke and fire look sparser. Bursts, such as an explosion's, keep their counts. It

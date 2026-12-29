@@ -250,7 +250,7 @@ namespace
 		{
 			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 64; frame++)
+			for (uint32_t frame = 0; frame < RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 64; frame++)
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 			CHECK(renderer->GetStats().GlobalIlluminationSettled);
 			ReadbackImage image;
@@ -1003,9 +1003,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		// point lies nearer that renderer's light than the old sun's did, where the old and the new differ by more than 10%.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		// The rays meet the sun's patch with a sharp edge, where the voxels blur it: a turn alone lies farther from the cycle's mean
-		// (0.69 of the way at the south wall's west point, the others under 0.5).
-		const float c_Nearer = PerTracer(0.5f, 0.78f);
+		// With rays too, whose every ray is four in these frames (GetRayBoost): 0.31 of the way at most (0.69 without).
+		constexpr float c_Nearer = 0.5f;
 		const SunRoomOptions first = DefaultRoom();
 		SunRoomOptions second = first;
 		second.SunDirection = SunRoomDirection(-40.0f, 60.0f);
@@ -1016,7 +1015,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		const std::vector<glm::vec3> after = moving.Measure(RoomCamera(), points, 1);
 		CHECK(moving.Renderer->GetStats().GIHistoryFrames == 7);
 		RoomRender settled(second, c_RoomSize, RoomSpecification());
-		const std::vector<glm::vec3> expected = settled.Measure(RoomCamera(), points, RenderData::c_GIMaxSettleFrames);
+		const std::vector<glm::vec3> expected = settled.Measure(RoomCamera(), points, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()));
 		uint32_t changed = 0;
 		for (size_t index = 0; index < points.size(); index++)
 		{
@@ -1629,7 +1628,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		};
 		const auto settle = [&](SceneRenderer& renderer, const SceneCamera& camera)
 		{
-			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 8 && (frame == 0 || !renderer.GetStats().GlobalIlluminationSettled); frame++)
+			for (uint32_t frame = 0; frame < RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 8 && (frame == 0 || !renderer.GetStats().GlobalIlluminationSettled); frame++)
 				REQUIRE(RenderGIFrame(renderer, scene, camera, GIViewOptions()));
 			REQUIRE(renderer.GetStats().GlobalIlluminationSettled);
 		};
@@ -1837,10 +1836,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 			MESSAGE(table);
 		};
 		// Few rays of a probe meet the patch: exact, it is as bright as the sun makes it and not blurred over voxels, so the first
-		// frames after a cut hold up to 2.4 times the reference (the march 0.60-0.88), and only a cycle of turns says what the probe
-		// sees.
-		check("the first frames", PerTracer(0.5f, 0.3f), PerTracer(1.5f, 2.7f));
-		for (uint32_t frame = 0; IsGIRaysRun() && frame < 2 * RenderData::c_GIHistoryTurns; frame++)
+		// frames after a cut hold up to 1.54 times the reference, whose four rays for one they are (GetRayBoost; 2.4 without; the march
+		// 0.60-0.88), and only a cycle of turns says what the probe sees.
+		check("the first frames", 0.5f, PerTracer(1.5f, 1.7f));
+		for (uint32_t frame = 0; IsGIRaysRun() && frame < 2 * RenderData::c_GIHistoryRayTurns; frame++)
 			render.Measure(camera, {});
 		if (IsGIRaysRun())
 			check("two cycles of turns later", 0.5f, 1.5f);
@@ -2093,7 +2092,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		{
 			const std::string levelName = level == GlobalIlluminationLevel::High ? "High, settled" : "Low, settled";
 			CAPTURE(levelName);
-			constexpr uint32_t c_SettledFrames = 2 * RenderData::c_GIHistoryTurns;
+			const uint32_t c_SettledFrames = 2 * RenderData::GetGIHistoryTurns(IsGIRaysRun());
 			SunRoomOptions open = DefaultRoom();
 			SunRoomOptions sealed = open;
 			sealed.SealWindow = true;
@@ -2135,7 +2134,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 			SceneRendererSpecification wallSpecification = RoomSpecification(level, 1.0f);
 			wallSpecification.GlobalIllumination.VoxelizeTrianglesOnCut = GlobalIlluminationSettings {}.VoxelizeTrianglesOnCut;
 			RoomRender sealedWallRender(sealed, c_RoomSize, wallSpecification);
-			const std::vector<glm::vec3> sealedWalls = sealedWallRender.Measure(RoomCamera(), walls, RenderData::c_GIMaxSettleFrames + c_SettledFrames);
+			const std::vector<glm::vec3> sealedWalls = sealedWallRender.Measure(RoomCamera(), walls, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + c_SettledFrames);
 			CollectReleases();
 			const float wallBound = level == GlobalIlluminationLevel::High ? c_SettledSealedBound : c_SealedLowWallBound;
 			std::string wallTable;
@@ -2467,9 +2466,9 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		}
 		MESSAGE("moving through the same place it adds " << movingTint << " (resting " << restingTint << "), at least " << leastTint << " in every frame");
 		CHECK(movingTint >= 0.75f * restingTint);
-		// The rays read the same moving (0.257) as resting without its voxels; at rest the whole voxels move the probes beside the box
-		// away from its face, and with exact hits they see less of it (0.114, the march's 0.227): the resting form is the wrong one.
-		CHECK(movingTint <= PerTracer(1.25f, 2.5f) * restingTint);
+		// With rays 0.264 moving and 0.288 resting: they start at the probes' own places, not where the resting box's voxels move
+		// the probes beside it (GI/ProbeOriginRays.comp; from there it tinted the ground by 0.094).
+		CHECK(movingTint <= 1.25f * restingTint);
 		CHECK(leastTint >= 0.5f * restingTint);
 		moving.Renderer.reset();
 		CollectReleases();
@@ -2824,14 +2823,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   to its end, both before the orphan rays).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		// With rays: 6.6% before the leading face. While it waits, the turns of the short histories beside it show the panel, which
-		// some rays meet and some do not, at full strength: 12.2%.
-		const float c_MoveSecond = PerTracer(0.064f, 0.075f);
+		// With rays: 3.6% before the leading face, and 4.5% while it waits: the turns of the short histories beside it show the panel,
+		// which some rays meet and some do not (23% where the box pushes the rays' starts and a probe forgot all it knew with each push).
+		constexpr float c_MoveSecond = 0.064f;
 		constexpr float c_ShadeLeast = 0.55f;
 		constexpr float c_RestingLeast = 0.5f;
 		constexpr float c_RestingMost = 2.0f;
 		constexpr float c_StoppedMost = 3.5f;
-		const float c_WaitStep = PerTracer(0.03f, 0.14f);
+		const float c_WaitStep = PerTracer(0.03f, 0.07f);
 		constexpr float c_HandoverStep = 0.32f;
 		constexpr float c_Excursion = 0.18f;
 		constexpr float c_Rested = 0.023f;
@@ -3809,7 +3808,7 @@ namespace
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, bounceGain));
 		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 		const SceneCamera camera = CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
-		outFrames = RenderUntilSettled(*renderer, scene, camera, GIViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
+		outFrames = RenderUntilSettled(*renderer, scene, camera, GIViewOptions(), RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
 		std::vector<glm::vec3> values = ReadPoints(*renderer, camera, GetCornellPoints());
 		renderer.reset();
@@ -3953,7 +3952,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				SceneRenderOptions options = GIViewOptions();
 				options.PreExposure = c_PreExposure;
 				// Settled, then on until each further bounce adds less than a thousandth of Le (rho^12).
-				const uint32_t settled = RenderUntilSettled(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+				const uint32_t settled = RenderUntilSettled(*renderer, scene, camera, options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 				for (uint32_t frame = settled; frame < 14; frame++)
 					REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
 				ReadbackImage image;
@@ -4027,7 +4026,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		const SceneCamera camera = MakeCamera(glm::vec3(0.0f, 1.5f, 1.6f), glm::vec3(0.0f, 1.5f, -2.0f), 75.0f, c_RoomSize);
 		const SceneRenderOptions options = GIViewOptions();
 		// Settled, then on until the bounces have brought the room near its series.
-		const uint32_t settled = RenderUntilSettled(*renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames + 4);
+		const uint32_t settled = RenderUntilSettled(*renderer, scene, camera, options, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		for (uint32_t frame = settled; frame < c_Frames; frame++)
 			REQUIRE(RenderGIFrame(*renderer, scene, camera, options));
 		std::vector<uint8_t> harmonics;
@@ -4147,7 +4146,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		std::vector<glm::vec3> measured;
 		{
 			RoomRender render(room, c_RoomSize, RoomSpecification(GlobalIlluminationLevel::High));
-			measured = render.Measure(RoomCamera(), walls, RenderData::c_GIMaxSettleFrames);
+			measured = render.Measure(RoomCamera(), walls, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()));
 		}
 		CollectReleases();
 		std::string table = "High, the high sun, one bounce, against the reference:";
@@ -4214,7 +4213,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 			uint32_t firstSettled = 0;
 			std::vector<float> residuals;
-			for (uint32_t frame = 1; frame <= RenderData::c_GIMaxSettleFrames + c_LaterFrames + 8 && residuals.size() < 8; frame++)
+			for (uint32_t frame = 1; frame <= RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + c_LaterFrames + 8 && residuals.size() < 8; frame++)
 			{
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 				if (renderer->GetStats().GlobalIlluminationSettled && firstSettled == 0)
@@ -4263,10 +4262,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				CAPTURE(ultra);
 				CAPTURE(degrees);
 				const float c_Largest = degrees < 0.1f ? 0.11f : 0.2f;
-				// With rays the patch's edge is sharp, and a turn differs more from the cycle's mean: 2.77% and 6.86% of mean, a
-				// largest step of 6.4% at 0.2 degrees.
-				const float c_Mean = degrees < 0.1f ? PerTracer(0.027f, 0.031f) : PerTracer(0.036f, 0.077f);
-				const float c_Step = degrees < 0.1f ? 0.04f : PerTracer(0.063f, 0.073f);
+				const float c_Mean = degrees < 0.1f ? 0.027f : 0.036f;
+				// With rays 0.20% and 1.70%: 1.84% and 3.53% of mean, 6.8% and 11.3% of the largest block. Two turns in a row that catch
+				// the patch's sharp edge took a probe's history for changed light and started it again, and a block stepped by 6.4%
+				// (c_GIHistorySteadyTests).
+				const float c_Step = degrees < 0.1f ? PerTracer(0.04f, 0.004f) : PerTracer(0.063f, 0.026f);
 				SceneTestAssets assets;
 				Scene scene;
 				BuildSunRoom(scene, assets, DefaultRoom());
@@ -4283,7 +4283,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				setSun(yaw);
 				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
 				renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-				for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+				for (uint32_t frame = 0; frame < RenderData::GetGIMaxSettleFrames(IsGIRaysRun()); frame++)
 					REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 				std::vector<float> previous;
 				float largestStep = 0.0f;
@@ -4333,11 +4333,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		REQUIRE(gpu.IsValid());
 		constexpr float c_Degrees = 1.0f;
 		constexpr uint32_t c_Frames = 24;
-		// With rays 77.1%, of the turn held: the patch's sharp edge crosses a block's few rays in a frame.
-		// With the hold left out 129%. The blocks' mean step tells them apart best: 2.56 and 2.57% marched (7.0 and 8.0% without the
-		// hold), 3.26 and 2.89% with rays (10.2 and 9.7%).
-		const float c_Step = PerTracer(0.5f, 0.87f);
-		const float c_MeanStep = PerTracer(0.03f, 0.037f);
+		// With rays 21.4% and 16.3%, the blocks' mean step 2.07 and 1.90%: every ray is four while the histories are this short
+		// (GetRayBoost; 77.1%, 3.26 and 2.89% without). The blocks' mean step tells a held turn from a free one best: 2.56 and 2.57%
+		// marched (7.0 and 8.0% without the hold; with rays, not boosted, 10.2 and 9.7%).
+		const float c_Step = PerTracer(0.5f, 0.33f);
+		constexpr float c_MeanStep = 0.03f;
 		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
 			const bool ultra = level == GlobalIlluminationLevel::Ultra;
@@ -4357,7 +4357,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			};
 			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(level, 1.0f));
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames; frame++)
+			for (uint32_t frame = 0; frame < RenderData::GetGIMaxSettleFrames(IsGIRaysRun()); frame++)
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 			const uint32_t settledTurn = renderer->GetStats().GITurn;
 			std::vector<float> previous;
@@ -4499,7 +4499,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
 			return renderer->GetStats();
 		};
-		for (uint32_t i = 0; i < RenderData::c_GIMaxSettleFrames; i++)
+		for (uint32_t i = 0; i < RenderData::GetGIMaxSettleFrames(IsGIRaysRun()); i++)
 			frame();
 		for (uint32_t i = 0; i < 4; i++)
 		{
@@ -4538,7 +4538,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		// cut"). Bounded at 1.5 times the measurements.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		constexpr uint32_t c_Frames = 60;
+		// Rays' history takes its longer cycle to settle.
+		const uint32_t c_Frames = 12 + RenderData::GetGIHistorySettleFrames(IsGIRaysRun());
 		constexpr float c_Dark = 0.00013f;
 		constexpr float c_Largest = 0.097f;
 		constexpr float c_Mean = 0.0089f;
@@ -4578,7 +4579,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), image));
 				return BlockMeans(image);
 			};
-			lit = render(RenderData::c_GIMaxSettleFrames);
+			lit = render(RenderData::GetGIMaxSettleFrames(IsGIRaysRun()));
 			setPanel(dark);
 			off = render(c_Frames);
 			setPanel(glowing);
@@ -4599,11 +4600,11 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 	TEST_CASE("Bounces settle after a cut")
 	{
 		// 6.4 with the field's history: a still camera's gi view from its first frame (a cut). The GI says it settled
-		// GISettleFrames + c_GIHistorySettleFrames frames after the cut (GlobalIllumination::GetSettleFrames of the scene's
+		// GISettleFrames + GetGIHistorySettleFrames frames after the cut (GlobalIllumination::GetSettleFrames of the scene's
 		// brightest albedo: the bounces' series, then the history taking in the settled light) and stays settled. The image has
 		// come to rest by then: the first frame K from which every 32 px block's mean changes by less than c_Change for four
 		// frames comes at least c_GISettleMarginFrames before it, and no frame after it changes a block by more than c_Change
-		// (the turns repeat every c_GIHistoryTurns frames, and the running means average them over and over). Over the
+		// (the turns repeat every GetGIHistoryTurns frames, and the running means average them over and over). Over the
 		// c_LaterFrames after it, what the image settled at stays within c_Largest (each block's mean) and c_Mean (the blocks'
 		// mean) of what it shows then. The sun room, the yard, the Cornell box and a closed box glowing at the albedo clamp (0.95,
 		// kept as 0.9: the slowest series, c_GIMaxSettleFrames), at High. c_Change is c_GISettleChange but in the Cornell box,
@@ -4615,10 +4616,10 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		REQUIRE(gpu.IsValid());
 		constexpr uint32_t c_LaterFrames = 64;
 		// The rays' hits take their bounce from one probe of the eight about them (Include/GIRays.slang), so what the glowing box, whose
-		// light is all bounces, settles at still moves with the turns: 0.26% a frame, 0.26% and 0.23% over 64.
-		const float c_Changes[4] = { RenderData::c_GISettleChange, RenderData::c_GISettleChange, 0.004f, PerTracer(RenderData::c_GISettleChange, 0.003f) };
-		const float c_Largests[4] = { 0.007f, 0.0017f, 0.035f, PerTracer(0.0014f, 0.003f) };
-		const float c_Means[4] = { 0.0014f, 0.0002f, 0.0036f, PerTracer(0.00025f, 0.0026f) };
+		// light is all bounces, settles at still moves a little: 0.05% a frame, 0.05% and 0.017% over 64 (0.26% each with 32 turns).
+		const float c_Changes[4] = { RenderData::c_GISettleChange, RenderData::c_GISettleChange, 0.004f, RenderData::c_GISettleChange };
+		const float c_Largests[4] = { 0.007f, 0.0017f, 0.035f, 0.0014f };
+		const float c_Means[4] = { 0.0014f, 0.0002f, 0.0036f, 0.00025f };
 		const float aspect = static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y);
 		for (uint32_t sceneIndex = 0; sceneIndex < 4; sceneIndex++)
 		{
@@ -4653,7 +4654,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			uint32_t firstSettled = 0;
 			uint32_t settleFrames = 0;
 			std::vector<std::vector<float>> means;
-			for (uint32_t frame = 1; frame <= RenderData::c_GIMaxSettleFrames + 8 + c_LaterFrames; frame++)
+			for (uint32_t frame = 1; frame <= RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 8 + c_LaterFrames; frame++)
 			{
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 				REQUIRE(renderer->GetStats().GlobalIllumination);
@@ -4699,7 +4700,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 				<< " (GISettleFrames " << settleFrames << "); the largest block change frame to frame after it " << 100.0f * largestAfter
 				<< "%; against " << c_LaterFrames << " frames later the largest block " << 100.0f * largest << "%, the mean " << 100.0f * mean
 				<< "%; the largest block change frame to frame: " << list);
-			CHECK(firstSettled == settleFrames + RenderData::c_GIHistorySettleFrames + 1);
+			CHECK(firstSettled == settleFrames + RenderData::GetGIHistorySettleFrames(IsGIRaysRun()) + 1);
 			CHECK(settledImage > 0);
 			CHECK(settledImage + RenderData::c_GISettleMarginFrames <= firstSettled);
 			CHECK(largestAfter < c_Change);
@@ -4708,7 +4709,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 			if (sceneIndex == 0)
 				CHECK(settleFrames + 4 <= c_BounceFrames);
 			if (sceneIndex == 3)
-				CHECK(settleFrames + RenderData::c_GIHistorySettleFrames == RenderData::c_GIMaxSettleFrames);
+				CHECK(settleFrames == RenderData::c_GIMaxBounceSettleFrames);
 			renderer.reset();
 			CollectReleases();
 		}
@@ -4737,7 +4738,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		std::vector<glm::vec3> moved;
 		{
 			RoomRender render(DefaultRoom(), c_FloorSize, RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
-			render.Measure(FloorCamera(before), points, RenderData::c_GIMaxSettleFrames);
+			render.Measure(FloorCamera(before), points, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()));
 			REQUIRE(render.Renderer->GetStats().GlobalIlluminationSettled);
 			moved = render.Measure(FloorCamera(after), points, 1);
 		}
@@ -4745,7 +4746,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 		std::vector<glm::vec3> settled;
 		{
 			RoomRender render(DefaultRoom(), c_FloorSize, RoomSpecification(GlobalIlluminationLevel::High, 1.0f));
-			settled = render.Measure(FloorCamera(after), points, RenderData::c_GIMaxSettleFrames + 1);
+			settled = render.Measure(FloorCamera(after), points, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 1);
 		}
 		CollectReleases();
 		std::string table = "the floor in the frame after a 2 m move against settled there (gi view, nits per albedo):";
@@ -4876,7 +4877,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationBounce")
 					BuildSunRoom(scene, assets, DefaultRoom());
 				Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(RoomSpecification(GlobalIlluminationLevel::High, pass == 0 ? 0.0f : 1.0f));
 				renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-				RenderUntilSettled(*renderer, scene, path(0), GIViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
+				RenderUntilSettled(*renderer, scene, path(0), GIViewOptions(), RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 				REQUIRE(renderer->GetStats().GlobalIlluminationSettled);
 				FlickerSequence sequence(3);
 				for (uint32_t frame = 0; frame < c_StrafeFrames; frame++)
@@ -4959,7 +4960,7 @@ namespace
 		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 		CornellView view;
 		view.Camera = camera ? *camera : CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
-		RenderUntilSettled(*renderer, scene, view.Camera, GIViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
+		RenderUntilSettled(*renderer, scene, view.Camera, GIViewOptions(), RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
 		REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), view.Image));
 		REQUIRE(view.Image.Format == nvrhi::Format::RGBA16_FLOAT);
@@ -5079,7 +5080,7 @@ namespace
 		specification.GlobalIllumination.NeverBlack = neverBlack;
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 		renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
-		RenderUntilSettled(*renderer, scene, camera, GIViewOptions(), RenderData::c_GIMaxSettleFrames + 4);
+		RenderUntilSettled(*renderer, scene, camera, GIViewOptions(), RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 4);
 		REQUIRE_FALSE(renderer->GetStats().GlobalIlluminationPending);
 		GapView view;
 		REQUIRE(Renderer::ReadTexture(renderer->GetHDRTexture(), view.Image));
@@ -5381,7 +5382,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationStitching")
 		// narrow crease, a few centimetres wide), the ceiling's junctions 2-3 cm from it (0.95-0.98), and the walls by the ceiling
 		// fall evenly over the whole 0.2 m toward it (0.862 at the back wall's 20 cm, the deepest), with no crease. The bound is
 		// about 0.9 of the deepest. Low is reported (0.36 by the ceiling, 1 cm from it).
-		// With rays 0.401 at High (the red wall by the ceiling, a few pixels: the crease's average holds the march's bound) and 0.274
+		// With rays 0.363 at High (the red wall by the ceiling, a few pixels: the crease's average holds the march's bound) and 0.274
 		// at Low, which bounces on (the green wall by the ceiling).
 		const float c_MinRatio = PerTracer(0.52f, 0.36f);
 		const float c_LowMinRatio = PerTracer(0.045f, 0.24f);
@@ -6446,8 +6447,6 @@ namespace
 		return nearView;
 	}
 
-	constexpr uint32_t c_NearFrames = RenderData::c_GIMaxSettleFrames + 8;
-
 	// The room camera moved up and toward the window (to -9, 2.2, -3.5) so that the sun room's walls, its ceiling and its window
 	// wall lie within the near probes' full weight, 1.6 m above the camera and 4.8 m across from the center of their reach
 	// (GlobalIlluminationLayout::NearProbes): from the room camera the window wall (5.5 m off) and the ceiling (1.5 m above it)
@@ -6472,8 +6471,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 		Scene scene;
 		BuildCornellBox(scene, assets);
 		const SceneCamera camera = CornellCamera(static_cast<float>(c_RoomSize.x) / static_cast<float>(c_RoomSize.y));
-		const NearView nearWith = RenderNearView(scene, camera, true, c_NearFrames);
-		const NearView nearWithout = RenderNearView(scene, camera, false, c_NearFrames);
+		const NearView nearWith = RenderNearView(scene, camera, true, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 8);
+		const NearView nearWithout = RenderNearView(scene, camera, false, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 8);
 		CHECK(nearWith.Used);
 		CHECK_FALSE(nearWithout.Used);
 		const CornellView& with = nearWith.View;
@@ -6545,7 +6544,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 			renderer->SetViewportSize(c_RoomSize.x, c_RoomSize.y);
 			uint32_t firstSettled = 0;
 			std::vector<float> residuals;
-			for (uint32_t frame = 1; frame <= RenderData::c_GIMaxSettleFrames + c_LaterFrames + 8 && residuals.size() < 8; frame++)
+			for (uint32_t frame = 1; frame <= RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + c_LaterFrames + 8 && residuals.size() < 8; frame++)
 			{
 				REQUIRE(RenderGIFrame(*renderer, scene, camera, GIViewOptions()));
 				if (renderer->GetStats().GlobalIlluminationSettled && firstSettled == 0)
@@ -6614,7 +6613,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 		{
 			const SceneRendererSpecification specification = RoomSpecification(NearLevel(nearProbes), 0.0f);
 			RoomRender render(room, c_RoomSize, specification);
-			measured[nearProbes ? 0 : 1] = render.Measure(NearRoomCamera(), points, c_NearFrames);
+			measured[nearProbes ? 0 : 1] = render.Measure(NearRoomCamera(), points, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 8);
 		}
 		CollectReleases();
 		std::array<double, 2> error = {};
@@ -6688,7 +6687,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationNear")
 		for (const bool nearProbes : { true, false })
 		{
 			CAPTURE(nearProbes);
-			const CornellView view = RenderNearView(scene, camera, nearProbes, c_NearFrames).View;
+			const CornellView view = RenderNearView(scene, camera, nearProbes, RenderData::GetGIMaxSettleFrames(IsGIRaysRun()) + 8).View;
 			for (const Junction& junction : junctions)
 			{
 				INFO(std::string(junction.Name));

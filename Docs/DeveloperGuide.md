@@ -9534,16 +9534,17 @@ probe-field levels and local lights follow.
   (`FieldRender`) start again from one bounce (`Bounce.x` 0). `SettleGlobalIllumination` (once the frame's sun and sky
   are known) keeps `GlobalIlluminationSettled` false until `GISettleFrames` frames after the last change of the light's
   inputs: voxel work, the sun, the sky (`AmbientColor`, `EnvironmentParams`, the cube), the field's place, or a restart,
-  and then until the field's history has taken in the settled light (`c_GIHistorySettleFrames`, History below).
+  and then until the field's history has taken in the settled light (`GetGIHistorySettleFrames`, History below).
   `GISettleFrames` is `GlobalIllumination::GetSettleFrames` of the brightest albedo channel voxelized since the clipmap
   started over (`VoxelClipmap::GetBounceAlbedo`, clamped as re-injection clamps it) times the gain: in a closed room the
   light k frames after a change is the series' first k terms, so the next frame adds r^k (1 - r) of it; the first k
   where that falls below `c_GISettleChange` (0.25%), plus `c_GISettleMarginFrames` (2). That gives 12 in the sun room
-  (plaster 0.58), 17 in the Cornell box (white 0.73) and 38 at the clamp (`c_GIMaxSettleFrames`, 86, adds the history's 48); the image's settling
+  (plaster 0.58), 17 in the Cornell box (white 0.73) and 38 at the clamp (`c_GIMaxSettleFrames`, 134, adds the history's 96 with traced
+  rays, 48 without); the image's settling
   frame K (the first from which every 32 px block of the gi view changes by less than 0.25% for four frames) measured 11
   in the sun room (flag at 13), 15 in the Cornell box (18), 3 in the yard (17, its plaster 0.70: outdoors little light
   comes back) and 27 in a closed box glowing at the clamp (39), before the history. Captures wait at most
-  `c_GIMaxSettleFrames + 16` frames for it (`ProjectThumbnail::c_MaxGIFrames`, 102), the project picture too: at most about
+  `c_GIMaxSettleFrames + 16` frames for it (`ProjectThumbnail::c_MaxGIFrames`, 150), the project picture too: at most about
   a second of GPU time for a 3840 x 2160 capture at High (9-10 ms a frame), 1.5 s at Ultra. Still frames
   are no longer identical to the bit (the history's rays turn every frame); the same frames are, in every run. Cost at 3840 x 2160 at High in the sun
   room, inside one binary (`PerfGPU.Renderer`'s "Global illumination's bounces' cost at 3840x2160": the gain 0 against
@@ -9603,7 +9604,7 @@ probe-field levels and local lights follow.
   `SettleGlobalIllumination`; the rule: Lighting, History). One set of ray directions leaves the field's error in fixed
   places: clouds on walls a probe spacing wide, which no filter of one frame removes. So every frame turns every cascade's
   rays by the frame's rotation (`GlobalIllumination::GetFrameRotation` of the history's frame count, never the clock: an
-  R3 sequence of rotations that repeats every `c_GIHistoryTurns` (32) frames, its turn 0 the identity;
+  R3 sequence of rotations that repeats every `GetGIHistoryTurns` frames (32 marched, 64 traced: GI on rays, below), its turn 0 the identity;
   `RotateFrameDirection`, the sky's lookup too). The probes stay where they are: moving the coarser cascades' lattices
   too (an experiment of the first round, removed) took light off surfaces their probes came near in some frames (the
   white furnace's sphere 0.958 of today's at its center, a glowing closed box 8-14% low), and Low's 1 m probes leaked
@@ -9619,7 +9620,7 @@ probe-field levels and local lights follow.
     least a unit in its last place toward the mean while it differs (`BlendDrawn`). The depth moments blend once.
     Re-injection reads the frame's faces alone (`FrameField`, kept only by layouts that bounce: `HistoryLimits.y`).
   - **Whole cycles once the light stands still** (wave 10, GI-4b). The rays' rotation steps with the turn, so a still view's
-    per-frame faces repeat every `c_GIHistoryTurns` frames, and a cycle's frames differ from each other by a fixed sampling
+    per-frame faces repeat every `GetGIHistoryTurns` frames, and a cycle's frames differ from each other by a fixed sampling
     pattern (up to 12% of a face in the sun room, measured with GI-2's merge: The bent merge, below). A running mean swings
     with the part of a cycle it holds, and it keeps the bounces' climb for hundreds of frames: the sun room's view still drifted 2.4% 64 frames
     after it said it was settled (bound 0.7%). So once the light's inputs have stood still for the climb and
@@ -9977,7 +9978,7 @@ probe-field levels and local lights follow.
   view is the same in every run, and a settled renderer's at its camera within bounds" (6.5% for a block, 0.4% for their
   mean: 3.8% and 0.09%) and "A still camera's field is the same in every run" (the faces, the harmonics and the depth
   moments of twelve frames of two renderers, to the byte); the field's history: `Renderer.GlobalIlluminationLayout`'s
-  "The frame's rotation of the field's directions" (a cycle of `c_GIHistoryTurns`), "The light jumps where it changes at
+  "The frame's rotation of the field's directions" (a cycle of `GetGIHistoryTurns`), "The light jumps where it changes at
   once" (`GetLightChange` in jumps, the environment's intensity against itself) and "The field's toroidal texels follow
   its world probes", and `GlobalIlluminationBounce`'s "The field's history takes the blotches away" (the walls' residual
   after a quadratic fit, over 8 frames, under bounds the unturned field fails), "A slowly turning sun's bounce follows
@@ -9994,7 +9995,7 @@ probe-field levels and local lights follow.
   2.8 times that light as the texel is read now and 22% under it as the coefficient); the sun
   room's points take at least their one-bounce light, the ceiling over the patch 10% more, and what the bounces add stays
   within the series' bound; settling after a cut, also at the albedo clamp, at least `c_GISettleMarginFrames` after the
-  image, the history's `c_GIHistorySettleFrames` after the bounces, no frame after it changing a block by more than
+  image, the history's `GetGIHistorySettleFrames` after the bounces, no frame after it changing a block by more than
   `c_GISettleChange` (0.4% in the Cornell box: 0.27%), and within 0.7% for a block and 0.14% for their mean of the image
   64 frames later (0.45% and 0.09% measured; the Cornell box 1.9% and 0.36%: 1.26% and 0.24%); a
   2 m move in one frame, whose next frame matches a renderer settled there; the same frames give the same image; a panel in the dark
@@ -10138,19 +10139,50 @@ probe-field levels and local lights follow.
     reach to the second bounce (the sun room's floor was black; 437 nits against the triangle tracer's 408, Low's 12). The back
     of a single-sided surface is dark. Skinned characters block and bounce (their posed triangles), and lamps light the bounce;
     the voxels hold neither.
-  - **Intervals:** cascades 0 to 3 trace from 0, 1, 4 and 16 m (`c_RayIntervalEnds` in `R/GlobalIlluminationLayout.cpp`,
+  - **Intervals:** cascades 0 to 3 trace from 0, 0.6, 10 and 40 m (`c_RayIntervalEnds` in `R/GlobalIlluminationLayout.cpp`,
     `ProbeCascadeLayout::RayStart` and `RayEnd`; the march's end at 0.5, 2 and 8). With exact hits the merge's parallax is what
-    is left of the error, and longer first rays shrink it. At 3840 x 2160 in the sun room, against the Cornell box's
-    path-traced median: ends of 0.5, 2, 8 cost 3.16 ms; 1, 3, 8 3.47; 1, 4, 16 3.5 (kept: median 0.94, mean |log2| 0.217 and
-    80.7% of points within 1.25 times, the march's 0.98, 0.432 and about 61%); 2, 8, 32 3.68.
+    is left of the error, and longer rays shrink it. In a small sunlit room it shows as squares of light half a meter to two
+    meters wide on smooth walls: a parent continues a child's ray from a place of its own and sees the sun's patch elsewhere, or
+    not at all. Measured in a plaster hut (its west wall's blocks: the mean |log2| off the path tracer and the mean step from
+    block to block), in the audit's ruin (its walls over the triangle tracer's, at least 0.9 wanted) and in the Cornell box (the
+    darkest of its far corners against its neighbours):
+
+    | The cascades' ends | Hut's wall | Steps | Ruin's walls | Cornell box's corners |
+    | --- | --- | --- | --- | --- |
+    | 1, 4, 16 m | 0.145 | 0.0353 | 0.94 | 0.40 |
+    | 1, 8, 32 m | 0.083 | 0.0306 | 0.89 | 0.39 |
+    | 0.6, 9, 36 m | 0.077 | 0.0278 | 0.85 | 0.36 |
+    | **0.6, 10, 40 m** | 0.077 | 0.0275 | 0.93 | 0.36 |
+    | 0.6, 12, 48 m | 0.074 | 0.0271 | 0.95 | 0.36 |
+    | 2, 8, 32 m | 0.075 | 0.0308 | 0.89 | 0.33 |
+
+    12 and 48 m were measured on these rooms alone. All of them cost the same within 0.15 ms, but 4, 16 and 64 m 0.4 ms more.
+    Lighting what a parent's ray meets before its interval (instead of leaving that place to its siblings, next) takes light
+    twice and darkened every room: the audit rooms' walls fell to 0.13 to 0.66 of the tracer's, the Cornell box's error rose
+    to 0.356.
     A ray that meets something before its interval starts takes no part (alpha below zero) and leaves its place to its siblings:
     lit there it would count twice, black it would darken corners. The parents' weights are traced too
     (`GI/ProbeWeightsRays.comp`: one ray between a probe and each parent).
-  - **What still marches through the voxels:** the gather's and the field's visibility, and the probes' moves. So the thin-wall
-    room's inside still takes light through its walls (2.61 times the tracer's), and what a resting box's fat voxels do
-    to the probes beside it stays. Only where a drawn point lies in a gap its voxels close does the gather ask the probes' depth
-    moments, which hold what the rays met (`GatherProbesByRays` in `Include/GIFieldGrid.slang`; `GIFieldConstants::FieldCenter.w` says
-    that they do): the floor beside the Cornell box's sphere had a row of black teeth on it, and has faint edges now, with no black
+  - **Where the rays start** (`GI/ProbeOriginRays.comp`): the probes' validity and moves are the voxels', which the gather looks
+    for them through, but a voxel is a wall where the surface is a face. A probe beside a box that rests was moved up to a quarter
+    of a meter off it, and what it saw with exact hits from there was not the box's light any more: before a red box the ground's
+    tint fell from 0.257 to 0.114 as the box came to rest (the triangle tracer: 0.56). So the rays of a moved probe start at its own
+    place, 0.1 spacings off the triangles about it (`Cascade::Origins`, laid out as the validity): fourteen short rays look for them.
+    The box tints the ground by 0.288 at rest now and by 0.264 as it moves.
+    - A place just inside a solid is left through the surface nearest to it, on the side the voxels chose; one deeper in, or one
+      from which every ray meets nothing, starts where the voxels put it.
+    - Where surfaces face each other across the place the voxels' move is kept: from the middle of the gap under a sphere the floor
+      darkened to 0.48 of the floor beside it, for 0.58.
+    - A start that moves by more than `c_GIHistoryMove` keeps `c_GIHistoryMoverFrames` frames of the probe's history (the march
+      starts again): a box pushes the starts beside it a little every frame, and a history that began anew each time showed single
+      turns (23% in a frame beside a box that stood; 4.5% now).
+    - It costs 0.01 to 0.04 ms and 0.35 MiB. Not kept: 0.2 spacings (the ground beside a moving prop kept 0.74 of its shade, for
+      0.85), and the probe itself at its own place, for the gather too. It then stands in voxels, which hide it: the Cornell box's
+      error rose to 0.291 and Low's far corners went black; looked at by the rays' depth moments instead, the light moved with the
+      turns (a slow sun left blocks 26% off for 8).
+  - **What still marches through the voxels:** the gather's and the field's visibility. Only where a drawn point lies in a gap its
+    voxels close does the gather ask the probes' depth moments, which hold what the rays met (`GatherProbesByRays` in
+    `Include/GIFieldGrid.slang`; `GIFieldConstants::FieldCenter.w` says that they do): the floor beside the Cornell box's sphere had a row of black teeth on it, and has faint edges now, with no black
     pixel left at the box's contacts without the never-black floor either. It costs every gather shader about 0.05 ms at 3840 x 2160.
   - **Lamps and characters** leave no voxel change, so `FollowGlobalIlluminationRayLight` watches the lights' change log and the
     characters' palettes and transforms (a palette is relative to its entity: one moved in its pose keeps it) and gives the history a
@@ -10161,15 +10193,26 @@ probe-field levels and local lights follow.
     comes at full strength): a flame that flickers by 15% leaves a sunlit room steady (the blocks' second difference 0.28%, 6.2% with
     a mover's histories), and a lamp that fades by a hundredth a frame is at most 7% of its light behind. While a lamp changes by a
     hundredth or more the light is not settled: a capture beside a flickering lamp waits its limit and says so.
-  - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 2.0 ms at
-    HighTraced in the sun room and the yard (marched 5.1 and 5.2), 3.5 at UltraTraced (7.5) and 0.37 at LowTraced (1.2); the sun room with
+  - **Steady light:** exact hits have sharp edges, and a small patch of sun is met or missed by one of a probe's 64 rays.
+    - The traced probes' cycle holds `c_GIHistoryRayTurns` (64) turns, so a still view says that it settled 48 frames later (32 for
+      the turns, 16 more before the first cycle, whose bounces read the field as it stands then).
+    - While histories are under 32 frames (`GetRayBoost`: the first frames after a cut or a jump, a sun that is dragged or turns by
+      more than 0.035 degrees a frame) every ray is four: the stage takes 3.6 to 3.8 ms then. `SceneRendererStats::GIRayBoost`
+      tells it.
+    - While nothing but the sun and the sky has changed for `c_GIHistorySteadyFrames`, the tests that throw a probe's history away
+      (History, above) are four times as far (`c_GIHistorySteadyTests`): two turns in a row that catch the sun's patch looked like
+      light that had changed, the history started over, and a single block of the wall jumped by up to 6.4% (now 1.7%).
+    - Once a probe holds a whole cycle its depth moments stand still with its light: they went on taking each turn's, and the
+      settled yard drifted by 0.22% as the gather's visibility moved (now under 0.01%).
+  - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 2.1 ms at
+    HighTraced in the sun room and the yard (marched 5.1 and 5.2), 3.6 to 3.9 at UltraTraced (7.5) and 0.38 at LowTraced (1.2); the sun room with
     eight moving boxes, a character and three lamps 2.4. That is what lasts: for the first 7 to 12 s after a process begins to trace a
     level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
     pipelines, it seems), so the perf cases wait until it has come to rest and say both. In the First Person kit and the Showcase
     (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
     apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
     anew every frame), `GPU.RayCharacters` 0.03 a character that moves.
-    Memory: 45.4 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
+    Memory: 45.7 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
     shader for both was not tried), and the copy of the frame before's validity; 6.2 MiB at LowTraced; the scene's structures besides.
   - **Half the probes a frame** (measured in a process's first seconds, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
     High (3.55 to 2.76 ms in the sun room, 3.77 to 2.87 in the yard) and 1.35 off Ultra, and lags where the owner would see it: a slowly turning sun's
@@ -10183,19 +10226,15 @@ probe-field levels and local lights follow.
     `GPU.SceneRenderer.GlobalIlluminationRays` holds what only rays give (lamps, characters, waits and failures, the twin on other
     cards). Where exact hits behave otherwise, better or worse, a case states both limits, `PerTracer(march, rays)`, with the reason
     and the measured value beside it: never loosen the march's for the rays.
-  - **What the traced levels still miss** of the march's limits, for which the default waits (rays against the limit): a slowly
-    turning sun (mean 2.8 and 6.9% behind at 0.05 and 0.2 degrees a frame against 2.7 and 3.6, a block's largest step at Ultra 6.4%
-    against 6.3: a patch with a sharp edge crosses a probe's few rays at once, where voxels blur it; now and then one probe's
-    history starts over and a block steps by more), a dragged sun (a block steps by 77% against 50; 129% without the turn held), the
-    sun moved at once (0.69 of the way off in its frame against 0.5), the first frames after a cut (probes that see a sun's patch by few
-    rays hold up to 2.4 times its light against 1.5), a moving prop (tints 2.25 times as strongly as at rest against 1.25, the resting one too faintly; 4.8% a
-    frame as it stops against 3.5; in the closed room 12% while it waits against 3), the glowing box's settled light (0.26% a frame
-    against 0.14), the thin-wall room (2.61 times the tracer's against 2.5), the Cornell box's far corners at High (0.40 of their
-    neighbours against 0.52), the ground deep under a car from 4 m (4.4 and 3.4 times the tracer's against 1.25; from 6 m it keeps 0.17
-    and 0.30 of that against 0.5) and its change as the camera walks up (6.2 and 3.1 against 1.7 and 1.25). UltraTraced's near probes
-    gain little over HighTraced (0.97 of its blotches, 0.82 of its corners' error; the march 0.8 and 0.55). To look at with them: square
-    light and dark patches with straight edges on smooth walls near openings (the hut of the Showcase, the Cornell box's tall box), half a
-    meter wide: the probes' spacing, which UltraTraced does not show.
+  - **What the traced levels still miss** of the march's limits (rays against the limit): a moving prop that nears a point (4.8% a
+    frame against 3.5) and a box that waits in a closed room (4.5% a frame against 3); single probes in the first frames after a
+    cut (1.54 times the light of a sun's patch against 1.5); the Cornell box's far corners at High (0.36 of their neighbours, a few
+    pixels under the ceiling, against 0.52); the ground deep under a car from 4 m (4.5 and 3.4 times the tracer's against 1.25: the
+    probes in the gap see the sunlit ground outside just under their horizon; from 6 m it keeps 0.17 and 0.29 of that against 0.5)
+    and its change as the camera walks up (6.3 and 3.1 against 1.7 and 1.25). The thin-wall room reads 2.7 times the tracer's from
+    8 m, but not for its wall: there the field fades to the light without GI. From 6.4 m the same wall reads 1.05 (the march 0.47).
+    To look at with them: soft bands of light and shade on smooth walls near openings (the Showcase's hut, whose left wall holds
+    0.74 of the path tracer's light, 0.78 at UltraTraced).
 - **What it cannot do** (so far): the history (above) takes 5-18% off the clouds by `blotch.py`'s measure: what is left
   is the probes' own interpolation, 0.5 m apart, and the walls' color bleeding. The white furnace's sphere reads 0.975
   at its center (0.979 before the history), 0.892 off the probes' grid (0.902), a glowing
