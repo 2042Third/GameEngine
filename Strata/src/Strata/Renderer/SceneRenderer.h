@@ -950,6 +950,9 @@ namespace Strata
 		// Its light changes yet without a change of the scene, so it is not settled: a traced level marches until the scene's structures
 		// are built, or traces while meshes, materials or textures its rays meet are loading. False where rays cannot be traced.
 		bool GlobalIlluminationWaitsForRays = false;
+		// Asked for, or at another level, but its pipelines are not compiled yet (SceneRendererSpecification::WaitForPipelines off): the
+		// frame drew without it, or at the level before (GlobalIllumination says which), and it is pending and not settled.
+		bool GlobalIlluminationWaitsForPipelines = false;
 		// The frame's forward passes drew with the shaders that read global illumination's field (PipelineKey::Field): the field
 		// was joined into the image, or one of its views showed. False in every other frame, the pending ones too: those draw
 		// with shaders that hold nothing of the field.

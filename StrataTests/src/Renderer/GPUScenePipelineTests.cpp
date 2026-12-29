@@ -310,8 +310,6 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 		CheckPreparedFrames(fixture.GPU, fixture.Level, frames);
 	}
 
-	// Global illumination compiles its own passes in the frame that first needs them (its shaders' folder); what draws the scene with
-	// it is prepared like the rest.
 	TEST_CASE("The first frames of a prepared scene with global illumination compile nothing, whether its rays march or are traced")
 	{
 		PipelineFixture fixture;
@@ -362,26 +360,40 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 			{
 				const GlobalIlluminationLayout* layout = renderer.GetGlobalIlluminationLayout();
 				return layout && layout->Levels.size() == wanted.Levels.size() && layout->Levels.front().Dimensions == wanted.Levels.front().Dimensions
-					&& layout->NearProbes.Cascades.size() == wanted.NearProbes.Cascades.size();
+					&& layout->NearProbes.Cascades.size() == wanted.NearProbes.Cascades.size() && layout->Rays == wanted.Rays;
 			};
 			REQUIRE(renderer.Render(fixture.Level, camera));
 			CHECK_FALSE(arrived());
 			CHECK(renderer.GetStats().GlobalIllumination == before); // As the view was
-			if (!before)
-				CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled);
+			CHECK(renderer.GetStats().GlobalIlluminationWaitsForPipelines);
+			CHECK(renderer.GetStats().GlobalIlluminationPending);
+			CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled);
 			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
 			while (!arrived() && std::chrono::steady_clock::now() < deadline)
 			{
 				std::this_thread::sleep_for(std::chrono::milliseconds(2));
 				REQUIRE(renderer.Render(fixture.Level, camera));
 				fixture.GPU.GetDevice().WaitForIdle();
+				RunEmptyFrame(fixture.GPU);
 			}
 			CHECK(arrived());
 			CHECK(renderer.GetStats().GlobalIllumination);
+			CHECK_FALSE(renderer.GetStats().GlobalIlluminationWaitsForPipelines);
+			// The light before this one settles: that says nothing of the next.
+			for (uint32_t frame = 0; frame < RenderData::c_GIMaxSettleFrames + 16 && !renderer.GetStats().GlobalIlluminationSettled; frame++)
+			{
+				REQUIRE(renderer.Render(fixture.Level, camera));
+				fixture.GPU.GetDevice().WaitForIdle();
+				RunEmptyFrame(fixture.GPU);
+			}
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
 			CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
 		};
 		switchTo(GlobalIlluminationLevel::High, false);
 		switchTo(GlobalIlluminationLevel::Ultra, true); // High's light until Ultra's near probes can be drawn
+		// The rays' passes, and the structures' and skinning's pipelines they need.
+		if (fixture.GPU.GetDevice().GetInfo().SupportsRayQuery)
+			switchTo(GlobalIlluminationLevel::HighTraced, true);
 		// Off is off at once.
 		quality.GlobalIllumination = GlobalIlluminationLevel::Off;
 		renderer.SetQuality(quality);

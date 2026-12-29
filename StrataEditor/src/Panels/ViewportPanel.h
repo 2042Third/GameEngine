@@ -193,7 +193,13 @@ namespace Strata
 			// (ViewportToolContext::LabelMax).
 			std::string LabelText;
 			ImVec2 LabelMax = ImVec2(0.0f, 0.0f);
+			// Since when it waits for global illumination's pipelines (EditorViewport::Now): it says so once that takes a while.
+			std::optional<SceneView::Clock::time_point> LightWaitsSince;
 		};
+
+		// How long a view waits for global illumination's pipelines before it says so: with a graphics driver that has them stored it is
+		// a frame or two.
+		static constexpr std::chrono::milliseconds c_LightNoticeDelay { 500 };
 
 		SubView& GetSubView(uint32_t slot);
 		const SubView& GetSubView(uint32_t slot) const;

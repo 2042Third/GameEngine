@@ -121,9 +121,10 @@ namespace Strata
 				ReportStartFailure(error);
 				return;
 			}
-			// The renderer follows the game's graphics options (IGameGraphics), --quality among them.
+			// The renderer follows the game's graphics options (IGameGraphics), --quality among them. A run that ends by itself waits for
+			// pipelines: its last frame must not depend on what the graphics driver has stored.
 			if (renders)
-				m_Renderer = CreateScope<GameRenderer>(m_Options.MaxFrames.has_value());
+				m_Renderer = CreateScope<GameRenderer>(endsByItself);
 			// The game's pacing (vsync, uncapped), which loading caps (GameRuntime::GetFrameRateCap).
 			m_GamePacing = Application::Get().GetMaxFrameRate();
 			if (!m_Options.PerfLogPath.empty())

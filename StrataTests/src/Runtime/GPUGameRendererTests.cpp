@@ -174,6 +174,77 @@ TEST_SUITE("GPU.Runtime.GameRenderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("Global illumination switched on in a game somebody plays holds up no frame, and in a run that ends by itself its first frame has it")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ScopedJobSystem jobs(3, 1);
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::DefaultMaterial));
+		WindowTarget target(gpu.GetNvrhiDevice());
+		const glm::uvec2 size(c_Size, c_Size);
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		pipelines.Clear();
+		Ref<Scene> scene = CreateRef<Scene>("Level");
+		AddNeutralPostProcess(*scene);
+		AddMesh(*scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f), "Cube");
+		AddSun(*scene, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		Entity camera = scene->CreateEntity("Camera");
+		camera.GetComponent<TransformComponent>().Translation = glm::vec3(0.0f, 0.0f, 3.0f);
+		camera.AddComponent<CameraComponent>();
+		const auto setLight = [&scene](bool enabled)
+		{
+			for (const auto [entity, postProcess] : scene->GetRegistry().view<PostProcessComponent>().each())
+				postProcess.GlobalIllumination = enabled;
+		};
+		RendererQualitySettings quality = RendererQuality::GetPreset(RendererQualityPreset::High);
+		quality.GlobalIllumination = GlobalIlluminationLevel::High;
+
+		GameRenderer played(false);
+		played.SetQualityOverride(quality);
+		PrepareLoadedScene(*scene, [&]
+		{
+			REQUIRE(played.RenderEmpty(target.Framebuffer, size));
+			return played.PrepareScene(*scene);
+		});
+		REQUIRE(played.Render(scene, target.Framebuffer, size));
+		CHECK_FALSE(played.GetStats().GlobalIllumination);
+		const size_t waits = pipelines.GetWaits().size();
+		{
+			CompilerGate compiling(3);
+			setLight(true);
+			for (int frame = 0; frame < 3; frame++)
+			{
+				REQUIRE(played.Render(scene, target.Framebuffer, size));
+				CHECK_FALSE(played.GetStats().GlobalIllumination);
+				CHECK(played.GetStats().GlobalIlluminationWaitsForPipelines);
+			}
+		}
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+		while (!played.GetStats().GlobalIllumination && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(2));
+			REQUIRE(played.Render(scene, target.Framebuffer, size));
+			gpu.GetDevice().WaitForIdle();
+		}
+		CHECK(played.GetStats().GlobalIllumination);
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+
+		// Nothing is left of what was compiled: the frame that asks for the light waits for its pipelines.
+		pipelines.Clear();
+		setLight(false);
+		GameRenderer run;
+		run.SetQualityOverride(quality);
+		REQUIRE(run.Render(scene, target.Framebuffer, size));
+		setLight(true);
+		REQUIRE(run.Render(scene, target.Framebuffer, size));
+		CHECK(run.GetStats().GlobalIllumination);
+		CHECK_FALSE(run.GetStats().GlobalIlluminationWaitsForPipelines);
+		gpu.GetDevice().WaitForIdle();
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A game whose quality asks for rays its device lacks says so once, with the reason")
 	{
 		GPUContext gpu;

@@ -377,10 +377,13 @@ namespace Strata
 				{ "colorLookup", stats.ColorLookup },
 				// Whether lens flares ran, and whether the directional light's disk was in front of the camera for their starburst.
 				{ "lensFlare", stats.LensFlare ? nlohmann::json { { "sunInFront", stats.LensFlareSun } } : nlohmann::json(nullptr) },
-				// Global illumination: the frame ran it (a GI view), its voxels were incomplete, nothing was left to voxelize,
-				// and whether its rays were traced against the scene's triangles (the ...Traced levels) or marched through the voxels.
-				{ "globalIllumination", stats.GlobalIllumination ? nlohmann::json { { "ran", true }, { "pending", stats.GlobalIlluminationPending },
-					{ "settled", stats.GlobalIlluminationSettled }, { "rays", stats.GlobalIlluminationRays }, { "rayBoost", stats.GIRayBoost } } : nlohmann::json(nullptr) },
+				// Global illumination: the frame ran it (a GI view; not while its pipelines compile), its voxels were incomplete, nothing was
+				// left to voxelize, and whether its rays were traced against the scene's triangles (the ...Traced levels) or marched through
+				// the voxels.
+				{ "globalIllumination", stats.GlobalIllumination || stats.GlobalIlluminationWaitsForPipelines
+					? nlohmann::json { { "ran", stats.GlobalIllumination }, { "pending", stats.GlobalIlluminationPending },
+						{ "settled", stats.GlobalIlluminationSettled }, { "rays", stats.GlobalIlluminationRays }, { "rayBoost", stats.GIRayBoost } }
+					: nlohmann::json(nullptr) },
 				{ "gpuMs", std::move(gpuMs) },
 				{ "gpuStatsFrame", gpu.HasTimes ? nlohmann::json(gpu.Frame) : nlohmann::json(nullptr) } };
 		}
@@ -1075,7 +1078,7 @@ namespace Strata
 			"frames that did not blur), depthOfField (focusDistance in meters, focalLength in millimeters, fNumber, infinityBlurPixels: the blur's "
 			"diameter of a point infinitely far; null without a lens), colorLookup (whether the Post Process's color lookup was applied; false "
 			"while it loads), lensFlare (sunInFront: whether the directional light's disk was in front of the camera for the starburst; null when "
-			"lens flares did not run), globalIllumination (ran, pending: its voxels incomplete, settled: nothing left to voxelize, rays: traced, else marched, rayBoost: 2 in frames that trace more rays, after a cut or while the sun turns fast; null without GI), gpuMs "
+			"lens flares did not run), globalIllumination (ran: false while it was switched on and its shaders compile, pending: its voxels incomplete, or its shaders or another chosen level's compiling, settled: nothing left to voxelize, rays: traced, else marched, rayBoost: 2 in frames that trace more rays, after a cut or while the sun turns fast; null without GI), gpuMs "
 			"(per GPU stage of the frame gpuStatsFrame names). gameRenderStats is the same for the Game view's latest frame (null while it is "
 			"hidden or closed); both views' GPU work adds up in gpu's stages. renderStats is the Scene view's view 1's; viewRenderStats "
 			"lists each of its views that rendered: [{view, renderStats}] (one per view the layout shows). Times are milliseconds as avgMs, p50Ms "

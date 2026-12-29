@@ -7559,8 +7559,9 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   - *When global illumination is switched on.* Its passes (`SceneRendererGlobalIlluminationPasses.cpp`: the layouts, and
     `AddPipelines` and `AddRayPipelines`, which the frame and the preparation share) have dozens of pipelines. With
     `SceneRendererSpecification::WaitForPipelines` off, as in games and the editor's views, a frame that comes to need them,
-    or another level's, is drawn as before (`SceneRendererStats::GlobalIlluminationPending`, and not settled) while they compile. Tests,
-    captures and runs of `--frames` wait instead: which frame shows what must not depend on what the driver has stored.
+    or another level's, is drawn as before while they compile (`SceneRendererStats::GlobalIlluminationWaitsForPipelines`: pending
+    and not settled, whatever the light drawn meanwhile says of itself); a Scene view says so once that took half a second. Tests,
+    captures and runs of `--frames` or `--seconds` wait instead: which frame shows what must not depend on what the driver has stored.
   - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
     pipelines are read from before the device is made and written to once nothing new came for five seconds, and at the
     end (`Renderer/PipelineCacheFile`): `Pipelines.cache` in the game's data folder (in the folder of `--save-directory` when
@@ -10023,7 +10024,8 @@ probe-field levels and local lights follow.
   waits up to `c_MaxCaptureGIFrames` (`c_GIMaxSettleFrames` + 16) frames for it to settle (the capture renderer voxelizes
   without a budget, so only scenes past a frame's work items or triangle groups, or bouncing light, wait; `waitedFrames`
   counts them); every capture's result has
-  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays, rayBoost}`.
+  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays, rayBoost}`
+  (`ran` false and `pending` true while it was switched on and its pipelines compile; null without it).
 - **Statistics** (`SceneRendererStats`): `GlobalIllumination`, `GlobalIlluminationPending`, `GlobalIlluminationSettled`,
   `GlobalIlluminationShaded` (the frame drew with the forward shaders that read the field),
   `GIVoxelizedTriangles`, `GIQueuedRegions`, `GIWaitingProxies`, `GIMovingProxies` (moving, or resting for less than

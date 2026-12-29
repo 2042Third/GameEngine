@@ -3745,8 +3745,6 @@ namespace Strata
 			if (giAsked && !m_Specification.WaitForPipelines && giLayout && !HasGlobalIlluminationResources(*giLayout)
 				&& !PreparePipelines(scene, options, target ? &target->getFramebufferInfo() : nullptr))
 			{
-				m_Stats.GlobalIlluminationPending = true;
-				m_Stats.GlobalIlluminationSettled = false;
 				giWaits = true;
 				giLayout = m_GI ? std::optional<GlobalIlluminationLayout>(m_GI->Layout) : std::nullopt;
 			}
@@ -4110,6 +4108,13 @@ namespace Strata
 		// [0, 4]. Otherwise the indirect light is Strata 0.7.0's, bit for bit (the views read the field without the join).
 		if (m_GIFrame)
 			SettleGlobalIllumination(frame);
+		if (giWaits)
+		{
+			// Whatever the light of the level before says of itself.
+			m_Stats.GlobalIlluminationWaitsForPipelines = true;
+			m_Stats.GlobalIlluminationPending = true;
+			m_Stats.GlobalIlluminationSettled = false;
+		}
 		if (giAsked && m_GIFrame && m_GIFieldConstants.FieldSize.w > 0.0f)
 		{
 			frame.ReflectionParams.y = 1.0f;
