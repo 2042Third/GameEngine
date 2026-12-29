@@ -334,9 +334,10 @@ turns it to the slope (**Align To Ground**, at most **Max Foot Angle**). Link a 
   `LowerLeg.R`); the feet then go where the legs end.
 - **Lock Feet** keeps a planted foot (by its clip's foot phases) in place in the world. Use it only when the character
   moves by root motion; a character that a script moves at its own speed drags locked feet (the robot leaves it off).
-- **Gap Width** is how wide a crack or notch in the ground the feet pass over instead of dipping into it, in the size the
-  model is made in (the robot is drawn at 0.4 of its size, so its 2 is 0.8 metres, as wide as the player's capsule). Wider
-  ditches and the edges of steps are stepped into as before; 0 turns it off.
+- **Gap Width** is the width of the widest crack, notch or ditch the feet pass over instead of dipping into it, in the size the
+  model is made in (the robot is drawn at 0.4 of its size, so its 2 is 0.8 metres, as wide as the player's capsule). A gap has
+  walls that face each other: wider ditches and the edges of steps are stepped into, and 0 turns it off. Stairs that go down
+  between walls closer together than this count as a gap too: make it smaller where a character walks down such stairs.
 - **Max Step Down** is how far below the character the rays look for ground; **Knee Direction** is where straight
   legs bend.
 

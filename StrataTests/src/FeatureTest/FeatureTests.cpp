@@ -381,13 +381,14 @@ TEST_SUITE("FeatureTest")
 		CHECK(glm::distance(position("Elbow"), position("Grip")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 		CHECK(glm::distance(position("Shoulder"), position("Elbow")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 
-		// Higher ground on both sides, near enough: a gap in the ground, which the control passes over.
+		// Walls that face each other on both sides, near enough: a gap in the ground, which the control passes over.
 		for (uint32_t probe = 2; probe < 2 + 2 * FootIKTask::c_GapProbes; probe++)
 		{
-			GraphProbeResult ground;
-			ground.Hit = true;
-			ground.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
-			harness.SetProbeResult(probe, ground);
+			GraphProbeResult wall;
+			wall.Hit = true;
+			wall.Normal = glm::vec3(probe % 2 == 0 ? -1.0f : 1.0f, 0.0f, 0.0f);
+			wall.Distance = 0.15f;
+			harness.SetProbeResult(probe, wall);
 		}
 		harness.Update(1.0f);
 		skeleton->ComputeModelTransforms(harness.GetPose(), model);

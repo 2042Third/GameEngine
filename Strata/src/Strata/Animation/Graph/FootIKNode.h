@@ -46,7 +46,7 @@ namespace Strata
 		JointIndex Pelvis = c_NoJoint;
 		uint32_t LayerMask = 0xFFFFFFFFu;
 		float MaxStepDown = 0.5f;
-		float GapWidth = 0.25f; // Of the widest gap a foot passes over (0: none)
+		float GapWidth = 0.6f; // Of the widest gap a foot passes over (the animator's units; 0: none)
 		float MaxPelvisDrop = 0.4f;
 		float PelvisSpeed = 1.0f; // Metres per second the pelvis offset moves at (0: at once)
 		bool AlignToGround = true;
@@ -74,10 +74,10 @@ namespace Strata
 		FootIKRuntime* Runtime = nullptr;
 		float Weight = 1.0f;
 		std::array<GraphProbeIndex, 2> Probes { c_NoGraphProbe, c_NoGraphProbe };
-		// Around each foot: on both sides of it along three lines, half of GapWidth away and all of it (GetGapProbe).
+		// Around each foot, level and just below the character's ground: both ways along three lines, to the walls of a gap.
 		static constexpr size_t c_GapLines = 3;
-		static constexpr size_t c_GapProbes = c_GapLines * 4;
-		static constexpr size_t GetGapProbe(size_t line, size_t end, bool isFar) { return line * 4 + end * 2 + (isFar ? 1 : 0); }
+		static constexpr size_t c_GapProbes = c_GapLines * 2;
+		static constexpr size_t GetGapProbe(size_t line, size_t end) { return line * 2 + end; }
 		std::array<GraphProbeIndex, 2> FirstGapProbes { c_NoGraphProbe, c_NoGraphProbe }; // The others follow it
 		std::array<bool, 2> LockRequested { false, false };
 
@@ -86,9 +86,10 @@ namespace Strata
 
 	// "FootIK": its Input's pose with both feet on the ground the animator stands on. Each update it requests a probe per
 	// foot (GraphContext::RequestProbe: down from the hip's height above where the foot was, through LayerMask's collision
-	// layers, MaxStepDown below the character), and more around a foot whose own finds ground below the character's: where the
-	// ground is higher on both sides of the foot and no more than GapWidth apart, the foot is over a gap (a notch, a crack), and
-	// it passes over instead of dipping in. After physics its task lowers the pelvis by the lower foot (at most
+	// layers, MaxStepDown below the character), and level ones around a foot whose own finds ground below the character's:
+	// where they meet walls that face each other, no more than GapWidth apart, the foot is over a gap (a notch, a crack), and it
+	// stays at the height of the character's ground instead of dipping in. The width is the gap's own, wherever in it the foot
+	// is, so a foot is carried all the way across one or not at all. After physics its task lowers the pelvis by the lower foot (at most
 	// MaxPelvisDrop, moving at PelvisSpeed), lifts or lowers each foot by the ground under it, turns it to the ground's
 	// normal (at most MaxFootAngle) and solves the legs (hip, knee, foot; straight legs bend towards KneeDirection). While
 	// a Foot event of its input says a foot is down (the left one during LeftFootDown and RightFootPassing, the right one

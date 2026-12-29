@@ -1417,7 +1417,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# The Third-Person Adventure: the main menu's Play loads the course (Game::LoadScene); the robot walks where the camera looks
 	# (its animator in Walk or Run while it moves, Idle after), with W and, back at its start, with the left stick pushed
 	# forward (its input actions; neither walk reaches the first coin, so the coin it collects later is its first), the right
-	# stick pushed up looks up, and it jumps, pushes the crate, collects a coin, pauses at time scale 0 and saves a setting
+	# stick pushed up looks up, its feet pass over the notch where four of the island's blocks meet, and it jumps, pushes the crate, collects a coin, pauses at time scale 0 and saves a setting
 	# from the pause menu, and completes the course at the goal. The exported games wait in the main menu until its attract
 	# mode loads the course from the cooked pack, behind the loading scene, and walks to a coin.
 	add_test(NAME StrataEditor.ThirdPerson

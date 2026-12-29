@@ -37,6 +37,7 @@ namespace Strata
 			c_PelvisProperty,
 			c_LayerMaskProperty,
 			c_MaxStepDownProperty,
+			c_GapWidthProperty,
 			c_MaxPelvisDropProperty,
 			c_PelvisSpeedProperty,
 			c_AlignToGroundProperty,
@@ -48,8 +49,7 @@ namespace Strata
 			c_BlendOutTimeProperty,
 			c_KneeDirectionProperty,
 			c_LeftKneeProperty,
-			c_RightKneeProperty,
-			c_GapWidthProperty
+			c_RightKneeProperty
 		};
 
 		// A leg's chain: the foot's parent and grandparent, or with a knee named the knee and its parent, the foot a control
@@ -73,9 +73,11 @@ namespace Strata
 		// for planes no steeper than this normal and corrections no larger than this distance; else the hit's height.
 		constexpr float c_MinPlaneNormalY = 0.25f;
 		constexpr float c_MaxPlaneCorrection = 0.5f;
-		// The ground around a foot is looked at only where the ground under it is this far below the character's (character
-		// space): elsewhere it is in no gap, and a foot costs one ray.
+		// The walls around a foot are looked for this far below the character's ground (character space), and only where the ground
+		// under the foot is lower still: elsewhere it is in no gap, and a foot costs one ray.
 		constexpr float c_GapDepth = 0.02f;
+		// Walls face each other where their normals (level) are at least this far apart: those of a corner, at right angles, do not.
+		constexpr float c_MaxFacingCosine = -0.25f;
 		// A foot is down while the weights of its Foot events reach this.
 		constexpr float c_FootDownWeight = 0.5f;
 
@@ -88,8 +90,7 @@ namespace Strata
 		struct FootGround
 		{
 			bool Hit = false;
-			float Height = 0.0f;      // Where the hit's plane passes under the foot
-			float PointHeight = 0.0f; // Of the hit itself
+			float Height = 0.0f; // Where the hit's plane passes under the foot
 			glm::vec3 Normal = c_Up;
 		};
 
@@ -111,46 +112,37 @@ namespace Strata
 			}
 			ground.Hit = true;
 			ground.Height = std::clamp(height, -maxStepDown, std::max(hipHeight, 0.0f));
-			ground.PointHeight = point.y;
 			ground.Normal = normal.y > 0.0f ? normal : c_Up;
 			return ground;
 		}
 
-		// A foot over a gap: where the ground on both sides of it, along one of the lines, is higher than the ground under it, the
-		// foot stays on what is between them, but never above the character's own ground (one that stands in the gap stands on its
-		// floor). The edge of a step has one higher side, and a slope none (ReadGround says every hit's plane at the foot): both stay
-		// as they are, as does a ditch whose sides are both farther than half of GapWidth.
-		// The plane of a gap's rising side ends at its rim: a foot that swung on since its probe was aimed is not lifted along it
-		// above everything the probes found.
-		void PassOverGap(FootGround& ground, const std::array<FootGround, FootIKTask::c_GapProbes>& around)
+		// Whether the level probes around a foot say it is over a gap: along one of the lines both ends meet walls that face each other,
+		// no farther apart than `width` (world units). They reach just below the character's ground, so the ground on both sides is as
+		// high as that. The edge of a step has a wall on one side, and the corner where a step meets a curb two that do not face
+		// each other: a foot there steps down.
+		bool IsOverGap(const PoseTaskExecution& execution, GraphProbeIndex firstProbe, float width, const AnimationTransform& worldInverse)
 		{
-			if (!ground.Hit)
-				return;
-			const FootGround* highest = nullptr;
-			for (const FootGround& other : around)
-			{
-				if (other.Hit && (!highest || other.PointHeight > highest->PointHeight))
-					highest = &other;
-			}
-			if (highest && ground.Height > std::max(highest->PointHeight, ground.PointHeight))
-			{
-				ground.Height = std::max(highest->PointHeight, ground.PointHeight);
-				ground.Normal = highest->Normal;
-			}
+			if (firstProbe == c_NoGraphProbe)
+				return false;
 			for (size_t line = 0; line < FootIKTask::c_GapLines; line++)
 			{
-				for (const auto& [firstFar, secondFar] : { std::pair(false, false), std::pair(false, true), std::pair(true, false) })
+				std::array<glm::vec2, 2> facings;
+				float across = 0.0f;
+				bool walls = true;
+				for (size_t end = 0; end < facings.size() && walls; end++)
 				{
-					const FootGround& first = around[FootIKTask::GetGapProbe(line, 0, firstFar)];
-					const FootGround& second = around[FootIKTask::GetGapProbe(line, 1, secondFar)];
-					const float height = std::min({ first.Height, second.Height, 0.0f });
-					if (!first.Hit || !second.Hit || !(height > ground.Height))
-						continue;
-					ground.Height = height;
-					const glm::vec3 normal = first.Normal + second.Normal; // Both point up
-					ground.Normal = normal / std::sqrt(glm::dot(normal, normal));
+					const GraphProbeResult* result = execution.GetProbeResult(static_cast<GraphProbeIndex>(firstProbe + FootIKTask::GetGapProbe(line, end)));
+					walls = result && result->Hit && IsFinite(result->Normal) && std::isfinite(result->Distance);
+					if (!walls)
+						break;
+					const glm::vec3 normal = worldInverse.TransformDirection(result->Normal);
+					facings[end] = glm::vec2(normal.x, normal.z);
+					across += result->Distance;
 				}
+				if (walls && across <= width && glm::dot(facings[0], facings[1]) <= c_MaxFacingCosine * glm::length(facings[0]) * glm::length(facings[1]))
+					return true;
 			}
+			return false;
 		}
 
 		// Moves a joint by `offset` in character space (its translation is in its parent's space).
@@ -223,13 +215,12 @@ namespace Strata
 			grounds[side] = ReadGround(execution.GetProbeResult(task.Probes[side]), feet[side].Position, hipHeight, runtime.MaxStepDown, worldInverse);
 			if (!grounds[side].Hit)
 				continue;
-			std::array<FootGround, FootIKTask::c_GapProbes> around;
-			for (size_t probe = 0; probe < around.size() && task.FirstGapProbes[side] != c_NoGraphProbe; probe++)
+			// Also where the rising side of a gap was hit and its plane, past the rim, is above it.
+			if (IsOverGap(execution, task.FirstGapProbes[side], runtime.GapWidth * world.Scale, worldInverse))
 			{
-				const GraphProbeResult* result = execution.GetProbeResult(static_cast<GraphProbeIndex>(task.FirstGapProbes[side] + probe));
-				around[probe] = ReadGround(result, feet[side].Position, hipHeight, runtime.MaxStepDown, worldInverse);
+				grounds[side].Height = 0.0f;
+				grounds[side].Normal = c_Up;
 			}
-			PassOverGap(grounds[side], around);
 			lowest = std::min(lowest, grounds[side].Height);
 		}
 
@@ -445,31 +436,33 @@ namespace Strata
 			request.Node = GetNodeIndex();
 			task.Probes[side] = context.RequestProbe(request);
 		}
-		// Around each foot, cast only where its own probe goes below the character's ground, and a far one only where the near one
-		// of its side does too: three lines, so that one of them lies near the way across a gap of any shape.
+		// Around each foot, both ways along three lines (so that one of them lies near the way across a gap of any shape): cast only
+		// where the foot's own probe goes below them, and the second of a line only where the first met something.
 		for (size_t side = 0; side < m_Runtime.Legs.size() && m_Runtime.GapWidth > 0.0f; side++)
 		{
 			if (task.Probes[side] == c_NoGraphProbe)
 				continue;
-			const GraphProbeRequest foot = context.Probes->GetRequests()[static_cast<size_t>(task.Probes[side])];
 			constexpr std::array<glm::vec3, FootIKTask::c_GapLines> c_Lines = { glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.5f, 0.0f, 0.8660254f),
 				glm::vec3(-0.5f, 0.0f, 0.8660254f) };
-			GraphProbeRequest request = foot;
-			request.AfterDistance = foot.MaxDistance - (m_Runtime.MaxStepDown - c_GapDepth) * context.WorldTransform.Scale;
-			for (size_t line = 0; line < c_Lines.size(); line++)
+			const glm::vec3& foot = m_Runtime.Legs[side].LastFoot;
+			const float footDistance = context.Probes->GetRequests()[static_cast<size_t>(task.Probes[side])].MaxDistance;
+			GraphProbeRequest request;
+			request.Origin = context.WorldTransform.TransformPoint(glm::vec3(foot.x, -c_GapDepth, foot.z));
+			request.MaxDistance = m_Runtime.GapWidth * context.WorldTransform.Scale;
+			request.LayerMask = m_Runtime.LayerMask;
+			request.Node = GetNodeIndex();
+			for (const glm::vec3& line : c_Lines)
 			{
-				for (const size_t end : { size_t(0), size_t(1) })
+				request.After = task.Probes[side];
+				request.AfterDistance = footDistance - (m_Runtime.MaxStepDown - c_GapDepth) * context.WorldTransform.Scale;
+				for (const float sign : { 1.0f, -1.0f })
 				{
-					request.After = task.Probes[side];
-					for (const bool isFar : { false, true })
-					{
-						const float distance = (end == 0 ? m_Runtime.GapWidth : -m_Runtime.GapWidth) * (isFar ? 1.0f : 0.5f);
-						request.Origin = foot.Origin + context.WorldTransform.TransformVector(c_Lines[line] * distance);
-						// The descriptor's MaxProbesPerUpdate has room for them all, so they come one after another.
-						request.After = context.RequestProbe(request);
-						if (task.FirstGapProbes[side] == c_NoGraphProbe)
-							task.FirstGapProbes[side] = request.After;
-					}
+					request.Direction = context.WorldTransform.TransformDirection(line * sign);
+					// The descriptor's MaxProbesPerUpdate has room for them all, so they come one after another.
+					request.After = context.RequestProbe(request);
+					request.AfterDistance = 0.0f;
+					if (task.FirstGapProbes[side] == c_NoGraphProbe)
+						task.FirstGapProbes[side] = request.After;
 				}
 			}
 		}
@@ -502,6 +495,9 @@ namespace Strata
 		descriptor.Properties.push_back(std::move(layerMask));
 
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("MaxStepDown", 0.5f, 0.0f, 5.0f, "How far below the character the probes find ground (metres)"));
+		descriptor.Properties.push_back(AnimationNodeProperty::Float("GapWidth", 0.6f, 0.0f, 10.0f,
+			"The widest crack or notch in the ground the feet pass over instead of dipping into it (metres, at the model's own size, before its "
+			"scale). Start with the width of the character's capsule; 0 turns it off"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("MaxPelvisDrop", 0.4f, 0.0f, 2.0f, "How far the pelvis lowers at most (metres)"));
 		descriptor.Properties.push_back(AnimationNodeProperty::Float("PelvisSpeed", 1.0f, 0.0f, 100.0f,
 			"How fast the pelvis follows the ground (metres per second; 0: at once)"));
@@ -534,9 +530,6 @@ namespace Strata
 		descriptor.Properties.push_back(AnimationNodeProperty::Joint("RightKnee", true,
 			"For rigs whose feet are IK controls: the right leg's knee, whose lower bone ends at RightFoot (see LeftKnee). None: "
 			"RightFoot's parent is the knee"));
-		descriptor.Properties.push_back(AnimationNodeProperty::Float("GapWidth", 0.25f, 0.0f, 10.0f,
-			"How wide a gap in the ground (a crack, a notch between blocks) the feet pass over instead of dipping into it (metres, in the size the "
-			"model is made in, before the animator's scale). About as wide as the character's capsule fits the ground games stand it on; 0: none"));
 		descriptor.MaxTasksPerUpdate = 1;
 		// The pelvis lowers by MaxPelvisDrop at most, moving everything below it, and each leg turns about its hip: its joints
 		// stay within the chain below the hip. A foot that is an IK control is no child of the knee, so its leg adds the

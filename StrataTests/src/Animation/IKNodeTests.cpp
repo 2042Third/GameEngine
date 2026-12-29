@@ -21,7 +21,6 @@
 #include <cmath>
 #include <cstring>
 #include <initializer_list>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -455,17 +454,21 @@ TEST_SUITE("Animation.Graph.IK")
 			CHECK(requests[side].Node == harness.GetDefinition().FindNode("IK"));
 			CHECK(requests[side].After == c_NoGraphProbe);
 		}
-		// Those around each foot follow, for whoever casts them to skip: a near one where the foot's own found the character's
-		// ground (0.02 m below at most), a far one where the near one did.
+		// Those around each foot follow, level and 0.02 below the character's ground, both ways along three lines: cast only where the
+		// foot's own found ground no higher than they are, and the second of a line only where the first met something.
 		for (size_t index = 2; index < requests.size(); index++)
 		{
 			CAPTURE(index);
 			const size_t side = (index - 2) / FootIKTask::c_GapProbes;
-			const bool isFar = (index - 2) % 2 == 1;
-			CHECK(requests[index].After == static_cast<GraphProbeIndex>(isFar ? index - 1 : side));
-			CHECK(requests[index].AfterDistance == doctest::Approx(1.02f));
-			CHECK(glm::distance(requests[index].Origin, requests[side].Origin) == doctest::Approx(isFar ? 0.25f : 0.125f).epsilon(1.0e-3));
-			CHECK(requests[index].MaxDistance == requests[side].MaxDistance);
+			const bool isSecond = (index - 2) % 2 == 1;
+			CHECK(requests[index].After == static_cast<GraphProbeIndex>(isSecond ? index - 1 : side));
+			CHECK(requests[index].AfterDistance == doctest::Approx(isSecond ? 0.0f : 1.02f));
+			CheckNear(requests[index].Origin, glm::vec3(10.0f, 1.98f, side == 0 ? -3.1f : -2.9f), 1.0e-5f);
+			CHECK(requests[index].Direction.y == doctest::Approx(0.0f));
+			CHECK(glm::length(requests[index].Direction) == doctest::Approx(1.0f));
+			if (isSecond)
+				CheckNear(requests[index].Direction, -requests[index - 1].Direction, 1.0e-6f);
+			CHECK(requests[index].MaxDistance == doctest::Approx(0.6f));
 			CHECK(requests[index].LayerMask == 5u);
 		}
 		// Misses: the feet stay as animated.
@@ -473,54 +476,73 @@ TEST_SUITE("Animation.Graph.IK")
 			CheckNear(ModelPosition(*skeleton, harness.GetPose(), joint), ModelPosition(*skeleton, skeleton->GetRestPose(), joint), 1.0e-5f);
 	}
 
-	TEST_CASE("FootIK's foot over a gap stays on the lower of its two sides, never above the character's ground")
+	TEST_CASE("FootIK's foot between walls that face each other no farther apart than GapWidth stays at the character's ground")
 	{
 		const Ref<Skeleton> skeleton = CreateLegsSkeleton();
-		// The left foot over ground 0.3 m down; what the probes to its sides along X found is given per case (NaN: nothing).
-		const auto stand = [&](float nearRight, float farRight, float nearLeft, float farLeft, const nlohmann::json& settings = nlohmann::json::object())
+		struct Wall
 		{
-			GraphTestHarness harness(FootIKContent(settings), skeleton, GetIKTestRegistry());
-			harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, -0.3f, 0.0f)));
-			harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
-			const auto set = [&](size_t end, bool isFar, float height)
+			float Distance = 0.0f;
+			glm::vec3 Normal = glm::vec3(0.0f);
+		};
+		// The left foot over ground 0.3 m down; what the level probes to its right and left (along X) met is given per case. GapWidth
+		// is 0.25 m, for legs of any size.
+		const auto stand = [&](const std::optional<Wall>& right, const std::optional<Wall>& left, float scale = 1.0f, float gapWidth = 0.25f)
+		{
+			GraphTestHarness harness(FootIKContent({ { "GapWidth", gapWidth } }), skeleton, GetIKTestRegistry());
+			harness.SetWorldTransform({ glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), scale });
+			harness.SetProbeResult(0, GroundHit(glm::vec3(0.1f, -0.3f, 0.0f) * scale));
+			harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f) * scale));
+			for (const size_t end : { size_t(0), size_t(1) })
 			{
-				const float offset = (end == 0 ? 0.25f : -0.25f) * (isFar ? 1.0f : 0.5f);
-				if (std::isfinite(height))
-					harness.SetProbeResult(static_cast<uint32_t>(2 + FootIKTask::GetGapProbe(0, end, isFar)), GroundHit(glm::vec3(0.1f + offset, height, 0.0f)));
-			};
-			set(0, false, nearRight);
-			set(0, true, farRight);
-			set(1, false, nearLeft);
-			set(1, true, farLeft);
+				const std::optional<Wall>& wall = end == 0 ? right : left;
+				if (!wall)
+					continue;
+				GraphProbeResult result = GroundHit(glm::vec3(0.1f + (end == 0 ? wall->Distance : -wall->Distance), -0.02f, 0.0f) * scale, wall->Normal);
+				result.Distance = wall->Distance * scale;
+				harness.SetProbeResult(static_cast<uint32_t>(2 + FootIKTask::GetGapProbe(0, end)), result);
+			}
 			harness.Update(1.0f / 60.0f);
 			return ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot).y - 0.1f;
 		};
-		constexpr float c_Nothing = std::numeric_limits<float>::quiet_NaN();
-		// Both sides near, and one near and one far: over a gap.
-		CHECK(stand(0.0f, c_Nothing, 0.0f, c_Nothing) == doctest::Approx(0.0f).epsilon(1.0e-3));
-		CHECK(stand(-0.1f, c_Nothing, -0.3f, 0.0f) == doctest::Approx(-0.1f).epsilon(1.0e-3));
-		CHECK(stand(0.2f, c_Nothing, 0.2f, c_Nothing) == doctest::Approx(0.0f).epsilon(1.0e-3));
-		// A step's edge, a ditch wider than GapWidth, and nothing found around: the foot goes to its own ground.
-		CHECK(stand(0.0f, c_Nothing, -0.3f, -0.3f) == doctest::Approx(-0.3f).epsilon(1.0e-3));
-		CHECK(stand(-0.3f, 0.0f, -0.3f, 0.0f) == doctest::Approx(-0.3f).epsilon(1.0e-3));
-		CHECK(stand(c_Nothing, c_Nothing, c_Nothing, c_Nothing) == doctest::Approx(-0.3f).epsilon(1.0e-3));
-		// The foot swung 0.15 m on from a hit on the notch's rising side, whose plane passes 0.05 m above the ground there: it is
-		// lifted along the plane only as far as something around it is as high, as on a hillside.
-		const auto swing = [&](float ahead)
+		const glm::vec3 toLeft(-1.0f, 0.0f, 0.0f);
+		const glm::vec3 toRight(1.0f, 0.0f, 0.0f);
+		for (const float scale : { 1.0f, 0.4f })
 		{
-			GraphTestHarness harness(FootIKContent(nlohmann::json::object()), skeleton, GetIKTestRegistry());
-			harness.SetProbeResult(0, GroundHit(glm::vec3(-0.05f, -0.1f, 0.0f), glm::normalize(glm::vec3(-1.0f, 1.0f, 0.0f))));
-			harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
-			harness.SetProbeResult(static_cast<uint32_t>(2 + FootIKTask::GetGapProbe(0, 0, false)), GroundHit(glm::vec3(0.075f, ahead, 0.0f)));
-			harness.SetProbeResult(static_cast<uint32_t>(2 + FootIKTask::GetGapProbe(0, 1, false)), GroundHit(glm::vec3(-0.175f, 0.0f, 0.0f)));
-			harness.Update(1.0f / 60.0f);
-			return ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot).y - 0.1f;
-		};
-		CHECK(swing(0.0f) == doctest::Approx(0.0f).epsilon(1.0e-3));
-		CHECK(swing(0.025f) == doctest::Approx(0.025f).epsilon(1.0e-3));
-		CHECK(swing(0.3f) == doctest::Approx(0.05f).epsilon(1.0e-3));
+			CAPTURE(scale);
+			// Wherever in the gap the foot is, its width decides.
+			for (const float place : { 0.01f, 0.1f, 0.3f, 0.5f, 0.7f, 0.99f })
+			{
+				CAPTURE(place);
+				CHECK(stand(Wall { 0.24f * place, toLeft }, Wall { 0.24f * (1.0f - place), toRight }, scale) == doctest::Approx(0.0f).epsilon(1.0e-3));
+				for (const float width : { 0.26f, 0.3f, 0.36f })
+				{
+					CAPTURE(width);
+					CHECK(stand(Wall { width * place, toLeft }, Wall { width * (1.0f - place), toRight }, scale) == doctest::Approx(-0.3f).epsilon(1.0e-3));
+				}
+			}
+		}
+		// Slanted sides are walls too.
+		CHECK(stand(Wall { 0.1f, glm::normalize(glm::vec3(-1.0f, 1.0f, 0.0f)) }, Wall { 0.1f, glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f)) }) == doctest::Approx(0.0f).epsilon(1.0e-3));
+		// A step's edge, the corner of a step and a curb, and nothing around: the foot goes to its own ground.
+		CHECK(stand(Wall { 0.05f, toLeft }, std::nullopt) == doctest::Approx(-0.3f).epsilon(1.0e-3));
+		CHECK(stand(Wall { 0.05f, glm::normalize(glm::vec3(-1.0f, 0.0f, 1.0f)) }, Wall { 0.05f, glm::normalize(glm::vec3(1.0f, 0.0f, 1.0f)) }) == doctest::Approx(-0.3f).epsilon(1.0e-3));
+		CHECK(stand(std::nullopt, std::nullopt) == doctest::Approx(-0.3f).epsilon(1.0e-3));
 		// GapWidth 0 asks for nothing around a foot.
-		CHECK(stand(0.0f, 0.0f, 0.0f, 0.0f, { { "GapWidth", 0.0 } }) == doctest::Approx(-0.3f).epsilon(1.0e-3));
+		CHECK(stand(Wall { 0.05f, toLeft }, Wall { 0.05f, toRight }, 1.0f, 0.0f) == doctest::Approx(-0.3f).epsilon(1.0e-3));
+
+		// The foot swung 0.2 m on from a hit on the gap's rising side, whose plane passes 0.1 m above the character's ground there: it
+		// is not lifted along the plane past the rim.
+		GraphTestHarness harness(FootIKContent({ { "GapWidth", 0.25 } }), skeleton, GetIKTestRegistry());
+		harness.SetProbeResult(0, GroundHit(glm::vec3(-0.1f, -0.1f, 0.0f), glm::normalize(glm::vec3(-1.0f, 1.0f, 0.0f))));
+		harness.SetProbeResult(1, GroundHit(glm::vec3(-0.1f, 0.0f, 0.0f)));
+		for (const size_t end : { size_t(0), size_t(1) })
+		{
+			GraphProbeResult wall = GroundHit(glm::vec3(end == 0 ? -0.02f : -0.2f, -0.02f, 0.0f), end == 0 ? toLeft : toRight);
+			wall.Distance = end == 0 ? 0.08f : 0.1f;
+			harness.SetProbeResult(static_cast<uint32_t>(2 + FootIKTask::GetGapProbe(0, end)), wall);
+		}
+		harness.Update(1.0f / 60.0f);
+		CHECK(ModelPosition(*skeleton, harness.GetPose(), c_LeftFoot).y - 0.1f == doctest::Approx(0.0f).epsilon(1.0e-3));
 	}
 
 	TEST_CASE("FootIK lifts a foot onto a step and drops the pelvis for a foot below")
