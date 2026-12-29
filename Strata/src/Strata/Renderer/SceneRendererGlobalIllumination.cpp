@@ -1235,6 +1235,14 @@ namespace Strata
 		inputs.Light.Ambient = frame.AmbientColor;
 		inputs.Light.Environment = frame.EnvironmentParams;
 		inputs.Light.EnvironmentCube = GetEnvironmentCube();
+		if (m_Environment && m_Environment->Atmosphere)
+		{
+			if (gi.LitAtmosphere != m_Environment->Atmosphere)
+				gi.LitAtmosphereNumber++;
+			gi.LitAtmosphere = m_Environment->Atmosphere;
+			inputs.Light.Atmosphere = gi.LitAtmosphereNumber;
+			inputs.Light.AtmosphereSun = m_Environment->AtmosphereSun;
+		}
 		inputs.FieldMinimum = gi.FieldMinimum;
 		// The field's history then takes GetGIHistorySettleFrames more to take in the settled light, and as many after it started
 		// again or the light changed. The field's place is no change of the light for it: a scroll keeps each probe's history

@@ -8,6 +8,7 @@
 #include "TestHelpers.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Math/Math.h"
 #include "Strata/Renderer/DeferredReleaseQueue.h"
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/Renderer.h"
@@ -956,6 +957,62 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		MESSAGE("the floor beside the sun's patch: " << values[0] << " nits at Low, " << values[1] << " at LowTraced, " << expected << " by the triangle tracer");
 		CHECK(values[1] >= values[0]);
 		CHECK(values[1] == doctest::Approx(expected).epsilon(0.2));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The atmosphere's sky moves on with its sun and starts no history again")
+	{
+		// The sun room under the atmosphere, the sun turning by 0.01 degrees a frame. Every half degree the sky is computed anew: the
+		// same sky a little later, neither a jump of the light, which the whole room shows, nor a reason for more rays.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_Degrees = 0.01f;
+		constexpr uint32_t c_Frames = 160;
+		SceneTestAssets assets;
+		Scene scene;
+		SunRoomOptions room;
+		room.SunDirection = SunRoomDirection(-40.0f, 30.0f);
+		BuildSunRoom(scene, assets, room);
+		SetGlobalIllumination(scene, true);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		const SceneCamera camera = MeasureCamera(glm::vec3(-9.0f, 1.5f, -4.5f), glm::vec3(-10.0f, 1.2f, 1.1f), 70.0f, c_ImageSize);
+		const SceneRenderOptions options = FieldOptions(1.0f / 1024.0f);
+		SceneRenderer renderer(RaySpecification(GlobalIlluminationLevel::HighTraced));
+		renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+		CHECK(renderer.GetStats().GIRayBoost == 0);
+		REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+		CHECK(renderer.GetStats().GIRayBoost == RenderData::c_GIRayBoost); // The first light: no history yet
+		(void)RenderUntilSettled(renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+		CHECK(renderer.GetStats().GIRayBoost == 1);
+		std::vector<float> previous = ReadBlocks(renderer);
+		const nvrhi::ITexture* environment = renderer.GetEnvironmentCube();
+		uint32_t refreshes = 0;
+		float largest = 0.0f;
+		for (uint32_t frame = 1; frame <= c_Frames; frame++)
+		{
+			CAPTURE(frame);
+			for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+			{
+				transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, 30.0f + c_Degrees * static_cast<float>(frame)));
+				Entity(entity, &scene).MarkModified<TransformComponent>();
+			}
+			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+			CHECK(renderer.GetStats().GIRayBoost == 1);
+			refreshes += renderer.GetEnvironmentCube() != environment ? 1u : 0u;
+			environment = renderer.GetEnvironmentCube();
+			const std::vector<float> blocks = ReadBlocks(renderer);
+			for (size_t block = 0; block < blocks.size(); block++)
+			{
+				if (previous[block] > 0.0f)
+					largest = std::max(largest, std::abs(blocks[block] / previous[block] - 1.0f));
+			}
+			previous = blocks;
+		}
+		MESSAGE(refreshes << " skies in " << c_Frames << " frames; the largest step of a block " << 100.0f * largest << "%");
+		CHECK(refreshes >= 2);
+		CHECK(largest <= 0.01f);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

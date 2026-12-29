@@ -9664,7 +9664,10 @@ probe-field levels and local lights follow.
   - **Light that changes** (`SettleGlobalIllumination`, `GlobalIllumination::GetLightChange`, in jumps: the sun's turn
     over `c_GIHistorySunJumpRadians`, its color's and the ambient light's change over `c_GIHistoryLightJump` of their
     largest component, the environment's intensity over `c_GIHistoryLightJump` of itself and its rotation over
-    `c_GIHistorySunJumpRadians`; infinite where the sun appeared or went or the cube changed). A frame whose light changed
+    `c_GIHistorySunJumpRadians`; infinite where the sun appeared or went or the cube changed). The atmosphere's cube is
+    computed anew every half degree of the sun's course (`c_AtmosphereRefreshAngle`): that is the same sky a little later,
+    a change of the sun's turn between the two over `c_GIHistorySkyJumpRadians` (8 degrees). Taken for another sky it
+    started every history again, and the whole room's light jumped every few seconds of a day, with either tracer. A frame whose light changed
     by more than a jump (`LightJumped`), and the first frame of a history (a cut, another render scene, a pending frame, a
     frame after one without the field), hold that frame alone, and while the bounces build up after it (`GISettleFrames`)
     the history is at most a frame more each frame, up to `c_GIHistoryJumpFrames` (4): every probe follows the new light

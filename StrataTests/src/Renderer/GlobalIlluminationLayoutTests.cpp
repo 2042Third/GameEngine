@@ -2,6 +2,8 @@
 
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/RendererQuality.h"
+#include "Strata/Renderer/SceneRenderData.h"
+#include "Strata/Renderer/SceneRenderer.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -517,6 +519,38 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		CHECK(GlobalIllumination::GetLightChange(before, slow) == doctest::Approx(0.5f * 3.5f / 4.0f).epsilon(0.01));
 		CHECK(std::isinf(GlobalIllumination::GetLightChange(before, dark)));
 		CHECK(std::isinf(GlobalIllumination::GetLightChange(before, other)));
+	}
+
+	TEST_CASE("The atmosphere's sky moves on with its sun")
+	{
+		// The atmosphere's cube is computed anew every half degree of the sun's course: the same air a little later, a small share of a
+		// jump. Another atmosphere, a sun that stands far from where it stood and a sky of another kind are jumps.
+		int cube = 0;
+		int nextCube = 0;
+		GlobalIllumination::LightInputs before;
+		before.SunDirection = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
+		before.Environment = glm::vec4(1.0f, 0.0f, 5.0f, 1.0f);
+		before.EnvironmentCube = &cube;
+		before.Atmosphere = 1;
+		before.AtmosphereSun = glm::vec3(0.0f, 1.0f, 0.0f);
+		const auto getChange = [&](float radians, uint32_t atmosphere)
+		{
+			GlobalIllumination::LightInputs after = before;
+			after.EnvironmentCube = &nextCube;
+			after.Atmosphere = atmosphere;
+			after.AtmosphereSun = glm::vec3(std::sin(radians), std::cos(radians), 0.0f);
+			return GlobalIllumination::GetLightChange(before, after);
+		};
+		const float refresh = glm::radians(SceneRenderer::c_AtmosphereRefreshAngle);
+		CHECK(getChange(refresh, 1) == doctest::Approx(refresh / RenderData::c_GIHistorySkyJumpRadians).epsilon(0.01));
+		CHECK(GlobalIllumination::GetRayBoost(static_cast<float>(RenderData::c_GIHistoryJumpFrames) / getChange(refresh, 1)) == 1);
+		CHECK(getChange(0.8f * RenderData::c_GIHistorySkyJumpRadians, 1) < 1.0f);
+		CHECK(getChange(1.25f * RenderData::c_GIHistorySkyJumpRadians, 1) > 1.0f);
+		CHECK(std::isinf(getChange(refresh, 2)));
+		CHECK(std::isinf(getChange(refresh, 0)));
+		before.Atmosphere = 0;
+		CHECK(std::isinf(getChange(refresh, 1)));
+		CHECK(std::isinf(getChange(refresh, 0)));
 	}
 
 	TEST_CASE("The field's toroidal texels follow its world probes")

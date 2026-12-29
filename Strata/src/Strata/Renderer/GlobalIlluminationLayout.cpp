@@ -396,25 +396,33 @@ namespace Strata
 			const glm::dvec3 sunAfter(glm::vec3(after.SunDirection));
 			const double lengthBefore = glm::length(sunBefore);
 			const double lengthAfter = glm::length(sunAfter);
-			// A sun that appeared or went (no direction on one side) jumped. The angle between the directions through atan2 of the
-			// cross and dot products: exact for the small angles a slow sun turns by, where the cosine's is not.
+			// The angle between two directions through atan2 of the cross and dot products: exact for the small angles a slow sun turns
+			// by, where the cosine's is not.
+			const auto angleBetween = [](const glm::dvec3& a, const glm::dvec3& b) { return std::atan2(glm::length(glm::cross(a, b)), glm::dot(a, b)); };
+			// A sun that appeared or went (no direction on one side) jumped.
 			float sunTurn = 0.0f;
 			if ((lengthBefore > 0.0) != (lengthAfter > 0.0))
 				return c_Replaced;
 			if (lengthBefore > 0.0)
-			{
-				const double angle = std::atan2(glm::length(glm::cross(sunBefore, sunAfter)), glm::dot(sunBefore, sunAfter));
-				sunTurn = static_cast<float>(angle / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
-			}
+				sunTurn = static_cast<float>(angleBetween(sunBefore, sunAfter) / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
 			// The environment's parameters are of three kinds: its intensity (relative), its rotation (an angle, around the circle) and
 			// its mip count and presence (any change).
-			if (before.Environment.z != after.Environment.z || before.Environment.w != after.Environment.w || before.EnvironmentCube != after.EnvironmentCube)
+			if (before.Environment.z != after.Environment.z || before.Environment.w != after.Environment.w)
 				return c_Replaced;
+			// A sun on its course has its sky computed anew every half degree: the same air, a little later. Taken for another sky it started
+			// every probe's history again, a jump of the whole room's light every few seconds of a day.
+			float skyTurn = 0.0f;
+			if (before.EnvironmentCube != after.EnvironmentCube)
+			{
+				if (before.Atmosphere == 0 || before.Atmosphere != after.Atmosphere)
+					return c_Replaced;
+				skyTurn = static_cast<float>(angleBetween(glm::dvec3(before.AtmosphereSun), glm::dvec3(after.AtmosphereSun)) / static_cast<double>(RenderData::c_GIHistorySkyJumpRadians));
+			}
 			const float intensity = std::max({ std::abs(before.Environment.x), std::abs(after.Environment.x), 1e-6f });
 			const float brightened = std::abs(after.Environment.x - before.Environment.x) / (RenderData::c_GIHistoryLightJump * intensity);
 			const double turn = std::remainder(static_cast<double>(after.Environment.y) - static_cast<double>(before.Environment.y), 2.0 * glm::pi<double>());
 			const float rotated = static_cast<float>(std::abs(turn) / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
-			return std::max({ sunTurn, colorChange(before.SunColor, after.SunColor), colorChange(before.Ambient, after.Ambient), brightened, rotated });
+			return std::max({ sunTurn, skyTurn, colorChange(before.SunColor, after.SunColor), colorChange(before.Ambient, after.Ambient), brightened, rotated });
 		}
 
 		bool LightJumped(const LightInputs& before, const LightInputs& after)

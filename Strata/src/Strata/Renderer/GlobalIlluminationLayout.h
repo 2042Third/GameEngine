@@ -220,14 +220,19 @@ namespace Strata
 			glm::vec4 Ambient { 0.0f };
 			glm::vec4 Environment { 0.0f };
 			const void* EnvironmentCube = nullptr;
+			// The atmosphere the cube was computed from (another number for another one; 0: the cube shows another kind of sky), and the
+			// direction toward the sun then.
+			uint32_t Atmosphere = 0;
+			glm::vec3 AtmosphereSun { 0.0f };
 
 			bool operator==(const LightInputs&) const = default;
 		};
 		// How much the light changed between two frames, in jumps: the largest of the sun's turn over
 		// RenderData::c_GIHistorySunJumpRadians, the change of the sun's color and of the ambient light over c_GIHistoryLightJump
 		// of their largest component, the change of the environment's intensity over c_GIHistoryLightJump of itself and its
-		// turn over c_GIHistorySunJumpRadians; infinite where the sun appeared or went, or the environment's cube, mip count or
-		// presence changed. 0 for the same light.
+		// turn over c_GIHistorySunJumpRadians, and where the cube was computed anew from the same atmosphere the sun's turn between the
+		// two over c_GIHistorySkyJumpRadians; infinite where the sun appeared or went, or the environment's cube (any other), mip count
+		// or presence changed. 0 for the same light.
 		float GetLightChange(const LightInputs& before, const LightInputs& after);
 		// Whether the light jumped between two frames (a light switched, a sun dragged or set, the sky changed): its change
 		// (GetLightChange) is more than one jump. A sun that turns slowly (a day's course: a hundredth of a degree a frame) did

@@ -1189,7 +1189,8 @@ namespace Strata
 		// The sun turning by more than c_GIHistorySunJumpRadians in a frame (or appearing or going), the sun's color or the
 		// ambient light changing by more than c_GIHistoryLightJump of their largest component, the environment's intensity by
 		// more than c_GIHistoryLightJump of itself or its rotation by more than c_GIHistorySunJumpRadians (or another
-		// environment cube): the light jumped (GlobalIllumination::LightJumped). Its frame holds itself alone in the history,
+		// environment cube, but for the atmosphere's of a sun that moved on: c_GIHistorySkyJumpRadians): the light jumped
+		// (GlobalIllumination::LightJumped). Its frame holds itself alone in the history,
 		// and the bounces' climb after it or after the history started again (GetSettleFrames frames) a frame more each frame,
 		// at most c_GIHistoryJumpFrames: every probe follows the new light at once, its rays still turning, and the history
 		// grows again from there. Light that changes by less in a frame (GlobalIllumination::GetLightChange, in jumps) keeps at
@@ -1197,6 +1198,9 @@ namespace Strata
 		constexpr float c_GIHistorySunJumpRadians = 0.005f;
 		constexpr float c_GIHistoryLightJump = 0.01f;
 		constexpr uint32_t c_GIHistoryJumpFrames = 4;
+		// The atmosphere's environment, computed anew as the sun moves on: a sky whose sun stands this much further (8 degrees) is a jump.
+		// While the sun turns, its own turn keeps the histories shorter than that asks.
+		constexpr float c_GIHistorySkyJumpRadians = 0.14f;
 		// Traced probes whose histories keep fewer than c_GIRayBoostFrames frames (a cut, a light that jumped, a sun that turns by
 		// more than about 0.035 degrees a frame) trace c_GIRayBoost times as many sub-rays per axis: four times the rays, for what the
 		// frames no longer average.

@@ -217,6 +217,10 @@ namespace Strata
 		// such lamp flickers (GlobalIllumination::LampFlicker).
 		uint32_t StableFramesBesideLamps = 0;
 		uint32_t StableInputFramesBesideLamps = 0;
+		// The atmosphere the frame before's environment was computed from, and how many others came before it
+		// (GlobalIllumination::LightInputs::Atmosphere).
+		std::optional<AtmosphereSettings> LitAtmosphere;
+		uint32_t LitAtmosphereNumber = 0;
 		uint32_t SteadyObjectFrames = 0; // Since a mover, a material, a character or a lamp last changed (c_GIHistorySteadyFrames)
 		glm::vec4 SolidAngleNorms { 0.0f };        // RenderData::GlobalIlluminationConstants::SolidAngleNorms
 		struct Pass
