@@ -5942,7 +5942,9 @@ editor, previewed in the Scene view while the scene is edited.
   Saving a scene without a file, and Save Scene As, ask in the editor (`UI/SaveSceneDialog`): a name and a folder of the project,
   `Scenes` at first (a copy: its own scene's folder), since a scene saved outside the assets is lost to the project; a name that is taken
   is refused with the reason. The button beside the folder names a new one inside it, which the save makes (Cancel leaves nothing
-  behind). The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
+  behind). A new asset's folders that exist keep the spelling they have on the disk (`EditorAssetManager::FindFolderSpelling`, in
+  `ReserveNativeAsset`, for commands too: use `GetReservedPath` afterwards): "levels" beside "Levels" is one folder on Windows and
+  macOS, and one asset. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
