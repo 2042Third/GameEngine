@@ -1301,12 +1301,14 @@ pages named):
   that asks for rays (the driver's 76 MB, and 335 MiB of targets at 3840x2160 with traced reflections).
 - Open from wave 11's traced reflections (Docs/DeveloperGuide.md, "Traced reflections"; medians of a pixel's error against
   the path tracer):
-  - In a room the whole picture is no nearer to the path tracer's than with screen-space reflections: First Person's by day
-    0.229 against 0.228, with global illumination 0.434 against 0.393, at night 0.956 against 1.065 and with global
-    illumination 0.152 against 0.120. No filter closes that. The rays meet walls whose diffuse light is darker than the path
-    tracer's, and the probe's flat light, which screen-space reflections leave there, happens to lie nearer. The window's
-    sheen on the floor is there, a fifth to two fifths dimmer than it should be. The rest is the diffuse light's work, and
-    until then distance fields should not serve reflections in rooms.
+  - In a room by day the whole picture is hardly nearer to the path tracer's than with screen-space reflections: First Person's 0.236
+    against 0.244, with global illumination that traces 0.257 to 0.261 against 0.260 (at night it is: 0.952 against 1.065, and 0.103
+    against 0.159).
+    Hits show what the camera sees there, so the rest is the diffuse light's work: with the field that marches voxels (0.425 against
+    0.412, at night 0.150 against 0.119) the walls the rays meet are too dark themselves, and a wall beside a patch of sun lacks the light
+    the patch reflects as a mirror would. The window's sheen on the floor is a fifth to two fifths dimmer than it should be. Distance fields
+    should not serve reflections in rooms.
+  - What decals paint, particles and what lies behind glass is not in what the rays show: a stained wall is clean in the puddle below it.
   - On curved surfaces, rolling ground among them, what is far brighter than its surroundings is still held back, so that
     sixteen rays leave no dots: lamps hardly show there. On flat ones the dark reflection of a thin post before a lamp is
     missing, at roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view is too dim
@@ -1315,9 +1317,9 @@ pages named):
     a window there is a fifth to a third dimmer than the path tracer's. In motion patches of crates' boards still jump twice as far as without
     rays, and a polished plate as wide as the change from one kind of rays to the other (48 to 64 pixels) flickers standing still. Both ways
     finding the same light, or a gather that mixes them evenly, would end it.
-  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 1.98 ms with the structures (limit 1.8) and 0.74 at
-    1920x1080 (limit 0.5), in the room with global illumination 2.51 (limit 2.2); `TracedHigh` in that room 3.2 and with
-    global illumination 5.5, which Use Ray Tracing picks on Ultra; grass 2.05 (limit 2). The structures' stage reads 0.13 or
+  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.07 ms with the structures and its air (limit 1.8) and 0.79 at
+    1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.41 (limit 2.2);
+    `TracedHigh` in that room 3.2 and with global illumination 5.5, which only a Custom choice picks; grass 2.05 (limit 2). The structures' stage reads 0.13 or
     0.33 ms for one still view while the frame's sum stays the same: a wait that is booked there, not work.
   - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
     and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,

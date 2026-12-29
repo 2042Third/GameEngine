@@ -11003,8 +11003,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` (`GetOutdoorAir` once, then `SeeThrough` for what it
   scatters and what it lets through) and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the sky holds its own air)
   call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the outdoor pieces of a ray
-  (`MakeOutdoorRay`, `FindRooms`, or `FindEveryRoom` for one that does not start at the camera, then `NextOutdoorPiece` until its end): intervals in the boxes by the slab test, their union
-  by repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
+  (`MakeOutdoorRay`, `FindRooms`, or `FindEveryRoom` for one that does not start at the camera, then `NextOutdoorPiece` until its
+  end): intervals in the boxes by the slab test, their union by repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
   ends at the first test.
   The union changes continuously with the camera, so nothing jumps in a doorway, between rooms that overlap (fitted neighbors
   do) or as a ray crosses a whole room.
@@ -11542,11 +11542,14 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     takes light. Where a surface breaks, as at a crate's rounded edge, TAA's offset shows one side in some frames and the
     other in others, and few rays serve either: such a pixel counts a tenth in the resolve (`c_WeightAtBreak`), or what
     one of its rays met would light a patch of 10x16 pixels in two frames of eight.
-  - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.041
-    (screen-space 0.067), at its bus 0.053 (0.073). In First Person's concrete room by day 0.229 (0.228), with global
-    illumination 0.434 (0.393), at night 0.956 (1.065) and with global illumination 0.152 (0.120): the sheen of its window
-    is there, which the screen's reflections leave out, but what the rays meet otherwise, the raster picture's walls, is
-    darker than the path tracer's, and the probe's flat light that stays without rays happens to lie nearer. In the
+  - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.040
+    (screen-space 0.067), at its bus 0.051 (0.073); on the ground of Third Person's course made wet 0.041 (0.047) and of a street of
+    lamps at night 0.38 (0.55), where screen-space reflections show each bulb as three sharp blobs and the rays its long streak. In First
+    Person's concrete room by day 0.236 (0.244), at night 0.952 (1.065). **With global illumination a room's rays are as right as its diffuse
+    light**: with the field that marches voxels (`High`) they lose, 0.425 (0.412) by day and 0.150 (0.119) at night, and with the one that
+    traces (`HighTraced`, which Use Ray Tracing picks) they draw level by day, 0.257 to 0.261 (0.260), and win at night, 0.103 (0.159). No light is
+    missing at the hits: they show what the camera sees there, and the marched field leaves the walls themselves too dark. What the traced
+    field still lacks beside a patch of sun is the patch's own specular bounce, which no diffuse field holds. In the
     suite's scenes a tube's streak in floors of roughness 0.15 to 0.5 is 0.69 to 0.85 times as bright as the path tracer's
     and 1.1 to 1.2 times as wide, bulbs keep 85% to 105% of their light at roughness 0.1 to 0.45. **Known limits:** at
     roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view is met by too few rays
@@ -11556,7 +11559,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     118/85/61, polished metal loses a quarter of its codes. Such metal just as wide in the picture as faces change from
     one kind of rays to the other (48 to 64 pixels) also flickers in a standing view, patches of it by up to 29 codes;
     small glossy plates, balls and tubes before a window by up to 14 (without rays 2). First Person stands as still as
-    without rays, but for a glint a few pixels wide in a groove of a crate half a meter away at `TracedHigh`. In motion
+    without rays, but for a glint a few pixels wide in a groove of a crate half a meter away at `TracedHigh` (the sky in the
+    window; neither the knees nor the narrowest face that sends rays change it). In motion
     the light of windows boils a little where few rays meet them: patches of 8x8 pixels jump, at the 99th percentile over
     a strafe of 1.5 m/s, by 5.5 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
     and a smoothly painted barrel's pixels range over 7 codes (2.6). Judge a change at the picture's real pre-exposure: a
@@ -11574,7 +11578,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     there, in their pose.
   - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
     the direct view of the same place (in a room also with global illumination), and against the path tracer rough floors,
-    curved metal, fog and haze with rooms in and out of view, rippling water in a mirror, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform,
+    curved metal, fog and haze with rooms in and out of view, rippling water in a mirror, a tube's streak, a window's
+    sheen, a glow behind a passing post, at the view's edges and on a platform,
     ramps, bumps and ripples, a wall's foot, a corner and views with enough rows for fewer rays (1,024 at roughness 0.25,
     1,600); the fade, lamps, a tube and the sun's glint without flakes, still and strafing, at 160 and 1,600 rows, and
     with how much of their light is kept; a puddle that leaves no copies; a view without perspective; and the way without
@@ -11587,9 +11592,12 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     `...Prepass4KStageGPU` (the depth prepass of a room of mapped materials under TAA, which reads their maps without its
     offset: 0.26 ms) are provisional.
   - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures
-    take 0.07 to 0.13 on top): at the Outpost's apron 1.89 / 1.02 / 0.65 (`TracedHigh` 2.03 / 1.08 / 0.68, screen-space
-    1.16 / 0.51 / 0.28), in First Person's room 1.55 / 0.85 / 0.55 (3.26 / 1.68 / 0.99, screen-space 0.76 / 0.34 / 0.20)
-    and with global illumination, whose field every hit reads, 2.51 / 1.36 / 0.86 (5.48 / 2.79 / 1.65). The prepass
+    take 0.07 to 0.13 on top): at the Outpost's apron 1.95 / 1.04 / 0.66 (`TracedHigh` 0.14 more, screen-space
+    1.16 / 0.51 / 0.28), in First Person's room 1.55 / 0.85 / 0.55 (`TracedHigh` twice that, screen-space 0.54 / 0.25 / 0.15)
+    and with global illumination, whose field every hit reads, 2.34 / 1.28 / 0.82 (`TracedHigh` 5.5). The air along the rays is
+    0.06 to 0.08 of it at 3840x2160 and 0.02 at 1920x1080, in frames that have any. At 1920x1080 the limit, 0.5, is missed: no pass
+    stands out (rays 0.04, trace 0.12, picture and fill 0.11, gather 0.19, resolve and spread 0.13), and eight places in the gather
+    instead of twelve would save 0.05 but show thin tubes on rough floors a sixth worse. The prepass
     takes 0.03 ms more in that room at 3840x2160 while rays are traced under TAA (`TemporalParams.w`). Under a planar
     reflection rays still go out for the surface beside it. What costs most is what a thread waits for: the fill's
     second dispatch took 0.6 ms as one thread per tile and takes 0.05 as a group per tile.
@@ -11817,8 +11825,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   stand for it, as in the frame's reflections; the camera sees it shine. A tagged mesh whose light is off or gone glows by
   itself. A glowing bulb that is not tagged adds its light to the lamp's, and only paths that happen to meet it bring it: bright
   dots.
-- **The outdoor air** (`Include/PathAir.slang`, which traced reflections share) lies along every piece of a path, not only before the camera, and rooms keep
-  it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
+- **The outdoor air** (`Include/PathAir.slang`, which traced reflections share) lies along every piece of a path, not only before the
+  camera, and rooms keep it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
   the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
   also fills the frame's volume (`Include/AtmosphereAir.slang`), at places drawn anew by every sample, and the sky keeps its
   own. As in the frame nothing shades the air, lamps do not light it, and the light of the sun and the lamps reaches surfaces
