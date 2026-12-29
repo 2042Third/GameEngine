@@ -79,6 +79,7 @@ namespace Strata
 			features.SpatialReflections = RendererQuality::IsSpatialReflections(RendererQuality::GetReflectionsWithoutRays(quality));
 			features.CheckerboardReflections = quality == ReflectionsQuality::Checkerboard;
 		}
+		features.ToolForms = NeedsToolForms(options);
 		features.GlobalIllumination = postProcess.GlobalIllumination && m_Specification.Quality.GlobalIllumination != GlobalIlluminationLevel::Off;
 		return features;
 	}
@@ -101,7 +102,7 @@ namespace Strata
 		key.BoxProjected = key.BoxProjected
 			&& (forward || key.PassType == Pass::Prepass || key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked
 				|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBackMasked);
-		key.Ripples = forms.Ripples && ReadsRipples(key);
+		key.MaterialForms = GetMaterialForms(key, forms);
 		return key;
 	}
 
@@ -146,7 +147,8 @@ namespace Strata
 			return;
 		PipelineForms forms;
 		forms.AreaLights = renderScene.GetLights().GetTypeCount(RenderData::c_LightRect) > 0;
-		forms.Ripples = mirror.HasRipplingMaterials();
+		forms.MaterialForms = GetSceneMaterialForms(mirror) | (features.ToolForms ? RenderData::c_MaterialFormTools : 0u);
+		forms.WholeMaterialForms = m_Specification.WholeMaterialForms;
 		// Skinned meshes are drawn with their pose or, until they have one, as they were made. Characters come after the scene did
 		// more often than not, spawned or with a world's cells: they are expected wherever the project has any.
 		const AssetManagerBase* assets = scene.GetAssetManager();

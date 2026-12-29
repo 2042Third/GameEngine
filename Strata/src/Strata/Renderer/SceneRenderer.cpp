@@ -2799,21 +2799,19 @@ namespace Strata
 		return true;
 	}
 
-	nvrhi::IShader* SceneRenderer::GetMaterialSpecialization(nvrhi::IShader* shader, bool ripples)
+	nvrhi::IShader* SceneRenderer::GetMaterialSpecialization(nvrhi::IShader* shader, uint32_t forms)
 	{
 		for (const MaterialSpecialization& known : m_MaterialShaders)
 		{
-			if (known.Base == shader && known.Ripples == ripples)
+			if (known.Base == shader && known.Forms == forms)
 				return known.Shader;
 		}
 		// Include/MaterialTextures.slang's c_MaterialForms (specialization constant 0): the driver drops what a form does not have, so
 		// that draws of other materials keep the registers they had.
-		constexpr uint32_t c_FormBox = 1;
-		constexpr uint32_t c_FormRipples = 2;
-		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, c_FormBox | (ripples ? c_FormRipples : 0u));
+		const nvrhi::ShaderSpecialization constant = nvrhi::ShaderSpecialization::UInt32(0, forms);
 		nvrhi::ShaderHandle specialized = Renderer::GetPipelines().GetShaderSpecialization(shader, constant);
-		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for box projections and ripples", shader->getDesc().debugName);
-		m_MaterialShaders.push_back({ shader, ripples, specialized });
+		ST_CORE_VERIFY(specialized, "SceneRenderer: failed to specialize '{}' for the material forms {}", shader->getDesc().debugName, forms);
+		m_MaterialShaders.push_back({ shader, forms, specialized });
 		return specialized;
 	}
 
@@ -2875,22 +2873,49 @@ namespace Strata
 		return frustum;
 	}
 
-	bool SceneRenderer::NeedsRipples(const PipelineKey& key) const
+	uint32_t SceneRenderer::GetSceneMaterialForms(const RenderSceneGPU& mirror)
 	{
-		return ReadsRipples(key) && m_SceneGPU->HasRipplingMaterials();
+		return (mirror.HasBoxProjectedMaterials() ? RenderData::c_MaterialFormBox : 0u) | (mirror.HasRipplingMaterials() ? RenderData::c_MaterialFormRipples : 0u)
+			| (mirror.HasCoatedMaterials() ? RenderData::c_MaterialFormCoat : 0u);
 	}
 
-	bool SceneRenderer::ReadsRipples(const PipelineKey& key)
+	SceneLightingView SceneRenderer::GetForwardLightingView(const SceneRenderOptions& options)
 	{
-		return key.BoxProjected
-			&& ((key.PassType == Pass::Prepass && key.Surface) || key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass);
+		return IsGlobalIlluminationOverlayView(options.LightingView) ? SceneLightingView::None : options.LightingView;
+	}
+
+	bool SceneRenderer::NeedsToolForms(const SceneRenderOptions& options) const
+	{
+		return GetForwardLightingView(options) != SceneLightingView::None || options.ProbeCapture || !m_Specification.SpecularEnergyCompensation
+			|| !m_Specification.HorizonFade || !m_Specification.HorizonCut;
+	}
+
+	uint32_t SceneRenderer::GetMaterialForms(const PipelineKey& key, const PipelineForms& forms)
+	{
+		const bool forward = key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass;
+		if (forward && forms.WholeMaterialForms)
+			return RenderData::c_MaterialFormBox | RenderData::c_MaterialFormRipples | RenderData::c_MaterialFormCoat | RenderData::c_MaterialFormTools;
+		uint32_t read = 0;
+		if (key.BoxProjected)
+			read |= RenderData::c_MaterialFormBox;
+		if (key.BoxProjected && (forward || (key.PassType == Pass::Prepass && key.Surface)))
+			read |= RenderData::c_MaterialFormRipples;
+		if (key.BoxProjected && forward)
+			read |= RenderData::c_MaterialFormCoat;
+		if (forward)
+			read |= RenderData::c_MaterialFormTools;
+		return forms.MaterialForms & read;
+	}
+
+	SceneRenderer::PipelineForms SceneRenderer::GetFramePipelineForms() const
+	{
+		return { m_AreaLightsFrame, m_NearFieldFrame, m_DecalsFrame, m_ClipPlane.has_value(),
+			GetSceneMaterialForms(*m_SceneGPU) | (m_ToolFormsFrame ? RenderData::c_MaterialFormTools : 0u), m_Specification.WholeMaterialForms };
 	}
 
 	nvrhi::IGraphicsPipeline* SceneRenderer::GetScenePipeline(const PipelineKey& requested)
 	{
-		const PipelineForms forms = { m_AreaLightsFrame, m_NearFieldFrame, m_DecalsFrame, m_ClipPlane.has_value(),
-			requested.BoxProjected && m_SceneGPU->HasRipplingMaterials() };
-		const PipelineKey key = CompletePipelineKey(requested, forms);
+		const PipelineKey key = CompletePipelineKey(requested, GetFramePipelineForms());
 		for (const auto& [cachedKey, pipeline] : m_ScenePipelines)
 		{
 			if (cachedKey == key)
@@ -2987,8 +3012,8 @@ namespace Strata
 			case Pass::SelectionMask: desc.PS = m_SelectionMaskPixelShader; break;
 			case Pass::Wireframe:    desc.PS = m_WireframePixelShader; break;
 		}
-		if (key.BoxProjected)
-			desc.PS = GetMaterialSpecialization(desc.PS, key.Ripples);
+		if (key.MaterialForms != 0)
+			desc.PS = GetMaterialSpecialization(desc.PS, key.MaterialForms);
 		desc.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout() };
 		if (shadowPass)
 			desc.bindingLayouts.push_back(m_ShadowPushLayout);
@@ -3990,7 +4015,8 @@ namespace Strata
 		ReportVisibleAnimators(scene);
 		m_Stats.ExtractMs = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - extractionStart).count() - m_Stats.SortMs;
 		frame.AOParams = glm::vec4(postProcess.AmbientOcclusion ? 1.0f : 0.0f, postProcess.AmbientOcclusionMultiBounce ? 1.0f : 0.0f, 0.0f, 0.0f);
-		const SceneLightingView forwardView = IsGlobalIlluminationOverlayView(options.LightingView) ? SceneLightingView::None : options.LightingView;
+		const SceneLightingView forwardView = GetForwardLightingView(options);
+		m_ToolFormsFrame = NeedsToolForms(options);
 		frame.MaterialParams = glm::vec4(m_Specification.FadeTextureLevels ? 1.0f : 0.0f, static_cast<float>(forwardView),
 			m_Specification.SpecularAntiAliasing ? 1.0f : 0.0f, options.ProbeCapture ? 1.0f : 0.0f);
 		// What a capture turned off (Include/Scene.slang, ST_CAPTURE_*): 0 in every other renderer's frames.

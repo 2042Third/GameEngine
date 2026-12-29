@@ -137,6 +137,12 @@ namespace Strata
 			glm::vec4 ClipPlane;
 		};
 		static_assert(sizeof(FrameConstants) == 8 * 64 + 29 * 16);
+		// What a scene pixel shader's specialization holds (specialization constant 0, Include/MaterialTextures.slang's
+		// ST_MATERIAL_FORM_*): what its draws' materials need, and in the forward passes what the frame draws for tools.
+		constexpr uint32_t c_MaterialFormBox = 1u;
+		constexpr uint32_t c_MaterialFormRipples = 2u;
+		constexpr uint32_t c_MaterialFormCoat = 4u;
+		constexpr uint32_t c_MaterialFormTools = 8u;
 		// FrameConstants::CaptureSwitches.x (Include/Scene.slang's ST_CAPTURE_*).
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;

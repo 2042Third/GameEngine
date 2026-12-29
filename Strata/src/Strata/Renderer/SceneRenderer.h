@@ -309,7 +309,7 @@ namespace Strata
 		// surfaces; off, the specular light is the single-scattering lobe's. HorizonFade: normals a normal map turns so far that
 		// they would reflect what lies under the surface are turned back (GetReflectingNormal); off, they are not. HorizonCut: image light
 		// is read from where a lobe reaches over its surface (GetImageLobe); off, as wide round the mirror direction as the cubes are blurred. The three reach the
-		// forward pass as FrameConstants::CaptureSwitches bits (a uniform branch, nothing while 0). SpatialReflectionResolve: the
+		// forward pass as FrameConstants::CaptureSwitches bits, in the tools' form of its shaders (NeedsToolForms). SpatialReflectionResolve: the
 		// spatial screen-space reflections' 5x5 resolve (Effects/ReflectionResolve.comp); off, the forward pass reads each pixel's
 		// traced reflection as the march found it.
 		bool SpecularEnergyCompensation = true;
@@ -325,6 +325,9 @@ namespace Strata
 		// around says something could be crossed (Effects/ReflectionNearestDepth.comp). Off, it looks at every step's: the same picture for
 		// more time, which the tests and a capture's renderer switches compare it with.
 		bool SpatialReflectionSkips = true;
+		// Every forward draw takes the form of its shader that holds everything a material or a tool can ask for (PipelineKey::MaterialForms):
+		// the same picture for more time, which the tests compare the others with.
+		bool WholeMaterialForms = false;
 
 		// A shadow view (a light's tile) is drawn again only when what it shows changed: the light (its position, direction,
 		// range, cone, tile or filter), a shadow caster whose bounds before or after its change reach the light's range and
@@ -1110,8 +1113,8 @@ namespace Strata
 		bool Mirrored = false;  // Instances with a mirroring transform: front faces wind clockwise
 		bool Skinned = false;   // Posed skinned instances: the skinned pipelines blend their palettes
 		bool AlphaMask = false; // Shadow batches: alpha-tested casters
-		// Box-projected (MaterialUVProjection) and in the view also rippling materials (MaterialProperties::Ripples): the pixel shaders'
-		// specialization. Shadow batches: alpha-tested casters only (the others run no pixel shader).
+		// Box-projected (MaterialUVProjection) and in the view also rippling and coated materials (MaterialProperties::Ripples, Clearcoat):
+		// the pixel shaders' specialization. Shadow batches: alpha-tested casters only (the others run no pixel shader).
 		bool BoxProjected = false;
 		uint32_t Cascade = 0;   // Shadow batches
 		uint32_t FirstInstance = 0; // Into the draw list (SceneRenderer::GetDrawList, GetShadowDrawList)
@@ -1427,6 +1430,8 @@ namespace Strata
 		static bool IsGlobalIlluminationView(SceneLightingView view);
 		// The GI's views drawn over the image (voxels, probes) rather than by the forward pass (gi, open).
 		static bool IsGlobalIlluminationOverlayView(SceneLightingView view);
+		// The lighting view the forward pass draws: none where the view is an overlay over the finished picture.
+		static SceneLightingView GetForwardLightingView(const SceneRenderOptions& options);
 		const GlobalIlluminationLayout* GetGlobalIlluminationLayout() const;
 		const VoxelClipmap* GetVoxelClipmap() const;
 		uint64_t GetGlobalIlluminationMemoryBytes() const;
@@ -1544,8 +1549,8 @@ namespace Strata
 			// probes. GetScenePipeline sets it from the frame, so that High's frames draw with the field forms alone, as before the
 			// near probes.
 			bool NearProbes = false;
-			// Draws of box-projected and rippling materials (SceneDrawBatch::BoxProjected): the pixel shader's specialization
-			// (GetMaterialSpecialization), so the others run a shader without the box's code at all.
+			// Draws of box-projected, rippling and coated materials (SceneDrawBatch::BoxProjected): their pixel shader's specialization
+			// holds what the scene's such materials need (MaterialForms), so the others run a shader without any of it.
 			bool BoxProjected = false;
 			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
 			// sets it from the frame, so frames without decals draw with the shaders of before them.
@@ -1553,10 +1558,11 @@ namespace Strata
 			// Every pass that draws meshes in the view of a frame with a clip plane (m_ClipPlane): the vertex shaders that write the
 			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
 			bool Clipped = false;
-			// With BoxProjected, in a scene with a rippling material (RenderSceneGPU::HasRipplingMaterials): the specialization holds the
-			// ripples' code as well (NeedsRipples). GetScenePipeline sets it from the frame, so box-projected draws of other scenes keep
-			// their shaders.
-			bool Ripples = false;
+			// What the pixel shader's specialization holds (RenderData::c_MaterialForm* bits; GetMaterialForms). With BoxProjected, those of
+			// the box projections, ripples and clear coats that the scene has a material of and the pass reads; in the forward passes of a
+			// frame that draws with what only tools ask for (NeedsToolForms), its bit in every draw. GetScenePipeline sets it from the
+			// scene and the frame, so that a game's pipelines hold none of the tools' code and most draws' none of the materials'.
+			uint32_t MaterialForms = 0;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -1567,7 +1573,8 @@ namespace Strata
 			bool NearProbes = false; // The field's near probes are in use
 			bool Decals = false;     // Decals are in view
 			bool Clipped = false;    // The frame has a clip plane
-			bool Ripples = false;    // The scene has a rippling material
+			uint32_t MaterialForms = 0; // GetSceneMaterialForms, with c_MaterialFormTools in a frame drawn for tools
+			bool WholeMaterialForms = false; // SceneRendererSpecification::WholeMaterialForms
 		};
 
 		// What the scene's Post Process, the quality and the device ask of every frame, before what a frame can deliver.
@@ -1579,6 +1586,7 @@ namespace Strata
 			bool TracedReflections = false;
 			bool CheckerboardReflections = false;
 			bool GlobalIllumination = false;
+			bool ToolForms = false; // NeedsToolForms
 		};
 
 		// What materials a scene's proxies are drawn with (PreparePipelines).
@@ -1589,7 +1597,7 @@ namespace Strata
 			bool Blended = false;
 			bool Glass = false;
 			bool DoubleSided = false;
-			bool Specialized = false; // Box-projected or rippling (PipelineKey::BoxProjected)
+			bool Specialized = false; // Box-projected, rippling or coated (PipelineKey::BoxProjected)
 		};
 
 		struct ShadowLight
@@ -2293,10 +2301,15 @@ namespace Strata
 		static_assert(c_MaxFrameConstantWrites <= c_FrameConstantVersions);
 		static PostProcessComponent GetPostProcessSettings(Scene& scene); // FindPostProcess's, or the defaults
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
-		// PipelineKey::Ripples of a key that is whole but for it: only where the scene has a rippling material and the pass reads normals.
-		// What makes one key from another asks again: the prepass reads them only with the surface target.
-		bool NeedsRipples(const PipelineKey& key) const;
-		static bool ReadsRipples(const PipelineKey& key);
+		// What the scene's materials ask of specialized pixel shaders (RenderData::c_MaterialForm* bits).
+		static uint32_t GetSceneMaterialForms(const RenderSceneGPU& mirror);
+		// Whether a frame's forward passes draw with what only tools ask for: a lighting debug view, a reflection probe's capture or a
+		// technique a capture turned off. No game's frames do.
+		bool NeedsToolForms(const SceneRenderOptions& options) const;
+		// PipelineKey::MaterialForms of a key that is whole but for it: of `forms` what its pass reads and its draws have. What makes one
+		// key from another asks again: the prepass reads the ripples only with the surface target.
+		static uint32_t GetMaterialForms(const PipelineKey& key, const PipelineForms& forms);
+		PipelineForms GetFramePipelineForms() const; // What the frame gives GetScenePipeline's keys
 		// The key a frame with `forms` draws `key`'s submeshes with: only the forms its pass has.
 		static PipelineKey CompletePipelineKey(PipelineKey key, const PipelineForms& forms);
 		FrameFeatures GetFrameFeatures(const PostProcessComponent& postProcess, const SceneRenderOptions& options) const;
@@ -2315,9 +2328,9 @@ namespace Strata
 		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
 		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
 		bool PrepareScenePipeline(const PipelineKey& key);
-		// A scene pixel shader's form for box-projected materials, and with `ripples` for rippling ones too
-		// (Include/MaterialTextures.slang's c_MaterialForms), made once.
-		nvrhi::IShader* GetMaterialSpecialization(nvrhi::IShader* shader, bool ripples);
+		// A scene pixel shader's form that holds `forms` (RenderData::c_MaterialForm* bits, not 0; Include/MaterialTextures.slang's
+		// c_MaterialForms), made once.
+		nvrhi::IShader* GetMaterialSpecialization(nvrhi::IShader* shader, uint32_t forms);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
 		nvrhi::IGraphicsPipeline* GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache, nvrhi::IShader* pixelShader,
 			nvrhi::IBindingLayout* layout, const nvrhi::FramebufferInfo& framebufferInfo);
@@ -3298,6 +3311,7 @@ namespace Strata
 		std::vector<RenderData::DecalData> m_FrameDecals;
 		std::vector<RenderData::DecalBounds> m_FrameDecalBounds;
 		bool m_DecalsFrame = false;
+		bool m_ToolFormsFrame = false; // NeedsToolForms
 
 		nvrhi::BindingLayoutHandle m_SceneBindingLayout;
 		nvrhi::BindingSetHandle m_SceneBindingSet;
@@ -3532,7 +3546,7 @@ namespace Strata
 		struct MaterialSpecialization
 		{
 			nvrhi::IShader* Base = nullptr;
-			bool Ripples = false;
+			uint32_t Forms = 0;
 			nvrhi::ShaderHandle Shader;
 		};
 		std::vector<MaterialSpecialization> m_MaterialShaders; // GetMaterialSpecialization's

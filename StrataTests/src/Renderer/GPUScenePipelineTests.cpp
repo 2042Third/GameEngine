@@ -14,7 +14,9 @@
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <vector>
@@ -62,8 +64,9 @@ namespace
 			AddMaterial(assets, [](MaterialProperties& material) { material.Transmission = 0.8f; }),
 			AddMaterial(assets, [](MaterialProperties& material) { material.UVProjection = MaterialUVProjection::BoxWorld; }),
 			AddMaterial(assets, [](MaterialProperties& material) { material.Ripples = 0.5f; }),
+			AddMaterial(assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; }),
 		};
-		float x = -3.0f;
+		float x = -3.5f;
 		for (const AssetHandle material : materials)
 		{
 			AddMesh(scene, BuiltinAssets::CubeMesh, material, glm::vec3(x, 0.0f, 0.0f), "Surface");
@@ -347,6 +350,131 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 		tools.ShowGrid = true;
 		const uint32_t game = countCompiled({});
 		CHECK(countCompiled(tools) > game);
+		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+	}
+
+	// The debug views of the lighting and reflection probes' captures: a form of the forward shaders that games never draw with.
+	TEST_CASE("A view of the lighting is prepared with its scene")
+	{
+		PipelineFixture fixture;
+		AddSurfaces(fixture.Assets, fixture.Level);
+		AddSun(fixture.Level, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		PreparedFrames frames;
+		frames.Options.LightingView = SceneLightingView::Specular;
+		frames.Shows = [](const SceneRendererStats& stats) { return stats.ShadowMapSize > 0; };
+		// What measures and colors the finished picture is the views' own.
+		frames.Allowed = [](const std::string& name) { return name.starts_with("Effects/LightingView") || name.ends_with("Overlay/LightingView.frag"); };
+		CheckPreparedFrames(fixture.GPU, fixture.Level, frames);
+	}
+
+	TEST_CASE("A pipeline holds only what its draws' materials and its frame need")
+	{
+		PipelineFixture fixture;
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		// The specializations a scene's first frame makes: none of the shader without any form.
+		const auto countForms = [&](Scene& scene, const SceneRenderOptions& options)
+		{
+			pipelines.Clear();
+			SceneRenderer renderer(ExactSpecification());
+			renderer.SetViewportSize(c_Size, c_Size);
+			const uint32_t before = pipelines.GetCreatedCounts().ShaderSpecializations;
+			REQUIRE(renderer.Render(scene, LookAt(glm::vec3(0.0f, 1.0f, 6.0f), glm::vec3(0.0f)), nullptr, options));
+			return pipelines.GetCreatedCounts().ShaderSpecializations - before;
+		};
+		SceneRenderOptions view;
+		view.LightingView = SceneLightingView::Lighting;
+		SceneRenderOptions capture;
+		capture.ProbeCapture = true;
+		AddMesh(fixture.Level, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f), "Cube");
+		CHECK(countForms(fixture.Level, {}) == 0);
+		CHECK(countForms(fixture.Level, view) == 1);
+		CHECK(countForms(fixture.Level, capture) == 1);
+		// A coated cube beside it: the opaque pass of its draws alone, not the prepass, which reads no coat.
+		const AssetHandle coated = AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; });
+		AddMesh(fixture.Level, BuiltinAssets::CubeMesh, coated, glm::vec3(1.5f, 0.0f, 0.0f), "Coated");
+		CHECK(countForms(fixture.Level, {}) == 1);
+		CHECK(countForms(fixture.Level, view) == 2);
+		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The pipelines' forms draw what the whole shader draws, to the bit")
+	{
+		PipelineFixture fixture;
+		// Nothing that follows the clock between two pictures: neither the exposure nor a lamp's shadow, which fades in.
+		fixture.PostProcess->AntiAliasing = false;
+		fixture.PostProcess->AutoExposure = false;
+		AddSurfaces(fixture.Assets, fixture.Level);
+		const AssetHandle coats[] = {
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.UVProjection = MaterialUVProjection::BoxWorld; }),
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 0.7f; material.Ripples = 0.5f; }),
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.Transmission = 0.8f; }),
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.AlphaMode = MaterialAlphaMode::Blend; material.BaseColor.a = 0.5f; }),
+		};
+		float x = -1.5f;
+		for (const AssetHandle coat : coats)
+		{
+			AddMesh(fixture.Level, BuiltinAssets::CubeMesh, coat, glm::vec3(x, -1.2f, 0.0f), "Coated");
+			x += 1.0f;
+		}
+		AddSun(fixture.Level, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		AddPointLight(fixture.Level, glm::vec3(0.0f, 2.0f, 2.0f), glm::vec3(1.0f), 500.0f, 10.0f);
+		SkyLightComponent& sky = fixture.Level.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+		sky.Source = SkyLightSource::Procedural;
+		constexpr SceneLightingView c_Views[] = { SceneLightingView::None, SceneLightingView::Lighting, SceneLightingView::AmbientOcclusion, SceneLightingView::Indirect,
+			SceneLightingView::Albedo, SceneLightingView::Specular, SceneLightingView::Diffuse, SceneLightingView::Clusters };
+		constexpr uint32_t c_PictureSize = 256;
+		const SceneCamera camera = LookAt(glm::vec3(0.4f, 0.8f, 5.0f), glm::vec3(0.0f));
+		const auto draw = [&](SceneRenderer& renderer, const SceneRenderOptions& options)
+		{
+			REQUIRE(renderer.Render(fixture.Level, camera, nullptr, options));
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			return image;
+		};
+		// The largest difference of two pictures' half floats, in steps from one to the next (1/1024 to 1/2048 of a value).
+		const auto compare = [](const ReadbackImage& a, const ReadbackImage& b)
+		{
+			REQUIRE(a.BytesPerPixel == 8);
+			REQUIRE(a.Pixels.size() == b.Pixels.size());
+			int largest = 0;
+			for (size_t index = 0; index + 1 < a.Pixels.size(); index += 2)
+			{
+				const auto read = [index](const ReadbackImage& image) { return static_cast<int>(image.Pixels[index]) | static_cast<int>(image.Pixels[index + 1]) << 8; };
+				largest = std::max(largest, std::abs(read(a) - read(b)));
+			}
+			return largest;
+		};
+		// What a game shows is the same to the bit. What only tools draw is compiled with other code around it, and the driver may round
+		// it otherwise: up to 7 steps under a rect light, 1 without (NVIDIA 621.01).
+		constexpr int c_Rounding = 16;
+		for (const bool rectLight : { false, true })
+		{
+			if (rectLight)
+				AddBoxLight(fixture.Level, glm::vec3(1.0f, 2.0f, 1.0f));
+			for (const GPUDrivenMode path : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+			{
+				CAPTURE(rectLight);
+				CAPTURE(static_cast<int>(path));
+				SceneRendererSpecification specification = ExactSpecification();
+				specification.GPUDriven = path;
+				SceneRenderer renderer(specification);
+				specification.WholeMaterialForms = true;
+				SceneRenderer whole(specification);
+				renderer.SetViewportSize(c_PictureSize, c_PictureSize);
+				whole.SetViewportSize(c_PictureSize, c_PictureSize);
+				for (const SceneLightingView view : c_Views)
+				{
+					CAPTURE(static_cast<int>(view));
+					SceneRenderOptions options;
+					options.LightingView = view;
+					CHECK(compare(draw(renderer, options), draw(whole, options)) <= (view == SceneLightingView::None ? 0 : c_Rounding));
+				}
+				SceneRenderOptions capture;
+				capture.ProbeCapture = true;
+				CHECK(compare(draw(renderer, capture), draw(whole, capture)) <= c_Rounding);
+				CHECK(compare(draw(renderer, {}), draw(whole, capture)) > 100); // A capture leaves the lights' highlights out
+			}
+		}
 		CHECK(fixture.GPU.GetNewErrorCount() == 0);
 	}
 

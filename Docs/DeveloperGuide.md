@@ -12011,7 +12011,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`, which double the
   bucket slots, `c_CullBuckets` 1472) takes the pixel shader's
   specialization (`SceneRenderer::GetMaterialSpecialization`), which sets the specialization constant `c_MaterialForms`
-  (its bit `ST_MATERIAL_FORM_BOX`; rippling materials share these pipelines: [Ripples](#ripples)).
+  (its bit `ST_MATERIAL_FORM_BOX`; rippling and coated materials share these pipelines: [Ripples](#ripples), [Material
+  forms](#material-forms)).
   Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
   code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
   others run no pixel shader), and scenes without box-projected materials make no box buckets
@@ -12086,6 +12087,36 @@ samples}` and `viewport.comparePathTraced` are its only users.
   the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
   material, and the feature project's Box object wall and Box world steps.
 
+### Material forms
+
+The forward pass is one shader with branches, and a branch costs even where no pixel takes it: the driver keeps registers for its
+code. So what only some draws or some frames need is compiled into **forms** of the pixel shaders, chosen by the specialization constant
+`c_MaterialForms` (`Include/MaterialTextures.slang`; `RenderData::c_MaterialForm*`, `PipelineKey::MaterialForms`), and code asks the
+constant before the material's flag or the frame:
+
+| Bit | Holds | In the pipelines of |
+| --- | --- | --- |
+| `Box` | the box projections | box-projected, rippling and coated materials' draws, in scenes with a box-projected material |
+| `Ripples` | the waves | the same draws, in scenes with a rippling material |
+| `Coat` | the clear coat | the same draws of the forward passes, in scenes with a coated material |
+| `Tools` | the lighting debug views, reflection probes' captures, and what a capture's renderer switches turned off | every forward draw of such a frame (`SceneRenderer::NeedsToolForms`), none of a game's |
+
+- **What they save** (RTX 5090, 3840x2160, the views of the three samples, 2026-12-29): the opaque pass of a view without coated
+  materials costs 7 to 10% less without the coat's code and 4 to 5% less without the tools', 0.02 to 0.09 ms together. The rooms', planar
+  reflections', reflection probes', screen-space reflections', lamps' and air's code measured nothing each on its own, and stays behind
+  uniform branches. **Add a bit only for what a measurement gives back**: every one can double a scene's pipelines.
+- **The picture is the same**, to the bit: `GPU.SceneRenderer.Pipelines` draws box-projected, rippling, coated, glass and blended
+  materials, the lighting views and a probe's capture on both draw paths beside `SceneRendererSpecification::WholeMaterialForms`, whose
+  every forward draw takes the form that holds everything. A new bit extends that test.
+- **Which draws take them** is decided once, by the culling flag: `MaterialGPU::GetFlags` gives a material `c_CullMaterialBoxProjected`,
+  `c_CullMaterialRipples` or `c_CullMaterialCoated`, any of which puts its draws in the view's specialized bucket
+  (`c_CullMaterialViewSpecialized`; `SceneDrawBatch::BoxProjected` on the CPU path), and `SceneRenderer::GetMaterialForms` gives a key what its
+  pass reads of what the scene has (`GetSceneMaterialForms`). They share one bucket, so a coated draw in a scene with box-projected
+  materials holds the box's code too.
+- **Nothing compiles in a frame** for them: `PreparePipelines` asks for the scene's (the tools' with a frame that draws a lighting view or
+  a capture). A scene's first coated or rippling material that comes while it plays makes its forms in the frame that draws it first,
+  as its first glass does.
+
 ### Ripples
 
 - `Ripples` (0 to 1, how steep), `RippleSize` (meters, the longest wave), `RippleSpeed` (times real water's) and
@@ -12109,7 +12140,7 @@ samples}` and `viewport.comparePathTraced` are its only users.
   distribution (`DistributionHiddenSlopes`, `SurfaceData::HiddenSlopes`); GGX alone lit the glitter path of a low sun up to 4.5 times too bright where a wave is a few
   pixels long. Its **light** is the finely drawn one's within a fifth there, on the path and beside it, and within a tenth from far away.
 - **No cost for others.** Rippling materials draw with the box-projected ones' buckets, sort key bit and pipelines ("No cost for Mesh" above:
-  `BoxProjected` there means either), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::Ripples`) only while the scene
+  `BoxProjected` there means any of them), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::MaterialForms`) only while the scene
   has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one makes those pipelines, 11 ms in one frame for the two of a scene of blocks; after that
   400 box-projected cubes at 4K cost 0.01 ms more with a rippling pond beside them than with a still one. A moving lake that fills most of a 4K view at High costs 0.5 to
   0.6 ms more than the same one flat (`PerfGPU.Renderer.RipplesLakeHigh4K`, RTX 5090), four fifths of it where its reflection is found and followed.

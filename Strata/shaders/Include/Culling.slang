@@ -24,7 +24,7 @@
 #define ST_CULL_MATERIAL_TRANSPARENT   8u
 #define ST_CULL_MATERIAL_TEXTURED      16u
 #define ST_CULL_MATERIAL_BOX_PROJECTED 64u
-#define ST_CULL_MATERIAL_VIEW_SPECIALIZED 192u // c_CullMaterialViewSpecialized: box-projected or rippling
+#define ST_CULL_MATERIAL_VIEW_SPECIALIZED 448u // c_CullMaterialViewSpecialized: box-projected, rippling or coated
 
 // GPUProxy::Flags: RenderProxyFlags below this shift, the override material slot plus one above it.
 #define ST_PROXY_OVERRIDE_SHIFT        8u
