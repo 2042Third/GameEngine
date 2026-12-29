@@ -1163,6 +1163,7 @@ namespace Strata
 			if (std::memcmp(&recolored, &now, sizeof(now)) != 0)
 			{
 				lamp->FollowFrames = RenderData::c_GIHistoryMoverRestFrames + 1;
+				lamp->Moved = true;
 				if (drawnBefore && drawn && before.Bounds != now.Bounds)
 				{
 					lamp->Left = reachBefore;
@@ -1187,25 +1188,47 @@ namespace Strata
 			const float largest = std::max(getLargest(color), getLargest(lamp.Held));
 			const float change = largest > 0.0f ? getLargest(glm::abs(color - lamp.Held)) / largest : 0.0f;
 			const bool differs = change >= RenderData::c_GIHistoryLightJump;
-			const bool stands = lamp.Box.StillFrames++ >= RenderData::c_GIHistoryMoverRestFrames;
+			// A flame may hold each brightness for some frames: a lamp known to flicker, or followed twice already for its color alone, stands
+			// still only after a whole window, and any is remembered that long.
+			constexpr uint32_t c_FlameSteps = 2;
+			const bool flickered = lamp.Flicker.Known && lamp.Flicker.Flickers;
+			const uint32_t rest = lamp.Steps >= c_FlameSteps ? RenderData::c_GILampWindowFrames : RenderData::c_GIHistoryMoverRestFrames;
+			const uint32_t stillFrames = lamp.Box.StillFrames++;
+			const bool stands = stillFrames >= rest;
 			if (lamp.FollowFrames == 0 && differs && stands)
+			{
 				lamp.FollowFrames = RenderData::c_GIHistoryMoverRestFrames + 1;
-			else if (lamp.FollowFrames == 0 && stands)
+				lamp.Steps++;
+			}
+			else if (lamp.FollowFrames == 0 && stillFrames >= RenderData::c_GILampWindowFrames)
 				lamp.Done = true;
+			if (lamp.Moved)
+			{
+				lamp.Flicker = {};
+				lamp.Steps = 0;
+				lamp.Recolored = false;
+			}
+			else
+			{
+				lamp.Flicker.Add(color);
+				// The light settles anew when a lamp's color starts to change, and when it leaves the range it flickered in.
+				if ((differs && !lamp.Recolored && !flickered) || (flickered && !lamp.Flicker.Known))
+					gi.RaysChanged = true;
+				lamp.Recolored = differs || (lamp.Recolored && (!stands || lamp.FollowFrames > 0));
+			}
+			if (lamp.Flicker.Known && lamp.Flicker.Flickers)
+				lamp.Steps = c_FlameSteps; // Also once its brightness leaves the range it flickered in
+			lampsUnsteady = lampsUnsteady || (lamp.Recolored && !(lamp.Flicker.Known && lamp.Flicker.Flickers));
+			gi.LampsFlicker = gi.LampsFlicker || lamp.Recolored;
 			if (lamp.FollowFrames > 0)
 			{
 				gi.RaysChanged = gi.RaysChanged || changedNow || lamp.FollowFrames == RenderData::c_GIHistoryMoverRestFrames + 1;
 				lamp.HistoryFrames = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
 				lamp.Held = color;
 				lamp.FollowFrames--;
-				lamp.Flicker = {};
-				lamp.Recolored = false;
+				lamp.Moved = lamp.Moved && lamp.FollowFrames > 0;
 				continue;
 			}
-			lamp.Flicker.Add(color);
-			lamp.Recolored = !lamp.Done && (lamp.Recolored || differs);
-			lampsUnsteady = lampsUnsteady || (lamp.Recolored && !(lamp.Flicker.Known && lamp.Flicker.Flickers));
-			gi.LampsFlicker = gi.LampsFlicker || lamp.Recolored;
 			lamp.LeftHolds = false;
 			lamp.HistoryFrames = 0.0f;
 			// What it changes by less adds up, for Held stays.

@@ -22,6 +22,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
@@ -689,6 +691,68 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 			CHECK(furthest <= 0.05f);
 			// Still again it settles.
 			(void)RenderUntilSettled(renderer, scene, camera, options, 2 * RenderData::c_GIMaxSettleFrames);
+			// A flame that holds each brightness for ten frames is a flame all the same: it stood still between its steps, was forgotten
+			// at each and followed closely, and the room shimmered.
+			constexpr uint32_t c_Held = 10;
+			std::vector<std::vector<float>> frames;
+			float largest = 0.0f;
+			std::string seconds;
+			for (uint32_t frame = 0; frame < 4 * RenderData::c_GILampWindowFrames; frame++)
+			{
+				if (frame % c_Held == 0)
+					SetIntensity(scene, lamp, c_Candela * flicker(frame));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				if (frame < 2 * RenderData::c_GILampWindowFrames)
+					continue;
+				frames.push_back(ReadBlocks(renderer));
+				if (frames.size() < 3)
+					continue;
+				const std::vector<float>& before = frames[frames.size() - 3];
+				const std::vector<float>& between = frames[frames.size() - 2];
+				float second = 0.0f;
+				for (size_t block = 0; block < between.size(); block++)
+				{
+					if (between[block] > 0.0f)
+						second = std::max(second, std::abs(before[block] - 2.0f * between[block] + frames.back()[block]) / between[block]);
+				}
+				largest = std::max(largest, second);
+				seconds += fmt::format(" {:.2f}", 100.0f * second);
+			}
+			MESSAGE("flickering in steps of " << c_Held << " frames: the largest second difference of a block " << 100.0f * largest << "%; frame by frame (%):" << seconds);
+			CHECK(largest <= 0.004f);
+			// A lamp that fades beside the flame is not settled light until it stands, and once it flickers where the fade ended the
+			// light settles as after any change.
+			Entity other = AddPointLight(scene, glm::vec3(-8.5f, 2.0f, -2.0f), glm::vec3(1.0f), c_Candela, 10.0f);
+			uint32_t frame = 0;
+			const auto render = [&](float brightness)
+			{
+				SetIntensity(scene, lamp, c_Candela * flicker(frame));
+				SetIntensity(scene, other, c_Candela * brightness);
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				frame++;
+			};
+			while (!renderer.GetStats().GlobalIlluminationSettled || frame == 0)
+			{
+				REQUIRE(frame < 2 * RenderData::c_GIMaxSettleFrames + 4 * RenderData::c_GILampWindowFrames);
+				render(flicker(frame + 7));
+			}
+			constexpr uint32_t c_Fade = 3 * RenderData::c_GILampWindowFrames;
+			for (uint32_t step = 1; step <= c_Fade; step++)
+			{
+				CAPTURE(step);
+				render(1.0f - 0.8f * static_cast<float>(step) / static_cast<float>(c_Fade));
+				if (step > RenderData::c_GILampWindowFrames) // What it does shows within a window
+					CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled);
+			}
+			uint32_t after = 0;
+			while (!renderer.GetStats().GlobalIlluminationSettled && after < 2 * RenderData::c_GIMaxSettleFrames + 4 * RenderData::c_GILampWindowFrames)
+			{
+				render(0.2f * flicker(after));
+				after++;
+			}
+			MESSAGE("two flames, one of which faded first: settled " << after << " frames after the fade");
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
+			CHECK(after >= RenderData::c_GIHistoryRaySettleFrames);
 		}
 		{
 			// Alone in a closed room, fading out by a hundredth of its light a frame.
@@ -716,6 +780,21 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 			}
 			MESSAGE("a lamp that fades out by a hundredth a frame: its bounces lie at most " << 100.0f * furthest << "% of the light behind");
 			CHECK(furthest <= 0.09f);
+			// Bright and still again, then a flame about half as bright: known to flicker, its room settles at half the light.
+			SetIntensity(scene, lamp, c_Candela);
+			(void)RenderUntilSettled(renderer, scene, camera, options, 2 * RenderData::c_GIMaxSettleFrames);
+			uint32_t frames = 0;
+			do
+			{
+				SetIntensity(scene, lamp, 0.5f * c_Candela * flicker(frames));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				frames++;
+			}
+			while (!renderer.GetStats().GlobalIlluminationSettled && frames < RenderData::c_GIMaxSettleFrames + 4 * RenderData::c_GILampWindowFrames);
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
+			const float half = ReadMean(renderer, camera, c_PreExposure, wall) / lit;
+			MESSAGE("a flame about half as bright as the lamp was: its bounces settle after " << frames << " frames at " << 100.0f * half << "% of the light");
+			CHECK(half == doctest::Approx(0.5f).epsilon(0.05));
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

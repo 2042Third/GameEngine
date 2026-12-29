@@ -116,6 +116,8 @@ namespace Strata
 			glm::vec3 Held { 0.0f };
 			float HistoryFrames = 0.0f; // This frame's: what the histories in its reach keep at most; 0: as long as any
 			bool Done = false;
+			bool Moved = false;     // Followed for more than its color: it moved, turned, came or went
+			uint32_t Steps = 0;     // How often it was followed for its color alone while it is remembered
 			bool Recolored = false; // Its color changed by enough to be followed, and it has not stood still since
 			GlobalIllumination::LampFlicker Flicker;
 		};

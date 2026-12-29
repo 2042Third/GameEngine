@@ -255,7 +255,7 @@ namespace Strata
 			bool HasPrevious = false;
 			bool Flickers = false;
 
-			// This frame's color.
+			// This frame's color. One outside the range a lamp flickers in starts over: two new windows tell.
 			void Add(const glm::vec3& color);
 		};
 		// The probe field's minimum corner around a camera: the nearest whole step of the layout's FieldSnap to the camera less

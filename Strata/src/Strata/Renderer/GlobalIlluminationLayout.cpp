@@ -439,6 +439,14 @@ namespace Strata
 
 		void LampFlicker::Add(const glm::vec3& color)
 		{
+			if (Known && Flickers)
+			{
+				const glm::vec3 range = PreviousMaximum - PreviousMinimum;
+				const float least = RenderData::c_GIHistoryLightJump * std::max({ PreviousMaximum.x, PreviousMaximum.y, PreviousMaximum.z });
+				const glm::vec3 margin = glm::max(range, glm::vec3(least)) * (1.0f - RenderData::c_GILampWindowOverlap);
+				if (glm::any(glm::lessThan(color, PreviousMinimum - margin)) || glm::any(glm::greaterThan(color, PreviousMaximum + margin)))
+					*this = {};
+			}
 			Minimum = Frames == 0 ? color : glm::min(Minimum, color);
 			Maximum = Frames == 0 ? color : glm::max(Maximum, color);
 			if (++Frames < RenderData::c_GILampWindowFrames)

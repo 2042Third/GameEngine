@@ -10194,7 +10194,7 @@ probe-field levels and local lights follow.
     whose color changes shortens the histories by how far it lies from what they hold (`GetLampHistoryFrames`:
     `c_GIHistoryLampFrames` over the change; under `c_GIHistoryLightJump` nothing, but the changes add up; once it stands still the rest
     comes at full strength): a flame that flickers by 15% leaves a sunlit room steady (the blocks' second difference 0.28%, 6.2% with
-    a mover's histories), and a lamp that fades by a hundredth a frame is at most 7% of its light behind. While a lamp changes by a
+    a mover's histories), and a lamp that fades by a hundredth a frame is at most 8% of its light behind. While a lamp changes by a
     hundredth or more the light is not settled, but beside one that flickers (below).
   - **Steady light:** exact hits have sharp edges, and a small patch of sun is met or missed by one of a probe's 64 rays.
     - The traced probes' cycle holds `c_GIHistoryRayTurns` (64) turns, so a still view says that it settled 48 frames later (32 for
@@ -10216,7 +10216,10 @@ probe-field levels and local lights follow.
       settled yard drifted by 0.22% as the gather's visibility moved (now under 0.01%).
   - **A lamp that flickers** goes nowhere: `GlobalIllumination::LampFlicker` compares what its color ranged over in two windows of
     `c_GILampWindowFrames`; where they overlap by `c_GILampWindowOverlap` it flickers, and the light settles beside it (a capture
-    no longer waits its limit). One that fades leaves its range, and nothing is settled until it stands still.
+    no longer waits its limit). One that fades leaves its range, and nothing is settled until it stands still; nor is it, for the
+    climb and the history again, when a lamp starts to change or leaves the range it flickered in. A flame may hold each brightness for
+    some frames (a script that sets it ten times a second): a lamp whose color was followed twice stands still only after a whole
+    window without a change.
   - **Cost** at 3840 x 2160 (`PerfGPU.Renderer`'s "Traced global illumination's cost at 3840x2160"): the stage takes 2.1 ms at
     HighTraced in the sun room and the yard (marched 5.1 and 5.2), 3.6 to 3.9 at UltraTraced (7.5) and 0.38 at LowTraced (1.2); the sun room with
     eight moving boxes, a character and three lamps 2.5. That is what lasts: for the first 7 to 12 s after a process begins to trace a
