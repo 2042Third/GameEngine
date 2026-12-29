@@ -763,7 +763,7 @@ namespace Strata
 
 	bool SceneRenderer::AddReflectionAir(nvrhi::ICommandList* commandList)
 	{
-		constexpr uint32_t c_GroupSize = 8;
+		constexpr uint32_t c_GroupPixels = 16; // Eight threads of 2x2 pixels each way
 		const AirBindings air = GetAirBindings();
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
@@ -774,8 +774,9 @@ namespace Strata
 			nvrhi::BindingSetItem::ConstantBuffer(6, air.Constants),
 			nvrhi::BindingSetItem::Texture_UAV(0, m_TracedReflectionTexture)
 		};
-		if (!m_ReflectionAirSet || *m_ReflectionAirSet->getDesc() != desc)
-			m_ReflectionAirSet = air.Constants ? m_Device->createBindingSet(desc, m_ReflectionAirLayout) : nullptr;
+		const bool refused = m_RayTracingRefusal == RayTracingRefusal::ReflectionAir;
+		if (refused || !m_ReflectionAirSet || *m_ReflectionAirSet->getDesc() != desc)
+			m_ReflectionAirSet = air.Constants && !refused ? m_Device->createBindingSet(desc, m_ReflectionAirLayout) : nullptr;
 		if (!m_ReflectionAirSet)
 		{
 			m_Errors.Report("failed to bind the air along the traced reflections' rays (see the previous error); what they show is without haze and fog");
@@ -785,7 +786,7 @@ namespace Strata
 		state.pipeline = m_ReflectionAirPipeline;
 		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable(), m_RayTracingScene->GetBindingSet(), m_ReflectionAirSet };
 		commandList->setComputeState(state);
-		commandList->dispatch((m_ViewportSize.x + c_GroupSize - 1) / c_GroupSize, (m_ViewportSize.y + c_GroupSize - 1) / c_GroupSize, 1);
+		commandList->dispatch((m_ViewportSize.x + c_GroupPixels - 1) / c_GroupPixels, (m_ViewportSize.y + c_GroupPixels - 1) / c_GroupPixels, 1);
 		return true;
 	}
 

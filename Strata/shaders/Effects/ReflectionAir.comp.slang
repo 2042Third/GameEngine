@@ -22,15 +22,9 @@ Texture2D<uint> u_Rays : register(t94, space3); // PackReflectionRay
 
 static const uint c_ReflectionAirSteps = 2u; // Of the haze: rays end at the ray tracing scene's reach
 
-[numthreads(8, 8, 1)]
-void main(uint3 dispatchID : SV_DispatchThreadID)
+void AddAir(int2 pixel)
 {
-	int2 pixel = int2(dispatchID.xy);
-	if (any(pixel >= int2(u_Frame.ViewportSize.xy)))
-		return;
 	float4 traced = o_Traced[pixel];
-	if (traced.a <= 0.0) // It sent no ray
-		return;
 	float4 relative = mul(u_Frame.InverseViewProjection, float4(UVToNDC((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw), u_Depth.Load(int3(pixel, 0)).r, 1.0));
 	float3 position = relative.xyz / relative.w;
 	float3 airStart;
@@ -42,4 +36,24 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	float3 passing = float3(1.0);
 	PassPathAir(position, direction, traced.a >= c_SkyDistance ? c_EndlessPath : traced.a, dot(position - airStart, view), c_ReflectionAirSteps, scattered, passing);
 	o_Traced[pixel] = float4(SanitizeHDR(traced.rgb * passing + scattered * u_Frame.TemporalParams.y), traced.a);
+}
+
+// A thread takes 2x2 pixels, of which flat surfaces mostly send one ray, as the trace does.
+[numthreads(8, 8, 1)]
+void main(uint3 dispatchID : SV_DispatchThreadID)
+{
+	uint sent = 0u; // A bit per pixel that sent a ray
+	[unroll]
+	for (uint corner = 0u; corner < 4u; corner++)
+	{
+		int2 pixel = int2(dispatchID.xy) * 2 + int2(corner & 1u, corner >> 1);
+		if (all(pixel < int2(u_Frame.ViewportSize.xy)) && o_Traced[pixel].a > 0.0)
+			sent |= 1u << corner;
+	}
+	[loop]
+	for (; sent != 0u; sent &= sent - 1u)
+	{
+		uint corner = firstbitlow(sent);
+		AddAir(int2(dispatchID.xy) * 2 + int2(corner & 1u, corner >> 1));
+	}
 }

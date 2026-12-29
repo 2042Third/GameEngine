@@ -1482,7 +1482,8 @@ namespace Strata
 			None,
 			Structures,
 			Scene,
-			GlobalIllumination
+			GlobalIllumination,
+			ReflectionAir // What lays haze and fog along the reflections' rays
 		};
 		void SetRayTracingRefusal(RayTracingRefusal refusal) { m_RayTracingRefusal = refusal; }
 		// The latest frame's SceneRenderOptions::RayTracing::Queries: a RenderData::RayQueryResult each (null without queries).

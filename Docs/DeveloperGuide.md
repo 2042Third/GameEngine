@@ -11027,7 +11027,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   again. The First Person kit's and the Showcase's views pay up to 0.03 ms; `PerfGPU.Renderer.Rooms4K` has eight rooms.
   Clustering them can wait until a scene needs it. The search costs memory too: the driver of the reference machine takes
   about 15 MB more for a process as soon as a forward shader holds a loop over the rooms, whatever the loop looks like and
-  whatever the preset (seen in `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`).
+  whatever the preset (seen in `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`). Traced reflections' rays test every
+  listed room, also those out of view: 26 more of them took 0.11 ms more of `GPU.Reflections` at the Outpost at 4K.
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
   a drawn mesh inside it (54 rays at most, 5 under an open sky; a mesh that is missing is no wall). `RoomHazeWatch`
@@ -11490,8 +11491,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     after the trace dims what each ray brought and adds the air's own light, before the picture and the gather read it, so that all that is
     made of the rays has it. It is the path tracer's (`Include/PathAir.slang`), with the haze added up at the middles of two steps instead of
     places drawn anew, which would flicker. The fog's start distance counts from the camera, through the surface. Rays cross rooms that the
-    view does not, which the frame lists after the view's own ("Rooms"). A pass of its own because the trace may not grow; without haze and
-    fog it does not run.
+    view does not, which the frame lists after the view's own ("Rooms"). A pass of its own because the trace may not grow, a thread of
+    which takes 2x2 pixels as the trace's does; without haze and fog it does not run.
   - **The mirror's picture** (`Effects/ReflectionPicture.comp`, `Include/ReflectionPicture.slang`): levels of the flat
     surfaces' mirror rays, each half the size of the one before, down to texels half the view's height wide
     (`RendererQuality::GetReflectionPictureSize`, which the memory estimate uses too). A texel holds the light, the plane it

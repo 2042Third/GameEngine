@@ -1721,10 +1721,11 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			bool Rooms;
 			float Distance; // To what the floor shows
 			float Roughness;
+			float Start = 0.0f; // Of the fog, from the camera
 		};
 		// The haze is the atmosphere's, as thick as it gets. The camera's far plane at 100 meters ends it, along these rays too.
-		for (const Air& air : { Air { "fog", false, false, 12.0f, 0.0f }, Air { "fog on a rough floor", false, false, 12.0f, 0.3f }, Air { "fog and rooms", false, true, 12.0f, 0.0f },
-				 Air { "haze", true, false, 60.0f, 0.0f }, Air { "haze and rooms", true, true, 60.0f, 0.0f } })
+		for (const Air& air : { Air { "fog", false, false, 12.0f, 0.0f }, Air { "fog on a rough floor", false, false, 12.0f, 0.3f }, Air { "fog from 9 meters on", false, false, 12.0f, 0.0f, 9.0f },
+				 Air { "fog and rooms", false, true, 12.0f, 0.0f }, Air { "haze", true, false, 60.0f, 0.0f }, Air { "haze and rooms", true, true, 60.0f, 0.0f } })
 		{
 			CAPTURE(air.Name);
 			SceneTestAssets assets;
@@ -1751,6 +1752,7 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 				HeightFogComponent& fog = scene.Contents.CreateEntity("Fog").AddComponent<HeightFogComponent>();
 				fog.Density = 0.06f;
 				fog.HeightFalloff = 0.05f;
+				fog.StartDistance = air.Start;
 				fog.ColorFromSky = false;
 				fog.Color = glm::vec3(0.1f, 0.15f, 0.4f);
 			}
@@ -1777,14 +1779,20 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			const std::vector<glm::vec3> picture = ReadPicture(renderer);
 			const std::vector<FloorRay> rays = FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor));
 			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(256));
-			for (const glm::vec3& center : { low, high })
+			// The boxes, and the sky beside them, whose rays never end.
+			for (const char* place : { "in view", "above the view", "the sky" })
 			{
+				CAPTURE(place);
+				const bool sky = std::string(place) == "the sky";
+				const glm::vec3& center = std::string(place) == "in view" ? low : high;
 				std::vector<float> apart;
 				glm::dvec3 shown(0.0);
 				glm::dvec3 expected(0.0);
 				for (const FloorRay& ray : rays)
 				{
-					if (!FindBox(ray.Origin, ray.Direction, center, glm::vec3(3.4f, 3.4f, 2.0f) * size))
+					const glm::vec3 wide = glm::vec3(air.Roughness > 0.0f ? 8.0f : 4.6f, air.Roughness > 0.0f ? 8.0f : 4.6f, 2.5f) * size;
+					if (sky ? FindBox(ray.Origin, ray.Direction, low, wide) || FindBox(ray.Origin, ray.Direction, high, wide)
+							: !FindBox(ray.Origin, ray.Direction, center, glm::vec3(3.4f, 3.4f, 2.0f) * size))
 						continue;
 					const size_t pixel = static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x;
 					apart.push_back(std::abs(GetLuminance(picture[pixel]) / GetLuminance(reference[pixel]) - 1.0f));
@@ -1795,13 +1803,69 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 				std::sort(apart.begin(), apart.end());
 				const glm::dvec3 ratio = shown / expected;
 				MESSAGE(fmt::format("{}, {}: {} pixels, median {:.4f} off traced, 95th percentile {:.4f}; the light over it {:.3f} {:.3f} {:.3f}, {:.3f} {:.3f} {:.3f} nits", air.Name,
-					center == low ? "in view" : "above the view", apart.size(), apart[apart.size() / 2], apart[apart.size() * 19 / 20], ratio.r, ratio.g, ratio.b,
+					place, apart.size(), apart[apart.size() / 2], apart[apart.size() * 19 / 20], ratio.r, ratio.g, ratio.b,
 					expected.r / static_cast<double>(apart.size()), expected.g / static_cast<double>(apart.size()), expected.b / static_cast<double>(apart.size())));
-				CHECK(apart[apart.size() / 2] < 0.05f);
+				CHECK(apart[apart.size() / 2] < (air.Roughness > 0.0f ? 0.03f : 0.01f));
 				for (int channel = 0; channel < 3; channel++)
-					CHECK(std::abs(ratio[channel] - 1.0) < (air.Roughness > 0.0f ? 0.08 : 0.02)); // Blurred, a box's light goes beside it
+					CHECK(std::abs(ratio[channel] - 1.0) < (air.Roughness > 0.0f ? 0.08 : 0.01)); // Blurred, a box's light goes beside it
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Fog comes and goes along the traced reflections' rays, and where its pass cannot be bound they are without it, which the log says once")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		using Refusal = SceneRenderer::RayTracingRefusal;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f);
+		scene.AddBox(assets, Glowing(glm::vec3(0.3f, 0.02f, 0.02f)), glm::vec3(0.0f, 2.0f, -8.0f), glm::vec3(4.0f, 4.0f, 2.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, -1.2f, 0.0f));
+		SceneRenderer renderer(ReflectionSpecification("FogSwitch", ReflectionsQuality::Traced));
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, renderer, scene.Contents, camera);
+		// Of the reflections alone: the fog before the floor itself is not the rays'.
+		const auto render = [&]()
+		{
+			for (int frame = 0; frame < 2; frame++)
+				REQUIRE(renderer.Render(scene.Contents, camera));
+			CHECK(renderer.GetStats().TracedReflections);
+			return ReadHDRBits(renderer.GetScreenReflectionTexture());
+		};
+		const LogCapture log;
+		const auto countErrors = [&]()
+		{
+			size_t errors = 0;
+			for (const LogEntry& entry : log.GetEntries())
+				errors += entry.Level >= LogLevel::Error ? 1 : 0;
+			return errors;
+		};
+		const std::vector<uint16_t> clear = render();
+		renderer.SetRayTracingRefusal(Refusal::ReflectionAir);
+		CHECK(render() == clear); // Nothing to bind without air
+		CHECK(countErrors() == 0);
+		renderer.SetRayTracingRefusal(Refusal::None);
+
+		Entity fog = scene.Contents.CreateEntity("Fog");
+		HeightFogComponent& air = fog.AddComponent<HeightFogComponent>();
+		air.Density = 0.06f;
+		air.ColorFromSky = false;
+		air.Color = glm::vec3(0.1f, 0.15f, 0.4f);
+		const std::vector<uint16_t> foggy = render();
+		CHECK(foggy != clear);
+		CHECK(countErrors() == 0);
+		renderer.SetRayTracingRefusal(Refusal::ReflectionAir);
+		for (int frame = 0; frame < 20; frame++)
+			CHECK(render() == clear);
+		CHECK(countErrors() == 1);
+		renderer.SetRayTracingRefusal(Refusal::None);
+		CHECK(render() == foggy);
+		fog.RemoveComponent<HeightFogComponent>();
+		CHECK(render() == clear);
+		CHECK(countErrors() == 1);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
