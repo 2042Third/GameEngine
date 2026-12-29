@@ -95,6 +95,9 @@ namespace Strata
 		bool Rebuilt = false;              // The frame started the clipmap over (its first, another render scene)
 		bool Cut = false;                  // ...or a window moved by a whole window or more (a jump): the cut's budget
 		bool MaterialsChanged = false;     // The material table changed (GetMaterials): upload it
+		// Something of the scene that stands still came, went or got another mesh, or a mover started or rested: voxels of a level's
+		// window wait to be made again for it, this frame's among them (what the camera brings in is none of this).
+		bool SceneChanged = false;
 
 		void Clear();
 	};

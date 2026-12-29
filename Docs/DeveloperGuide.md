@@ -9643,7 +9643,8 @@ probe-field levels and local lights follow.
     door opened), or a running mean of the distances further than `c_GIHistoryDrift.x` (a light that keeps moving), cut
     n down to the frame alone. The drift's mean takes only frames within `c_GIHistoryDriftClamp` noises (a further one
     counts as 0): the Cornell box's probes beside the panel catch it with one ray in some turns, eight turns of the cycle
-    running, and those frames are the light the history must average, not a drift. One frame alone never cuts n.
+    running, and those frames are the light the history must average, not a drift. One frame alone never cuts n. A traced probe
+    keeps half of its history through each such frame (GI on rays, below).
   - **Movers** (`GIHistoryRegion`, t61, at most `c_GIMaxHistoryRegions`): around the bounds of a mover that moved since
     the frame before, here and where it was, n is at most as long as the probe's own noise needs, (r /
     `c_GIHistoryMoverNoise`)^2 for a face's frame-to-frame spread r over its light, at least `c_GIHistoryMoverFrames`
@@ -10217,9 +10218,15 @@ probe-field levels and local lights follow.
       Every cascade's rays four times cost 13.7 there, for no steadier light. Tried and not kept: cascade 0 alone (a slow sun's mean
       error 5.9% for 3.3), all but cascade 0 (steps of 64% under a dragged sun, for 23), and two rays for one in cascade 0 too (a block
       stepped by 2.8% under a sun of 0.2 degrees a frame, for 1.7).
-    - While nothing but the sun and the sky has changed for `c_GIHistorySteadyFrames`, the tests that throw a probe's history away
-      (History, above) are four times as far (`c_GIHistorySteadyTests`): two turns in a row that catch the sun's patch looked like
-      light that had changed, the history started over, and a single block of the wall jumped by up to 6.4% (now 1.7%).
+    - **A change cuts a history short gradually**: a frame that no longer fits (`UpdateHistory`'s tests, History above) leaves a
+      traced probe half of its history (`c_GIHistoryRayKept`), the next one half of that. Light that changed is followed within a few
+      frames, and two turns in a row that catch the sun's patch no longer throw everything away: patches of wall in the First
+      Person room jumped by 11 codes of 255 and faded back over a second, again and again, while anything moved nearby, even out of
+      sight ("Something that moves out of sight makes no wall of the First Person room blink").
+    - While nothing but the sun and the sky has changed for `c_GIHistorySteadyFrames`, the change test is also four times as far and
+      the drift's is off (`c_GIHistorySteadyTests`): a single block of the wall jumped by up to 6.4% under a slow sun (now 1.7%).
+      Movers, materials, lamps, characters and any change of the static voxels (`VoxelFrame::SceneChanged`: a shutter that is
+      destroyed, a mesh that streams in) end that.
     - Once a probe holds a whole cycle its depth moments stand still with its light: they went on taking each turn's, and the
       settled yard drifted by 0.22% as the gather's visibility moved (now under 0.01%).
   - **A lamp that flickers** goes nowhere: `GlobalIllumination::LampFlicker` compares what its color ranged over in two windows of

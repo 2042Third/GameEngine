@@ -144,6 +144,7 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			{ "c_GIHistoryStateTexels", { c_GIHistoryStateTexels } },
 			{ "c_GIHistoryTurns", { c_GIHistoryTurns } },
 			{ "c_GIHistoryRayTurns", { c_GIHistoryRayTurns } },
+			{ "c_GIHistoryRayKept", { c_GIHistoryRayKept } },
 			{ "c_GISubRaysHalved", { c_GISubRaysHalved } },
 		};
 		const std::optional<std::string> source =

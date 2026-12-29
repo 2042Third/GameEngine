@@ -1168,6 +1168,8 @@ namespace Strata
 		// what is drawn takes each cycle's mean at its end and holds it (GI/FieldReduce.comp, SceneRenderer's
 		// SettleGlobalIllumination).
 		constexpr uint32_t c_GIHistoryCycleDelayFrames = 5;
+		// The share of its history a traced probe keeps at least when a frame does not fit (GI/FieldReduce.comp's UpdateHistory).
+		constexpr float c_GIHistoryRayKept = 0.5f;
 		// Traced probes wait longer: a frame of exact hits is noisier than one of voxels, and the bounces of the first cycle read the
 		// field as it stands at its start.
 		constexpr uint32_t c_GIHistoryRayCycleDelayFrames = 21;
@@ -1175,8 +1177,9 @@ namespace Strata
 		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
 		// While nothing but the sun and the sky changed for c_GIHistorySteadyFrames frames, the tests of traced probes are
 		// c_GIHistorySteadyTests times as far: the renderer knows how the light moves and keeps the histories short by it
-		// (SettleGlobalIllumination), and two frames that happen to catch the sun's patch one after the other are no change. They threw
-		// the history away, and single blocks of a wall jumped by up to 6% of their light under a slow sun.
+		// (SettleGlobalIllumination), and two frames that happen to catch the sun's patch one after the other are no change. They cut
+		// the histories, and single blocks of a wall jumped by up to 6% of their light under a slow sun. The drift's test is off then:
+		// its running mean stays within c_GIHistoryDriftClamp, short of four times c_GIHistoryDrift.
 		constexpr uint32_t c_GIHistorySteadyFrames = 32;
 		constexpr float c_GIHistorySteadyTests = 4.0f;
 		constexpr float c_GIHistoryDriftRate = 0.25f;

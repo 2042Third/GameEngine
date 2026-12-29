@@ -255,6 +255,13 @@ float UpdateHistory(inout float frames, inout float noise[6], inout float lastCh
 	}
 	if (cycle)
 		change = 0.0;
+#ifdef ST_GI_TRACED
+	// A traced frame that no longer fits cuts the history short step by step: frames in a row that go on not fitting have it down to
+	// themselves within a few, one turn that catches the sun's patch costs it half. Thrown away at once, such turns made patches of
+	// wall blink in a room where anything moved (the tests are farther only while nothing does).
+	precise float keptShare = max(1.0 - change, ST_GI_HISTORY_RAY_KEPT);
+	precise float tracedFrames = max(1.0, min(frames + 1.0, longest) * keptShare);
+#endif
 	precise float learn = (1.0 - change) / min(frames + 1.0, ST_GI_HISTORY_NOISE_FRAMES);
 	[unroll]
 	for (uint face = 0u; face < 6u; face++)
@@ -267,8 +274,14 @@ float UpdateHistory(inout float frames, inout float noise[6], inout float lastCh
 		precise float spreadOf = sqrt(learned);
 		if (change > 0.0)
 		{
+#ifdef ST_GI_TRACED
+			precise float taken = oldLight[face] + (newLight[face] - oldLight[face]) / tracedFrames;
+			precise float ratio = clamp((taken + noiseFloor) / (oldLight[face] + noiseFloor), 0.0625, 16.0);
+			precise float scaled = spreadOf * ratio;
+#else
 			precise float ratio = clamp((newLight[face] + noiseFloor) / (oldLight[face] + noiseFloor), 0.0625, 16.0);
 			precise float scaled = spreadOf * (1.0 + (ratio - 1.0) * change);
+#endif
 			spreadOf = scaled;
 		}
 		noise[face] = spreadOf;
@@ -282,7 +295,11 @@ float UpdateHistory(inout float frames, inout float noise[6], inout float lastCh
 	// cycle stage in the frames' fraction), a probe near a mover took each frame at 1, 1/2 or 1/3 instead of its weight between,
 	// and the stopping prop's largest step while it moved read 4.26% against 3.16% (main 2.86%), the slowly turning sun's 4.62%
 	// against 4.10% (main 4.18%).
+#ifdef ST_GI_TRACED
+	precise float accumulated = tracedFrames;
+#else
 	precise float accumulated = max(1.0, min(frames + 1.0, longest) * (1.0 - change));
+#endif
 	frames = accumulated;
 	precise float weight = 1.0 / accumulated;
 	return weight;

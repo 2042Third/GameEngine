@@ -1039,6 +1039,90 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A window's shutter that goes or comes back is followed at once")
+	{
+		// A plaster room whose only light is the sun through its window. The shutter over the window is no mover: it is destroyed, and put
+		// back, in a room that rested long before. The rays meet the change in its first frame, and c_Frames after it every block lies
+		// near the light of a renderer that settled there: by its difference over the settled light with the window open. With the sun
+		// still, and on its course (a day of 24 minutes, 0.004 degrees a frame).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_PreExposure = 1.0f / 1024.0f;
+		constexpr uint32_t c_Frames = 20;
+		for (const float sunDegrees : { 0.0f, 0.004f })
+		{
+			CAPTURE(sunDegrees);
+			SceneTestAssets assets;
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			SetGlobalIllumination(scene, true);
+			const AssetHandle plaster = AddDiffuse(assets, glm::vec3(0.58f));
+			AddSlab(scene, plaster, { -2.4f, -0.4f, -3.4f }, { 2.4f, 0.0f, 3.4f });
+			AddSlab(scene, plaster, { -2.4f, 2.6f, -3.4f }, { 2.4f, 3.0f, 3.4f });
+			AddSlab(scene, plaster, { -2.4f, 0.0f, -3.4f }, { -2.0f, 2.6f, 3.4f });
+			AddSlab(scene, plaster, { -2.0f, 0.0f, -3.4f }, { 2.0f, 2.6f, -3.0f });
+			AddSlab(scene, plaster, { -2.0f, 0.0f, 3.0f }, { 2.0f, 2.6f, 3.4f });
+			AddSlab(scene, plaster, { 2.0f, 0.0f, -3.4f }, { 2.4f, 2.6f, -1.0f }); // The east wall about the window
+			AddSlab(scene, plaster, { 2.0f, 0.0f, 0.6f }, { 2.4f, 2.6f, 3.4f });
+			AddSlab(scene, plaster, { 2.0f, 0.0f, -1.0f }, { 2.4f, 0.8f, 0.6f });
+			AddSlab(scene, plaster, { 2.0f, 2.2f, -1.0f }, { 2.4f, 2.6f, 0.6f });
+			const auto addShutter = [&] { return AddSlab(scene, plaster, { 2.0f, 0.8f, -1.0f }, { 2.4f, 2.2f, 0.6f }); };
+			Entity shutter = addShutter();
+			Entity sun = AddSun(scene, glm::normalize(glm::vec3(-1.0f, -0.8f, -0.2f)), 100000.0f);
+			const glm::quat start = sun.GetComponent<TransformComponent>().Rotation;
+			const SceneCamera camera = MeasureCamera(glm::vec3(1.7f, 1.4f, 2.4f), glm::vec3(-2.0f, 1.25f, -1.5f), 75.0f, c_ImageSize);
+			const SceneRenderOptions options = FieldOptions(c_PreExposure);
+			const auto settle = [&]
+			{
+				SceneRenderer settled(RaySpecification(GlobalIlluminationLevel::HighTraced));
+				settled.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+				(void)RenderUntilSettled(settled, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+				return ReadBlocks(settled);
+			};
+			SceneRenderer renderer(RaySpecification(GlobalIlluminationLevel::HighTraced));
+			renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+			(void)RenderUntilSettled(renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+			uint32_t frames = 0;
+			const auto render = [&](uint32_t count)
+			{
+				for (uint32_t frame = 0; frame < count; frame++)
+				{
+					if (sunDegrees > 0.0f)
+					{
+						sun.GetComponent<TransformComponent>().Rotation = glm::angleAxis(glm::radians(sunDegrees * static_cast<float>(++frames)), glm::vec3(0.0f, 1.0f, 0.0f)) * start;
+						sun.MarkModified<TransformComponent>();
+					}
+					REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				}
+				return ReadBlocks(renderer);
+			};
+			(void)render(200);
+			scene.DestroyEntity(shutter);
+			const std::vector<float> opened = render(c_Frames);
+			const std::vector<float> open = settle();
+			(void)render(200);
+			shutter = addShutter();
+			const std::vector<float> closed = render(c_Frames);
+			REQUIRE(opened.size() == open.size());
+			float mean = 0.0f;
+			float left = 0.0f;
+			float whole = 0.0f;
+			for (size_t block = 0; block < open.size(); block++)
+			{
+				mean += std::abs(opened[block] - open[block]);
+				left += closed[block];
+				whole += open[block];
+			}
+			MESSAGE("a sun of " << sunDegrees << " degrees a frame: " << c_Frames << " frames after the shutter went the blocks lie " << 100.0f * mean / whole
+				<< "% of the light off the settled ones; as long after it came back " << 100.0f * left / whole << "% of the light is left");
+			CHECK(mean / whole <= 0.1f);
+			CHECK(left / whole <= 0.02f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A thin partition's probes keep to their side")
 	{
 		// Two rooms with a lamp in one, parted by a panel of 4 cm or by a double-sided plane that has no thickness at all. Wherever the

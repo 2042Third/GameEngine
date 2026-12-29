@@ -1305,7 +1305,7 @@ namespace Strata
 		else if (lightChange * gi.Constants.HistoryLimits.x > c_JumpFrames)
 			gi.Constants.HistoryLimits.x = std::max(c_JumpFrames / lightChange, c_JumpFrames);
 		// The traced probes' tests for light that changed, less strict where only the sun and the sky may change it.
-		const bool objectsChanged = work.MaterialsChanged || work.MoversChanged || work.MoverFades > 0 || gi.RaysChanged || recolored;
+		const bool objectsChanged = work.SceneChanged || work.MaterialsChanged || work.MoversChanged || work.MoverFades > 0 || gi.RaysChanged || recolored;
 		gi.SteadyObjectFrames = objectsChanged ? 0 : gi.SteadyObjectFrames + 1;
 		if (gi.PlannedRays && gi.SteadyObjectFrames >= RenderData::c_GIHistorySteadyFrames)
 			gi.Constants.HistoryTuning[0] *= RenderData::c_GIHistorySteadyTests;
