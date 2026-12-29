@@ -28,7 +28,9 @@ namespace Strata
 	class GameRenderer
 	{
 	public:
-		GameRenderer();
+		// `waitForPipelines`: SceneRendererSpecification::WaitForPipelines. A game somebody plays does not; a run of a number of
+		// frames does, for which of them shows what must not depend on what the graphics driver compiled already.
+		explicit GameRenderer(bool waitForPipelines = true);
 		~GameRenderer();
 
 		GameRenderer(const GameRenderer&) = delete;

@@ -61,7 +61,7 @@ namespace
 		jointsDesc.debugName = "TestJoints";
 		const nvrhi::BufferHandle jointBuffer = device->createBuffer(jointsDesc);
 		REQUIRE(jointBuffer);
-		const Ref<const VertexSkinning> skinning = VertexSkinning::Create(device);
+		const Ref<const VertexSkinning> skinning = VertexSkinning::Create();
 		REQUIRE(skinning);
 		const nvrhi::BindingSetHandle set = device->createBindingSet(VertexSkinning::DescribeBindings(*pool, jointBuffer), skinning->GetLayout());
 		REQUIRE(set);

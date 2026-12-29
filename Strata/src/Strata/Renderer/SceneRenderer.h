@@ -342,6 +342,10 @@ namespace Strata
 		// SceneRenderer::c_ReflectionProbeConversionsPerFrame captures are converted per frame, else every one in view at once
 		// (SceneRendererStats::ReflectionProbesPending then counts only captures still loading).
 		bool SpreadLightingUpdates = true;
+		// Whether a frame that comes to need global illumination (it was switched on, or its quality changed) waits for the pipelines
+		// nothing prepared: up to seconds where the graphics driver has none of them stored. Off, for the views of a running
+		// program: frames are drawn as before, without it or at the quality it had, until PreparePipelines has all of them.
+		bool WaitForPipelines = true;
 		// Reflection probes (ReflectionProbeComponent): the renderer keeps this many in view (at most
 		// RenderData::c_MaxReflectionProbes; ReflectionProbeOrder: the boxes holding the camera, then the nearest, then by
 		// priority and the smaller box), each capture converted into a slot of its cube
@@ -1172,8 +1176,8 @@ namespace Strata
 		// once they are there: called every frame while a loaded scene waits to be shown (after RenderScene::PrepareLoadedScene, whose
 		// copy of the scene says what its materials are; without one there is nothing to go by, and it returns true), so that the
 		// frame that shows it compiles nothing. `target`: the formats of what Render will draw into, null for the output texture.
-		// Draws nothing and changes nothing of the renderer's image. Planar reflections, traced reflections and global illumination
-		// have pipelines of their own that this leaves to them.
+		// Draws nothing and changes nothing of the renderer's image. Planar reflections and traced reflections have pipelines of their
+		// own that this leaves to them.
 		bool PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target);
 
 		// RGBA8 UNORM with sRGB-encoded values (display-ready), valid after Render without a target (null until a frame
@@ -2912,6 +2916,11 @@ namespace Strata
 		// without GI.
 		struct GlobalIlluminationResources;
 		bool EnsureGlobalIlluminationResources(const GlobalIlluminationLayout& layout);
+		bool HasGlobalIlluminationResources(const GlobalIlluminationLayout& layout) const;
+		// The layout of the quality's level (High's where that is Off: the views), marched where the graphics card traces no rays.
+		std::optional<GlobalIlluminationLayout> MakeGlobalIlluminationLayout() const;
+		// Of PreparePipelines: every pass's, the rays' too where the layout has them.
+		void AddGlobalIlluminationPipelines(PipelineRequests& pipelines) const;
 		// Hands every GI resource to `released` (the scene binding sets then bind the dummies again): a frame that does not want
 		// GI, a new quality, the render targets.
 		void ReleaseGlobalIllumination(std::vector<nvrhi::ResourceHandle>& released);

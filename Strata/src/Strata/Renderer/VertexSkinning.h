@@ -11,6 +11,7 @@ namespace Strata
 {
 
 	class GeometryPool;
+	class PipelineRequests;
 
 	// A skinned mesh's vertices to be posed into a range of the geometry pool's static arena.
 	struct VertexSkinJob
@@ -33,7 +34,10 @@ namespace Strata
 	{
 	public:
 		// Null when the device makes one of its objects not.
-		static Ref<const VertexSkinning> Create(nvrhi::IDevice* device);
+		static Ref<const VertexSkinning> Create();
+		// Makes the layout and asks for the pipeline: for whoever has more to compile beside it, or only prepares it.
+		void AddPipelines(PipelineRequests& pipelines);
+		bool IsComplete() const { return m_Layout && m_Pipeline; }
 
 		// The set Record reads and writes through: the pool's buffers and the palettes (RenderSceneGPU::GetPaletteBuffer, or any
 		// buffer of RenderData::AffineTransform). To be described anew when one of them was replaced.

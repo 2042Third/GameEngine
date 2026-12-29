@@ -7519,7 +7519,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   the framebuffer's formats and samples are (`PipelineCache::IsSame`: a new field of NVRHI's description joins it and its
   test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on another
   thread with `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
-  The ray tracing structures and the editor's UI keep pipelines of their own.
+  Only the editor's UI keeps pipelines of its own.
 - **Nothing compiles in a frame:** where the driver has a pipeline nowhere stored (a first start, a new driver, a new
   build), one takes it 20 ms to 1.5 s, and the first frame of a level needs fifty: First Person's stood still for 5.3 s after
   2.9 s in the renderer's constructor. Three things keep that from the players, in this order:
@@ -7538,11 +7538,16 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
     `ISceneEffectPass::AddPipelines` or `ISceneOverlayPass::AddPipelines`; `GPU.SceneRenderer.Pipelines` renders prepared
     scenes after `PipelineCache::Clear` and names what a frame still waited for (`GetWaits`): give it a scene that has the
     new thing. Effects and skinned meshes are prepared in every scene of a project that has one, and the
-    UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: global
-    illumination's own passes, what prepares itself beside the running frames (traced and planar reflections), kinds of
+    UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: what
+    prepares itself beside the running frames (traced and planar reflections), kinds of
     materials and of lights that nothing in the scene has yet, another quality or Post Process chosen while the scene runs, and
     what an editor view that never drew will show. StrataRuntime prepares nothing for a run of `--frames`, whose last frame
     has to show the scene on a machine that compiled nothing yet too.
+  - *When global illumination is switched on.* Its passes (`SceneRendererGlobalIlluminationPasses.cpp`: the layouts, and
+    `AddPipelines` and `AddRayPipelines`, which the frame and the preparation share) have dozens of pipelines. With
+    `SceneRendererSpecification::WaitForPipelines` off, as in games and the editor's views, a frame that comes to need them,
+    or another level's, is drawn as before (`SceneRendererStats::GlobalIlluminationPending`, and not settled) while they compile. Tests,
+    captures and runs of `--frames` wait instead: which frame shows what must not depend on what the driver has stored.
   - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
     pipelines are read from before the device is made and written to once nothing new came for five seconds, and at the
     end (`Renderer/PipelineCacheFile`): `Pipelines.cache` in the game's data folder (in the folder of `--save-directory` when

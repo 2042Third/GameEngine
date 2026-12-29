@@ -9,6 +9,7 @@
 #include "Strata/Renderer/Material.h"
 #include "Strata/Renderer/MaterialData.h"
 #include "Strata/Renderer/MeshAccelerationStructures.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/ProxyVisibility.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RenderLights.h"
@@ -82,9 +83,20 @@ namespace Strata
 
 	}
 
-	Ref<const RayTracingPrograms> RayTracingPrograms::Create(nvrhi::IDevice* device)
+	Ref<const RayTracingPrograms> RayTracingPrograms::Create()
 	{
 		const Ref<RayTracingPrograms> programs = CreateRef<RayTracingPrograms>();
+		PipelineRequests pipelines;
+		programs->AddPipelines(pipelines);
+		if (!pipelines.Create(Renderer::GetPipelines()) || !programs->Layout || !programs->InstancePipeline || !programs->LightGridPipeline
+			|| !programs->Skinning->IsComplete())
+			return nullptr;
+		return programs;
+	}
+
+	void RayTracingPrograms::AddPipelines(PipelineRequests& pipelines)
+	{
+		PipelineCache& cache = Renderer::GetPipelines();
 		using Item = nvrhi::BindingLayoutItem;
 		nvrhi::BindingLayoutDesc layout;
 		layout.visibility = nvrhi::ShaderType::Compute;
@@ -98,15 +110,18 @@ namespace Strata
 			Item::StructuredBuffer_SRV(88), // Light grid
 			Item::ConstantBuffer(4)
 		};
-		programs->Layout = device->createBindingLayout(layout);
+		Layout = cache.GetBindingLayout(layout);
 
-		const auto createPipeline = [device](const char* shader, nvrhi::IBindingLayout* bindingLayout)
+		const auto addPipeline = [&pipelines](const char* shader, nvrhi::IBindingLayout* bindingLayout, nvrhi::ComputePipelineHandle& outPipeline)
 		{
 			nvrhi::ComputePipelineDesc desc;
 			desc.CS = Renderer::GetShaderLibrary().Get(shader);
 			ST_CORE_VERIFY(desc.CS, "RayTracingScene: shader {} is missing", shader);
 			desc.bindingLayouts = { bindingLayout };
-			return device->createComputePipeline(desc);
+			if (bindingLayout)
+				pipelines.Add(desc, outPipeline);
+			else
+				pipelines.AddMissing();
 		};
 		nvrhi::BindingLayoutDesc instances;
 		instances.visibility = nvrhi::ShaderType::Compute;
@@ -115,18 +130,17 @@ namespace Strata
 		instances.bindings.push_back(Item::StructuredBuffer_UAV(0));
 		instances.bindings.push_back(Item::StructuredBuffer_UAV(1));
 		instances.bindings.push_back(Item::PushConstants(0, sizeof(RenderData::RayInstanceParameters)));
-		programs->InstanceLayout = device->createBindingLayout(instances);
-		programs->InstancePipeline = createPipeline("RayTracing/BuildInstances.comp", programs->InstanceLayout);
+		InstanceLayout = cache.GetBindingLayout(instances);
+		addPipeline("RayTracing/BuildInstances.comp", InstanceLayout, InstancePipeline);
 
 		nvrhi::BindingLayoutDesc lights;
 		lights.visibility = nvrhi::ShaderType::Compute;
 		lights.bindings = { Item::StructuredBuffer_SRV(0), Item::StructuredBuffer_UAV(0), Item::PushConstants(0, sizeof(RenderData::RayLightGridParameters)) };
-		programs->LightGridLayout = device->createBindingLayout(lights);
-		programs->LightGridPipeline = createPipeline("RayTracing/BuildLightGrid.comp", programs->LightGridLayout);
-		programs->Skinning = VertexSkinning::Create(device);
-		if (!programs->Layout || !programs->InstancePipeline || !programs->LightGridPipeline || !programs->Skinning)
-			return nullptr;
-		return programs;
+		LightGridLayout = cache.GetBindingLayout(lights);
+		addPipeline("RayTracing/BuildLightGrid.comp", LightGridLayout, LightGridPipeline);
+		const Ref<VertexSkinning> skinning = CreateRef<VertexSkinning>();
+		skinning->AddPipelines(pipelines);
+		Skinning = skinning;
 	}
 
 	RayTracingScene::RayTracingScene(nvrhi::IDevice* device, Ref<const RayTracingPrograms> programs, std::string name)

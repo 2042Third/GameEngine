@@ -86,7 +86,7 @@ namespace Strata
 			return;
 		}
 		if (!m_RayTracingPrograms)
-			m_RayTracingPrograms = RayTracingPrograms::Create(m_Device);
+			m_RayTracingPrograms = RayTracingPrograms::Create();
 		if (!m_RayTracingPrograms)
 		{
 			if (!m_RayTracingFailed)

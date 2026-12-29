@@ -27,6 +27,7 @@ namespace Strata
 	class AssetResolveCache;
 	class GPUPassTimer;
 	class MeshAccelerationStructures;
+	class PipelineRequests;
 	class RenderScene;
 	class RenderSceneGPU;
 	struct ProxyVisibilityFilter;
@@ -71,7 +72,8 @@ namespace Strata
 
 	// What building and binding the ray tracing scene takes that no scene decides: made once by whoever traces (a scene renderer's is
 	// kept for its life), and shared by the RayTracingScenes it makes. Pipelines that trace are made with Layout and stay usable while
-	// ray tracing scenes come and go; NVRHI accepts binding sets of this very layout only.
+	// ray tracing scenes come and go; NVRHI accepts binding sets of this very layout only. Of the device's PipelineCache, so every
+	// renderer that traces has the same.
 	struct RayTracingPrograms
 	{
 		nvrhi::BindingLayoutHandle Layout; // Set 2 of a pipeline that traces (after the scene's and the bindless textures')
@@ -82,7 +84,10 @@ namespace Strata
 		Ref<const VertexSkinning> Skinning;
 
 		// Null when the device makes one of them not.
-		static Ref<const RayTracingPrograms> Create(nvrhi::IDevice* device);
+		static Ref<const RayTracingPrograms> Create();
+		// Makes the layouts and asks for the pipelines: SceneRenderer::PreparePipelines asks for them ahead of the first frame that
+		// traces.
+		void AddPipelines(PipelineRequests& pipelines);
 	};
 
 	// The scene as rays meet it (Docs/DeveloperGuide.md, "Ray tracing"): one per scene renderer, made by the first frame that traces.
