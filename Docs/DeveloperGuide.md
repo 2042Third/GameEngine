@@ -5335,7 +5335,8 @@ editor, previewed in the Scene view while the scene is edited.
   game's identity and the project's settings sections: [Project settings](#project-settings)), the game's icon
   and the runtime executable renamed after the game. It checks what it can before it starts (a usable directory outside
   the project, among others) and fails at once otherwise; the editor stays editable meanwhile, and a document saved
-  during the export that references what its plan did not hold fails it, naming the document (export again).
+  during the export that references what its plan did not hold fails it, naming the document (export again). It packs the script module as it is loaded; with
+  `build` it builds scripts that need it first, as `play.start` does (the dialog always passes it: "Build and Export").
   `project.exportStatus` reports its progress and stage, `project.cancelExport` stops it, `project.setExportSettings
   {alwaysInclude, loadingScene}` names the assets and folders scripts load by path and the scene the game plays while its
   start scene loads (saved in the project file; not the start scene, which the game would start twice: refused, and
@@ -5634,7 +5635,7 @@ editor, previewed in the Scene view while the scene is edited.
   `MaxMipWaitFrames`) and their skinned meshes stand in their skeleton's rest pose (the scene's own `AnimationPreview`); PNG files in `<project>/.strata/Thumbnails`, keyed by the content stamps of the asset and
   its dependencies (`EditorAssetManager::GetContentStamp`), carry them across sessions. Bump `ThumbnailCache::c_Version`
   when thumbnails would look different. A model file of clips alone (`ModelClipEdit::CountClipsAlone`) keeps its type's
-  icon. A texture with an alpha lies on a checkerboard, here and in the Asset tab (`UI::Checkerboard`). The Asset tab
+  icon, as does a prefab that shows nothing by itself (`HasPicture`: a player that is a camera and a script, a menu, music). A texture with an alpha lies on a checkerboard, here and in the Asset tab (`UI::Checkerboard`). The Asset tab
   shows a preview rendered at the pixels it covers
   (`RequestPreview`; the thumbnail stands in until it is ready), a model's summary and an audio clip's waveform with Play and Stop on a
   preview voice that belongs to no scene (`Editor/AudioPreview`).
@@ -5917,6 +5918,9 @@ editor, previewed in the Scene view while the scene is edited.
   value back, also one that was selected while it ran (`UI/RunningDrag.h`, which the Inspector's rows and the UI Rect
   drawer's follow). It works in a modal dialog too (Array's fields), where every other shortcut waits. While the mouse
   holds any other item, undo and redo do nothing.
+  Saving a scene without a file, and Save Scene As, ask in the editor (`UI/SaveSceneDialog`): a name and a folder of the project,
+  `Scenes` at first (a copy: its own scene's folder), since a scene saved outside the assets is lost to the project; a name that is taken
+  is refused with the reason. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
@@ -6051,13 +6055,17 @@ editor, previewed in the Scene view while the scene is edited.
 - **`lighting.addPlanarReflection`** and **`lighting.fitPlanarReflection`** (`Commands/PlanarReflectionCommands.cpp`, `MayDefer`:
   they wait while the surface's mesh loads) lay a Planar Reflection on a flat face (["Planar reflections in the
   editor"](#planar-reflections-in-the-editor)), one undo step each, refused while playing.
+- **`lighting.addMirror`** (`Commands/MirrorCommands.cpp`, `MayDefer`) hangs a mirror on a wall: a plate 2 cm thick whose glass is `size` meters ([1, 1.6]) with the
+  built-in Mirror material, its back at `point`, looking along `direction`, and a Planar Reflection fitted to its face as its child; one undo step, refused while playing.
+  The Create menu's Mirror lays it on the wall under the mouse; on a floor, or over nothing, it stands there and looks at the camera.
 - **`lighting.addWater`** (`Commands/WaterCommands.cpp`, `MayDefer`: it waits for the built-in plane) makes a lake: a plane of `size` meters
   (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
   and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
   surface under the mouse, so that uneven ground does not show through; under a parent with a mesh it lies as far above that one's top.
-- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
-  probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
-  loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
+- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::Search`, which judges a probe a
+  frame on a background thread, so that the command is deferred then), or for the probes in `entities`, at once, in one
+  undo step (none when nothing changes); it fails while a mesh around a probe it judges is loading, and when the scene is
+  edited while it looks. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
 - **`lighting.extractSun`** (`Editor/EditorLightingCommands.cpp`, deferred: the sky's map is read on an I/O job and
   searched on a background thread, `HDRSun`) writes the sun of the sky's environment map into the scene's directional light (`light`,
   else the brightest active one, the renderer's, else a new "Sun"), in one undo step (none when the light already is that
@@ -6193,7 +6201,8 @@ editor, previewed in the Scene view while the scene is edited.
 - **Templates and recent projects:** `project.create {template}` and `scene.new {template}` start from
   `Editor/ProjectTemplates` (`project.templates` lists them): `empty` (the commands' default, what they always did) or
   `basic3d` (a saved, lit start scene `Scenes/Main.stscene`: Main Camera with an audio listener, Sun and the physical
-  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it). Its
+  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it).
+  File > New Scene starts from `basic3d` too, New Empty Scene from `empty`. The start scene's
   Ground, a kilometer across, reaches the horizon (beyond a 20 m plane the atmosphere's own ground showed as a beige band;
   the sky's `GroundAlbedo` is the stone's 0.15, so the sliver below the horizon matches), and has a
   dark stone material of the project, `Materials/Ground.stmat` (made by `EditorContext::NewScene` when the project has
@@ -7393,7 +7402,8 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    decorates the position `Invariant` for the entries of an `INVARIANT_POSITION` source (`Scene/Mesh.vert` and its
    variants: the depth prepass's EQUAL test needs the forward pass's positions bit-identical, and Slang cannot say
    `invariant`) and writes `<name>.spv` and the `<name>.h` the registry includes. `ShaderEntries.txt` lists every entry
-   (name, source, stage, defines) for CI and the tests. slangc's flags, each with its reason in the CMake file:
+   (name, source, stage, defines) for CI and the tests. The shaders are compiled again when another slangc is configured
+   (`EmbeddedShaders/ShaderCompiler.txt` holds its path and digest): after exchanging one in place, configure again. slangc's flags, each with its reason in the CMake file:
    `-target spirv -profile spirv_1_5` (Vulkan 1.2's highest), `-matrix-layout-column-major` (glm's bytes),
    `-fvk-{t,s,b,u}-shift` (NVRHI's ranges), `-default-image-format-unknown` (no guessed storage formats),
    `-warnings-disable 39001,41012` (binding overlaps of declarations no entry point uses together, and profile upgrades
@@ -7405,7 +7415,9 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    `-fvk-use-dx-layout`, `-fvk-use-scalar-layout` (other buffer offsets), `-g` (configuration-dependent outputs),
    `-O`, `-source-embed-style` (the header must follow the patch), `-depfile`, `-emit-spirv-via-glsl`. Shader bytes are
    the same in Debug, Release and Dist. Every entry depends on its own file and every include: editing an include
-   recompiles all shaders, editing `Forward.frag.slang` its twelve entries.
+   recompiles all shaders, editing `Forward.frag.slang` its twelve entries. For the compiler stands `ShaderCompiler.txt`
+   of the build folder (its path and digest): a command must never depend on a file under `%LOCALAPPDATA%`, which MSBuild
+   leaves out of what it remembers, so that the command runs in every build (`StrataShaders.Dependencies` checks it).
 5. **The pin** (`CMake/StrataSlang.cmake`). Slang 2026.20's release archives for Windows x64, Linux x64 and macOS (arm64
    and x64), each with its SHA-256. The first configure downloads the host's archive (25-64 MB) under a file lock into a
    per-user cache, `%LOCALAPPDATA%\Strata\Toolchains`, `~/Library/Caches/Strata/Toolchains` or

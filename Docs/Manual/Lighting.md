@@ -456,8 +456,13 @@ where it fades out, rays fill in, so no line shows between them.
 
 ## Planar reflections
 
-A **Planar Reflection** makes a flat surface show its whole reflection, also of what is behind the camera or beside the view: a wall mirror, a
-polished or wet floor, still water with an opaque material. In the Scene view, point the mouse at the mirror's or the floor's face
+**A mirror to hang up:** point the mouse at a wall in the Scene view and choose **Shift+A > Mirror**. It hangs there, 1 m wide and 1.6 m high, and shows the
+room at once; on a floor it stands and looks at you. Scale it to any size: its reflection goes along. A view shows two mirrors at once at High and Ultra
+and one at Low and Medium; when more are in view, the others show the room's light blurred. The Inspector of a selected mirror says so, with a link to the setting.
+Agents use `lighting.addMirror`.
+
+A **Planar Reflection** makes a flat surface that is there already show its whole reflection, also of what is behind the camera or beside the view: a
+polished or wet floor, a table top, a wall mirror you modeled. In the Scene view, point the mouse at its face
 and choose **Shift+A > Planar Reflection**: the editor lays it on the face, as large as the face, and the surface shows its reflection
 in a moment. From the Hierarchy or the Entity menu, or with the mouse over nothing, it goes onto the selected object. Agents use
 `lighting.addPlanarReflection`.
@@ -655,7 +660,7 @@ to play a game, and games never contain it.
   note says what it still waits for ("Waiting for 3 textures").
 - **F9** opens the view, then flips between it and the normal picture (also **Flip to the normal picture** in the chip's
   list). The samples are kept meanwhile, so flip back and forth and look at what changes. The exposure is the normal
-  picture's in both. Choose **Lit** in the chip's list to close the view.
+  picture's in both. **View > Path Traced Picture** turns the view on and off; so does **Lit** in the chip's list.
 - It needs a graphics card with ray tracing; without one the entry is gray and its tooltip says why.
 - It holds 16 bytes of graphics memory for every pixel (127 MiB at 4K), besides what rays need of the scene, and lets go
   of all of it when you choose another view.

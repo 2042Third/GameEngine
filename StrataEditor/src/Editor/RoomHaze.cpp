@@ -166,27 +166,61 @@ namespace Strata
 			return surroundings ? JudgeEnclosure(*surroundings).Result : Enclosure::Open;
 		}
 
-		std::vector<Entity> FindHazyRooms(Scene& scene, bool& outLoading)
+		// The probe a background thread judges, which reads it by address: it lives until its job is done.
+		struct Search::Judging
 		{
-			outLoading = false;
-			std::vector<Entity> rooms;
+			UUID Probe;
+			Surroundings Around;
+			Judgement Judged;
+			std::atomic<bool> Cancel = false;
+			JobHandle Job;
+		};
+
+		Search::Search(Scene& scene)
+		{
 			if (FindOutdoorAir(scene).IsClear())
-				return rooms;
-			// The rays bring the scene's caches up to date: no view of its registry is walked meanwhile.
-			std::vector<Entity> candidates;
+				return;
 			for (auto [entity, probe, world] : scene.GetRegistry().view<ReflectionProbeComponent, WorldTransformComponent>().each())
 			{
 				if (IsCandidate(probe, world))
-					candidates.push_back(Entity(entity, &scene));
+					m_Pending.push_back(Entity(entity, &scene).GetUUID());
 			}
-			for (const Entity candidate : candidates)
+		}
+
+		Search::~Search()
+		{
+			if (!m_Judging)
+				return;
+			m_Judging->Cancel.store(true, std::memory_order_relaxed);
+			m_Judging->Job.Wait();
+		}
+
+		bool Search::Update(Scene& scene)
+		{
+			if (m_Judging)
 			{
-				const Enclosure enclosure = JudgeEnclosure(scene, candidate);
-				if (enclosure == Enclosure::Closed)
-					rooms.push_back(candidate);
-				outLoading = outLoading || enclosure == Enclosure::Loading;
+				if (!m_Judging->Job.IsComplete())
+					return false;
+				const Scope<Judging> judging = std::move(m_Judging);
+				if (judging->Judged.Result == Enclosure::Closed)
+					m_Rooms.push_back(judging->Probe);
+				m_Undecided = m_Undecided || judging->Judged.Result == Enclosure::Loading;
 			}
-			return rooms;
+			while (!m_Pending.empty())
+			{
+				const UUID id = m_Pending.back();
+				m_Pending.pop_back();
+				std::optional<Surroundings> around = GatherSurroundings(scene, scene.GetEntityByUUID(id));
+				if (!around)
+					continue; // No box
+				m_Judging = CreateScope<Judging>();
+				m_Judging->Probe = id;
+				m_Judging->Around = std::move(*around);
+				// Somebody waits for the answer, unlike for the watch's.
+				m_Judging->Job = JobSystem::Submit([judging = m_Judging.get()]() { judging->Judged = JudgeEnclosure(judging->Around, &judging->Cancel); });
+				return false;
+			}
+			return true;
 		}
 
 		std::string Describe(const OutdoorAir& air, const std::vector<std::string>& rooms)

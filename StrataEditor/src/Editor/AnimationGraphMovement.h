@@ -72,6 +72,7 @@ namespace Strata
 		struct ScriptReach
 		{
 			std::string Entity; // The nearest entity with a script and a character controller or body, else with a script, else the character; empty: no character is known
+			UUID ID = UUID::Null(); // Of that entity
 			std::string Animator = "GetEntity().GetAnimator()"; // What gives a script on it the animator
 		};
 		ScriptReach FindScriptReach(const Scene& scene, Entity character);
@@ -87,7 +88,7 @@ namespace Strata
 			const Skeleton* Character = nullptr; // Gesture: whose upper body
 			bool Strafes = false;         // The character's script moves it aside without turning it, while the player aims (PlayerStrafe)
 			bool Beside = false;          // A clip to the side or back leaves the one that steps that way already, at another pace
-			ScriptReach Reach;            // Staying, Once and Gesture: for the lines that start them
+			ScriptReach Reach;            // For the lines that start Staying, Once and Gesture, and to name whose speed a short stride asks for
 			float CharacterScale = 0.0f;  // Of the entity that plays the graph; 0: not known, read off the graph's own speeds
 			// What a character does from nothing (animgraph.startLocomotion): the graph must be empty, the clips get the entry state,
 			// each at its Pace, Idle (when given) plays in their center and each action has a state that a trigger starts.
@@ -111,7 +112,7 @@ namespace Strata
 		//
 		// Value: {state, added (false: a state of its own), reached (false: no transition leads to the state), clips: [{clip,
 		// name, node, direction, side, forward, playingSpeed, replaces?}], parameters: {side, forward}, notes: [what a person
-		// should know or do], details: [what else changed], script: what the character's script must do for them, actions (with
+		// should know or do], slides (true when a clip's stride is too short for the pace asked for), details: [what else changed], script: what the character's script must do for them, actions (with
 		// Request::Start): [{clip, name, state, trigger}]}.
 		// An action goes back to the clips' state when it is done, and starts out of any state but itself.
 		//

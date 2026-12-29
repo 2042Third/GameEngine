@@ -398,6 +398,62 @@ TEST_SUITE("GPU.Editor.Thumbnails")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A prefab with nothing to see shows its entity's icon, a picture once it has a mesh, and the icon again without")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		const std::filesystem::path project = Tests::CopyFeatureProject(Tests::CreateTemporaryDirectory("GPUThumbnailPlayer") / "Project").parent_path();
+		ThumbnailHarness harness(gpu, project);
+		ThumbnailCache& thumbnails = harness.Thumbnails();
+		static constexpr const char* c_CameraIcon = "camera";
+		static constexpr const char* c_OtherIcon = "other";
+		ThumbnailCache::SetEntityIconSource([](const entt::registry& registry, entt::entity entity) { return registry.all_of<CameraComponent>(entity) ? c_CameraIcon : c_OtherIcon; });
+		const nlohmann::json player = harness.Run("entity.create", { { "name", "Player" }, { "components", { { "Camera", nlohmann::json::object() } } } })["id"];
+		const AssetHandle prefab = *UUIDFromJson(harness.Run("prefab.create", { { "entities", { player } }, { "path", "Prefabs/Player.stprefab" } })["asset"]);
+		const auto settlePreview = [&]()
+		{
+			const auto limit = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+			do
+			{
+				thumbnails.RequestPreview(prefab, 256);
+				harness.Frame();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			while (thumbnails.IsBusy() && std::chrono::steady_clock::now() < limit);
+			REQUIRE_FALSE(thumbnails.IsBusy());
+			return thumbnails.RequestPreview(prefab, 256);
+		};
+		const auto check = [&](bool picture)
+		{
+			CAPTURE(picture);
+			const ThumbnailState expected = picture ? ThumbnailState::Ready : ThumbnailState::Unavailable;
+			CHECK(Tests::WaitUntil([&]()
+			{
+				thumbnails.Request(prefab);
+				harness.Frame();
+				return thumbnails.GetState(prefab) == expected;
+			}, std::chrono::seconds(30)));
+			harness.RequestUntilIdle({ prefab });
+			CHECK(thumbnails.GetState(prefab) == expected);
+			CHECK((thumbnails.Request(prefab) != nullptr) == picture);
+			CHECK(thumbnails.IsWithoutPicture(prefab) == !picture);
+			if (!picture)
+				CHECK(thumbnails.GetIcon(prefab) == c_CameraIcon);
+			CHECK((settlePreview() != nullptr) == picture);
+		};
+		check(false);
+		// The instance's changes go into the same prefab: a body, and the body taken out again.
+		harness.Run("component.add", { { "entity", player }, { "component", "MeshRenderer" }, { "values", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) } } } });
+		harness.Run("prefab.apply", { { "entity", player } });
+		check(true);
+		harness.Run("component.remove", { { "entity", player }, { "component", "MeshRenderer" } });
+		harness.Run("prefab.apply", { { "entity", player } });
+		check(false);
+		CHECK(thumbnails.GetStats().Failed == 0);
+		ThumbnailCache::SetEntityIconSource(nullptr);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The Asset tab's preview renders at the size it covers, before the thumbnails that wait, and again after a change")
 	{
 		Tests::GPUContext gpu;

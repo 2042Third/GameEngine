@@ -14,7 +14,9 @@ know, look in [Words the editor uses](#words-the-editor-uses); for everything el
    finds none) and about half a minute. The game starts in its main menu: click its **Play** button to enter the level.
    Walk with W, A, S and D, look with the mouse, use things with E. **Shift+F1** gives the mouse back to the editor; the
    Play button at the top, now Stop, ends the game. See [Playing and testing](GameView.md).
-3. **Start your own.** **File > New Project...**, template **Basic 3D**: a sun, a sky, a ground and a camera.
+3. **Start your own.** **File > New Project...**, template **Basic 3D**: a sun, a sky, a ground and a camera. More levels
+   begin the same way: **File > New Scene** (**New Empty Scene**: without any of it), and the first **Ctrl+S**, or **Save
+   Scene As...**, asks for the level's name and folder.
 4. **Look around.** With Strata's keys, hold the right mouse button to look and fly with W, A, S and D, and hold Alt with
    the left one to orbit. With Blender's, the middle button orbits, with Shift it pans, and the wheel zooms. **F** frames
    what is selected. See [The Scene view](SceneView.md).

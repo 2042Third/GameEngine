@@ -10,6 +10,7 @@
 #include "UI/Widgets.h"
 
 #include <Strata/Math/Math.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Physics/PhysicsJointSetup.h>
 #include <Strata/Physics/PhysicsSystem.h>
 #include <Strata/Physics/PhysicsWorld.h>
@@ -24,11 +25,13 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
-// The Inspector's joint components (Physics > Joints): the live section and setup warnings above a joint's rows, and its Body A
-// and Body B rows (UI/ComponentDrawers.h).
+// The Inspector's joint components (Physics > Joints): the live section and setup warnings above a joint's rows, its Body A
+// and Body B rows, and what keeps a joint's body from where the joint takes it (UI/ComponentDrawers.h).
 
 namespace Strata::UI
 {
@@ -155,15 +158,18 @@ namespace Strata::UI
 
 		// A door that stops half way names the wall it stands against; a click selects that. The line comes and goes as the door
 		// does, so a joint whose drive has a target keeps its room under the buttons: the rows below stay in place.
-		void DrawJointHeld(EditorContext& context, const PhysicsJointReading& reading, const PhysicsJointDrive& drive, const std::string& probe)
+		void KeepHeldRow()
 		{
-			if (!drive.HeldBy)
-			{
-				if (drive.Target)
-					ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f));
-				return;
-			}
-			Banner(probe.c_str(), Icons::TriangleAlert, DescribeHeld(reading, drive, reading.Type), GetThemeColors().Warning);
+			ImGui::Dummy(ImVec2(0.0f, ImGui::GetFontSize() + ImGui::GetStyle().FramePadding.y * 2.0f));
+		}
+
+		// `joint`: its name, where the line may be one of several; empty: it is clear which one is meant.
+		void DrawJointHeld(EditorContext& context, const PhysicsJointReading& reading, const PhysicsJointDrive& drive, const std::string& probe, std::string_view joint = {})
+		{
+			std::string text = DescribeHeld(reading, drive, reading.Type);
+			if (!joint.empty())
+				text = fmt::format("{}: {}", joint, text);
+			Banner(probe.c_str(), Icons::TriangleAlert, text, GetThemeColors().Warning);
 			ItemTooltip("What it touches keeps the joint from where its spring or motor takes it. Click to select that");
 			if (ImGui::IsItemClicked())
 				context.Select(drive.HeldBy.GetUUID());
@@ -235,7 +241,10 @@ namespace Strata::UI
 				ItemProbe::Record(probe + ".Break", true, 0, label);
 				if (breakJoint)
 					RunEditorCommand(context, commands, "physics.breakJoint", parameters);
-				DrawJointHeld(context, *reading, world->GetJointDrive(joint), probe + ".Held");
+				if (const PhysicsJointDrive drive = world->GetJointDrive(joint); drive.HeldBy)
+					DrawJointHeld(context, *reading, drive, probe + ".Held");
+				else if (drive.Target)
+					KeepHeldRow();
 			}
 		}
 
@@ -272,6 +281,56 @@ namespace Strata::UI
 		// What physics would refuse, before anything runs (the gizmo shows it in the warning color).
 		DrawSetupProblem(joint, info, *setup);
 		DrawScaledParentNote(joint, info);
+	}
+
+	void DrawRigidBody(EditorContext& context, const EditorCommandRegistry&, std::span<const Entity> entities, const ComponentInfo& info,
+		const ComponentDrawOverrides*, ComponentDrawResult&)
+	{
+		if (entities.size() != 1 || !entities.front().GetScene()->IsRunning())
+			return;
+		const Entity body = entities.front();
+		// What never moves is held by no joint, and may be the parent of a whole level.
+		if (body.GetComponent<RigidBodyComponent>().Type == RigidBodyType::Static)
+			return;
+		PhysicsSystem* physics = body.GetScene()->GetSystem<PhysicsSystem>();
+		const PhysicsWorld* world = physics ? physics->GetWorld() : nullptr;
+		if (!world)
+			return;
+		// The joints that hold this body from it or right below it, where physics.connect puts them: a click on a door in the
+		// Scene view selects the door, not its hinge.
+		struct DrivenJoint
+		{
+			Entity Joint;
+			PhysicsJointReading Reading;
+			PhysicsJointDrive Drive;
+		};
+		std::vector<DrivenJoint> driven;
+		const auto add = [&driven, body, world](Entity joint)
+		{
+			const std::optional<PhysicsJointSetup> setup = DescribeJointSetup(joint);
+			if (!setup || (setup->BodyA != body && setup->BodyB != body))
+				return;
+			const std::optional<PhysicsJointReading> reading = world->GetJointState(joint);
+			if (!reading || reading->State != PhysicsJointState::Active)
+				return;
+			const PhysicsJointDrive drive = world->GetJointDrive(joint);
+			if (drive.HeldBy || drive.Target)
+				driven.push_back({ joint, *reading, drive });
+		};
+		add(body);
+		for (const Entity child : body.GetChildren())
+			add(child);
+		bool drawn = false;
+		for (const DrivenJoint& joint : driven)
+		{
+			if (!joint.Drive.HeldBy)
+				continue;
+			drawn = true;
+			DrawJointHeld(context, joint.Reading, joint.Drive, fmt::format("Inspector.{}.Held.{}", info.Name, joint.Joint.GetUUID().ToString()),
+				driven.size() > 1 ? joint.Joint.GetName() : std::string());
+		}
+		if (!drawn && !driven.empty())
+			KeepHeldRow();
 	}
 
 	bool DrawJointBody(EditorContext& context, const PropertyDrawContext& row)

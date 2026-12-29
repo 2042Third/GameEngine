@@ -232,7 +232,7 @@ and the pixels it renders at: device positions and movements reach the game in t
 cursor mode a game asks for (`SetGameCursorMode`, scripts' `Input::SetCursorMode`) applies to the window only while input
 is enabled: disabling input gives the cursor back, enabling it applies the game's mode again, so a locked cursor in the
 editor stays in the focused Game view (the editor's UI ignores the mouse meanwhile, and the Game view says that Shift+F1
-frees it and Ctrl+P stops the game) and Shift+F1 frees it. `InputNames` maps key, button and gamepad control names for
+frees it and which key stops the game) and Shift+F1 frees it. `InputNames` maps key, button and gamepad control names for
 the `input.*` commands. Text typed in an input frame (`GetTypedText`: the window's character events, `ProcessText`, and
 `SimulateText`) comes as UTF-8, at most 1,024 bytes a frame. Pointer capture (`SetPointerCapture`, which the game UI's
 system sets while the UI owns the pointer) hides mouse buttons and scrolling from gameplay queries; `GetPointerState`

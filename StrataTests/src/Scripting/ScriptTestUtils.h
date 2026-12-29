@@ -24,6 +24,10 @@ namespace Strata::Tests
 	// A test script module built next to the test executable (see StrataTests/CMakeLists.txt).
 	std::filesystem::path GetTestScriptModule(std::string_view fileName);
 
+	// Puts the API test module at `module` as a module built before the project's sources were written. A copy keeps the
+	// original's write time on Windows but gets the current time on Linux and macOS, so the time is set explicitly.
+	void WriteOutdatedModule(const std::filesystem::path& module);
+
 	// A script engine that is the active engine (used by scenes that start playing) for the lifetime of this object.
 	class ScopedScriptEngine
 	{

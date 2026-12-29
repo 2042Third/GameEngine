@@ -383,7 +383,7 @@ namespace Strata
 			"does (a wave while it walks). Each gets a state of its own and nothing else changes; the answer's script has the lines that start them, for the end of OnUpdate in the character's script. "
 			"One undo step. Returns "
 			"{controller, state, added, reached (false: no transition leads to the state yet), clips: [{clip, name, node, direction, side, forward, "
-			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), notes (what is missing or slides, and "
+			"playingSpeed, replaces (the clip it took the place of)}], parameters: {side, forward} (the names), slides (true when a character that moves as fast as the others' pace slides), notes (what is missing or slides, and "
 			"what to do about it), details (what else changed), script (for clips to the side and back: what the character's script must do so that they "
 			"show; script.strafe tells whether it does), compiles, problem, nodeCount}. For the other uses clips are [{clip, name, node, state, parameter, loops, returns "
 			"(the state it goes back to)}], without parameters, side and forward.",

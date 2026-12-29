@@ -14,6 +14,15 @@ namespace Strata::Tests
 		return Platform::GetExecutableDirectory() / FileSystem::FromUTF8(fileName);
 	}
 
+	void WriteOutdatedModule(const std::filesystem::path& module)
+	{
+		REQUIRE(FileSystem::CreateDirectories(module.parent_path()));
+		REQUIRE(FileSystem::Copy(GetTestScriptModule(STRATA_TEST_SCRIPTS_API), module));
+		std::error_code error;
+		std::filesystem::last_write_time(module, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1), error);
+		REQUIRE_FALSE(error);
+	}
+
 	ScopedScriptEngine::ScopedScriptEngine()
 		: m_Engine(CreateRef<ScriptEngine>()), m_Previous(ScriptEngine::GetActive())
 	{

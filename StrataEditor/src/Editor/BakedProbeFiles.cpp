@@ -52,6 +52,16 @@ namespace Strata
 		return name;
 	}
 
+	bool BakedProbeFiles::IsBakedPath(std::string_view path)
+	{
+		constexpr size_t c_IdDigits = 16;
+		if (!path.starts_with("Lighting/") || !path.ends_with(".hdr"))
+			return false;
+		const std::string_view name = path.substr(path.rfind('/') + 1);
+		return name.size() > c_IdDigits && std::all_of(name.begin(), name.begin() + c_IdDigits, [](char digit) { return (digit >= '0' && digit <= '9') || (digit >= 'A' && digit <= 'F'); })
+			&& (name[c_IdDigits] == '.' || name[c_IdDigits] == ' ');
+	}
+
 	bool BakedProbeFiles::IsDiskKnown() const
 	{
 		const EditorAssetManager* assets = m_Context.GetAssetManager();

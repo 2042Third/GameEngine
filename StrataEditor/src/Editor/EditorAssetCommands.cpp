@@ -20,6 +20,7 @@
 #include <Strata/Core/FileSystem.h>
 #include <Strata/Core/JobSystem.h>
 #include <Strata/Core/JsonUtils.h>
+#include <Strata/Core/Log.h>
 #include <Strata/Core/StringUtils.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/Material.h>
@@ -106,6 +107,118 @@ namespace Strata
 				{ "name", metadata.Name },
 				{ "type", AssetTypeToString(metadata.Type) },
 				{ "parent", metadata.IsSubAsset() ? UUIDToJson(metadata.Parent) : nlohmann::json(nullptr) } };
+		}
+
+		// project.export's answer once the export started: polled until it ended.
+		EditorCommandResult DescribeExport(const GameExport& exporter, uint64_t frames, const FrameTimeRecorder& frameTimes)
+		{
+			if (exporter.GetState() == GameExportState::Cancelled)
+				return EditorCommandResult::Fail(exporter.GetError(), EditorCommandError::Cancelled);
+			if (exporter.GetState() != GameExportState::Succeeded)
+				return EditorCommandResult::Fail(exporter.GetError());
+
+			const GameExportResult& result = exporter.GetResult();
+			nlohmann::json excluded = nlohmann::json::array();
+			for (const AssetMetadata& metadata : result.ExcludedAssets)
+				excluded.push_back(DescribeAsset(metadata));
+			nlohmann::json value = {
+				{ "executable", result.Executable.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.Executable)) },
+				{ "manifest", FileSystem::ToUTF8(result.Manifest) },
+				{ "assetPack", FileSystem::ToUTF8(result.AssetPack) },
+				{ "scriptModule", result.ScriptModule.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.ScriptModule)) },
+				{ "icon", result.Icon.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.Icon)) },
+				{ "desktopEntry", result.DesktopEntryFile.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.DesktopEntryFile)) },
+				{ "warnings", result.Warnings },
+				{ "assetCount", result.AssetCount },
+				{ "excludedAssets", std::move(excluded) },
+				{ "packBytes", result.Pack.FileSize },
+				{ "storedBytes", result.Pack.StoredBytes },
+				{ "seconds", result.Seconds },
+				{ "frames", frames } };
+			if (!frameTimes.IsEmpty())
+				value["frameTimes"] = frameTimes.Describe();
+			return EditorCommandResult::Ok(std::move(value));
+		}
+
+		EditorCommandResult StartExport(EditorContext& context, const GameExportOptions& options)
+		{
+			std::string error;
+			if (!context.StartGameExport(options, &error))
+				return EditorCommandResult::Fail(error);
+
+			// Frames are measured from the one that started the export (its checks, reading the script module), which the
+			// editor records at the start of the next frame.
+			const Ref<GameExport> exporter = context.GetGameExport();
+			const uint64_t firstMeasured = context.GetRecordedFrameCount() + 1;
+			return EditorCommandResult::Defer([exporter, frames = uint64_t(0), frameTimes = FrameTimeRecorder(firstMeasured, c_FrameTimeReserve)](
+				EditorContext& pollContext) mutable -> std::optional<EditorCommandResult>
+			{
+				frames++;
+				frameTimes.Update(pollContext);
+				if (!exporter->IsFinished())
+					return std::nullopt;
+				return DescribeExport(*exporter, frames, frameTimes);
+			});
+		}
+
+		// project.export with build: builds the scripts (or waits for the build that runs), then exports the new module. What the
+		// export would refuse anyway is refused before the build.
+		EditorCommandResult ExportAfterBuild(EditorContext& context, const GameExportOptions& options)
+		{
+			if (std::optional<std::string> problem = GameExport::Check(context, options))
+				return EditorCommandResult::Fail(std::move(*problem));
+			struct Run
+			{
+				GameExportOptions Options;
+				std::weak_ptr<Project> Exported;
+				uint64_t WaitingFor = 0;
+				bool OwnBuild = false;
+			};
+			const auto startBuild = [](EditorContext& building, Run& run) -> std::optional<EditorCommandResult>
+			{
+				ST_INFO("Building the scripts before exporting: {}", building.GetPlayBuildReason().value_or("they changed"));
+				std::string error;
+				if (!building.BuildScripts(&error))
+					return EditorCommandResult::Fail(fmt::format("The scripts must be built before exporting, and the build could not start: {}", error));
+				run.OwnBuild = true;
+				run.WaitingFor = building.GetScriptBuilder().GetCurrentID();
+				return std::nullopt;
+			};
+			const Ref<Run> run = CreateRef<Run>();
+			run->Options = options;
+			run->Exported = context.GetProject();
+			if (context.GetScriptBuilder().IsRunning())
+				run->WaitingFor = context.GetScriptBuilder().GetCurrentID();
+			else if (std::optional<EditorCommandResult> failed = startBuild(context, *run))
+				return std::move(*failed);
+
+			return EditorCommandResult::Defer([run, startBuild](EditorContext& pollContext) -> std::optional<EditorCommandResult>
+			{
+				if (run->Exported.lock() != pollContext.GetProject())
+					return EditorCommandResult::Fail("The project was closed before its scripts were built, so nothing was exported", EditorCommandError::Cancelled);
+				const ScriptBuilder& builder = pollContext.GetScriptBuilder();
+				if (builder.IsRunning() && builder.GetCurrentID() == run->WaitingFor)
+					return std::nullopt;
+				const ScriptBuildResult& built = builder.GetLastResult();
+				if (built.ID != run->WaitingFor)
+					return EditorCommandResult::Fail(fmt::format("The result of script build {} is no longer available (see script.status)", run->WaitingFor));
+				if (built.Cancelled)
+					return EditorCommandResult::Fail("The script build the export waited for was cancelled, so nothing was exported", EditorCommandError::Cancelled);
+				const ScriptBuildLoad& load = pollContext.GetLastScriptBuildLoad();
+				const bool unloadable = load.BuildID == built.ID && !load.Loaded;
+				if (!built.Success || unloadable)
+				{
+					// The build's own notification told the person how it ended (EditorContext::OnScriptBuildFinished): no second toast.
+					EditorCommandResult failed = EditorCommandResult::Fail(built.Success ? fmt::format("The scripts were built, but their module could not be loaded: {}", load.Error)
+						: fmt::format("The scripts must be built before exporting, and the build failed: {}", built.Error));
+					failed.Announced = true;
+					return failed;
+				}
+				// A build someone else started may have left the scripts in need of another (sources changed meanwhile).
+				if (!run->OwnBuild && pollContext.GetPlayBuildReason())
+					return startBuild(pollContext, *run);
+				return StartExport(pollContext, run->Options);
+			});
 		}
 
 		std::span<const uint8_t> AsBytes(const std::string& text)
@@ -568,7 +681,7 @@ namespace Strata
 			"when it cannot start, and fails naming the document when a scene, prefab or material saved meanwhile references what the export did not plan "
 			"for: export again, or when the save of the scene in flight that it started during fails). The pack is ordered by first use from the start scene; with prune it holds only what the scenes use and what the "
 			"project's Export.AlwaysInclude names (project.setExportSettings), and excludedAssets lists what it left out. The game runs the script module "
-			"the editor has loaded (build it first with script.build). The manifest carries the game's identity (project.setGameInfo: the title its window "
+			"the editor has loaded: build it first with script.build, or pass build. The manifest carries the game's identity (project.setGameInfo: the title its window "
 			"shows, version, company, copyright) and, with an icon, icon names <File>.png next to it, 256 x 256 pixels, made from the icon's image (it "
 			"fails when that does not decode). On Linux hosts a game with the runtime gets <File>.desktop too, a desktop entry naming the export's "
 			"absolute paths. Returns the files (icon and desktopEntry: null without one), assetCount, the pack's size, seconds, warnings (an enlarged "
@@ -583,7 +696,9 @@ namespace Strata
 				{ "fullscreen", BoolSchema("Start in fullscreen (default false)") },
 				{ "prune", BoolSchema("Leave out assets no scene uses and Export.AlwaysInclude does not name (default false: scripts may load assets by path)") },
 				{ "cookDocuments", BoolSchema("Put scenes, prefabs and models into the pack in their binary cooked form, which loads without parsing JSON (default "
-					"true; false keeps their JSON)") } },
+					"true; false keeps their JSON)") },
+				{ "build", BoolSchema("Build the scripts first when they need it, as play.start does (default false: the module as it is loaded). A failed build "
+					"fails the export; until the build ended script.status shows it, and project.exportStatus no export") } },
 				{ "directory" }),
 			[](EditorContext& context, const nlohmann::json& parameters)
 			{
@@ -598,50 +713,12 @@ namespace Strata
 				options.Fullscreen = arguments.GetBool("fullscreen", false);
 				options.Prune = arguments.GetBool("prune", false);
 				options.CookDocuments = arguments.GetBool("cookDocuments", true);
+				const bool build = arguments.GetBool("build", false);
 				if (!arguments.IsValid())
 					return arguments.Fail();
-				std::string error;
-				if (!context.StartGameExport(options, &error))
-					return EditorCommandResult::Fail(error);
-
-				// Frames are measured from the one that started the export (its checks, reading the script module), which the
-				// editor records at the start of the next frame.
-				const Ref<GameExport> exporter = context.GetGameExport();
-				const uint64_t firstMeasured = context.GetRecordedFrameCount() + 1;
-				return EditorCommandResult::Defer([exporter, frames = uint64_t(0), frameTimes = FrameTimeRecorder(firstMeasured, c_FrameTimeReserve)](
-					EditorContext& context) mutable -> std::optional<EditorCommandResult>
-				{
-					frames++;
-					frameTimes.Update(context);
-					if (!exporter->IsFinished())
-						return std::nullopt;
-					if (exporter->GetState() == GameExportState::Cancelled)
-						return EditorCommandResult::Fail(exporter->GetError(), EditorCommandError::Cancelled);
-					if (exporter->GetState() != GameExportState::Succeeded)
-						return EditorCommandResult::Fail(exporter->GetError());
-
-					const GameExportResult& result = exporter->GetResult();
-					nlohmann::json excluded = nlohmann::json::array();
-					for (const AssetMetadata& metadata : result.ExcludedAssets)
-						excluded.push_back(DescribeAsset(metadata));
-					nlohmann::json value = {
-						{ "executable", result.Executable.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.Executable)) },
-						{ "manifest", FileSystem::ToUTF8(result.Manifest) },
-						{ "assetPack", FileSystem::ToUTF8(result.AssetPack) },
-						{ "scriptModule", result.ScriptModule.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.ScriptModule)) },
-						{ "icon", result.Icon.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.Icon)) },
-						{ "desktopEntry", result.DesktopEntryFile.empty() ? nlohmann::json(nullptr) : nlohmann::json(FileSystem::ToUTF8(result.DesktopEntryFile)) },
-						{ "warnings", result.Warnings },
-						{ "assetCount", result.AssetCount },
-						{ "excludedAssets", std::move(excluded) },
-						{ "packBytes", result.Pack.FileSize },
-						{ "storedBytes", result.Pack.StoredBytes },
-						{ "seconds", result.Seconds },
-						{ "frames", frames } };
-					if (!frameTimes.IsEmpty())
-						value["frameTimes"] = frameTimes.Describe();
-					return EditorCommandResult::Ok(std::move(value));
-				});
+				if (build && (context.GetScriptBuilder().IsRunning() || context.GetPlayBuildReason()))
+					return ExportAfterBuild(context, options);
+				return StartExport(context, options);
 			}, EditorCommandKind::Session, EditorCommandResults::Content, true }));
 
 		registry.Register({ "project.exportStatus", "The running export (project.export) or the last one: {running, state (WaitingForImports, Packing, Copying, "

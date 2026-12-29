@@ -70,9 +70,32 @@ namespace Strata
 		// Both at once, on the main thread.
 		Enclosure JudgeEnclosure(Scene& scene, Entity probe);
 
-		// The active probes of closed rooms with Room off, judged now, in no particular order; none in clear air. `outLoading`
-		// says whether a mesh around another one was still loading.
-		std::vector<Entity> FindHazyRooms(Scene& scene, bool& outLoading);
+		// Looks for the active probes of closed rooms with Room off, over the next frames: a ray through a dense mesh takes
+		// milliseconds, so each probe is judged on a background thread, and what stands around one is gathered a frame. Main
+		// thread. The scene must not change meanwhile: who polls it compares what they know of it (UndoStack::GetRecordCount and
+		// GetPosition).
+		class Search
+		{
+		public:
+			// Nothing to look for in clear air.
+			explicit Search(Scene& scene);
+			~Search();
+			Search(const Search&) = delete;
+			Search& operator=(const Search&) = delete;
+
+			// Once a frame, with the scene it was made for. True once every probe is judged.
+			bool Update(Scene& scene);
+			const std::vector<UUID>& GetRooms() const { return m_Rooms; }
+			// Whether a mesh around another probe was still loading, so that nobody can say whether it stands in a room.
+			bool IsUndecided() const { return m_Undecided; }
+		private:
+			struct Judging;
+
+			std::vector<UUID> m_Pending; // The next one last
+			std::vector<UUID> m_Rooms;
+			Scope<Judging> m_Judging;
+			bool m_Undecided = false;
+		};
 
 		// "Outdoor haze still fills Crypt", "Outdoor haze and fog still fill 3 rooms: Crypt, Hall, Vault"; rooms of one name are only
 		// counted ("... fill 4 rooms"). Empty without rooms.

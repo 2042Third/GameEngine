@@ -308,6 +308,13 @@ TEST_SUITE("Editor.Animation.Movement")
 		const AnimationGraphEdit::Result slow = MustUse(graph, clips.Ask({ Short, Right, Back }));
 		CheckPoint(GetPoints(*slow.Data), Short, glm::vec2(-1.0f, 0.0f));
 		CHECK(HasNote(slow.Value, "The stride of 'Short' covers 1.00 m a second at twice its own pace"));
+		// Where to change it: without a known character in general, else on what moves it.
+		CHECK(HasNote(slow.Value, "Lower that speed in the script that moves it, often on the object above it in the Hierarchy (a field in the Inspector"));
+		CHECK(slow.Value["slides"] == true);
+		AnimationGraphMovement::Request known = clips.Ask({ Short, Right, Back });
+		known.Reach.Entity = "Player";
+		CHECK(HasNote(MustUse(graph, known).Value, "Lower that speed on 'Player', whose script moves it (a field in the Inspector"));
+		CHECK_FALSE(MustUse(graph, clips.Ask({ Left, Right, Back })).Value.contains("slides"));
 		CHECK_FALSE(HasNote(slow.Value, "Nothing steps"));
 	}
 
@@ -1020,6 +1027,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		CHECK(find().Animator == "GetEntity().GetAnimator()");
 		addScript(player);
 		CHECK(find().Entity == "Player");
+		CHECK(find().ID == player.GetUUID());
 		CHECK(find().Animator == "Strata::Scene::FindEntityByName(\"Ro\\\"bot\").GetAnimator()");
 		// Another one of that name came first: the way down from the script instead.
 		robot.GetComponent<NameComponent>().Name = "Camera Arm";
@@ -1027,6 +1035,7 @@ TEST_SUITE("Editor.Animation.Movement")
 		CHECK(find().Animator == "GetEntity().GetChildren()[1].GetChildren()[0].GetAnimator()");
 		addScript(robot);
 		CHECK(find().Entity == "Camera Arm");
+		CHECK(find().ID == robot.GetUUID());
 		CHECK(find().Animator == "GetEntity().GetAnimator()");
 		// The one that moves the character comes before the one on its model.
 		player.AddComponent<CharacterControllerComponent>();

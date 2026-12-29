@@ -50,7 +50,11 @@ public:
 		TimeScale = Time::GetTimeScale();
 		const bool left = FirstPerson::FollowFocus();
 		if (FirstPerson::IsDemo())
+		{
+			m_DemoSeconds += Time::GetUnscaledDeltaTime();
+			FirstPerson::EndDemoWithoutTour(m_DemoSeconds);
 			return;
+		}
 		// The player switched to another program: the game waits for them.
 		if (left && !Paused)
 		{
@@ -175,6 +179,7 @@ private:
 	}
 
 	Entity m_LeavesUnsaved;          // The button that leaves although the game could not be saved: the player was told
+	float m_DemoSeconds = 0.0f;      // In the main menu's demo, since the level began
 };
 
 ST_SCRIPT_CLASS(PauseMenu)

@@ -224,6 +224,8 @@ namespace Strata
 					{ "parameters", { { "side", m_Side }, { "forward", m_Forward } } }, { "notes", std::move(m_Notes) }, { "details", std::move(m_Details) } };
 				if (!m_Script.empty())
 					result.Value["script"] = m_Script;
+				if (!m_ShortStrides.empty())
+					result.Value["slides"] = true;
 				if (m_Request.Start)
 					result.Value["actions"] = std::move(m_AddedActions);
 				result.Data = std::move(m_Data);
@@ -594,8 +596,13 @@ namespace Strata
 				for (const ShortStride& stride : m_ShortStrides)
 				{
 					const bool one = stride.Clips.size() == 1;
-					m_Notes.push_back(fmt::format("The {} of {} {} {:.2f} m a second at twice {} own pace: a character that moves faster that way slides. Let it move slower "
-						"there, or make the stride longer", one ? "stride" : "strides", ListNames(stride.Clips), one ? "covers" : "cover", stride.Pace * c_PaceRange, one ? "its" : "their"));
+					// The speed is a field of what moves the character, seldom of the model that plays the clips.
+					const std::string mover = m_Request.Reach.Entity.empty() ? std::string("in the script that moves it, often on the object above it in the Hierarchy")
+						: fmt::format("on '{}', whose script moves it", m_Request.Reach.Entity);
+					m_Notes.push_back(fmt::format("The {} of {} {} {:.2f} m a second at twice {} own pace: a character that moves faster that way slides.\n"
+						"Lower that speed {} (a field in the Inspector: Strafe Speed in the Third Person sample).\n"
+						"Or make the step longer: \"Length of its steps\" where Strata drafts the clip, else the clip itself in Blender.",
+						one ? "stride" : "strides", ListNames(stride.Clips), one ? "covers" : "cover", stride.Pace * c_PaceRange, one ? "its" : "their", mover));
 				}
 			}
 
@@ -1607,6 +1614,7 @@ namespace Strata
 			if (!character)
 				return reach;
 			reach.Entity = character.GetName();
+			reach.ID = character.GetUUID();
 			// The script beside what moves the character is the one a person adds to; one on the model itself may only play footsteps.
 			Entity owner;
 			for (Entity entity = character; entity; entity = entity.GetParent())
@@ -1624,6 +1632,7 @@ namespace Strata
 			if (!owner || owner == character)
 				return reach;
 			reach.Entity = owner.GetName();
+			reach.ID = owner.GetUUID();
 			if (scene.FindEntityByName(character.GetName()) == character)
 			{
 				reach.Animator = fmt::format("Strata::Scene::FindEntityByName({}).GetAnimator()",

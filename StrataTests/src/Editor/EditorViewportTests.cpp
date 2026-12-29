@@ -1393,6 +1393,9 @@ TEST_SUITE("Editor.Viewport")
 		stats.PathTracing.Missing = {};
 		stats.PathTracing.Samples = 512;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");
+		// Nothing traced to flip back to (another scene was opened): no note at all.
+		stats.PathTracing.Samples = 0;
+		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}).empty());
 		// A picture that could not be made says so, whatever else is known.
 		stats.PathTracing.Failed = true;
 		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", {}) == "The path-traced picture could not be made, most likely for want of graphics memory "
@@ -1415,9 +1418,18 @@ TEST_SUITE("Editor.Viewport")
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::PathTraced);
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK(view.ShowsNormalPicture());
+		// Kept across sessions is what is seen: the next one does not start with a picture that was put aside.
+		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::None);
+		EditorViewport viewport;
+		const nlohmann::json untouched = viewport.GetSettingsJson();
+		viewport.GetActiveView().FlipPathTraced();
+		CHECK(viewport.GetSettingsJson() != untouched);
+		viewport.GetActiveView().FlipPathTraced();
+		CHECK(viewport.GetSettingsJson() == untouched);
 		view.FlipPathTraced();
 		CHECK_FALSE(view.ShowsNormalPicture());
 		view.FlipPathTraced();

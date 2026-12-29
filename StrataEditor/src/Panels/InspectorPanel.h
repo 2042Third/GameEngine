@@ -160,7 +160,7 @@ namespace Strata
 		// removed through script.add/script.remove. Without a loaded module the stored overrides are shown read-only.
 		// The entity's scripts and their fields; an instance's overridden fields are marked (PropertyLabelOptions::Overridden)
 		// with Apply to Prefab and Revert on a right-click.
-		void DrawScripts(EditorContext& context, const EditorCommandRegistry& commands, Entity entity, const PrefabView* prefab);
+		void DrawScripts(EditorPanelContext& panelContext, Entity entity, const PrefabView* prefab);
 		void DrawSceneSettings(EditorPanelContext& panelContext);
 		// The collision layers the scene runs with: how many the project names, and a link to their page in Project Settings.
 		void DrawCollisionLayersLink(EditorPanelContext& panelContext);
@@ -177,6 +177,9 @@ namespace Strata
 		void DrawNavDoorStatus(EditorPanelContext& panelContext, Entity entity);
 		// A Planar Reflection's Fit to Surface, whether the view draws it and what it costs, and what keeps its surface from showing it.
 		void DrawPlanarReflectionStatus(EditorPanelContext& panelContext, Entity entity);
+		// Under the mesh of a surface that a Planar Reflection of its children mirrors: that one's state in a line.
+		void DrawMirrorStatus(EditorPanelContext& panelContext, Entity reflection);
+		void DrawPlanarQualityLink(EditorPanelContext& panelContext, const char* id);
 		// While the game plays: a NavAgent's status, and for one that does not move, why and what to do.
 		void DrawNavAgentStatus(Entity entity);
 		// The values new components of the type have (what axis labels reset to), computed once per type.

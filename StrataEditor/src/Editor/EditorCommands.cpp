@@ -65,6 +65,7 @@ namespace Strata
 		RegisterLightingCommands(*this);
 		RegisterPlanarReflectionCommands(*this);
 		RegisterWaterCommands(*this);
+		RegisterMirrorCommands(*this);
 		RegisterAudioCommands(*this);
 		RegisterVFXCommands(*this);
 		RegisterUICommands(*this);

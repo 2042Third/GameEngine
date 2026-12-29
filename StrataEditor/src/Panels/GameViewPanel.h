@@ -20,7 +20,7 @@ namespace Strata
 	// Its toolbar strip holds the resolution menu (ViewportToolSettings::GameView: the panel's size, an aspect ratio letterboxed
 	// in the panel, a fixed size rendered at its pixels and scaled to fit, or the resolution the game asked for) and the
 	// stats toggle. While the game plays and the view has the keyboard focus it feeds the game's Input (positions in the
-	// image's pixels), and a cursor the game locks stays in it until Shift+F1 leaves the view (Ctrl+P stops the game). It
+	// image's pixels), and a cursor the game locks stays in it until Shift+F1 leaves the view. It
 	// renders through EditorViewport::GetGameRenderer and frees its targets while it is hidden, closed or detached.
 	class GameViewPanel : public EditorPanel
 	{
@@ -44,8 +44,7 @@ namespace Strata
 		std::string_view GetShownGameWindowNotice() const { return m_GameWindowNoticeShown ? std::string_view(m_GameWindowNotice) : std::string_view(); }
 		// What the view says while the game locked the cursor (how to free it and stop the game): shown for
 		// c_MouseHintSeconds after the game took the mouse. Empty when the last frame showed none.
-		std::string_view GetShownMouseHint() const { return m_MouseHintShown ? std::string_view(c_MouseHint) : std::string_view(); }
-		static constexpr const char* c_MouseHint = "Shift+F1 frees the mouse \xC2\xB7 Ctrl+P stops the game";
+		std::string_view GetShownMouseHint() const { return m_MouseHintShown ? std::string_view(m_MouseHint) : std::string_view(); }
 		static constexpr double c_MouseHintSeconds = 5.0;
 		static constexpr double c_GameWindowNoticeSeconds = 8.0;
 	private:
@@ -64,7 +63,8 @@ namespace Strata
 		glm::uvec2 m_RenderSize = { 0, 0 };
 		bool m_GameInputEnabled = false;
 		bool m_GameOwnsMouse = false;  // The game locked the cursor while the view has the input: ImGui ignores the mouse
-		double m_MouseHintUntil = 0.0; // ImGui's time until which the way out shows (c_MouseHint)
+		double m_MouseHintUntil = 0.0; // ImGui's time until which the way out shows
+		std::string m_MouseHint;       // With the keymap's key for Play, which stops the game too
 		bool m_MouseHintShown = false;
 		std::string m_GameWindowNotice; // Rebuilt only when the game's window requests change
 		uint64_t m_GameWindowNoticeVersion = 0;

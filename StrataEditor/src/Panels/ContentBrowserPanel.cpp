@@ -1193,7 +1193,9 @@ namespace Strata
 						UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Display);
 						ImFont* font = ImGui::GetFont();
 						const float iconFontSize = std::max(ImGui::GetFontSize(), std::round(side * c_TileIconScale));
-						const char* icon = m_Labels[index].Icon.c_str();
+						// A prefab without a picture shows what it is, as the Hierarchy does: a player, a menu, music.
+						const char* prefabIcon = item.Kind != AssetBrowserItemKind::Folder && thumbnails ? thumbnails->GetIcon(item.Handle) : nullptr;
+						const char* icon = prefabIcon ? prefabIcon : m_Labels[index].Icon.c_str();
 						const ImVec2 iconSize = font->CalcTextSizeA(iconFontSize, FLT_MAX, 0.0f, icon);
 						drawList->AddText(font, iconFontSize, ImVec2(std::round((squareMin.x + squareMax.x - iconSize.x) * 0.5f), std::round((squareMin.y + squareMax.y - iconSize.y) * 0.5f)),
 							UI::ToColorU32(iconColor, item.Importing ? 0.45f : 1.0f), icon);
