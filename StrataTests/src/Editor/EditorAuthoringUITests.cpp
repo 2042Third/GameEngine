@@ -1050,7 +1050,7 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		ScriptEntry entry;
 		entry.ClassName = "Opener";
 		entry.Fields = { { "Target", PropertyType::Entity, door }, { "SpawnedPrefab", PropertyType::Asset, prefab }, { "Speed", PropertyType::Float, 2.5f },
-			{ "Lost", PropertyType::Entity, UUID(0x1234) } };
+			{ "Lost", PropertyType::Entity, UUID(0x1234) }, { "Count", PropertyType::Int, std::string("three") } }; // The last as edited by hand, wrongly
 		entity.GetComponent<ScriptComponent>().Scripts = { entry };
 		entity.MarkModified<ScriptComponent>();
 		editor.Run("selection.set", { { "entities", { UUIDToJson(player) } } });
@@ -1066,11 +1066,47 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK(textOf("Inspector.Script.Opener.SpawnedPrefab") == "Door");
 		CHECK(textOf("Inspector.Script.Opener.Speed") == "2.5");
 		CHECK(textOf("Inspector.Script.Opener.Lost") == "Missing (0000000000001234)");
-		// A click opens no list, and dragging the number changes nothing.
-		editor.Click("Inspector.Script.Opener.Target");
+		CHECK(textOf("Inspector.Script.Opener.Count") == "Not a value of its type (Int)");
+		const auto check = [&](const char* after)
+		{
+			INFO(after);
+			CHECK_FALSE(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
+			const ScriptEntry* stored = editor.Get(player).GetComponent<ScriptComponent>().FindScript("Opener");
+			REQUIRE(stored);
+			REQUIRE(stored->Fields.size() == entry.Fields.size());
+			for (size_t index = 0; index < entry.Fields.size(); index++)
+			{
+				CAPTURE(entry.Fields[index].Name);
+				CHECK(stored->Fields[index].Value == entry.Fields[index].Value);
+			}
+		};
+		const auto centerOf = [](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			REQUIRE_MESSAGE(item.has_value(), "No ", std::string(key), " in the last frame");
+			return item->GetCenter();
+		};
+		editor.Pause();
+		REQUIRE(editor.Click("Inspector.Script.Opener.Target"));
 		editor.Frames(2);
-		CHECK_FALSE(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
-		CHECK(std::get<UUID>(editor.Get(player).GetComponent<ScriptComponent>().FindScript("Opener")->FindField("Target")->Value) == door);
+		check("a click opens no list");
+		// The clear button, after the field.
+		const UI::ItemProbe::Item target = *UI::ItemProbe::Find("Inspector.Script.Opener.Target");
+		editor.Pause();
+		editor.ClickAt(ImVec2(target.Max.x + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::GetFrameHeight() * 0.5f, target.GetCenter().y));
+		editor.Frames(2);
+		check("the clear button");
+		const ImVec2 speed = centerOf("Inspector.Script.Opener.Speed");
+		editor.Pause();
+		editor.Drag(speed, ImVec2(speed.x + ImGui::GetFontSize() * 6.0f, speed.y));
+		check("dragging the number");
+		// Another entity dropped on the field, from the Hierarchy.
+		editor.Pause();
+		editor.Drag(AuthoringEditor::Center(editor.Row(player)), centerOf("Inspector.Script.Opener.Target"));
+		check("dropping an entity");
+		// How to change it instead of how to choose one.
+		editor.Harness.MoveMouse(centerOf("Inspector.Script.Opener.Target"));
+		REQUIRE(editor.FramesUntil([&textOf]() { return textOf("Inspector.Script.Opener.Target.Tooltip") == "Build the scripts to change this"; }));
 	}
 
 	TEST_CASE("An instance's overridden script fields are marked, and revert from their label's menu")
