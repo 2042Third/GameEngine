@@ -429,6 +429,34 @@ namespace Strata
 			return change > 0.0f ? std::clamp(RenderData::c_GIHistoryLampFrames / change, c_Shortest, c_Longest) : c_Longest;
 		}
 
+		void LampFlicker::Add(const glm::vec3& color)
+		{
+			Minimum = Frames == 0 ? color : glm::min(Minimum, color);
+			Maximum = Frames == 0 ? color : glm::max(Maximum, color);
+			if (++Frames < RenderData::c_GILampWindowFrames)
+				return;
+			if (HasPrevious)
+			{
+				// A channel whose light is as good as constant has no range to compare.
+				const glm::vec3 lowest = glm::min(Minimum, PreviousMinimum);
+				const glm::vec3 highest = glm::max(Maximum, PreviousMaximum);
+				const float largest = std::max({ highest.x, highest.y, highest.z });
+				const glm::vec3 both = highest - lowest;
+				const glm::vec3 common = glm::min(Maximum, PreviousMaximum) - glm::max(Minimum, PreviousMinimum);
+				Flickers = true;
+				for (int channel = 0; channel < 3; channel++)
+				{
+					if (both[channel] > RenderData::c_GIHistoryLightJump * largest && common[channel] < RenderData::c_GILampWindowOverlap * both[channel])
+						Flickers = false;
+				}
+				Known = true;
+			}
+			PreviousMinimum = Minimum;
+			PreviousMaximum = Maximum;
+			HasPrevious = true;
+			Frames = 0;
+		}
+
 		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum)
 		{
 			if (layout.Cascades.empty())

@@ -237,6 +237,22 @@ namespace Strata
 		// The frames the histories of the probes in a lamp's reach keep while its color lies `change` (a share of the larger of the two)
 		// from what they hold: RenderData::c_GIHistoryLampFrames over it, within [c_GIHistoryMoverFrames, c_GIHistoryFrames].
 		float GetLampHistoryFrames(float change);
+		// Whether a lamp whose color keeps changing flickers or goes somewhere (a fade): window by window of
+		// RenderData::c_GILampWindowFrames frames, it flickers while the range its color takes stays what it was the window before.
+		struct LampFlicker
+		{
+			glm::vec3 Minimum { 0.0f };
+			glm::vec3 Maximum { 0.0f };
+			glm::vec3 PreviousMinimum { 0.0f };
+			glm::vec3 PreviousMaximum { 0.0f };
+			uint32_t Frames = 0;    // Of the running window
+			bool Known = false;     // Two windows passed: Flickers says which it is
+			bool HasPrevious = false;
+			bool Flickers = false;
+
+			// This frame's color.
+			void Add(const glm::vec3& color);
+		};
 		// The probe field's minimum corner around a camera: the nearest whole step of the layout's FieldSnap to the camera less
 		// half the field's extent, per axis, so the camera stays within half a step of the field's center.
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);

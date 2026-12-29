@@ -1037,6 +1037,8 @@ namespace Strata
 	{
 		GlobalIlluminationResources& gi = *m_GI;
 		gi.RaysChanged = false;
+		gi.LampsRecolored = false;
+		gi.LampsFlicker = false;
 		if (!gi.PlannedRays)
 		{
 			gi.Characters.clear();
@@ -1177,6 +1179,7 @@ namespace Strata
 		// flame that flickers about its brightness leaves a room's probes the frames their rays need, a fade is followed closely, and
 		// once the light stands still the histories take in what is left of the change as if it had come at once.
 		const auto getLargest = [](const glm::vec3& color) { return glm::max(color.x, glm::max(color.y, color.z)); };
+		bool lampsUnsteady = false;
 		for (GlobalIlluminationResources::RayLamp& lamp : gi.Lamps)
 		{
 			const glm::vec3 color = getColor(gi.LampRecords[lamp.Record]);
@@ -1195,18 +1198,27 @@ namespace Strata
 				lamp.HistoryFrames = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
 				lamp.Held = color;
 				lamp.FollowFrames--;
+				lamp.Flicker = {};
+				lamp.Recolored = false;
 				continue;
 			}
+			lamp.Flicker.Add(color);
+			lamp.Recolored = !lamp.Done && (lamp.Recolored || differs);
+			lampsUnsteady = lampsUnsteady || (lamp.Recolored && !(lamp.Flicker.Known && lamp.Flicker.Flickers));
+			gi.LampsFlicker = gi.LampsFlicker || lamp.Recolored;
 			lamp.LeftHolds = false;
 			lamp.HistoryFrames = 0.0f;
 			// What it changes by less adds up, for Held stays.
 			if (differs)
 			{
-				gi.RaysChanged = gi.RaysChanged || changedNow;
+				gi.LampsRecolored = gi.LampsRecolored || changedNow;
+				// Known to fade: what it lights is not settled until it stands still, as after any other change.
+				gi.RaysChanged = gi.RaysChanged || (changedNow && lamp.Flicker.Known && !lamp.Flicker.Flickers);
 				lamp.HistoryFrames = GlobalIllumination::GetLampHistoryFrames(change);
 				lamp.Held += (color - lamp.Held) / lamp.HistoryFrames;
 			}
 		}
+		gi.LampsFlicker = gi.LampsFlicker && !lampsUnsteady;
 		std::erase_if(gi.Lamps, [](const GlobalIlluminationResources::RayLamp& lamp) { return lamp.Done; });
 	}
 
@@ -1233,6 +1245,7 @@ namespace Strata
 		const bool lightChanged = !work.Batches.empty() || work.MaterialsChanged || work.MoversChanged || gi.RaysChanged || inputs != placed;
 		const bool inputsChanged = lightChanged || inputs != gi.SettleInputs;
 		const bool changed = gi.Constants.Bounce.x <= 0.0f || inputsChanged;
+		const bool recolored = gi.LampsRecolored;
 		// The light jumped (a light switched, a sun dragged or set, the sky changed): every probe holds this frame alone (its
 		// turn goes on: the frame's first bounce, as a still view of the new light sees it in that turn), then a frame more each
 		// frame up to c_GIHistoryJumpFrames while the bounces build up, as after the history started again (a cut, a pending
@@ -1263,12 +1276,14 @@ namespace Strata
 		else if (lightChange * gi.Constants.HistoryLimits.x > c_JumpFrames)
 			gi.Constants.HistoryLimits.x = std::max(c_JumpFrames / lightChange, c_JumpFrames);
 		// The traced probes' tests for light that changed, less strict where only the sun and the sky may change it.
-		const bool objectsChanged = work.MaterialsChanged || work.MoversChanged || work.MoverFades > 0 || gi.RaysChanged;
+		const bool objectsChanged = work.MaterialsChanged || work.MoversChanged || work.MoverFades > 0 || gi.RaysChanged || recolored;
 		gi.SteadyObjectFrames = objectsChanged ? 0 : gi.SteadyObjectFrames + 1;
 		if (gi.PlannedRays && gi.SteadyObjectFrames >= RenderData::c_GIHistorySteadyFrames)
 			gi.Constants.HistoryTuning[0] *= RenderData::c_GIHistorySteadyTests;
-		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
-		gi.StableInputFrames = lightChanged ? 0 : gi.StableInputFrames + 1;
+		gi.StableFrames = changed || recolored ? 0 : gi.StableFrames + 1;
+		gi.StableInputFrames = lightChanged || recolored ? 0 : gi.StableInputFrames + 1;
+		gi.StableFramesBesideLamps = changed ? 0 : gi.StableFramesBesideLamps + 1;
+		gi.StableInputFramesBesideLamps = lightChanged ? 0 : gi.StableInputFramesBesideLamps + 1;
 		// Whole cycles of turns (GI/FieldReduce.comp): once the light's inputs have stood still for the bounces' climb and
 		// GetGIHistoryCycleDelayFrames more, cascade 0's probes average whole cycles of GetGIHistoryTurns frames, the frame's place in
 		// them in HistoryLimits.w (the first cycle's frames as they are, later ones as many on modulo the cycle, which a
@@ -1279,9 +1294,12 @@ namespace Strata
 		m_Stats.GISettleFrames = settleFrames;
 		// One bounce is a function of the frame's voxels (settled with them, whatever the field read before): only the history waits.
 		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
+		// Beside lamps that flicker and nothing else that changes the histories hold their mean, as good as it gets.
+		const uint32_t stableFrames = gi.LampsFlicker ? gi.StableFramesBesideLamps : gi.StableFrames;
+		const uint32_t stableInputFrames = gi.LampsFlicker ? gi.StableInputFramesBesideLamps : gi.StableInputFrames;
 		const uint32_t historyFrames = RenderData::GetGIHistorySettleFrames(gi.PlannedRays);
-		const bool bouncesSettled = !bounces || gi.StableFrames >= settleFrames + historyFrames;
-		const bool historySettled = gi.HistoryFrames >= historyFrames && gi.StableInputFrames >= historyFrames;
+		const bool bouncesSettled = !bounces || stableFrames >= settleFrames + historyFrames;
+		const bool historySettled = gi.HistoryFrames >= historyFrames && stableInputFrames >= historyFrames;
 		// Rays that wait for the scene's structures start the history again when they come, and what loads yet changes what they hit.
 		m_Stats.GlobalIlluminationWaitsForRays = gi.Layout.Rays && !m_RayTracingFailed && !gi.RaysFailed && (!gi.PlannedRays || gi.RaysWaited);
 		if (!bouncesSettled || !historySettled || m_Stats.GlobalIlluminationWaitsForRays)

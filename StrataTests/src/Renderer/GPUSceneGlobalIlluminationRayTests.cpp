@@ -655,10 +655,37 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 				return largest;
 			};
 			const float still = measure(false);
+			const std::vector<float> stillBlocks = ReadBlocks(renderer);
 			const float flickering = measure(true);
 			MESSAGE("the largest second difference of a block: " << 100.0f * still << "% with the lamp still, " << 100.0f * flickering << "% flickering");
-			CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled); // Its light changes from frame to frame
+			CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled); // Whether it flickers or fades shows in two windows
 			CHECK(flickering <= 0.004f);
+			// It never stands still, but it goes nowhere: the light settles beside it, so a capture does not wait for its limit.
+			uint32_t waited = 0;
+			while (!renderer.GetStats().GlobalIlluminationSettled && waited < RenderData::c_GIMaxSettleFrames + 2 * RenderData::c_GILampWindowFrames)
+			{
+				SetIntensity(scene, lamp, c_Candela * flicker(c_Frames + waited));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				waited++;
+			}
+			MESSAGE("the light settles beside the flickering lamp after " << c_Frames + waited << " frames");
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
+			// It stays so, and what is drawn is the still lamp's light but for what the lamp's shorter histories keep of the turns (3.4%).
+			float furthest = 0.0f;
+			for (uint32_t frame = 0; frame < c_Frames; frame++)
+			{
+				SetIntensity(scene, lamp, c_Candela * flicker(c_Frames + waited + frame));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				CHECK(renderer.GetStats().GlobalIlluminationSettled);
+				const std::vector<float> blocks = ReadBlocks(renderer);
+				for (size_t block = 0; block < blocks.size(); block++)
+				{
+					if (stillBlocks[block] > 0.0f)
+						furthest = std::max(furthest, std::abs(blocks[block] / stillBlocks[block] - 1.0f));
+				}
+			}
+			MESSAGE("a block lies at most " << 100.0f * furthest << "% off the still lamp's light");
+			CHECK(furthest <= 0.05f);
 			// Still again it settles.
 			(void)RenderUntilSettled(renderer, scene, camera, options, 2 * RenderData::c_GIMaxSettleFrames);
 		}
@@ -683,6 +710,7 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 				const float share = 1.0f - 0.01f * static_cast<float>(frame);
 				SetIntensity(scene, lamp, share * c_Candela);
 				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled);
 				furthest = std::max(furthest, std::abs(ReadMean(renderer, camera, c_PreExposure, wall) / lit - share));
 			}
 			MESSAGE("a lamp that fades out by a hundredth a frame: its bounces lie at most " << 100.0f * furthest << "% of the light behind");

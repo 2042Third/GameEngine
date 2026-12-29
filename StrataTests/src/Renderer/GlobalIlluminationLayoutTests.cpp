@@ -947,6 +947,38 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		}
 	}
 
+	TEST_CASE("A lamp that keeps changing flickers while its range stays the same, and fades while it moves on")
+	{
+		constexpr uint32_t c_Window = RenderData::c_GILampWindowFrames;
+		// What a lamp with this brightness is after `windows` windows.
+		const auto follow = [](uint32_t windows, const auto& getColor)
+		{
+			GlobalIllumination::LampFlicker flicker;
+			for (uint32_t frame = 0; frame < windows * c_Window; frame++)
+				flicker.Add(getColor(static_cast<float>(frame)));
+			return flicker;
+		};
+		const auto flame = [](float frame) { return glm::vec3(1.0f, 0.6f, 0.3f) * (100.0f + 15.0f * std::sin(frame * 1.7f) * std::cos(frame * 0.61f)); };
+		const auto fade = [](float frame) { return glm::vec3(100.0f - 0.25f * frame); };
+		CHECK_FALSE(follow(1, flame).Known); // Nothing to compare it with yet
+		CHECK(follow(2, flame).Known);
+		CHECK(follow(2, flame).Flickers);
+		CHECK(follow(7, flame).Flickers);
+		CHECK(follow(2, fade).Known);
+		CHECK_FALSE(follow(2, fade).Flickers);
+		CHECK_FALSE(follow(5, fade).Flickers);
+		// A slow swell is no flicker, nor is a flame that fades.
+		CHECK_FALSE(follow(2, [](float frame) { return glm::vec3(100.0f + 50.0f * std::sin(frame * 0.01f)); }).Flickers);
+		CHECK_FALSE(follow(3, [&](float frame) { return flame(frame) * std::max(1.0f - 0.004f * frame, 0.0f); }).Flickers);
+		// One channel that moves on is enough: a flame turning from red to blue.
+		CHECK_FALSE(follow(2, [&](float frame) { return flame(frame) * glm::vec3(1.0f, 1.0f, 1.0f + 0.02f * frame); }).Flickers);
+		// A blinking lamp: dark in both windows' darkest frames.
+		CHECK(follow(2, [](float frame) { return glm::vec3(std::fmod(frame, 20.0f) < 10.0f ? 100.0f : 0.0f); }).Flickers);
+		// A flame that settled into another brightness flickers again two windows after.
+		CHECK(follow(5, [&](float frame) { return flame(frame) * (frame < 3.0f * static_cast<float>(c_Window) ? 1.0f : 0.5f); }).Flickers);
+		CHECK_FALSE(follow(4, [&](float frame) { return flame(frame) * (frame < 3.0f * static_cast<float>(c_Window) ? 1.0f : 0.5f); }).Flickers);
+	}
+
 	TEST_CASE("High bounces on, Low once but for its traced twin")
 	{
 		// Low's field brightens the series of bounces to about 1.8 times High's (the Cornell box with every bounce), so its

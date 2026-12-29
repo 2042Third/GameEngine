@@ -1221,6 +1221,13 @@ namespace Strata
 		// (traced GI alone: GlobalIllumination::GetLampHistoryFrames): a flame flickering by a tenth twenty-four, a lamp fading by a
 		// hundredth a frame about fifteen.
 		constexpr float c_GIHistoryLampFrames = 2.4f;
+		// A lamp that never stands still would never let the light settle, and a capture beside a flame waited its limit. One whose
+		// color takes the same range in two windows of c_GILampWindowFrames running (their ranges share at least
+		// c_GILampWindowOverlap of what both take together) flickers about a brightness the histories hold: the light settles beside
+		// it as beside a still one (GlobalIllumination::LampFlicker). A fade's ranges follow each other and share little. Two windows
+		// are shorter than a capture waits (EditorViewportCommands.cpp).
+		constexpr uint32_t c_GILampWindowFrames = 32;
+		constexpr float c_GILampWindowOverlap = 0.6f;
 		constexpr glm::vec2 c_GIHistoryMoverReach { 2.0f, 6.0f };
 		constexpr uint32_t c_GIHistoryOutputFrames = 3;
 		constexpr float c_GIHistoryMoverNoise = 0.1f;
