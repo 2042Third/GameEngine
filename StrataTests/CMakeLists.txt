@@ -338,23 +338,45 @@ if(STRATA_TESTS_HAVE_EVERY_MODULE)
 	set_tests_properties(StrataTests.FeatureTest PROPERTIES LABELS "feature")
 endif()
 
-# The GI suites trace reference images on the CPU and take as long in Debug as every other GPU suite together: they run in
-# a CTest of their own beside StrataTests.GPU, so that ctest -j keeps the GPU label within one GPU-lock hold.
 add_test(NAME StrataTests.GPU
 	COMMAND StrataTests --test-suite=GPU* --test-suite-exclude=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU PROPERTIES LABELS "gpu")
-add_test(NAME StrataTests.GPU.GlobalIllumination
-	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
-	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-# The same cases with the probes' rays traced against the scene's triangles (on a device that does; elsewhere it says "skipped: no
-# ray tracing"), without those that no ray changes: the voxels' own and the count of this process's GPU time.
-add_test(NAME StrataTests.GPU.GlobalIlluminationRays
-	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination*
-		--test-suite-exclude=GPU.SceneRenderer.GlobalIlluminationVoxels,GPU.SceneRenderer.GlobalIlluminationFrameTime --gi-rays --no-intro=true
-	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-# Each takes about ten minutes in Debug beside other GPU tests, and longer where the graphics card is busy.
-set_tests_properties(StrataTests.GPU.GlobalIllumination StrataTests.GPU.GlobalIlluminationRays PROPERTIES LABELS "gpu" TIMEOUT 3000)
+# The GI suites render thousands of frames and take as long in Debug as every other GPU suite together: they run beside
+# StrataTests.GPU in the CTests CoreShards.json splits them into (OwnTests with a RaysTest), so that ctest -j keeps the GPU label within
+# one GPU-lock hold and none of them comes near its time. Each runs twice: as it is, and as its RaysTest, the same cases with the
+# probes' rays traced against the scene's triangles (on a device that does; elsewhere it says "skipped: no ray tracing"),
+# without those it would only repeat (RaysExclude: the voxels' own, the count of this process's GPU time, and the rays' own,
+# whose cases name their tracer).
+foreach(index RANGE ${STRATA_LAST_OWN_TEST})
+	string(JSON raysTest ERROR_VARIABLE raysError GET "${STRATA_CORE_SHARDS}" OwnTests ${index} RaysTest)
+	if(raysError)
+		continue()
+	endif()
+	string(JSON ownTest GET "${STRATA_CORE_SHARDS}" OwnTests ${index} Test)
+	foreach(member IN ITEMS Suites Exclude RaysExclude)
+		set(filters${member} "")
+		string(JSON filterCount ERROR_VARIABLE filterError LENGTH "${STRATA_CORE_SHARDS}" OwnTests ${index} ${member})
+		if(NOT filterError)
+			math(EXPR lastFilter "${filterCount} - 1")
+			foreach(filterIndex RANGE ${lastFilter})
+				string(JSON filter GET "${STRATA_CORE_SHARDS}" OwnTests ${index} ${member} ${filterIndex})
+				list(APPEND filters${member} "${filter}")
+			endforeach()
+		endif()
+	endforeach()
+	set(filtersRaysExclude ${filtersExclude} ${filtersRaysExclude})
+	string(REPLACE ";" "," filtersSuites "${filtersSuites}")
+	string(REPLACE ";" "," filtersExclude "${filtersExclude}")
+	string(REPLACE ";" "," filtersRaysExclude "${filtersRaysExclude}")
+	add_test(NAME ${ownTest}
+		COMMAND StrataTests "--test-suite=${filtersSuites}" "--test-suite-exclude=${filtersExclude}" --no-intro=true
+		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+	add_test(NAME ${raysTest}
+		COMMAND StrataTests "--test-suite=${filtersSuites}" "--test-suite-exclude=${filtersRaysExclude}" --gi-rays --no-intro=true
+		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+	set_tests_properties(${ownTest} ${raysTest} PROPERTIES LABELS "gpu" TIMEOUT 3000)
+endforeach()
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing

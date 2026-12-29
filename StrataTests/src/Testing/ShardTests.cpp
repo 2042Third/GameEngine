@@ -73,6 +73,8 @@ namespace
 		std::string Name; // "Core" for StrataTests.Core.Core, or an own CTest's name
 		std::vector<std::string> Suites;
 		std::vector<std::string> Exclude;
+		std::string RaysTest;                 // The CTest that runs the suites again with --gi-rays; empty: none does
+		std::vector<std::string> RaysExclude; // What it leaves out as well: suites it would only repeat
 	};
 
 	struct ShardTable
@@ -104,17 +106,18 @@ namespace
 		if (shards == json.end() || !shards->is_array() || ownTests == json.end() || !ownTests->is_array())
 			return std::nullopt;
 		for (const nlohmann::json& own : *ownTests)
-			table.Runs.push_back({ JsonUtils::GetString(own, "Test"), GetStrings(own, "Suites"), GetStrings(own, "Exclude") });
+			table.Runs.push_back({ JsonUtils::GetString(own, "Test"), GetStrings(own, "Suites"), GetStrings(own, "Exclude"), JsonUtils::GetString(own, "RaysTest"),
+				GetStrings(own, "RaysExclude") });
 		// Suites no CTest runs, only the tool the entry names (none in a table without the member).
 		const auto namedRuns = json.find("NamedRuns");
 		if (namedRuns != json.end() && namedRuns->is_array())
 		{
 			for (const nlohmann::json& named : *namedRuns)
-				table.NamedRuns.push_back({ JsonUtils::GetString(named, "Run"), GetStrings(named, "Suites"), GetStrings(named, "Exclude") });
+				table.NamedRuns.push_back({ JsonUtils::GetString(named, "Run"), GetStrings(named, "Suites"), GetStrings(named, "Exclude"), {}, {} });
 			table.Runs.insert(table.Runs.end(), table.NamedRuns.begin(), table.NamedRuns.end());
 		}
 		for (const nlohmann::json& shard : *shards)
-			table.Runs.push_back({ "StrataTests.Core." + JsonUtils::GetString(shard, "Name"), GetStrings(shard, "Suites"), GetStrings(shard, "Exclude") });
+			table.Runs.push_back({ "StrataTests.Core." + JsonUtils::GetString(shard, "Name"), GetStrings(shard, "Suites"), GetStrings(shard, "Exclude"), {}, {} });
 		table.FuzzSuites = GetStrings(json, "FuzzSuites");
 		return table;
 	}
@@ -186,6 +189,35 @@ namespace
 			}
 		}
 		return report;
+	}
+
+	// Global illumination's suites run marched and once more on rays: those no CTest runs on rays, though none says that this
+	// would only repeat them.
+	std::vector<std::string> CheckRaysTests(const ShardTable& table, const std::vector<std::string>& suites)
+	{
+		std::vector<std::string> problems;
+		for (const std::string& suite : suites)
+		{
+			if (!MatchesFilter(suite, "GPU.SceneRenderer.GlobalIllumination*"))
+				continue;
+			for (const Shard& run : table.Runs)
+			{
+				if (run.RaysTest.empty() && MatchesAny(suite, run.Suites) && !MatchesAny(suite, run.Exclude))
+					problems.push_back(fmt::format("{} runs in {}, which names no RaysTest", suite, run.Name));
+			}
+		}
+		for (const Shard& run : table.Runs)
+		{
+			if (run.RaysTest.empty() && !run.RaysExclude.empty())
+				problems.push_back(fmt::format("{} has a RaysExclude and no RaysTest", run.Name));
+			// A pattern would leave out, unseen, the suites added later.
+			for (const std::string& suite : run.RaysExclude)
+			{
+				if (suite.find_first_of("*?") != std::string::npos)
+					problems.push_back(fmt::format("{} leaves {} out of its RaysTest: name each suite in full", run.Name, suite));
+			}
+		}
+		return problems;
 	}
 
 	std::string JoinLines(const std::vector<std::string>& lines)
@@ -277,6 +309,24 @@ TEST_SUITE("Testing.Shards")
 		CHECK(table->Runs[0].Exclude == std::vector<std::string> { "PerfGPU.Samples*" });
 	}
 
+	TEST_CASE("Global illumination's suites run on rays too")
+	{
+		const auto check = [](const char* ownTests)
+		{
+			const std::optional<ShardTable> table = ParseShards(nlohmann::json { { "OwnTests", nlohmann::json::parse(ownTests) }, { "Shards", nlohmann::json::array() } });
+			REQUIRE(table);
+			return CheckRaysTests(*table, { "GPU.Renderer", "GPU.SceneRenderer.GlobalIllumination", "GPU.SceneRenderer.GlobalIlluminationVoxels" });
+		};
+		CHECK(check(R"([ { "Test": "GPU", "Suites": [ "GPU*" ], "Exclude": [ "*GlobalIllumination*" ] },
+			{ "Test": "GI", "RaysTest": "Rays", "Suites": [ "*GlobalIllumination*" ], "RaysExclude": [ "GPU.SceneRenderer.GlobalIlluminationVoxels" ] } ])").empty());
+		const std::vector<std::string> marchedOnly = check(R"([ { "Test": "GPU", "Suites": [ "GPU*" ], "Exclude": [ "*GlobalIllumination" ] },
+			{ "Test": "GI", "RaysTest": "Rays", "Suites": [ "*GlobalIllumination" ] } ])");
+		REQUIRE(marchedOnly.size() == 1);
+		CHECK(marchedOnly[0] == "GPU.SceneRenderer.GlobalIlluminationVoxels runs in GPU, which names no RaysTest");
+		CHECK(check(R"([ { "Test": "GI", "RaysTest": "Rays", "Suites": [ "GPU*" ], "RaysExclude": [ "*Voxels" ] } ])").size() == 1);
+		CHECK(check(R"([ { "Test": "Renderer", "Suites": [ "GPU.Renderer" ], "RaysExclude": [ "GPU.Renderer" ] } ])").size() == 1);
+	}
+
 	TEST_CASE("Suites of a named run belong to no CTest")
 	{
 		const std::optional<ShardTable> table = ParseShards(nlohmann::json::parse(R"({
@@ -331,6 +381,9 @@ TEST_SUITE("Testing.Shards")
 		const ShardReport report = CheckShards(*table, suites);
 		INFO("StrataTests/CoreShards.json:", JoinLines(report.Problems));
 		CHECK(report.Problems.empty());
+		const std::vector<std::string> raysProblems = CheckRaysTests(*table, suites);
+		INFO("StrataTests/CoreShards.json, RaysTest:", JoinLines(raysProblems));
+		CHECK(raysProblems.empty());
 		// A TEST_CASE outside any TEST_SUITE has the suite "": --list-test-suites leaves it out and no CTest's --test-suite
 		// filter matches it, so it would run nowhere.
 		const std::vector<std::string> suiteless = ListNames({ "--list-test-cases", "--test-suite-exclude=?*" });

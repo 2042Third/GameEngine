@@ -466,14 +466,18 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`; the GI suites `GPU.SceneRenderer.GlobalIllumination*`,
-  which trace reference images and take as long in Debug as the other `GPU*` suites together, run in
-  `StrataTests.GPU.GlobalIllumination` beside `StrataTests.GPU`, and once more on rays in
-  `StrataTests.GPU.GlobalIlluminationRays`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
+  which trace reference images and take as long in Debug as the other `GPU*` suites together, run beside
+  `StrataTests.GPU` in the `StrataTests.GPU.GlobalIllumination.*` CTests, and once more on rays in
+  `StrataTests.GPU.GlobalIlluminationRays.*`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
   LoaderFaults, Renderer, Network, Samples, VFX, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets,
   EditorUIPanels, EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration,
   EditorWorlds, EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a
   minute at most; `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more).
+  The GI CTests are the `OwnTests` entries with a `RaysTest`, the name their suites run again under with `--gi-rays` (but for
+  those `RaysExclude` names); each has 3,000 s, so split an entry that needs more than half of it in Debug on a busy machine
+  (`Testing.Shards` fails for a GI suite whose entry has no `RaysTest`). At 0.11.0 the longest took under 7 minutes alone. Never
+  run them beside the CPU label of the same build.
   EditorGizmo holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
   `Editor.UI.Keymap` (the keymap and the keys and drags it binds, pressed in a Scene view) and EditorShaping
   `Editor.Shaping` and `Editor.UI.Shaping` (resizing from one side and the 3D cursor), which EditorUI and Editor leave
@@ -10331,9 +10335,10 @@ probe-field levels and local lights follow.
     mean error rises from 2.8 to 4.1% and from 6.9 to 10%, a panel switched off leaves twelve times the light allowed, a
     stopped box's light is 15% off, and a still picture settles after 79 frames and moves by up to 2.2% afterwards (0.4%
     allowed).
-  - **Tests:** the GI suites run a second time with `--gi-rays` (CTest `StrataTests.GPU.GlobalIlluminationRays`; "skipped: no ray
-    tracing" on a device without), which turns each level a case names through `GetTracerLevel` into its traced twin, but for the
-    voxels' own cases (`GPU.SceneRenderer.GlobalIlluminationVoxels`) and the CPU's frame time, which no ray changes. A case that reads the
+  - **Tests:** the GI suites run a second time with `--gi-rays` (CTests `StrataTests.GPU.GlobalIlluminationRays.*`; "skipped: no ray
+    tracing" on a device without), which turns each level a case names through `GetTracerLevel` into its traced twin, but for what that
+    would only repeat: the voxels' own cases (`GPU.SceneRenderer.GlobalIlluminationVoxels`), the count of this process's GPU time
+    and `GPU.SceneRenderer.GlobalIlluminationRays`, whose cases name their levels themselves. A case that reads the
     voxels' light names the march (`MarchedRoomSpecification`): rays leave the voxels dark but in the `voxels` view.
     `GPU.SceneRenderer.GlobalIlluminationRays` holds what only rays give (lamps, characters, waits and failures, the twin on other
     cards). Where exact hits behave otherwise, better or worse, a case states both limits, `PerTracer(march, rays)`, with the reason
