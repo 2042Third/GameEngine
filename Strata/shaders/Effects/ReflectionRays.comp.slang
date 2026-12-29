@@ -54,7 +54,7 @@ bool IsBent(float4 surface, float3 normal)
 // moves. It sends rays as a curved one does, whose bright light is held back: a little darker, and calm.
 // From the first width on some pixels, from the second on all make the picture, by a pattern of 4x4 pixels that the resolve levels: with a single
 // limit a face just as wide would change its light whole with every offset. What is left shows on polished metal before a window that is as wide
-// as this in a standing view: patches of it change by up to 7% there.
+// as this in a standing view: patches of it change by up to a seventh there.
 static const float c_PictureFrom = 48.0;
 static const float c_PictureWhole = 64.0;
 // Hairs, a gap's side or a door's edge, send none and show the probe's light: their pixels come and go with the offset, and what a single ray

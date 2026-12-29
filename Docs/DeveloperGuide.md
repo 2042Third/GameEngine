@@ -11473,7 +11473,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     a ramp's edge is a third too dark. A small face that mirrors a window is dimmer than it should be: the boards of First
     Person's crates seen from across the room show 98/64/39 (red, green, blue, codes of 255) where the path tracer shows
     118/85/61, polished metal loses a quarter of its codes. Such metal just as wide in the picture as faces change from
-    one kind of rays to the other (48 to 64 pixels) also flickers in a standing view, patches of it by up to 17 codes;
+    one kind of rays to the other (48 to 64 pixels) also flickers in a standing view, patches of it by up to 29 codes;
     small glossy plates, balls and tubes before a window by up to 14 (without rays 2). First Person stands as still as
     without rays, but for a glint a few pixels wide in a groove of a crate half a meter away at `TracedHigh`. In motion
     the light of windows boils a little where few rays meet them: patches of 8x8 pixels jump, at the 99th percentile over
