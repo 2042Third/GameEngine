@@ -93,11 +93,11 @@ namespace Strata
 		return m_PendingMode || m_PendingWidth || m_PendingVSync;
 	}
 
-	void GameWindowService::ApplyRequests()
+	bool GameWindowService::ApplyRequests()
 	{
 		m_FocusLost = false;
 		if (!HasPendingRequests())
-			return;
+			return false;
 
 		// Requests the window already meets change nothing and say nothing: a game may apply its options every frame.
 		bool changed = false;
@@ -160,6 +160,7 @@ namespace Strata
 		m_PendingWidth.reset();
 		m_PendingHeight.reset();
 		m_PendingVSync.reset();
+		return changed && m_Window;
 	}
 
 }

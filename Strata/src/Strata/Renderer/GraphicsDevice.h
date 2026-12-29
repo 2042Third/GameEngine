@@ -222,6 +222,12 @@ namespace Strata
 		// frame; EndFrame calls it when nothing did. False when the frame has no back buffer (headless, or the wait could not
 		// be submitted: the back buffer is gone for the frame).
 		virtual bool PrepareBackBuffer() = 0;
+		// The window changed after the frame began (its size, or SetVSync) and nothing used the back buffer yet: the swapchain is
+		// made again now, waiting for the GPU, and the frame draws into an image of the new one, instead of one more frame being
+		// shown as the window was before the next BeginFrame stalls for it. Does nothing where nothing changed, once
+		// PrepareBackBuffer ran, and without a window; whatever it leaves as it is, the next BeginFrame follows. False when the
+		// frame has no back buffer.
+		virtual bool RenewBackBuffer() = 0;
 		virtual uint64_t GetFrameIndex() const = 0;
 		virtual uint32_t GetMaxFramesInFlight() const = 0;
 		virtual void WaitForIdle() = 0;

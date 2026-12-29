@@ -419,6 +419,7 @@ namespace Strata
 		bool BeginFrame() override;
 		void EndFrame() override;
 		bool PrepareBackBuffer() override;
+		bool RenewBackBuffer() override;
 		uint64_t GetFrameIndex() const override { return m_FrameIndex; }
 		uint32_t GetMaxFramesInFlight() const override { return m_Specification.MaxFramesInFlight; }
 
@@ -506,6 +507,7 @@ namespace Strata
 		bool CreateSwapchainResources();
 		void DestroySwapchainResources();
 		bool RecreateSwapchainResources();
+		bool AcquireImage(); // The frame's image of the swapchain, which is made again where the surface refuses it
 		void InitializeAcquiredImage();
 		// Submits the GPU's wait for the acquired image (m_PendingAcquireWait), which is then cleared.
 		VkResult SubmitPendingAcquireWait();
@@ -1741,7 +1743,21 @@ namespace Strata
 			if (!RecreateSwapchainResources() || m_Swapchain == VK_NULL_HANDLE)
 				return false;
 		}
+		return AcquireImage();
+	}
 
+	bool VulkanGraphicsDevice::RenewBackBuffer()
+	{
+		if (!m_ImageAcquired || m_PendingAcquireWait == VK_NULL_HANDLE)
+			return m_ImageAcquired; // No back buffer this frame, or work on it was submitted
+		const glm::uvec2 framebufferSize = m_Window->GetFramebufferSize();
+		if (framebufferSize.x == 0 || framebufferSize.y == 0 || (!m_SwapchainDirty && framebufferSize == GetBackBufferSize()))
+			return true;
+		return RecreateSwapchainResources() && m_Swapchain != VK_NULL_HANDLE && AcquireImage();
+	}
+
+	bool VulkanGraphicsDevice::AcquireImage()
+	{
 		const auto& dispatch = VULKAN_HPP_DEFAULT_DISPATCHER;
 		for (int attempt = 0; attempt < 2; attempt++)
 		{

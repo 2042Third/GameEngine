@@ -1266,7 +1266,7 @@ the game (`EngineServices::ScopedProvider`, which restores the provider it repla
 
 | Service | Provider | Consumers |
 | --- | --- | --- |
-| `IGameWindow`: window mode, resolution, vsync, the size the game renders at, whether the window has the focus | StrataRuntime's `GameWindowService` (applied after the frame, `ApplyRequests`; headless: accepted and reported back), the editor's `EditorGameWindow` (recorded and reported, never applied: `editor.status`, a notice over the Game view and its "Game's request" resolution) | script host (`Game::SetWindowMode` and friends) |
+| `IGameWindow`: window mode, resolution, vsync, the size the game renders at, whether the window has the focus | StrataRuntime's `GameWindowService` (applied after the update and before the frame is drawn, `ApplyRequests`; headless: accepted and reported back), the editor's `EditorGameWindow` (recorded and reported, never applied: `editor.status`, a notice over the Game view and its "Game's request" resolution) | script host (`Game::SetWindowMode` and friends) |
 | `IGameSaves`: the save directory | `GameRuntime` (`<user data>/<game>/Saves`, `GameRuntimeOptions::SaveFilesDirectory`), `EditorContext` (`<project>/.strata/Saves`) | script host (`Game::WriteSaveFile` and friends, through `SaveFiles`) |
 | `IGameTitle`: the title the game's window shows | `GameRuntime` (its manifest's), `EditorContext` (the open project's) | script host (`Game::GetTitle`) |
 | `IProjectSettings`: the project's settings sections, validated (DeveloperGuide.md, "Project settings") | `GameRuntime` (its manifest's, version 5 manifests; none for older ones), `EditorContext` (the open project's; none set without one) | the modules that register sections (Scene: `ProjectCollisionLayers`), on the main thread |
@@ -4283,8 +4283,8 @@ with what it uses.
 executable (`GameManifest::FindForExecutable`). It logs to `<user data>/<Game>/Logs/Game.log` and keeps the game's save
 files in `<user data>/<Game>/Saves` (`<Game>` is the manifest's name made a safe directory name,
 `SaveFiles::MakeGameDirectoryName`; `--save-directory <dir>` puts them elsewhere, as the CTests do). What the game asks
-of its window (`Game::SetWindowMode`, `SetResolution`, `SetVSync`) applies after the frame (`GameWindowService`; the
-swapchain follows at the next frame); what the window already is changes nothing and is not logged (a resolution asked for
+of its window (`Game::SetWindowMode`, `SetResolution`, `SetVSync`) applies after the frame's update (`GameWindowService`),
+and the frame is drawn into a swapchain made for it (`GraphicsModule::FollowWindow`, `GraphicsDevice::RenewBackBuffer`); what the window already is changes nothing and is not logged (a resolution asked for
 again applies again only when the window was resized since), so a game may apply its options every frame; a headless run
 accepts the requests and reports them back. `--headless` disables
 the window and the renderer and paces at 60 frames per second; `--windowed` overrides a fullscreen manifest,

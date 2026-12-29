@@ -2461,7 +2461,9 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   editor or test translation unit includes the SDK's C++ headers (`Architecture.ScriptSDK`).
 - The game's shell belongs to the program running it, through engine services (`Core/EngineServices.h`, provided while it
   runs the game with `EngineServices::ScopedProvider`): `Game::SetWindowMode`, `SetResolution`, `SetVSync`,
-  `GetWindowSize` and `IsFocused` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame;
+  `GetWindowSize` and `IsFocused` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame's
+  update and before it is drawn, into a swapchain made again for them within that frame, `GraphicsModule::FollowWindow`: the
+  player's options, which scripts apply as their scene starts, are in its first picture, with no stall after it;
   the editor's `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files
   (`Game::WriteSaveFile`, `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user
   data>/<Game>/Saves` in a shipped game, `<project>/.strata/Saves` in the editor). `Game::IsFocused` is the focus of the

@@ -180,8 +180,13 @@ namespace Strata
 				Application::Get().Close();
 				return;
 			}
-			// Window changes the game asked for during its update; the swapchain follows at the next frame.
-			m_WindowService->ApplyRequests();
+			// Window changes the game asked for during its update. The frame is drawn as the window is now: the first picture of a
+			// scene whose scripts apply the player's display options has them, and no stall for a new swapchain follows it.
+			if (m_WindowService->ApplyRequests())
+			{
+				if (GraphicsModule* graphics = Application::Get().GetModules().Find<GraphicsModule>())
+					graphics->FollowWindow();
+			}
 			if (m_Renderer)
 			{
 				// Frames of minimized windows are skipped by the application; this frame has a back buffer, which the GPU waits
