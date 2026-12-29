@@ -1165,18 +1165,34 @@ namespace Strata
 		// mover's shade, the sun's patch). The noise is half the mean square of consecutive frames' differences, each
 		// taken within c_GIHistoryNoiseClamp noises, over about c_GIHistoryNoiseFrames frames (a new probe's:
 		// c_GIHistoryNoiseInitial of its light; at least c_GIHistoryNoiseFloor of the probe's brightest face). A probe that moved
-		// more than c_GIHistoryMove spacings starts again.
+		// more than c_GIHistoryMove spacings starts again; one whose rays are traced goes on from c_GIHistoryMoverFrames frames.
 		constexpr uint32_t c_GIHistoryFrames = 256;
 		constexpr uint32_t c_GIHistoryTurns = 32;
-		// Once the light's inputs stand still, a turn's per-frame faces repeat every c_GIHistoryTurns frames (the rotation steps
+		// Traced probes' cycle: their rays meet the edges of light exactly, and a small patch of sun is met or missed by one of a
+		// probe's 64 rays, which 32 turns do not even out between one probe and the next. Twice the turns cost a still view nothing
+		// but the frames until it has settled.
+		constexpr uint32_t c_GIHistoryRayTurns = 64;
+		// Once the light's inputs stand still, a turn's per-frame faces repeat every GetGIHistoryTurns frames (the rotation steps
 		// with the turn), and a running mean swings with the part of a cycle it holds and keeps the bounces' climb for hundreds of
 		// frames (the sun room drifted 2.4% after it said it was settled). From c_GIHistoryCycleDelayFrames after the climb (a
 		// margin: the climb's last frames still carry its step through the bounces) cascade 0's probes average whole cycles, and
 		// what is drawn takes each cycle's mean at its end and holds it (GI/FieldReduce.comp, SceneRenderer's
 		// SettleGlobalIllumination).
 		constexpr uint32_t c_GIHistoryCycleDelayFrames = 5;
+		// The share of its history a traced probe keeps at least when a frame does not fit (GI/FieldReduce.comp's UpdateHistory).
+		constexpr float c_GIHistoryRayKept = 0.5f;
+		// Traced probes wait longer: a frame of exact hits is noisier than one of voxels, and the bounces of the first cycle read the
+		// field as it stands at its start.
+		constexpr uint32_t c_GIHistoryRayCycleDelayFrames = 21;
 		constexpr glm::vec2 c_GIHistoryChange { 3.0f, 6.0f };
 		constexpr glm::vec2 c_GIHistoryDrift { 1.2f, 2.4f };
+		// While nothing but the sun and the sky changed for c_GIHistorySteadyFrames frames, the tests of traced probes are
+		// c_GIHistorySteadyTests times as far: the renderer knows how the light moves and keeps the histories short by it
+		// (SettleGlobalIllumination), and two frames that happen to catch the sun's patch one after the other are no change. They cut
+		// the histories, and single blocks of a wall jumped by up to 6% of their light under a slow sun. The drift's test is off then:
+		// its running mean stays within c_GIHistoryDriftClamp, short of four times c_GIHistoryDrift.
+		constexpr uint32_t c_GIHistorySteadyFrames = 32;
+		constexpr float c_GIHistorySteadyTests = 4.0f;
 		constexpr float c_GIHistoryDriftRate = 0.25f;
 		constexpr float c_GIHistoryDriftClamp = 3.0f;
 		constexpr uint32_t c_GIHistoryNoiseFrames = 8;
@@ -1187,7 +1203,8 @@ namespace Strata
 		// The sun turning by more than c_GIHistorySunJumpRadians in a frame (or appearing or going), the sun's color or the
 		// ambient light changing by more than c_GIHistoryLightJump of their largest component, the environment's intensity by
 		// more than c_GIHistoryLightJump of itself or its rotation by more than c_GIHistorySunJumpRadians (or another
-		// environment cube): the light jumped (GlobalIllumination::LightJumped). Its frame holds itself alone in the history,
+		// environment cube, but for the atmosphere's of a sun that moved on: c_GIHistorySkyJumpRadians): the light jumped
+		// (GlobalIllumination::LightJumped). Its frame holds itself alone in the history,
 		// and the bounces' climb after it or after the history started again (GetSettleFrames frames) a frame more each frame,
 		// at most c_GIHistoryJumpFrames: every probe follows the new light at once, its rays still turning, and the history
 		// grows again from there. Light that changes by less in a frame (GlobalIllumination::GetLightChange, in jumps) keeps at
@@ -1195,6 +1212,17 @@ namespace Strata
 		constexpr float c_GIHistorySunJumpRadians = 0.005f;
 		constexpr float c_GIHistoryLightJump = 0.01f;
 		constexpr uint32_t c_GIHistoryJumpFrames = 4;
+		// The atmosphere's environment, computed anew as the sun moves on: a sky whose sun stands this much further (8 degrees) is a jump.
+		// While the sun turns, its own turn keeps the histories shorter than that asks.
+		constexpr float c_GIHistorySkyJumpRadians = 0.14f;
+		// While the frame lets the traced probes' histories hold fewer than c_GIRayBoostFrames frames (HistoryLimits.x: the bounces' climb
+		// after a cut or a jump of the light, a sun that turns by more than about 0.035 degrees a frame), the finest cascade traces four
+		// rays for one and the next one two, for what the frames no longer average: they meet a room's lit patches. The cascades beyond
+		// trace half of theirs, which cost several times as much each and change little (GlobalIllumination::GetSubRays).
+		constexpr float c_GIRayBoostFrames = 32.0f;
+		constexpr uint32_t c_GIRayBoost = 2;
+		// GIProbePassParameters::SubRays of traced probes: every other one of the SubRays x SubRays, as a chessboard's fields.
+		constexpr uint32_t c_GISubRaysHalved = 0x100;
 		// Where something moves the field's history is short: a probe within c_GIHistoryMoverReach.x cascade-0 spacings of a
 		// moving proxy's bounds (a mover that moved since the frame before, here or where it was: GIHistoryRegion) keeps
 		// (r / c_GIHistoryMoverNoise)^2 frames, r its largest face's frame-to-frame spread over its light, at least
@@ -1211,9 +1239,16 @@ namespace Strata
 		// the end of its rest, after the fades (SceneRenderer::PrepareGlobalIllumination).
 		constexpr uint32_t c_GIHistoryMoverRestFrames = 8;
 		// A lamp that changes its color by a share c of it keeps c_GIHistoryLampFrames / c frames in the histories within its reach
-		// (traced GI alone: GlobalIllumination::GetLampHistoryFrames): a flame flickering by a tenth twenty, a lamp fading by a
-		// hundredth a frame fourteen.
-		constexpr float c_GIHistoryLampFrames = 2.0f;
+		// (traced GI alone: GlobalIllumination::GetLampHistoryFrames): a flame flickering by a tenth twenty-four, a lamp fading by a
+		// hundredth a frame about fifteen.
+		constexpr float c_GIHistoryLampFrames = 2.4f;
+		// A lamp that never stands still would never let the light settle, and a capture beside a flame waited its limit. One whose
+		// color takes the same range in two windows of c_GILampWindowFrames running (their ranges share at least
+		// c_GILampWindowOverlap of what both take together) flickers about a brightness the histories hold: the light settles beside
+		// it as beside a still one (GlobalIllumination::LampFlicker). A fade's ranges follow each other and share little. Two windows
+		// are shorter than a capture waits (EditorViewportCommands.cpp).
+		constexpr uint32_t c_GILampWindowFrames = 32;
+		constexpr float c_GILampWindowOverlap = 0.6f;
 		constexpr glm::vec2 c_GIHistoryMoverReach { 2.0f, 6.0f };
 		constexpr uint32_t c_GIHistoryOutputFrames = 3;
 		constexpr float c_GIHistoryMoverNoise = 0.1f;
@@ -1225,12 +1260,19 @@ namespace Strata
 		// inputs last changed (on top of the bounces' settling): what is drawn then changes by less than c_GISettleChange a
 		// frame in every 32 px block of the look-dev rooms ("Bounces settle after a cut").
 		constexpr uint32_t c_GIHistorySettleFrames = 48;
+		constexpr uint32_t c_GIHistoryRaySettleFrames = 96; // Traced probes', whose cycle is longer
 		// What is drawn takes the first whole cycle's mean before the renderer says it settled.
 		static_assert(c_GIHistoryCycleDelayFrames + c_GIHistoryTurns <= c_GIHistorySettleFrames, "the first cycle ends before the history settles");
+		static_assert(c_GIHistoryRayCycleDelayFrames + c_GIHistoryRayTurns <= c_GIHistoryRaySettleFrames, "the traced probes' first cycle ends before the history settles");
+		// The turns of the probes' cycle and the frames their history settles in, traced or marched.
+		constexpr uint32_t GetGIHistoryTurns(bool rays) { return rays ? c_GIHistoryRayTurns : c_GIHistoryTurns; }
+		constexpr uint32_t GetGIHistoryCycleDelayFrames(bool rays) { return rays ? c_GIHistoryRayCycleDelayFrames : c_GIHistoryCycleDelayFrames; }
+		constexpr uint32_t GetGIHistorySettleFrames(bool rays) { return rays ? c_GIHistoryRaySettleFrames : c_GIHistorySettleFrames; }
 		// The bounces' wait at the albedo clamp (GetSettleFrames(c_GIMaxBounceAlbedo)), and the whole wait with the history's:
 		// what captures allow for.
 		constexpr uint32_t c_GIMaxBounceSettleFrames = 38;
-		constexpr uint32_t c_GIMaxSettleFrames = c_GIMaxBounceSettleFrames + c_GIHistorySettleFrames;
+		constexpr uint32_t c_GIMaxSettleFrames = c_GIMaxBounceSettleFrames + c_GIHistoryRaySettleFrames;
+		constexpr uint32_t GetGIMaxSettleFrames(bool rays) { return c_GIMaxBounceSettleFrames + GetGIHistorySettleFrames(rays); }
 
 		// VoxelWorkItem::Flags
 		constexpr uint32_t c_VoxelItemClosed = 1u << 0;      // A closed mesh whose submeshes are all opaque: its triangles add winding steps
@@ -1367,7 +1409,7 @@ namespace Strata
 			uint32_t DirectionsPerAxis;
 			uint32_t MinimumLevel;    // The finest voxel level its samples read
 			uint32_t Level;           // VoxelInject: the level it lights
-			uint32_t SubRays;         // CascadeMarch: each texel is the mean of SubRays x SubRays rays spread over it
+			uint32_t SubRays;         // CascadeMarch, CascadeRays: each texel is the mean of SubRays x SubRays rays spread over it (c_GISubRaysHalved)
 		};
 		static_assert(sizeof(GIProbePassParameters) == 64);
 

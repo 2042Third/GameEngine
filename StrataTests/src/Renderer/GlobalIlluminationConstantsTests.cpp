@@ -143,6 +143,9 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 			{ "c_GIFieldDepthSharpness", { c_GIFieldDepthSharpness } },
 			{ "c_GIHistoryStateTexels", { c_GIHistoryStateTexels } },
 			{ "c_GIHistoryTurns", { c_GIHistoryTurns } },
+			{ "c_GIHistoryRayTurns", { c_GIHistoryRayTurns } },
+			{ "c_GIHistoryRayKept", { c_GIHistoryRayKept } },
+			{ "c_GISubRaysHalved", { c_GISubRaysHalved } },
 		};
 		const std::optional<std::string> source =
 			FileSystem::ReadText(FileSystem::FromUTF8(STRATA_SOURCE_DIR) / "Strata" / "shaders" / "Include" / "GlobalIllumination.slang");

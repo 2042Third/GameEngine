@@ -203,12 +203,12 @@ namespace Strata
 		// The same sum over the directions turned by a rotation (the field's history turns them every frame: GetFrameRotation).
 		float GetFaceCosineSum(uint32_t face, uint32_t a, const glm::mat3& rotation);
 		// The rotation the cascades' directions turn by in frame `frame` of the field's history. The rotations repeat every
-		// RenderData::c_GIHistoryTurns frames: turn 0 of each cycle is the identity (a fresh history's first frame is the field
+		// `turns` frames (RenderData::GetGIHistoryTurns): turn 0 of each cycle is the identity (a fresh history's first frame is the field
 		// without history), the others uniform rotations from the 3D R-sequence (Roberts' low discrepancy sequence of the plastic
 		// number) mapped by Shoemake's method, so frames that follow each other point their rays far apart and a cycle covers
 		// the rotations evenly; a still view's running means then average the same cycle over and over and come to rest. A
 		// function of the frame alone (computed in double): the same frames give the same rotations.
-		glm::mat3 GetFrameRotation(uint32_t frame);
+		glm::mat3 GetFrameRotation(uint32_t frame, uint32_t turns);
 
 		// The light a frame's field takes besides the voxels: the sun (FrameConstants::DirectionalLightDirection and Color), the
 		// ambient light, the environment (FrameConstants::EnvironmentParams: intensity, rotation in radians, its prefiltered
@@ -220,14 +220,19 @@ namespace Strata
 			glm::vec4 Ambient { 0.0f };
 			glm::vec4 Environment { 0.0f };
 			const void* EnvironmentCube = nullptr;
+			// The atmosphere the cube was computed from (another number for another one; 0: the cube shows another kind of sky), and the
+			// direction toward the sun then.
+			uint32_t Atmosphere = 0;
+			glm::vec3 AtmosphereSun { 0.0f };
 
 			bool operator==(const LightInputs&) const = default;
 		};
 		// How much the light changed between two frames, in jumps: the largest of the sun's turn over
 		// RenderData::c_GIHistorySunJumpRadians, the change of the sun's color and of the ambient light over c_GIHistoryLightJump
 		// of their largest component, the change of the environment's intensity over c_GIHistoryLightJump of itself and its
-		// turn over c_GIHistorySunJumpRadians; infinite where the sun appeared or went, or the environment's cube, mip count or
-		// presence changed. 0 for the same light.
+		// turn over c_GIHistorySunJumpRadians, and where the cube was computed anew from the same atmosphere the sun's turn between the
+		// two over c_GIHistorySkyJumpRadians; infinite where the sun appeared or went, or the environment's cube (any other), mip count
+		// or presence changed. 0 for the same light.
 		float GetLightChange(const LightInputs& before, const LightInputs& after);
 		// Whether the light jumped between two frames (a light switched, a sun dragged or set, the sky changed): its change
 		// (GetLightChange) is more than one jump. A sun that turns slowly (a day's course: a hundredth of a degree a frame) did
@@ -237,6 +242,22 @@ namespace Strata
 		// The frames the histories of the probes in a lamp's reach keep while its color lies `change` (a share of the larger of the two)
 		// from what they hold: RenderData::c_GIHistoryLampFrames over it, within [c_GIHistoryMoverFrames, c_GIHistoryFrames].
 		float GetLampHistoryFrames(float change);
+		// Whether a lamp whose color keeps changing flickers or goes somewhere (a fade): window by window of
+		// RenderData::c_GILampWindowFrames frames, it flickers while the range its color takes stays what it was the window before.
+		struct LampFlicker
+		{
+			glm::vec3 Minimum { 0.0f };
+			glm::vec3 Maximum { 0.0f };
+			glm::vec3 PreviousMinimum { 0.0f };
+			glm::vec3 PreviousMaximum { 0.0f };
+			uint32_t Frames = 0;    // Of the running window
+			bool Known = false;     // Two windows passed: Flickers says which it is
+			bool HasPrevious = false;
+			bool Flickers = false;
+
+			// This frame's color. One outside the range a lamp flickers in starts over: two new windows tell.
+			void Add(const glm::vec3& color);
+		};
 		// The probe field's minimum corner around a camera: the nearest whole step of the layout's FieldSnap to the camera less
 		// half the field's extent, per axis, so the camera stays within half a step of the field's center.
 		glm::dvec3 GetFieldMinimum(const GlobalIlluminationLayout& layout, const glm::dvec3& cameraPosition);
@@ -303,9 +324,15 @@ namespace Strata
 
 		// The frame's place in the field history's whole cycles of turns (u_GI.HistoryLimits.w, GI/FieldReduce.comp), the light's
 		// inputs having stood still for `stillFrames` frames and the cycles starting after `cycleStart` of them: -1 before, then
-		// the first cycle's frames as they are (0 to c_GIHistoryTurns - 1: its first frame is 0) and later ones c_GIHistoryTurns
+		// the first cycle's frames as they are (0 to `turns` - 1: its first frame is 0) and later ones `turns`
 		// plus the frame modulo the cycle, so the value stays small enough for a float to keep exactly however long the view stands.
-		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart);
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart, uint32_t turns);
+		// How many times as many sub-rays per axis a traced frame gives the finest cascade's probes when it lets the histories hold at
+		// most `longest` frames (RenderData::c_GIRayBoost): what the frames do not average the rays must.
+		uint32_t GetRayBoost(float longest);
+		// GIProbePassParameters::SubRays of a cascade (0 the finest) of `subRays` a texel and axis, with the frame's boost (marched frames have
+		// none: 1).
+		uint32_t GetSubRays(uint32_t subRays, uint32_t cascade, uint32_t boost);
 	}
 
 }

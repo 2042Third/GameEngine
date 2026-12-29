@@ -37,9 +37,9 @@ namespace Strata
 		static constexpr uint32_t c_MaxExposureFrames = 8;
 		// Frames rendered while global illumination settles (SceneRendererStats::GlobalIlluminationSettled; scenes whose Post Process
 		// asks for it at a quality that runs it), as captures wait for it: meshes still uploading join the voxels as they arrive,
-		// and the bounces and the field's history settle up to RenderData::c_GIMaxSettleFrames (86) frames after the last of them,
+		// and the bounces and the field's history settle up to RenderData::c_GIMaxSettleFrames (134) frames after the last of them,
 		// 16 more allowed for those meshes, as captures allow (checked in ProjectThumbnail.cpp).
-		static constexpr uint32_t c_MaxGIFrames = 102;
+		static constexpr uint32_t c_MaxGIFrames = 150;
 		// Frames rendered first while what a traced level's rays meet is loading or its structures are built
 		// (SceneRendererStats::GlobalIlluminationWaitsForRays).
 		static constexpr uint32_t c_MaxRaySceneFrames = 120;

@@ -432,7 +432,7 @@ namespace Strata::Tests
 			options.PreExposure = pictures.PreExposure;
 			Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(specification);
 			renderer->SetViewportSize(pictures.Size.x, pictures.Size.y);
-			MeasuredView view = RenderMeasuredView(*renderer, scene, pictures.Camera, options, RenderData::c_GIMaxSettleFrames + 4);
+			MeasuredView view = RenderMeasuredView(*renderer, scene, pictures.Camera, options, RenderData::GetGIMaxSettleFrames(RendererQuality::IsTracedGlobalIllumination(pictures.Level)) + 4);
 			REQUIRE(renderer->GetStats().GlobalIllumination == (lightingView == SceneLightingView::GlobalIllumination));
 			renderer.reset();
 			Renderer::GetDeferredReleases().Collect();

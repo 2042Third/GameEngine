@@ -110,7 +110,8 @@ float4 ST_GI_GRID(GatherProbes)(SamplerState repeat, float3 biased, float3 posit
 			continue;
 		float4 validity4 = ST_GI_GRID_VALIDITY.Load(int4(probe, 0));
 		float validity = validity4.r;
-		// Where the probe's light and distances were measured: moved off a surface it sat on (ProbeValidity.comp).
+		// Where the probe is read, moved off a surface it sat on (ProbeValidity.comp). Rays may start nearer to its own place
+		// (ProbeOriginRays.comp): the distances they measured are shortened to hold from here too (FieldReduce.comp).
 		float3 probePosition = ST_GI_GRID_ORIGIN + (float3(probe) + 0.5) * spacing + DecodeProbeMove(validity4, spacing);
 		float3 toProbe = probePosition - position;
 		float facing = smoothstep(-0.05, 0.25, dot(toProbe * rsqrt(max(dot(toProbe, toProbe), 1e-8)), geometricNormal));

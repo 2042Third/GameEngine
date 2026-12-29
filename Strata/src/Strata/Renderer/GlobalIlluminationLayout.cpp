@@ -20,7 +20,15 @@ namespace Strata
 		// Cornell box against its path-traced reference (High, every bounce; the points' mean |log2| of the ratio, the median ratio)
 		// and High's cost in the sun room at 3840 x 2160: the march's own 0.5, 2 and 8 m 0.353, 0.82 and 3.16 ms; 1, 4 and 16 m 0.217,
 		// 0.94 and 3.46 ms; 2, 8 and 32 m 0.240, 0.95 and 3.68 ms; 2, 4 and 8 m 0.231, 0.98 and 3.69 ms (the march 0.432 and 0.98).
-		constexpr float c_RayIntervalEnds[] = { 1.0f, 4.0f, 16.0f };
+		// 1, 4 and 16 m were the first choice by that box, which is even and lit by one large lamp. A small hut with the sun's patches on
+		// its floor told otherwise: a parent 2 m aside continues a child's ray from 4 m on and sees the patch elsewhere, or not at all,
+		// and squares of light of the parents' spacing lay on the walls. That hut's wall off its path-traced picture ("A smooth wall
+		// beside a sunlit doorway", mean |log2|; its blocks' steps): 0.145 and 0.0353 with 1, 4 and 16 m, 0.083 and 0.0306 with 1, 8 and
+		// 32 m, 0.077 and 0.0275 with 0.6, 10 and 40 m (kept). A second end between 6 and 9 m darkened the audit's rooms, whose openings
+		// lie that far (the ruin's walls 0.85 to 0.91 of the triangle tracer's; 0.93 with these, 0.95 with 11 or 12 m). With 1 m first
+		// the ground beside a character took too much of its color, and with 2 m the Cornell box's corners darkened to 0.32 of their
+		// neighbours (0.36 with these). 4, 16 and 64 m: smoother still, but 2.46 ms where 1, 8 and 32 m cost 2.12.
+		constexpr float c_RayIntervalEnds[] = { 0.6f, 10.0f, 40.0f };
 		constexpr float c_RayIntervalSpacing = 0.5f;
 
 		int64_t FloorDivide(int64_t value, int64_t divisor)
@@ -118,6 +126,8 @@ namespace Strata
 				memory.Field = probes * (c_FieldBytes + c_FieldBoundBytes);
 				memory.FieldDepth = probes * c_FieldDepthBytes;
 				memory.FieldIrradiance = probes * c_FieldIrradianceBytes;
+				if (Rays)
+					memory.Validity += probes * c_ValidityBytes; // Where the rays start
 				if (Rays && Bounces)
 					memory.Validity += probes * c_ValidityBytes; // The frame before's, for the light of the rays' hits
 				memory.FieldHistory = probes * (c_FieldHistoryBytes + (Bounces ? c_FrameFieldBytes : 0)) + (Bounces ? 0 : 8)
@@ -346,9 +356,9 @@ namespace Strata
 			return static_cast<float>(sum);
 		}
 
-		glm::mat3 GetFrameRotation(uint32_t frame)
+		glm::mat3 GetFrameRotation(uint32_t frame, uint32_t turns)
 		{
-			const uint32_t turn = frame % RenderData::c_GIHistoryTurns;
+			const uint32_t turn = turns > 0 ? frame % turns : 0;
 			if (turn == 0)
 				return glm::mat3(1.0f);
 			// The R-sequence in three dimensions: frac(0.5 + n / phi^k), phi the plastic number (the real root of x^4 = x + 1).
@@ -384,25 +394,33 @@ namespace Strata
 			const glm::dvec3 sunAfter(glm::vec3(after.SunDirection));
 			const double lengthBefore = glm::length(sunBefore);
 			const double lengthAfter = glm::length(sunAfter);
-			// A sun that appeared or went (no direction on one side) jumped. The angle between the directions through atan2 of the
-			// cross and dot products: exact for the small angles a slow sun turns by, where the cosine's is not.
+			// The angle between two directions through atan2 of the cross and dot products: exact for the small angles a slow sun turns
+			// by, where the cosine's is not.
+			const auto angleBetween = [](const glm::dvec3& a, const glm::dvec3& b) { return std::atan2(glm::length(glm::cross(a, b)), glm::dot(a, b)); };
+			// A sun that appeared or went (no direction on one side) jumped.
 			float sunTurn = 0.0f;
 			if ((lengthBefore > 0.0) != (lengthAfter > 0.0))
 				return c_Replaced;
 			if (lengthBefore > 0.0)
-			{
-				const double angle = std::atan2(glm::length(glm::cross(sunBefore, sunAfter)), glm::dot(sunBefore, sunAfter));
-				sunTurn = static_cast<float>(angle / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
-			}
+				sunTurn = static_cast<float>(angleBetween(sunBefore, sunAfter) / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
 			// The environment's parameters are of three kinds: its intensity (relative), its rotation (an angle, around the circle) and
 			// its mip count and presence (any change).
-			if (before.Environment.z != after.Environment.z || before.Environment.w != after.Environment.w || before.EnvironmentCube != after.EnvironmentCube)
+			if (before.Environment.z != after.Environment.z || before.Environment.w != after.Environment.w)
 				return c_Replaced;
+			// A sun on its course has its sky computed anew every half degree: the same air, a little later. Taken for another sky it started
+			// every probe's history again, a jump of the whole room's light every few seconds of a day.
+			float skyTurn = 0.0f;
+			if (before.EnvironmentCube != after.EnvironmentCube)
+			{
+				if (before.Atmosphere == 0 || before.Atmosphere != after.Atmosphere)
+					return c_Replaced;
+				skyTurn = static_cast<float>(angleBetween(glm::dvec3(before.AtmosphereSun), glm::dvec3(after.AtmosphereSun)) / static_cast<double>(RenderData::c_GIHistorySkyJumpRadians));
+			}
 			const float intensity = std::max({ std::abs(before.Environment.x), std::abs(after.Environment.x), 1e-6f });
 			const float brightened = std::abs(after.Environment.x - before.Environment.x) / (RenderData::c_GIHistoryLightJump * intensity);
 			const double turn = std::remainder(static_cast<double>(after.Environment.y) - static_cast<double>(before.Environment.y), 2.0 * glm::pi<double>());
 			const float rotated = static_cast<float>(std::abs(turn) / static_cast<double>(RenderData::c_GIHistorySunJumpRadians));
-			return std::max({ sunTurn, colorChange(before.SunColor, after.SunColor), colorChange(before.Ambient, after.Ambient), brightened, rotated });
+			return std::max({ sunTurn, skyTurn, colorChange(before.SunColor, after.SunColor), colorChange(before.Ambient, after.Ambient), brightened, rotated });
 		}
 
 		bool LightJumped(const LightInputs& before, const LightInputs& after)
@@ -415,6 +433,42 @@ namespace Strata
 			constexpr float c_Shortest = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
 			constexpr float c_Longest = static_cast<float>(RenderData::c_GIHistoryFrames);
 			return change > 0.0f ? std::clamp(RenderData::c_GIHistoryLampFrames / change, c_Shortest, c_Longest) : c_Longest;
+		}
+
+		void LampFlicker::Add(const glm::vec3& color)
+		{
+			if (Known && Flickers)
+			{
+				const glm::vec3 range = PreviousMaximum - PreviousMinimum;
+				const float least = RenderData::c_GIHistoryLightJump * std::max({ PreviousMaximum.x, PreviousMaximum.y, PreviousMaximum.z });
+				const glm::vec3 margin = glm::max(range, glm::vec3(least)) * (1.0f - RenderData::c_GILampWindowOverlap);
+				if (glm::any(glm::lessThan(color, PreviousMinimum - margin)) || glm::any(glm::greaterThan(color, PreviousMaximum + margin)))
+					*this = {};
+			}
+			Minimum = Frames == 0 ? color : glm::min(Minimum, color);
+			Maximum = Frames == 0 ? color : glm::max(Maximum, color);
+			if (++Frames < RenderData::c_GILampWindowFrames)
+				return;
+			if (HasPrevious)
+			{
+				// A channel whose light is as good as constant has no range to compare.
+				const glm::vec3 lowest = glm::min(Minimum, PreviousMinimum);
+				const glm::vec3 highest = glm::max(Maximum, PreviousMaximum);
+				const float largest = std::max({ highest.x, highest.y, highest.z });
+				const glm::vec3 both = highest - lowest;
+				const glm::vec3 common = glm::min(Maximum, PreviousMaximum) - glm::max(Minimum, PreviousMinimum);
+				Flickers = true;
+				for (int channel = 0; channel < 3; channel++)
+				{
+					if (both[channel] > RenderData::c_GIHistoryLightJump * largest && common[channel] < RenderData::c_GILampWindowOverlap * both[channel])
+						Flickers = false;
+				}
+				Known = true;
+			}
+			PreviousMinimum = Minimum;
+			PreviousMaximum = Maximum;
+			HasPrevious = true;
+			Frames = 0;
 		}
 
 		glm::i64vec3 GetFieldProbeIndex(const GlobalIlluminationLayout& layout, const glm::dvec3& fieldMinimum)
@@ -632,13 +686,28 @@ namespace Strata
 			return static_cast<uint32_t>(std::max(frames, 1.0)) + RenderData::c_GISettleMarginFrames;
 		}
 
-		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart)
+		float GetHistoryCycleFrame(uint32_t stillFrames, uint32_t cycleStart, uint32_t turns)
 		{
 			if (stillFrames < cycleStart)
 				return -1.0f;
 			const uint32_t frame = stillFrames - cycleStart;
-			constexpr uint32_t c_Turns = RenderData::c_GIHistoryTurns;
-			return static_cast<float>(frame < c_Turns ? frame : c_Turns + frame % c_Turns);
+			return static_cast<float>(frame < turns ? frame : turns + frame % turns);
+		}
+
+		uint32_t GetRayBoost(float longest)
+		{
+			return longest < RenderData::c_GIRayBoostFrames ? RenderData::c_GIRayBoost : 1u;
+		}
+
+		uint32_t GetSubRays(uint32_t subRays, uint32_t cascade, uint32_t boost)
+		{
+			if (boost <= 1)
+				return subRays;
+			if (cascade == 0)
+				return boost * subRays;
+			if (cascade == 1)
+				return (boost * subRays) | RenderData::c_GISubRaysHalved; // At twice as many an axis: twice the rays
+			return subRays > 1 ? subRays | RenderData::c_GISubRaysHalved : subRays;
 		}
 
 	}

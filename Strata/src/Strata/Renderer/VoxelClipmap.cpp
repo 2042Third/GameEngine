@@ -92,6 +92,7 @@ namespace Strata
 		Rebuilt = false;
 		Cut = false;
 		MaterialsChanged = false;
+		SceneChanged = false;
 	}
 
 	VoxelClipmap::VoxelClipmap(GlobalIlluminationLayout layout)
@@ -144,6 +145,8 @@ namespace Strata
 					m_FadeValid[level] = m_Levels[level].State.Valid;
 			}
 		}
+
+		outFrame.SceneChanged = std::any_of(m_Levels.begin(), m_Levels.end(), [](const Level& level) { return !level.Queues[static_cast<size_t>(RegionKind::Change)].empty(); });
 
 		// The frame's regions: changes first (a moved object never waits behind slabs), then slabs, then whole windows, each
 		// level 0 first, while their triangles fit the budget; at least one region.

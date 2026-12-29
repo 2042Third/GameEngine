@@ -256,7 +256,7 @@ editor started with `--no-gpu` (use `--headless`):
   dark ones their albedo dimmed; two-sided voxels in the error color: walls thinner than two voxels, which get no bounce),
   `"gi"` the bounce light on white surfaces, `"open"` the share of the sky each surface sees (0 sealed, 1 open ground) and
   `"probes"` the light probes (dead ones, inside solids, red). `viewport.capture` waits for the voxels to settle and adds
-  `debugView.globalIllumination: {ran, pending, settled, voxelLevels: [{voxelSize, dimensions, valid}], probeSpacing,
+  `debugView.globalIllumination: {ran, pending, settled, rays, rayBoost, voxelLevels: [{voxelSize, dimensions, valid}], probeSpacing,
   probeGrid, cascades, directions, liveProbes, deadProbes, memoryMiB, ...}`; `"gi"` and `"open"` also report
   `debugView.lighting` (EV100; `open`'s `value.median`); `globalIlluminationSettled` is in every capture's result.
 - **Sun and sky presets:** `lighting.applySkyPreset {"preset": "Clear" | "Hazy" | "Overcast" | "GoldenHour", sky?, light?,

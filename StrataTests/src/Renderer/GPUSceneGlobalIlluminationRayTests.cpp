@@ -1,12 +1,14 @@
 #include "Renderer/CharacterSceneTestUtils.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/GPUTestUtils.h"
+#include "Renderer/PathTracingTestUtils.h"
 #include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TriangleTracer.h"
 #include "TestHelpers.h"
 #include "Strata/Asset/BuiltinAssets.h"
 #include "Strata/Core/Log.h"
+#include "Strata/Math/Math.h"
 #include "Strata/Renderer/DeferredReleaseQueue.h"
 #include "Strata/Renderer/GlobalIlluminationLayout.h"
 #include "Strata/Renderer/Renderer.h"
@@ -20,6 +22,8 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
 #include <cmath>
@@ -370,8 +374,8 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		}
 		const float arrived = ReadMean(renderer, camera, c_PreExposure, points);
 		(void)RenderUntilSettled(renderer, scene.Contents, camera, options, RenderData::c_GIMaxSettleFrames);
-		// What the open ground reads without the limb (64 nits, 0.7% of the sunlit ground's own light, which the probes' harmonics
-		// turn upward) is not the limb's.
+		// What the open ground reads without the limb (77 nits, 0.8% of the sunlit ground's own light, which the probes' harmonics
+		// turn upward) is not the limb's. The limb hides a little of it, green and red alike, so its own green measures too low.
 		const glm::vec3 aloneColor = ReadMeanColor(renderer, camera, c_PreExposure, points);
 		const float alone = Luminance(aloneColor);
 		const float limbLight = lit - alone;
@@ -654,12 +658,101 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 				return largest;
 			};
 			const float still = measure(false);
+			const std::vector<float> stillBlocks = ReadBlocks(renderer);
 			const float flickering = measure(true);
 			MESSAGE("the largest second difference of a block: " << 100.0f * still << "% with the lamp still, " << 100.0f * flickering << "% flickering");
-			CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled); // Its light changes from frame to frame
+			CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled); // Whether it flickers or fades shows in two windows
 			CHECK(flickering <= 0.004f);
+			// It never stands still, but it goes nowhere: the light settles beside it, so a capture does not wait for its limit.
+			uint32_t waited = 0;
+			while (!renderer.GetStats().GlobalIlluminationSettled && waited < RenderData::c_GIMaxSettleFrames + 2 * RenderData::c_GILampWindowFrames)
+			{
+				SetIntensity(scene, lamp, c_Candela * flicker(c_Frames + waited));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				waited++;
+			}
+			MESSAGE("the light settles beside the flickering lamp after " << c_Frames + waited << " frames");
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
+			// It stays so, and what is drawn is the still lamp's light but for what the lamp's shorter histories keep of the turns (3.4%).
+			float furthest = 0.0f;
+			for (uint32_t frame = 0; frame < c_Frames; frame++)
+			{
+				SetIntensity(scene, lamp, c_Candela * flicker(c_Frames + waited + frame));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				CHECK(renderer.GetStats().GlobalIlluminationSettled);
+				const std::vector<float> blocks = ReadBlocks(renderer);
+				for (size_t block = 0; block < blocks.size(); block++)
+				{
+					if (stillBlocks[block] > 0.0f)
+						furthest = std::max(furthest, std::abs(blocks[block] / stillBlocks[block] - 1.0f));
+				}
+			}
+			MESSAGE("a block lies at most " << 100.0f * furthest << "% off the still lamp's light");
+			CHECK(furthest <= 0.05f);
 			// Still again it settles.
 			(void)RenderUntilSettled(renderer, scene, camera, options, 2 * RenderData::c_GIMaxSettleFrames);
+			// A flame that holds each brightness for ten frames is a flame all the same: it stood still between its steps, was forgotten
+			// at each and followed closely, and the room shimmered.
+			constexpr uint32_t c_Held = 10;
+			std::vector<std::vector<float>> frames;
+			float largest = 0.0f;
+			std::string seconds;
+			for (uint32_t frame = 0; frame < 4 * RenderData::c_GILampWindowFrames; frame++)
+			{
+				if (frame % c_Held == 0)
+					SetIntensity(scene, lamp, c_Candela * flicker(frame));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				if (frame < 2 * RenderData::c_GILampWindowFrames)
+					continue;
+				frames.push_back(ReadBlocks(renderer));
+				if (frames.size() < 3)
+					continue;
+				const std::vector<float>& before = frames[frames.size() - 3];
+				const std::vector<float>& between = frames[frames.size() - 2];
+				float second = 0.0f;
+				for (size_t block = 0; block < between.size(); block++)
+				{
+					if (between[block] > 0.0f)
+						second = std::max(second, std::abs(before[block] - 2.0f * between[block] + frames.back()[block]) / between[block]);
+				}
+				largest = std::max(largest, second);
+				seconds += fmt::format(" {:.2f}", 100.0f * second);
+			}
+			MESSAGE("flickering in steps of " << c_Held << " frames: the largest second difference of a block " << 100.0f * largest << "%; frame by frame (%):" << seconds);
+			CHECK(largest <= 0.004f);
+			// A lamp that fades beside the flame is not settled light until it stands, and once it flickers where the fade ended the
+			// light settles as after any change.
+			Entity other = AddPointLight(scene, glm::vec3(-8.5f, 2.0f, -2.0f), glm::vec3(1.0f), c_Candela, 10.0f);
+			uint32_t frame = 0;
+			const auto render = [&](float brightness)
+			{
+				SetIntensity(scene, lamp, c_Candela * flicker(frame));
+				SetIntensity(scene, other, c_Candela * brightness);
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				frame++;
+			};
+			while (!renderer.GetStats().GlobalIlluminationSettled || frame == 0)
+			{
+				REQUIRE(frame < 2 * RenderData::c_GIMaxSettleFrames + 4 * RenderData::c_GILampWindowFrames);
+				render(flicker(frame + 7));
+			}
+			constexpr uint32_t c_Fade = 3 * RenderData::c_GILampWindowFrames;
+			for (uint32_t step = 1; step <= c_Fade; step++)
+			{
+				CAPTURE(step);
+				render(1.0f - 0.8f * static_cast<float>(step) / static_cast<float>(c_Fade));
+				if (step > RenderData::c_GILampWindowFrames) // What it does shows within a window
+					CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled);
+			}
+			uint32_t after = 0;
+			while (!renderer.GetStats().GlobalIlluminationSettled && after < 2 * RenderData::c_GIMaxSettleFrames + 4 * RenderData::c_GILampWindowFrames)
+			{
+				render(0.2f * flicker(after));
+				after++;
+			}
+			MESSAGE("two flames, one of which faded first: settled " << after << " frames after the fade");
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
+			CHECK(after >= RenderData::c_GIHistoryRaySettleFrames);
 		}
 		{
 			// Alone in a closed room, fading out by a hundredth of its light a frame.
@@ -682,10 +775,26 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 				const float share = 1.0f - 0.01f * static_cast<float>(frame);
 				SetIntensity(scene, lamp, share * c_Candela);
 				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				CHECK_FALSE(renderer.GetStats().GlobalIlluminationSettled);
 				furthest = std::max(furthest, std::abs(ReadMean(renderer, camera, c_PreExposure, wall) / lit - share));
 			}
 			MESSAGE("a lamp that fades out by a hundredth a frame: its bounces lie at most " << 100.0f * furthest << "% of the light behind");
 			CHECK(furthest <= 0.09f);
+			// Bright and still again, then a flame about half as bright: known to flicker, its room settles at half the light.
+			SetIntensity(scene, lamp, c_Candela);
+			(void)RenderUntilSettled(renderer, scene, camera, options, 2 * RenderData::c_GIMaxSettleFrames);
+			uint32_t frames = 0;
+			do
+			{
+				SetIntensity(scene, lamp, 0.5f * c_Candela * flicker(frames));
+				REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				frames++;
+			}
+			while (!renderer.GetStats().GlobalIlluminationSettled && frames < RenderData::c_GIMaxSettleFrames + 4 * RenderData::c_GILampWindowFrames);
+			CHECK(renderer.GetStats().GlobalIlluminationSettled);
+			const float half = ReadMean(renderer, camera, c_PreExposure, wall) / lit;
+			MESSAGE("a flame about half as bright as the lamp was: its bounces settle after " << frames << " frames at " << 100.0f * half << "% of the light");
+			CHECK(half == doctest::Approx(0.5f).epsilon(0.05));
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -927,6 +1036,306 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		MESSAGE("the floor beside the sun's patch: " << values[0] << " nits at Low, " << values[1] << " at LowTraced, " << expected << " by the triangle tracer");
 		CHECK(values[1] >= values[0]);
 		CHECK(values[1] == doctest::Approx(expected).epsilon(0.2));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A window's shutter that goes or comes back is followed at once")
+	{
+		// A plaster room whose only light is the sun through its window. The shutter over the window is no mover: it is destroyed, and put
+		// back, in a room that rested long before. The rays meet the change in its first frame, and c_Frames after it every block lies
+		// near the light of a renderer that settled there: by its difference over the settled light with the window open. With the sun
+		// still, and on its course (a day of 24 minutes, 0.004 degrees a frame).
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_PreExposure = 1.0f / 1024.0f;
+		constexpr uint32_t c_Frames = 20;
+		for (const float sunDegrees : { 0.0f, 0.004f })
+		{
+			CAPTURE(sunDegrees);
+			SceneTestAssets assets;
+			Scene scene;
+			AddNeutralPostProcess(scene);
+			SetGlobalIllumination(scene, true);
+			const AssetHandle plaster = AddDiffuse(assets, glm::vec3(0.58f));
+			AddSlab(scene, plaster, { -2.4f, -0.4f, -3.4f }, { 2.4f, 0.0f, 3.4f });
+			AddSlab(scene, plaster, { -2.4f, 2.6f, -3.4f }, { 2.4f, 3.0f, 3.4f });
+			AddSlab(scene, plaster, { -2.4f, 0.0f, -3.4f }, { -2.0f, 2.6f, 3.4f });
+			AddSlab(scene, plaster, { -2.0f, 0.0f, -3.4f }, { 2.0f, 2.6f, -3.0f });
+			AddSlab(scene, plaster, { -2.0f, 0.0f, 3.0f }, { 2.0f, 2.6f, 3.4f });
+			AddSlab(scene, plaster, { 2.0f, 0.0f, -3.4f }, { 2.4f, 2.6f, -1.0f }); // The east wall about the window
+			AddSlab(scene, plaster, { 2.0f, 0.0f, 0.6f }, { 2.4f, 2.6f, 3.4f });
+			AddSlab(scene, plaster, { 2.0f, 0.0f, -1.0f }, { 2.4f, 0.8f, 0.6f });
+			AddSlab(scene, plaster, { 2.0f, 2.2f, -1.0f }, { 2.4f, 2.6f, 0.6f });
+			const auto addShutter = [&] { return AddSlab(scene, plaster, { 2.0f, 0.8f, -1.0f }, { 2.4f, 2.2f, 0.6f }); };
+			Entity shutter = addShutter();
+			Entity sun = AddSun(scene, glm::normalize(glm::vec3(-1.0f, -0.8f, -0.2f)), 100000.0f);
+			const glm::quat start = sun.GetComponent<TransformComponent>().Rotation;
+			const SceneCamera camera = MeasureCamera(glm::vec3(1.7f, 1.4f, 2.4f), glm::vec3(-2.0f, 1.25f, -1.5f), 75.0f, c_ImageSize);
+			const SceneRenderOptions options = FieldOptions(c_PreExposure);
+			const auto settle = [&]
+			{
+				SceneRenderer settled(RaySpecification(GlobalIlluminationLevel::HighTraced));
+				settled.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+				(void)RenderUntilSettled(settled, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+				return ReadBlocks(settled);
+			};
+			SceneRenderer renderer(RaySpecification(GlobalIlluminationLevel::HighTraced));
+			renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+			(void)RenderUntilSettled(renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+			uint32_t frames = 0;
+			const auto render = [&](uint32_t count)
+			{
+				for (uint32_t frame = 0; frame < count; frame++)
+				{
+					if (sunDegrees > 0.0f)
+					{
+						sun.GetComponent<TransformComponent>().Rotation = glm::angleAxis(glm::radians(sunDegrees * static_cast<float>(++frames)), glm::vec3(0.0f, 1.0f, 0.0f)) * start;
+						sun.MarkModified<TransformComponent>();
+					}
+					REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+				}
+				return ReadBlocks(renderer);
+			};
+			(void)render(200);
+			scene.DestroyEntity(shutter);
+			const std::vector<float> opened = render(c_Frames);
+			const std::vector<float> open = settle();
+			(void)render(200);
+			shutter = addShutter();
+			const std::vector<float> closed = render(c_Frames);
+			REQUIRE(opened.size() == open.size());
+			float mean = 0.0f;
+			float left = 0.0f;
+			float whole = 0.0f;
+			for (size_t block = 0; block < open.size(); block++)
+			{
+				mean += std::abs(opened[block] - open[block]);
+				left += closed[block];
+				whole += open[block];
+			}
+			MESSAGE("a sun of " << sunDegrees << " degrees a frame: " << c_Frames << " frames after the shutter went the blocks lie " << 100.0f * mean / whole
+				<< "% of the light off the settled ones; as long after it came back " << 100.0f * left / whole << "% of the light is left");
+			CHECK(mean / whole <= 0.1f);
+			CHECK(left / whole <= 0.02f);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A thin partition's probes keep to their side")
+	{
+		// Two rooms with a lamp in one, parted by a panel of 4 cm or by a double-sided plane that has no thickness at all. Wherever the
+		// partition stands between the probes (on them, just before them, just behind), a probe whose rays start on its lit side is not
+		// read on the dark one: next to none of the lit room's light is there.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_PreExposure = 1.0f / 256.0f;
+		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::LowTraced })
+		{
+			const std::string name(RendererQuality::GlobalIlluminationLevelToString(level));
+			CAPTURE(name);
+			for (const bool panel : { true, false })
+			{
+				CAPTURE(panel);
+				for (const float place : { 0.0f, 0.03f, -0.03f, 0.12f, -0.12f, 0.25f })
+				{
+					CAPTURE(place);
+					SceneTestAssets assets;
+					Scene scene;
+					AddNeutralPostProcess(scene);
+					SetGlobalIllumination(scene, true);
+					const AssetHandle gray = AddDiffuse(assets, glm::vec3(0.5f));
+					AddRoom(scene, gray, glm::vec3(-3.0f, 0.0f, -2.0f), glm::vec3(3.0f, 3.0f, 2.0f));
+					if (panel)
+						AddSlab(scene, gray, glm::vec3(place - 0.02f, 0.0f, -2.0f), glm::vec3(place + 0.02f, 3.0f, 2.0f));
+					else
+					{
+						MaterialProperties properties;
+						properties.BaseColor = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+						properties.Roughness = 1.0f;
+						properties.DoubleSided = true;
+						Entity plane = AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(properties), glm::vec3(place, 1.5f, 0.0f), "Partition");
+						TransformComponent& transform = plane.GetComponent<TransformComponent>();
+						transform.Rotation = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+						transform.Scale = glm::vec3(8.0f);
+						plane.MarkModified<TransformComponent>();
+					}
+					Entity lamp = AddPointLight(scene, glm::vec3(1.8f, 1.5f, 0.0f), glm::vec3(1.0f), 1000.0f, 10.0f);
+					scene.GetRegistry().patch<PointLightComponent>(lamp.GetHandle(), [](PointLightComponent& light) { light.CastShadows = true; });
+					const auto measure = [&](float side)
+					{
+						const SceneCamera camera = MeasureCamera(glm::vec3(side * 2.8f, 1.5f, 1.2f), glm::vec3(0.0f, 1.2f, -0.6f), 75.0f, c_ImageSize);
+						const SceneRenderOptions options = FieldOptions(c_PreExposure);
+						SceneRenderer renderer(RaySpecification(level));
+						renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+						(void)RenderUntilSettled(renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+						const std::vector<float> blocks = ReadBlocks(renderer);
+						float sum = 0.0f;
+						for (const float block : blocks)
+							sum += block;
+						return glm::vec2(sum / static_cast<float>(blocks.size()), *std::max_element(blocks.begin(), blocks.end()));
+					};
+					const glm::vec2 lit = measure(1.0f);
+					const glm::vec2 dark = measure(-1.0f);
+					MESSAGE(name << ", " << std::string(panel ? "a panel" : "a plane") << " at " << place << " m: the dark room holds " << 100.0f * dark.x / lit.x
+						<< "% of the lit one's light, its brightest block " << 100.0f * dark.y / lit.x << "%");
+					CHECK(dark.x <= 0.01f * lit.x);
+				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The atmosphere's sky moves on with its sun and starts no history again")
+	{
+		// The sun room under the atmosphere, the sun turning by 0.01 degrees a frame. Every half degree the sky is computed anew: the
+		// same sky a little later, neither a jump of the light, which the whole room shows, nor a reason for more rays.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_Degrees = 0.01f;
+		constexpr uint32_t c_Frames = 160;
+		SceneTestAssets assets;
+		Scene scene;
+		SunRoomOptions room;
+		room.SunDirection = SunRoomDirection(-40.0f, 30.0f);
+		BuildSunRoom(scene, assets, room);
+		SetGlobalIllumination(scene, true);
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().Source = SkyLightSource::Atmosphere;
+		const SceneCamera camera = MeasureCamera(glm::vec3(-9.0f, 1.5f, -4.5f), glm::vec3(-10.0f, 1.2f, 1.1f), 70.0f, c_ImageSize);
+		const SceneRenderOptions options = FieldOptions(1.0f / 1024.0f);
+		SceneRenderer renderer(RaySpecification(GlobalIlluminationLevel::HighTraced));
+		renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+		CHECK(renderer.GetStats().GIRayBoost == 0);
+		REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+		CHECK(renderer.GetStats().GIRayBoost == RenderData::c_GIRayBoost); // The first light: no history yet
+		(void)RenderUntilSettled(renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+		CHECK(renderer.GetStats().GIRayBoost == 1);
+		std::vector<float> previous = ReadBlocks(renderer);
+		const nvrhi::ITexture* environment = renderer.GetEnvironmentCube();
+		uint32_t refreshes = 0;
+		float largest = 0.0f;
+		for (uint32_t frame = 1; frame <= c_Frames; frame++)
+		{
+			CAPTURE(frame);
+			for (auto [entity, light, transform] : scene.GetRegistry().view<DirectionalLightComponent, TransformComponent>().each())
+			{
+				transform.Rotation = Math::LookRotation(SunRoomDirection(-40.0f, 30.0f + c_Degrees * static_cast<float>(frame)));
+				Entity(entity, &scene).MarkModified<TransformComponent>();
+			}
+			REQUIRE(RenderGIFrame(renderer, scene, camera, options));
+			CHECK(renderer.GetStats().GIRayBoost == 1);
+			refreshes += renderer.GetEnvironmentCube() != environment ? 1u : 0u;
+			environment = renderer.GetEnvironmentCube();
+			const std::vector<float> blocks = ReadBlocks(renderer);
+			for (size_t block = 0; block < blocks.size(); block++)
+			{
+				if (previous[block] > 0.0f)
+					largest = std::max(largest, std::abs(blocks[block] / previous[block] - 1.0f));
+			}
+			previous = blocks;
+		}
+		MESSAGE(refreshes << " skies in " << c_Frames << " frames; the largest step of a block " << 100.0f * largest << "%");
+		CHECK(refreshes >= 2);
+		CHECK(largest <= 0.01f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A smooth wall beside a sunlit doorway has no squares of light")
+	{
+		// A plaster hut, 4 x 6 m and 2.6 m high inside, whose doorway and window let the sun onto its floor: its walls take their light from
+		// two small bright patches, and a probe hands its rays on to parents some meters aside, which see a patch elsewhere or not at
+		// all: squares of light of the parents' spacing lay on the wall. Measured are blocks of 16 x 16 pixels of the west wall, how far
+		// the field's ratio to the path-traced picture steps from a block to the next one and how far it lies from it, in stops:
+		// 0.0275 and 0.077 at High, 0.0257 and 0.067 at Ultra. With the rays' intervals ending at 1, 4 and 16 m (c_RayIntervalEnds)
+		// they were 0.0353 and 0.145, 0.0282 and 0.123.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_PreExposure = 1.0f / 1024.0f;
+		constexpr float c_Albedo = 0.58f;
+		constexpr uint32_t c_Block = 16;
+		SceneTestAssets assets;
+		Scene scene;
+		AddNeutralPostProcess(scene);
+		SetGlobalIllumination(scene, true);
+		const AssetHandle plaster = AddDiffuse(assets, glm::vec3(c_Albedo));
+		AddSlab(scene, AddDiffuse(assets, glm::vec3(0.35f)), { -30.0f, -0.4f, -30.0f }, { 30.0f, 0.0f, 30.0f });
+		AddSlab(scene, plaster, { -2.4f, 0.0f, -3.4f }, { -2.0f, 2.6f, 3.4f });  // West wall
+		AddSlab(scene, plaster, { -2.0f, 0.0f, -3.4f }, { 2.0f, 2.6f, -3.0f });  // North wall
+		AddSlab(scene, plaster, { -2.0f, 0.0f, 3.0f }, { -0.6f, 2.6f, 3.4f });   // South wall, west of the doorway
+		AddSlab(scene, plaster, { 0.4f, 0.0f, 3.0f }, { 2.0f, 2.6f, 3.4f });     // East of it
+		AddSlab(scene, plaster, { -0.6f, 2.1f, 3.0f }, { 0.4f, 2.6f, 3.4f });    // Over it
+		AddSlab(scene, plaster, { 2.0f, 0.0f, -3.4f }, { 2.4f, 2.6f, -1.5f });   // East wall, north of the window
+		AddSlab(scene, plaster, { 2.0f, 0.0f, -0.7f }, { 2.4f, 2.6f, 3.4f });    // South of it
+		AddSlab(scene, plaster, { 2.0f, 0.0f, -1.5f }, { 2.4f, 1.0f, -0.7f });   // Below it
+		AddSlab(scene, plaster, { 2.0f, 1.8f, -1.5f }, { 2.4f, 2.6f, -0.7f });   // Above it
+		AddSlab(scene, plaster, { -2.4f, 2.6f, -3.4f }, { 2.4f, 3.0f, 3.4f });   // Roof
+		AddSun(scene, glm::normalize(glm::vec3(-0.45f, -1.0f, -0.75f)), 100000.0f);
+		AddAuditSky(scene);
+		const SceneCamera camera = MeasureCamera(glm::vec3(1.7f, 1.4f, 0.4f), glm::vec3(-2.0f, 1.25f, 0.2f), 75.0f, c_ImageSize);
+
+		SceneRenderer tracer(ExactSpecification());
+		tracer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+		const std::vector<glm::vec3> reference = TracePicture(gpu, tracer, scene, camera, PathOptions(1024));
+		for (GlobalIlluminationLevel level : { GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::UltraTraced })
+		{
+			CAPTURE(RendererQuality::GlobalIlluminationLevelToString(level));
+			SceneRenderer renderer(RaySpecification(level));
+			renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+			const MeasuredView view = RenderMeasuredView(renderer, scene, camera, FieldOptions(c_PreExposure), RenderData::c_GIMaxSettleFrames + 4);
+			const glm::uvec2 blocks = c_ImageSize / c_Block;
+			std::vector<std::optional<float>> ratios(static_cast<size_t>(blocks.x) * blocks.y);
+			for (uint32_t index = 0; index < blocks.x * blocks.y; index++)
+			{
+				float field = 0.0f;
+				float traced = 0.0f;
+				bool onWall = true;
+				for (uint32_t pixel = 0; pixel < c_Block * c_Block && onWall; pixel++)
+				{
+					const uint32_t x = index % blocks.x * c_Block + pixel % c_Block;
+					const uint32_t y = index / blocks.x * c_Block + pixel / c_Block;
+					const std::optional<glm::vec3>& position = view.Positions[static_cast<size_t>(y) * c_ImageSize.x + x];
+					// A quarter of a meter short of the corners, whose shade is no square.
+					onWall = position && std::abs(position->x + 2.0f) < 0.01f && position->y > 0.25f && position->y < 2.35f && std::abs(position->z) < 2.75f;
+					field += Luminance(glm::vec3(ReadHalfTexel(view.Image, x, y))) / c_PreExposure;
+					traced += Luminance(reference[static_cast<size_t>(y) * c_ImageSize.x + x]) / c_Albedo;
+				}
+				if (onWall)
+					ratios[index] = std::log2(std::max(field, 1e-3f) / traced);
+			}
+			float steps = 0.0f;
+			float largest = 0.0f;
+			float distances = 0.0f;
+			uint32_t stepCount = 0;
+			uint32_t count = 0;
+			for (uint32_t index = 0; index < ratios.size(); index++)
+			{
+				if (!ratios[index])
+					continue;
+				count++;
+				distances += std::abs(*ratios[index]);
+				for (const uint32_t next : { index % blocks.x + 1 < blocks.x ? index + 1 : index, index + blocks.x < ratios.size() ? index + blocks.x : index })
+				{
+					if (next == index || !ratios[next])
+						continue;
+					const float step = std::abs(*ratios[next] - *ratios[index]);
+					steps += step;
+					largest = std::max(largest, step);
+					stepCount++;
+				}
+			}
+			REQUIRE(count > 150);
+			MESSAGE(std::string(RendererQuality::GlobalIlluminationLevelToString(level)) << ": " << count << " blocks, the mean step between two " << steps / static_cast<float>(stepCount)
+				<< " stops, the largest " << largest << "; " << distances / static_cast<float>(count) << " stops off the path tracer's light");
+			CHECK(steps / static_cast<float>(stepCount) <= (level == GlobalIlluminationLevel::HighTraced ? 0.031f : 0.027f));
+			CHECK(distances / static_cast<float>(count) <= (level == GlobalIlluminationLevel::HighTraced ? 0.09f : 0.078f));
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

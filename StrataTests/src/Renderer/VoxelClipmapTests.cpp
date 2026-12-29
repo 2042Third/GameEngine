@@ -408,9 +408,13 @@ TEST_SUITE("Renderer.VoxelClipmap")
 		}
 		CHECK_FALSE(fixture.GetItems(cube).empty());
 
-		// A removed one queues its old bounds.
+		// A removed one queues its old bounds, and the frame says that the scene changed: the light there is another at once.
+		CHECK(fixture.Frame.SceneChanged);
+		fixture.Build();
+		CHECK_FALSE(fixture.Frame.SceneChanged);
 		fixture.SceneData.DestroyEntity(cube);
 		fixture.Build();
+		CHECK(fixture.Frame.SceneChanged);
 		for (uint32_t level = 0; level < 4; level++)
 			CHECK(fixture.RegionsCover(level, { fixture.GetChangeBox(after, level) }));
 		CHECK(fixture.Frame.Items.empty());

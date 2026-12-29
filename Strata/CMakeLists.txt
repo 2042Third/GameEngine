@@ -158,6 +158,7 @@ strata_add_shaders(Strata_Renderer
 		GI/VoxelDownsample.comp
 
 		GI/ProbeValidity.comp
+		GI/ProbeOriginRays.comp
 		GI/ProbeWeights.comp
 		GI/CascadeMarch.comp
 		GI/CascadeRays.comp
@@ -356,6 +357,7 @@ strata_add_shaders(Strata_Renderer
 		GI/ProbeWeightsNearRays.comp
 		GI/CascadeRays.comp
 		GI/CascadeRaysNear.comp
+		GI/ProbeOriginRays.comp
 		GI/FieldReduceRays.comp
 		GI/FieldReduceNearRays.comp
 		# Particles are simulated on the GPU once for every view and grouping of steps into frames, and tests hold them to

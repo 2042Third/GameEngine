@@ -402,6 +402,8 @@ namespace Strata
 			}
 			// Cascade 0's marched rays go straight into the field (FieldReduce.comp): no atlas.
 			const uint32_t a = cascade.DirectionsPerAxis;
+			if (k == 0 && layout.Rays)
+				textures.Origins = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "Origins");
 			if (k > 0 || layout.Rays)
 				textures.Atlas = createTexture(nvrhi::Format::RGBA16_FLOAT, glm::uvec3(cascade.Grid.x * a, cascade.Grid.y * a, cascade.Grid.z), name + "Atlas" + index);
 			gi->Cascades.push_back(textures);
@@ -665,6 +667,7 @@ namespace Strata
 		for (GlobalIlluminationResources::Cascade& cascade : gi.Cascades)
 		{
 			release(cascade.Validity);
+			release(cascade.Origins);
 			release(cascade.WeightsA);
 			release(cascade.WeightsB);
 			release(cascade.Atlas);
@@ -681,6 +684,7 @@ namespace Strata
 		for (GlobalIlluminationResources::Cascade& cascade : gi.Near.Cascades)
 		{
 			release(cascade.Validity);
+			release(cascade.Origins);
 			release(cascade.WeightsA);
 			release(cascade.WeightsB);
 			release(cascade.Atlas);
@@ -760,7 +764,7 @@ namespace Strata
 	{
 		RenderData::GlobalIlluminationConstants& constants = Constants;
 		Turn = turn;
-		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn);
+		const glm::mat3 rotation = GlobalIllumination::GetFrameRotation(turn, RenderData::GetGIHistoryTurns(PlannedRays));
 		for (uint32_t row = 0; row < 3; row++)
 			constants.Rotation[row] = glm::vec4(rotation[0][row], rotation[1][row], rotation[2][row], 0.0f);
 		const uint32_t directionsPerAxis = Layout.Cascades.front().DirectionsPerAxis;
@@ -1031,6 +1035,8 @@ namespace Strata
 	{
 		GlobalIlluminationResources& gi = *m_GI;
 		gi.RaysChanged = false;
+		gi.LampsRecolored = false;
+		gi.LampsFlicker = false;
 		if (!gi.PlannedRays)
 		{
 			gi.Characters.clear();
@@ -1155,6 +1161,7 @@ namespace Strata
 			if (std::memcmp(&recolored, &now, sizeof(now)) != 0)
 			{
 				lamp->FollowFrames = RenderData::c_GIHistoryMoverRestFrames + 1;
+				lamp->Moved = true;
 				if (drawnBefore && drawn && before.Bounds != now.Bounds)
 				{
 					lamp->Left = reachBefore;
@@ -1171,6 +1178,7 @@ namespace Strata
 		// flame that flickers about its brightness leaves a room's probes the frames their rays need, a fade is followed closely, and
 		// once the light stands still the histories take in what is left of the change as if it had come at once.
 		const auto getLargest = [](const glm::vec3& color) { return glm::max(color.x, glm::max(color.y, color.z)); };
+		bool lampsUnsteady = false;
 		for (GlobalIlluminationResources::RayLamp& lamp : gi.Lamps)
 		{
 			const glm::vec3 color = getColor(gi.LampRecords[lamp.Record]);
@@ -1178,17 +1186,45 @@ namespace Strata
 			const float largest = std::max(getLargest(color), getLargest(lamp.Held));
 			const float change = largest > 0.0f ? getLargest(glm::abs(color - lamp.Held)) / largest : 0.0f;
 			const bool differs = change >= RenderData::c_GIHistoryLightJump;
-			const bool stands = lamp.Box.StillFrames++ >= RenderData::c_GIHistoryMoverRestFrames;
+			// A flame may hold each brightness for some frames: a lamp known to flicker, or followed twice already for its color alone, stands
+			// still only after a whole window, and any is remembered that long.
+			constexpr uint32_t c_FlameSteps = 2;
+			const bool flickered = lamp.Flicker.Known && lamp.Flicker.Flickers;
+			const uint32_t rest = lamp.Steps >= c_FlameSteps ? RenderData::c_GILampWindowFrames : RenderData::c_GIHistoryMoverRestFrames;
+			const uint32_t stillFrames = lamp.Box.StillFrames++;
+			const bool stands = stillFrames >= rest;
 			if (lamp.FollowFrames == 0 && differs && stands)
+			{
 				lamp.FollowFrames = RenderData::c_GIHistoryMoverRestFrames + 1;
-			else if (lamp.FollowFrames == 0 && stands)
+				lamp.Steps++;
+			}
+			else if (lamp.FollowFrames == 0 && stillFrames >= RenderData::c_GILampWindowFrames)
 				lamp.Done = true;
+			if (lamp.Moved)
+			{
+				lamp.Flicker = {};
+				lamp.Steps = 0;
+				lamp.Recolored = false;
+			}
+			else
+			{
+				lamp.Flicker.Add(color);
+				// The light settles anew when a lamp's color starts to change, and when it leaves the range it flickered in.
+				if ((differs && !lamp.Recolored && !flickered) || (flickered && !lamp.Flicker.Known))
+					gi.RaysChanged = true;
+				lamp.Recolored = differs || (lamp.Recolored && (!stands || lamp.FollowFrames > 0));
+			}
+			if (lamp.Flicker.Known && lamp.Flicker.Flickers)
+				lamp.Steps = c_FlameSteps; // Also once its brightness leaves the range it flickered in
+			lampsUnsteady = lampsUnsteady || (lamp.Recolored && !(lamp.Flicker.Known && lamp.Flicker.Flickers));
+			gi.LampsFlicker = gi.LampsFlicker || lamp.Recolored;
 			if (lamp.FollowFrames > 0)
 			{
 				gi.RaysChanged = gi.RaysChanged || changedNow || lamp.FollowFrames == RenderData::c_GIHistoryMoverRestFrames + 1;
 				lamp.HistoryFrames = static_cast<float>(RenderData::c_GIHistoryMoverFrames);
 				lamp.Held = color;
 				lamp.FollowFrames--;
+				lamp.Moved = lamp.Moved && lamp.FollowFrames > 0;
 				continue;
 			}
 			lamp.LeftHolds = false;
@@ -1196,11 +1232,14 @@ namespace Strata
 			// What it changes by less adds up, for Held stays.
 			if (differs)
 			{
-				gi.RaysChanged = gi.RaysChanged || changedNow;
+				gi.LampsRecolored = gi.LampsRecolored || changedNow;
+				// Known to fade: what it lights is not settled until it stands still, as after any other change.
+				gi.RaysChanged = gi.RaysChanged || (changedNow && lamp.Flicker.Known && !lamp.Flicker.Flickers);
 				lamp.HistoryFrames = GlobalIllumination::GetLampHistoryFrames(change);
 				lamp.Held += (color - lamp.Held) / lamp.HistoryFrames;
 			}
 		}
+		gi.LampsFlicker = gi.LampsFlicker && !lampsUnsteady;
 		std::erase_if(gi.Lamps, [](const GlobalIlluminationResources::RayLamp& lamp) { return lamp.Done; });
 	}
 
@@ -1217,8 +1256,16 @@ namespace Strata
 		inputs.Light.Ambient = frame.AmbientColor;
 		inputs.Light.Environment = frame.EnvironmentParams;
 		inputs.Light.EnvironmentCube = GetEnvironmentCube();
+		if (m_Environment && m_Environment->Atmosphere)
+		{
+			if (gi.LitAtmosphere != m_Environment->Atmosphere)
+				gi.LitAtmosphereNumber++;
+			gi.LitAtmosphere = m_Environment->Atmosphere;
+			inputs.Light.Atmosphere = gi.LitAtmosphereNumber;
+			inputs.Light.AtmosphereSun = m_Environment->AtmosphereSun;
+		}
 		inputs.FieldMinimum = gi.FieldMinimum;
-		// The field's history then takes c_GIHistorySettleFrames more to take in the settled light, and as many after it started
+		// The field's history then takes GetGIHistorySettleFrames more to take in the settled light, and as many after it started
 		// again or the light changed. The field's place is no change of the light for it: a scroll keeps each probe's history
 		// (those it brings in, at the field's faded edge, start again).
 		const VoxelFrame& work = gi.Frame;
@@ -1227,6 +1274,7 @@ namespace Strata
 		const bool lightChanged = !work.Batches.empty() || work.MaterialsChanged || work.MoversChanged || gi.RaysChanged || inputs != placed;
 		const bool inputsChanged = lightChanged || inputs != gi.SettleInputs;
 		const bool changed = gi.Constants.Bounce.x <= 0.0f || inputsChanged;
+		const bool recolored = gi.LampsRecolored;
 		// The light jumped (a light switched, a sun dragged or set, the sky changed): every probe holds this frame alone (its
 		// turn goes on: the frame's first bounce, as a still view of the new light sees it in that turn), then a frame more each
 		// frame up to c_GIHistoryJumpFrames while the bounces build up, as after the history started again (a cut, a pending
@@ -1256,20 +1304,31 @@ namespace Strata
 			gi.Constants.HistoryLimits.x = std::min(static_cast<float>(gi.ClimbFrames + 1), c_JumpFrames);
 		else if (lightChange * gi.Constants.HistoryLimits.x > c_JumpFrames)
 			gi.Constants.HistoryLimits.x = std::max(c_JumpFrames / lightChange, c_JumpFrames);
-		gi.StableFrames = changed ? 0 : gi.StableFrames + 1;
-		gi.StableInputFrames = lightChanged ? 0 : gi.StableInputFrames + 1;
+		// The traced probes' tests for light that changed, less strict where only the sun and the sky may change it.
+		const bool objectsChanged = work.SceneChanged || work.MaterialsChanged || work.MoversChanged || work.MoverFades > 0 || gi.RaysChanged || recolored;
+		gi.SteadyObjectFrames = objectsChanged ? 0 : gi.SteadyObjectFrames + 1;
+		if (gi.PlannedRays && gi.SteadyObjectFrames >= RenderData::c_GIHistorySteadyFrames)
+			gi.Constants.HistoryTuning[0] *= RenderData::c_GIHistorySteadyTests;
+		gi.StableFrames = changed || recolored ? 0 : gi.StableFrames + 1;
+		gi.StableInputFrames = lightChanged || recolored ? 0 : gi.StableInputFrames + 1;
+		gi.StableFramesBesideLamps = changed ? 0 : gi.StableFramesBesideLamps + 1;
+		gi.StableInputFramesBesideLamps = lightChanged ? 0 : gi.StableInputFramesBesideLamps + 1;
 		// Whole cycles of turns (GI/FieldReduce.comp): once the light's inputs have stood still for the bounces' climb and
-		// c_GIHistoryCycleDelayFrames more, cascade 0's probes average whole cycles of c_GIHistoryTurns frames, the frame's place in
-		// them in HistoryLimits.w (the first cycle's frames as they are, later ones c_GIHistoryTurns on modulo the cycle, which a
+		// GetGIHistoryCycleDelayFrames more, cascade 0's probes average whole cycles of GetGIHistoryTurns frames, the frame's place in
+		// them in HistoryLimits.w (the first cycle's frames as they are, later ones as many on modulo the cycle, which a
 		// float keeps exactly); -1 while the light is not still.
 		const uint32_t stillFrames = std::min(gi.ClimbFrames, gi.StableInputFrames);
-		const uint32_t cycleStart = std::max(settleFrames, 1u) + RenderData::c_GIHistoryCycleDelayFrames;
-		gi.Constants.HistoryLimits.w = GlobalIllumination::GetHistoryCycleFrame(stillFrames, cycleStart);
+		const uint32_t cycleStart = std::max(settleFrames, 1u) + RenderData::GetGIHistoryCycleDelayFrames(gi.PlannedRays);
+		gi.Constants.HistoryLimits.w = GlobalIllumination::GetHistoryCycleFrame(stillFrames, cycleStart, RenderData::GetGIHistoryTurns(gi.PlannedRays));
 		m_Stats.GISettleFrames = settleFrames;
 		// One bounce is a function of the frame's voxels (settled with them, whatever the field read before): only the history waits.
 		const bool bounces = gi.Constants.Bounce.x > 0.0f || GetBounceGain(m_Specification.GlobalIllumination, gi.Layout) > 0.0f;
-		const bool bouncesSettled = !bounces || gi.StableFrames >= settleFrames + RenderData::c_GIHistorySettleFrames;
-		const bool historySettled = gi.HistoryFrames >= RenderData::c_GIHistorySettleFrames && gi.StableInputFrames >= RenderData::c_GIHistorySettleFrames;
+		// Beside lamps that flicker and nothing else that changes the histories hold their mean, as good as it gets.
+		const uint32_t stableFrames = gi.LampsFlicker ? gi.StableFramesBesideLamps : gi.StableFrames;
+		const uint32_t stableInputFrames = gi.LampsFlicker ? gi.StableInputFramesBesideLamps : gi.StableInputFrames;
+		const uint32_t historyFrames = RenderData::GetGIHistorySettleFrames(gi.PlannedRays);
+		const bool bouncesSettled = !bounces || stableFrames >= settleFrames + historyFrames;
+		const bool historySettled = gi.HistoryFrames >= historyFrames && stableInputFrames >= historyFrames;
 		// Rays that wait for the scene's structures start the history again when they come, and what loads yet changes what they hit.
 		m_Stats.GlobalIlluminationWaitsForRays = gi.Layout.Rays && !m_RayTracingFailed && !gi.RaysFailed && (!gi.PlannedRays || gi.RaysWaited);
 		if (!bouncesSettled || !historySettled || m_Stats.GlobalIlluminationWaitsForRays)
@@ -1298,7 +1357,7 @@ namespace Strata
 			}
 			for (GlobalIlluminationResources::Cascade& cascade : gi.Cascades)
 			{
-				for (nvrhi::ITexture* texture : { cascade.Validity.Get(), cascade.WeightsA.Get(), cascade.WeightsB.Get(), cascade.Atlas.Get() })
+				for (nvrhi::ITexture* texture : { cascade.Validity.Get(), cascade.Origins.Get(), cascade.WeightsA.Get(), cascade.WeightsB.Get(), cascade.Atlas.Get() })
 				{
 					if (texture)
 						commandList->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
@@ -1317,7 +1376,7 @@ namespace Strata
 			GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
 			for (GlobalIlluminationResources::Cascade& cascade : nearTextures.Cascades)
 			{
-				for (nvrhi::ITexture* texture : { cascade.Validity.Get(), cascade.WeightsA.Get(), cascade.WeightsB.Get(), cascade.Atlas.Get() })
+				for (nvrhi::ITexture* texture : { cascade.Validity.Get(), cascade.Origins.Get(), cascade.WeightsA.Get(), cascade.WeightsB.Get(), cascade.Atlas.Get() })
 				{
 					if (texture)
 						commandList->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
@@ -1641,7 +1700,7 @@ namespace Strata
 				nvrhi::BindingSetItem::ConstantBuffer(7, gi.PreviousFieldBuffer),
 				nvrhi::BindingSetItem::Sampler(12, gi.RepeatSampler)
 			};
-			add3D(desc, 91, cascade.Validity);
+			add3D(desc, 91, cascade.Origins ? cascade.Origins : cascade.Validity);
 			add3D(desc, 92, parent ? cascade.WeightsA.Get() : nullptr);
 			add3D(desc, 93, parent ? cascade.WeightsB.Get() : nullptr);
 			add3D(desc, 94, parent ? parent->Atlas.Get() : nullptr);
@@ -1661,10 +1720,22 @@ namespace Strata
 				nvrhi::BindingSetItem::PushConstants(5, pushBytes),
 				nvrhi::BindingSetItem::ConstantBuffer(6, gi.ConstantBuffer)
 			};
-			add3D(desc, 91, cascade.Validity);
+			add3D(desc, 91, cascade.Origins ? cascade.Origins : cascade.Validity);
 			add3D(desc, 92, parent.Validity);
 			addUAV(desc, 0, cascade.WeightsA);
 			addUAV(desc, 1, cascade.WeightsB);
+			return desc;
+		};
+		// Where the finest cascade's rays start: its probes the voxels moved, placed again among the triangles.
+		const auto originSet = [&](const GlobalIlluminationResources::Cascade& cascade, uint32_t pushBytes)
+		{
+			nvrhi::BindingSetDesc desc;
+			desc.bindings = {
+				nvrhi::BindingSetItem::PushConstants(5, pushBytes),
+				nvrhi::BindingSetItem::ConstantBuffer(6, gi.ConstantBuffer)
+			};
+			add3D(desc, 91, cascade.Validity);
+			addUAV(desc, 0, cascade.Origins);
 			return desc;
 		};
 		// FieldReduce.comp over the traced rays: what it reads and writes with the march, but the voxels.
@@ -1676,8 +1747,9 @@ namespace Strata
 				nvrhi::BindingSetItem::PushConstants(2, pushBytes),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions)
 			};
-			add3D(desc, 57, cascade.Validity);
+			add3D(desc, 57, cascade.Origins ? cascade.Origins : cascade.Validity);
 			add3D(desc, 62, cascade.Atlas);
+			add3D(desc, 63, cascade.Validity);
 			uint32_t slot = 0;
 			for (nvrhi::ITexture* output : outputs)
 				addUAV(desc, slot++, output);
@@ -1690,6 +1762,7 @@ namespace Strata
 			if (parent)
 				makeSet(gi.TracedWeights, weightsSet(gi.Cascades[k], *parent, sizeof(RenderData::GIProbePassParameters)), "GI/ProbeWeightsRays.comp", true);
 		}
+		makeSet(gi.TracedOrigins, originSet(gi.Cascades.front(), sizeof(RenderData::GIProbePassParameters)), "GI/ProbeOriginRays.comp", true);
 		makeSet(gi.TracedReduce, reduceSet(gi.Cascades.front(), { gi.Field, gi.FieldDepth, gi.FieldIrradiance, gi.FieldHistory, gi.FrameField, gi.FieldMean,
 			gi.FieldIrradianceMean, gi.FieldBound }, sizeof(RenderData::GIProbePassParameters)), "GI/FieldReduceRays.comp", false);
 		const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
@@ -1918,6 +1991,9 @@ namespace Strata
 		gi.RayFrame = rays;
 		m_Stats.GlobalIlluminationRays = rays;
 
+		// Fewer frames in the histories, more rays in each.
+		const uint32_t boost = rays ? GlobalIllumination::GetRayBoost(gi.Constants.HistoryLimits.x) : 1u;
+		m_Stats.GIRayBoost = boost;
 		const auto parameters = [&](uint32_t k)
 		{
 			RenderData::GIProbePassParameters pass = {};
@@ -1930,7 +2006,7 @@ namespace Strata
 				top ? -1.0f : (rays ? cascade.RayEnd : cascade.IntervalEnd) + cascade.Overlap, cascade.LeadIn);
 			pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 			pass.MinimumLevel = cascade.MinimumLevel;
-			pass.SubRays = cascade.SubRays;
+			pass.SubRays = GlobalIllumination::GetSubRays(cascade.SubRays, k, boost);
 			return pass;
 		};
 		// constants: GIProbePassParameters, or GINearProbePassParameters for the near cascades' passes.
@@ -1972,11 +2048,16 @@ namespace Strata
 		}
 		if (rays && gi.PreviousValidity)
 			commandList->copyTexture(gi.PreviousValidity, nvrhi::TextureSlice(), gi.Cascades.front().Validity, nvrhi::TextureSlice());
-		// The probes' validity, then their parents' weights (which read the next cascade's validity).
+		// The probes' validity, where the finest's rays start, then their parents' weights (which read the next cascade's validity).
 		for (uint32_t k = 0; k < cascades; k++)
 		{
 			const glm::uvec3 grid = layout.Cascades[k].Grid;
 			dispatch(gi.Validity, k, parameters(k), DivideUp(grid.x, c_LightGroupSize), DivideUp(grid.y, c_LightGroupSize), DivideUp(grid.z, c_LightGroupSize));
+		}
+		if (rays)
+		{
+			const glm::uvec3 grid = layout.Cascades.front().Grid;
+			dispatch(gi.TracedOrigins, 0, parameters(0), DivideUp(grid.x, c_LightGroupSize), DivideUp(grid.y, c_LightGroupSize), DivideUp(grid.z, c_LightGroupSize));
 		}
 		for (uint32_t k = 0; k + 1 < cascades; k++)
 		{
@@ -2017,7 +2098,7 @@ namespace Strata
 					(rays ? cascade.RayEnd : cascade.IntervalEnd) + cascade.Overlap, cascade.LeadIn);
 				pass.DirectionsPerAxis = cascade.DirectionsPerAxis;
 				pass.MinimumLevel = cascade.MinimumLevel;
-				pass.SubRays = cascade.SubRays;
+				pass.SubRays = GlobalIllumination::GetSubRays(cascade.SubRays, k, boost);
 				nearPass.Near = glm::uvec4(last ? 1u : 0u, 0u, 0u, 0u);
 				return nearPass;
 			};

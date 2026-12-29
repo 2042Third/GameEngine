@@ -116,6 +116,10 @@ namespace Strata
 			glm::vec3 Held { 0.0f };
 			float HistoryFrames = 0.0f; // This frame's: what the histories in its reach keep at most; 0: as long as any
 			bool Done = false;
+			bool Moved = false;     // Followed for more than its color: it moved, turned, came or went
+			uint32_t Steps = 0;     // How often it was followed for its color alone while it is remembered
+			bool Recolored = false; // Its color changed by enough to be followed, and it has not stood still since
+			GlobalIllumination::LampFlicker Flicker;
 		};
 		std::vector<RayLamp> Lamps;       // By ascending record
 		std::vector<RenderData::LightRecord> LampRecords; // As of LampVersion
@@ -123,6 +127,8 @@ namespace Strata
 		uint64_t LampScene = 0;                           // RenderScene::GetId of the records (0: none)
 		uint64_t LampVersion = 0;
 		bool RaysChanged = false;                         // A light, a character or what the hits read changed since the frame before
+		bool LampsRecolored = false;                      // Lamps changed their color alone since the frame before
+		bool LampsFlicker = false;                        // Lamps keep changing their color, and every one of them flickers
 		bool RaysWaited = false;                          // The latest traced frame's meshes, materials or textures were not all there
 		nvrhi::BindingLayoutHandle MoverLayout;
 		nvrhi::ComputePipelineHandle MoverPipeline;
@@ -135,6 +141,7 @@ namespace Strata
 		struct Cascade
 		{
 			nvrhi::TextureHandle Validity;
+			nvrhi::TextureHandle Origins; // RGBA8, as Validity: where cascade 0's rays start (ProbeOriginRays.comp; null for the others and without rays)
 			nvrhi::TextureHandle WeightsA;
 			nvrhi::TextureHandle WeightsB;
 			nvrhi::TextureHandle Atlas;
@@ -208,6 +215,15 @@ namespace Strata
 		// Frames since the history started again or the light last jumped (GlobalIllumination::LightJumped): while the bounces
 		// build up after either (GetSettleFrames), the history is at most c_GIHistoryJumpFrames long.
 		uint32_t ClimbFrames = 0;
+		// As StableFrames and StableInputFrames, but for lamps that change their color alone: what the light settles by while every
+		// such lamp flickers (GlobalIllumination::LampFlicker).
+		uint32_t StableFramesBesideLamps = 0;
+		uint32_t StableInputFramesBesideLamps = 0;
+		// The atmosphere the frame before's environment was computed from, and how many others came before it
+		// (GlobalIllumination::LightInputs::Atmosphere).
+		std::optional<AtmosphereSettings> LitAtmosphere;
+		uint32_t LitAtmosphereNumber = 0;
+		uint32_t SteadyObjectFrames = 0; // Since a mover, a material, a character or a lamp last changed (c_GIHistorySteadyFrames)
 		glm::vec4 SolidAngleNorms { 0.0f };        // RenderData::GlobalIlluminationConstants::SolidAngleNorms
 		struct Pass
 		{
@@ -240,7 +256,11 @@ namespace Strata
 		{
 			return { &Inject, &Downsample, &Validity, &Weights, &March, &Reduce, &NearValidity, &NearWeights, &NearMarch, &NearReduce };
 		}
-		std::array<Pass*, 6> GetRayPasses() { return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights }; }
+		Pass TracedOrigins; // Where cascade 0's rays start (GI/ProbeOriginRays.comp)
+		std::array<Pass*, 7> GetRayPasses()
+		{
+			return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights, &TracedOrigins };
+		}
 		bool RaysBound = false;                      // The rays' pipelines and binding sets were made
 		bool RaysFailed = false;                     // They could not be (reported once): the march stands in
 		uint32_t RaysPause = 0;                      // The frames until they are tried again
