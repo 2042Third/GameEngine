@@ -1289,11 +1289,28 @@ namespace Strata
 		const Entity animator(record.Handle, &m_Scene);
 		const Entity character = FindCharacter(animator);
 		const Entity ignored = character ? character : animator;
+		// Whether one of those a probe comes after found what makes it needless: the one before it, or the one before that, for which
+		// neither was cast.
+		const float grown = graph.PostPhysicsTransform.Scale / graph.WorldTransform.Scale;
+		const auto isAnswered = [&](size_t probe)
+		{
+			for (GraphProbeIndex after = requests[probe].After; after != c_NoGraphProbe && static_cast<size_t>(after) < probe;)
+			{
+				const GraphProbeResult& result = results[static_cast<size_t>(after)];
+				if (result.Hit && result.Distance <= requests[probe].AfterDistance * grown)
+					return true;
+				probe = static_cast<size_t>(after);
+				after = requests[probe].After;
+			}
+			return false;
+		};
 		uint32_t cast = 0;
 		for (size_t probe = 0; probe < requests.size() && probe < results.size(); probe++)
 		{
 			// A miss unless the ray is cast and hits; rays a node asked for with values that are no ray are not cast.
 			results[probe] = GraphProbeResult();
+			if (isAnswered(probe))
+				continue;
 			const GraphProbeRequest request = MoveProbe(requests[probe], graph.WorldTransform, graph.PostPhysicsTransform);
 			if (!physics || !IsFinite(request.Origin) || !IsFinite(request.Direction) || !(glm::dot(request.Direction, request.Direction) > 0.0f)
 				|| !std::isfinite(request.MaxDistance) || !(request.MaxDistance > 0.0f))

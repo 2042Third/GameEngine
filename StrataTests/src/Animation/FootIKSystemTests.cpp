@@ -6,6 +6,7 @@
 #include "Asset/AssetTestUtils.h"
 #include "Strata/Animation/AnimationComponents.h"
 #include "Strata/Animation/AnimationSystem.h"
+#include "Strata/Animation/Graph/FootIKNode.h"
 #include "Strata/Asset/AssetManager.h"
 #include "Strata/Core/JsonUtils.h"
 #include "Strata/Scene/Components.h"
@@ -23,7 +24,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -56,7 +59,7 @@ namespace
 		nodes.push_back(NodeJson("Rest", "ReferencePose"));
 		nodes.push_back(NodeJson("Grounded", "BoolParameter", { { "Parameter", "Grounded" } }));
 		nodes.push_back(NodeJson("Feet", "FootIK", { { "LeftFoot", "Foot.L" }, { "RightFoot", "Foot.R" }, { "Pelvis", "Pelvis" }, { "MaxStepDown", 0.5 },
-			{ "MaxPelvisDrop", 0.4 }, { "PelvisSpeed", 0.0 }, { "BlendInTime", 0.5 }, { "BlendOutTime", 0.5 } }));
+			{ "MaxPelvisDrop", 0.4 }, { "PelvisSpeed", 0.0 }, { "GapWidth", 0.25 }, { "BlendInTime", 0.5 }, { "BlendOutTime", 0.5 } }));
 		Json links = Json::array();
 		links.push_back(LinkJson("Rest", "Feet", "Input"));
 		links.push_back(LinkJson("Grounded", "Feet", "Enable"));
@@ -204,15 +207,21 @@ TEST_SUITE("Animation.Graph.System")
 			CHECK(scene.GetStats().Probes == 0);
 			CheckLegs(scene, climber, 0.2f, 0.0f, 0.0f);
 			// On (the Grounded parameter, read by a BoolParameter node): it blends in over half a second, two probes per
-			// animator that is seen.
+			// animator that is seen, and more around the three feet with no ground at the character's height under them (the
+			// stander's and the edge's right ones and the slope's lower one).
+			const auto checkProbes = [&]()
+			{
+				CHECK(scene.GetStats().Probes > 2 * seen.size());
+				CHECK(scene.GetStats().Probes <= 2 * seen.size() + 3 * FootIKTask::c_GapProbes);
+			};
 			for (const Entity legs : seen)
 				scene.SetGrounded(legs, true);
 			scene.SetGrounded(unseen, true);
 			scene.Update(0.25f);
-			CHECK(scene.GetStats().Probes == 2 * seen.size());
+			checkProbes();
 			CheckLegs(scene, climber, 0.2f, 0.0f, 0.5f);
 			scene.Update(0.25f);
-			CHECK(scene.GetStats().Probes == 2 * seen.size());
+			checkProbes();
 			CHECK(scene.GetStats().PostPhysics == seen.size());
 
 			CheckLegs(scene, climber, 0.2f, 0.0f, 1.0f);
@@ -245,6 +254,73 @@ TEST_SUITE("Animation.Graph.System")
 		}
 	}
 
+	TEST_CASE("FootIK passes over a gap no wider than GapWidth, and steps into a wider one")
+	{
+		for (const float scale : { 1.0f, 0.5f })
+		{
+			CAPTURE(scale);
+			FootIKScene scene(scale);
+			// Two blocks with a gap between them that runs along Z, a floor 0.3 m below, and legs that walk across it. A fifth of a
+			// metre is a notch; three quarters are a ditch.
+			struct Track
+			{
+				float Lowest = 0.0f;      // Of either foot, from the block's top (model space)
+				float LargestMove = 0.0f; // Of either foot between two updates
+				uint32_t MostProbes = 0;
+			};
+			const auto walk = [&](float z, float gap)
+			{
+				const float top = -c_AnkleHeight;
+				Track track;
+				Entity legs = scene.AddLegs("Walker", glm::vec3(scene.Scaled(-0.8f), 0.0f, z));
+				const float side = scene.Scaled(gap * 0.5f + 1.0f);
+				for (const float sign : { -1.0f, 1.0f })
+					scene.AddGround(glm::vec3(sign * side, 0.0f, z), glm::vec3(scene.Scaled(1.0f), scene.Scaled(0.5f), 1.0f));
+				scene.AddGround(glm::vec3(0.0f, scene.Scaled(-0.3f), z), glm::vec3(scene.Scaled(2.0f), 0.1f, 1.0f));
+				if (!scene.SceneRef->IsRunning())
+					scene.Start();
+				scene.SetGrounded(legs, true);
+				scene.Update(0.5f);
+				scene.Update(0.5f);
+				std::array<float, 2> last { 0.0f, 0.0f };
+				for (int step = 0; step <= 160; step++)
+				{
+					legs.GetTransform().Translation.x = scene.Scaled(-0.8f + 0.01f * static_cast<float>(step));
+					legs.MarkModified<TransformComponent>();
+					scene.Update(1.0f / 60.0f);
+					track.MostProbes = std::max(track.MostProbes, scene.GetStats().Probes);
+					for (const size_t foot : { size_t(0), size_t(1) })
+					{
+						const float height = scene.GetModelPosition(legs, foot == 0 ? c_LeftFoot : c_RightFoot).y + top;
+						track.Lowest = std::min(track.Lowest, height);
+						if (step > 0)
+							track.LargestMove = std::max(track.LargestMove, std::abs(height - last[foot]));
+						last[foot] = height;
+					}
+				}
+				scene.SceneRef->DestroyEntity(legs);
+				return track;
+			};
+			const Track notch = walk(-20.0f, 0.2f);
+			CHECK(notch.Lowest > -1.0e-3f);
+			CHECK(notch.LargestMove < 1.0e-3f);
+			// Its own ray for each foot, and those around the one over the notch (0.2 m apart, the feet are never both).
+			CHECK(notch.MostProbes > 2);
+			CHECK(notch.MostProbes <= 2 + FootIKTask::c_GapProbes);
+		}
+		// A ditch three times as wide is stepped into.
+		FootIKScene scene(1.0f);
+		for (const float sign : { -1.0f, 1.0f })
+			scene.AddGround(glm::vec3(sign * 1.375f + 0.1f, 0.0f, 0.0f), glm::vec3(1.0f, 0.5f, 1.0f));
+		scene.AddGround(glm::vec3(0.0f, -0.3f, 0.0f), glm::vec3(2.0f, 0.1f, 1.0f));
+		Entity legs = scene.AddLegs("Over a ditch", glm::vec3(0.0f));
+		scene.Start();
+		scene.SetGrounded(legs, true);
+		scene.Update(0.5f);
+		scene.Update(0.5f);
+		CheckLegs(scene, legs, -0.3f, -0.3f, 1.0f);
+	}
+
 	TEST_CASE("FootIK follows a body moved under a foot in the next update: its probes are cast after the step that moved it")
 	{
 		FootIKScene scene(1.0f);
@@ -275,7 +351,9 @@ TEST_SUITE("Animation.Graph.System")
 			CAPTURE(top);
 			placePlatform(top);
 			scene.Update(0.25f);
-			CHECK(scene.GetStats().Probes == 2);
+			// More are cast around the foot while its ground is below the character's.
+			CHECK(scene.GetStats().Probes >= 2);
+			CHECK(scene.GetStats().Probes <= (top < 0.0f ? 2 + FootIKTask::c_GapProbes : 2));
 			// Physics moves a kinematic body to its new transform by a velocity over the step, so it arrives within a tenth of
 			// a millimetre of it: the legs are checked to a millimetre (CheckLegs holds the pelvis to a tenth).
 			const float pelvisDrop = std::max(std::min(top, 0.0f), -0.4f);

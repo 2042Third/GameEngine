@@ -32,6 +32,7 @@
 	#include "Strata/Animation/Graph/AnimationGraphData.h"
 	#include "Strata/Animation/Graph/AnimationGraphDefinition.h"
 	#include "Strata/Animation/Graph/AnimationNodeRegistry.h"
+	#include "Strata/Animation/Graph/FootIKNode.h"
 	#include "Strata/Animation/RootMotion.h"
 	#include "Strata/Animation/Skeleton.h"
 #endif
@@ -370,7 +371,8 @@ TEST_SUITE("FeatureTest")
 			harness.SetProbeResult(probe, ground);
 		}
 		harness.Update(1.0f / 30.0f);
-		REQUIRE(harness.GetInstance().GetProbeRequests().size() == 2);
+		// One under each foot, and (GapWidth) those around them, which found nothing here.
+		REQUIRE(harness.GetInstance().GetProbeRequests().size() == 2 + 2 * FootIKTask::c_GapProbes);
 		std::vector<glm::mat4> model(skeleton->GetJointCount());
 		skeleton->ComputeModelTransforms(harness.GetPose(), model);
 		auto position = [&](const char* joint) { return glm::vec3(model[skeleton->FindJoint(joint)][3]); };
@@ -378,6 +380,18 @@ TEST_SUITE("FeatureTest")
 		CHECK(glm::distance(position("Grip"), glm::vec3(0.0f, 0.7f, 0.0f)) < 1.0e-4f);
 		CHECK(glm::distance(position("Elbow"), position("Grip")) == doctest::Approx(0.5f).epsilon(1.0e-4));
 		CHECK(glm::distance(position("Shoulder"), position("Elbow")) == doctest::Approx(0.5f).epsilon(1.0e-4));
+
+		// Higher ground on both sides, near enough: a gap in the ground, which the control passes over.
+		for (uint32_t probe = 2; probe < 2 + 2 * FootIKTask::c_GapProbes; probe++)
+		{
+			GraphProbeResult ground;
+			ground.Hit = true;
+			ground.Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+			harness.SetProbeResult(probe, ground);
+		}
+		harness.Update(1.0f);
+		skeleton->ComputeModelTransforms(harness.GetPose(), model);
+		CHECK(glm::distance(position("Grip"), glm::vec3(0.0f, 1.0f, 0.0f)) < 1.0e-4f);
 	}
 
 	TEST_CASE("The clip kept beside the feature arm comes with it, the mirror image of the one it is made from")

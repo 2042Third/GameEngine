@@ -251,7 +251,7 @@ namespace Strata
 		static constexpr uint32_t c_MaxDynamicInputs = 64;
 		static constexpr uint32_t c_MaxInstanceAlignment = 64;
 		static constexpr uint32_t c_MaxTasksPerNode = 16;
-		static constexpr uint32_t c_MaxProbesPerNode = 8;
+		static constexpr uint32_t c_MaxProbesPerNode = 32;
 		static constexpr uint32_t c_MaxCachedPosesPerNode = 4;
 
 		static AnimationNodeRegistry& GetProcessRegistry();

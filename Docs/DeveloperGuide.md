@@ -3428,7 +3428,15 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   `RightFootPassing`, the right one during `RightFootDown` and `LeftFootPassing`, with weights summing to at least 0.5)
   it stays where it went down in the world, until the event ends or it drifts `MaxLockDistance` from where the
   animation puts it (then it waits for the event to end); a foot let go returns over `UnlockTime`, and one that locks
-  while returning locks where it is. Lock feet only where the character moves as its clips do (root motion): a
+  while returning locks where it is. A foot over a **gap** (a crack, the notch where the corners of blocks meet) stays on
+  what is on both sides of it: a ray is thinner than a foot, and one that falls into a notch for a frame would pull the foot
+  after it and let it go again. Where a foot's own ray finds ground more than 0.02 below the character's, twelve more look
+  around it, half of `GapWidth` and all of it to both sides along three lines (`GraphProbeRequest::After`: on level ground
+  they are asked for and not cast; the far ones only where the near one found nothing higher), and ground that is higher on
+  both sides carries the foot, though never above the character's own. The edge of a step is higher on one side only and
+  stays a step. They also end the rising side of a notch at its rim: a foot that swung on since its ray was aimed is lifted
+  along the plane that ray hit only as high as something around it is. Make `GapWidth` about as wide as the character's
+  capsule: what the body does not sink into, the feet do not either. Lock feet only where the character moves as its clips do (root motion): a
   character a script moves at its own speed drags locked feet until they let go. The weight (Enable, `BlendInTime`,
   `BlendOutTime`) scales every offset, turn and lock's pull; at 0 nothing is requested and locks are dropped.
 - **FootIK on IK-control feet:** the optional `LeftKnee` and `RightKnee` properties name the knees of a rig whose feet
@@ -3648,7 +3656,8 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   once, so no press waits to fire after the gesture ends. The layer's weight is the states' (0 in `None`), so the legs
   walk, run and jump below a wave.
 - **FootIK** (`Pelvis` `Body`, feet `Foot.L` and `Foot.R` with knees `LowerLeg.L` and `LowerLeg.R`: the robot's feet
-  are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
+  are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `GapWidth` 2
+  (0.8 m at the robot's scale: the notches where four of the first island's blocks meet), `BlendInTime`
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
   the controller at its own speed, not by root motion, and locked feet would be dragged.
 - **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` turns the robot to where it walks, or, while `Gameplay/Aim`

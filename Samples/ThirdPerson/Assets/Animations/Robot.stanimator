@@ -1378,6 +1378,7 @@
 						"AlignToGround": true,
 						"BlendInTime": 0.15,
 						"BlendOutTime": 0.1,
+						"GapWidth": 2,
 						"KneeDirection": [
 							0,
 							0,

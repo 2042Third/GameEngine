@@ -78,6 +78,10 @@ namespace Strata
 		float MaxDistance = 1.0f;
 		uint32_t LayerMask = 0xFFFFFFFFu; // The collision layers the ray hits
 		GraphNodeIndex Node = c_NoGraphNode;
+		// A ray that matters only by what an earlier one found: when probe `After` (requested before it by the same node) hit
+		// something within AfterDistance, or was not cast for such a reason itself, it is not cast: a miss that cost nothing.
+		GraphProbeIndex After = c_NoGraphProbe;
+		float AfterDistance = 0.0f;
 	};
 
 	struct GraphProbeResult
