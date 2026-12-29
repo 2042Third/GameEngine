@@ -78,7 +78,7 @@ namespace Strata::Tests
 		size_t Pixels = 0;               // That were measured
 		double MeanRange = 0;            // Per pixel: the brightest less the darkest it was
 		double P99Range = 0;
-		double LargestBlock = 0;         // Still views only: the same of the mean of one block of 8x8 pixels, a patch that jumps, not a pixel's edge
+		double LargestBlock = 0;         // Still views only: the same of the mean of one block of 8x8 pixels (they overlap by half), a patch that jumps, not a pixel's edge
 		double MeanSecondDifference = 0; // Per pixel and frame |c - 2b + a|: a steady change scores nothing
 		double P99BlockJump = 0;         // The same of the blocks' means, moving views' too: what is left when a texture's own edges average out
 	};

@@ -277,6 +277,32 @@ TEST_SUITE("Renderer.FlickerMetrics")
 		CHECK(frames.Measure({ 5u }).Pixels == 0u);
 	}
 
+	TEST_CASE("Presented frames find a patch that jumps along another thing's outline")
+	{
+		// The wall begins at x = 58 and flickers in the eight pixels from 60 on: no block of a grid of eight shows it whole.
+		constexpr uint32_t c_Crate = 5;
+		constexpr uint32_t c_Wall = 6;
+		PresentedFrames frames;
+		for (int index = 0; index < 9; index++)
+		{
+			FlickerFrame frame = ConstantFrame(100.0f);
+			frame.EntityIDs.resize(frame.Value.size());
+			for (uint32_t y = 0; y < c_Size; y++)
+			{
+				for (uint32_t x = 0; x < c_Size; x++)
+				{
+					const size_t pixel = static_cast<size_t>(y) * c_Size + x;
+					frame.EntityIDs[pixel] = x < 58 ? c_Crate : c_Wall;
+					if (x >= 60 && x < 68 && y >= 36 && y < 44 && index % 2 == 1)
+						frame.Value[pixel] += 12.0f;
+				}
+			}
+			frames.Add(std::move(frame));
+		}
+		CHECK(frames.Measure({ c_Wall }).LargestBlock == doctest::Approx(12.0));
+		CHECK(frames.Measure({ c_Crate }).LargestBlock == 0.0);
+	}
+
 	TEST_CASE("Presented frames leave out what another thing covers or stands beside")
 	{
 		constexpr uint32_t c_Wall = 3;

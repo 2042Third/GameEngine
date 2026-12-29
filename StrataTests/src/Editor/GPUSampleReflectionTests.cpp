@@ -35,6 +35,12 @@ using namespace Strata::Tests;
 namespace
 {
 
+	struct SampleSurface
+	{
+		const char* Name;
+		std::vector<uint32_t> Entities;
+	};
+
 	struct SampleView
 	{
 		const char* Name;
@@ -55,7 +61,7 @@ namespace
 
 	// With automatic exposure on, the view is exposed as the game meters it, and `post` holds that afterwards: metered in every frame it would
 	// follow temporal anti-aliasing's offsets, and nothing is measured then but the metering.
-	SurfaceSteadiness MeasureCrates(GPUContext& gpu, SampleMeshes& sample, const SampleView& view, ReflectionsQuality reflections, const std::vector<uint32_t>& crates)
+	std::vector<SurfaceSteadiness> MeasureView(GPUContext& gpu, SampleMeshes& sample, const SampleView& view, ReflectionsQuality reflections, const std::vector<SampleSurface>& surfaces)
 	{
 		Scene& scene = sample.GetScene();
 		PostProcessComponent& post = GetPostProcess(scene);
@@ -108,10 +114,15 @@ namespace
 				moved.Target += right * (view.Strafe * static_cast<float>(frame));
 				return GetCamera(moved);
 			});
-		const SurfaceSteadiness steady = frames.Measure(crates);
-		MESSAGE(fmt::format("{}, reflections {}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.1f}, second difference {:.2f}, block jump {:.1f}", view.Name, static_cast<int>(reflections), steady.Pixels, steady.MeanRange,
-			steady.P99Range, steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
-		return steady;
+		std::vector<SurfaceSteadiness> measured;
+		for (const SampleSurface& surface : surfaces)
+		{
+			const SurfaceSteadiness steady = frames.Measure(surface.Entities);
+			MESSAGE(fmt::format("{}, {}, reflections {}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.1f}, second difference {:.2f}, block jump {:.1f}", view.Name, surface.Name, static_cast<int>(reflections), steady.Pixels,
+				steady.MeanRange, steady.P99Range, steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
+			measured.push_back(steady);
+		}
+		return measured;
 	}
 
 }
@@ -133,14 +144,20 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			REQUIRE(post.AntiAliasingMethod == AntiAliasingMode::TAA);
 			REQUIRE(post.AutoExposure);
 			const float compensation = post.Exposure;
-			std::vector<uint32_t> crates;
+			SampleSurface crates { "crates", {} };
+			SampleSurface walls { "walls", {} };
 			const auto drawn = scene.GetRegistry().view<NameComponent, MeshRendererComponent>();
 			for (const entt::entity entity : drawn)
 			{
-				if (drawn.get<NameComponent>(entity).Name.find("crate") != std::string::npos)
-					crates.push_back(static_cast<uint32_t>(entity) + 1);
+				const std::string& name = drawn.get<NameComponent>(entity).Name;
+				for (SampleSurface* surface : { &crates, &walls })
+				{
+					if (name.find(surface == &crates ? "crate" : "Wall") != std::string::npos)
+						surface->Entities.push_back(static_cast<uint32_t>(entity) + 1);
+				}
 			}
-			REQUIRE_FALSE(crates.empty());
+			REQUIRE_FALSE(crates.Entities.empty());
+			REQUIRE_FALSE(walls.Entities.empty());
 			const std::vector<SampleView> views = {
 				{ "crates", glm::uvec2(1209, 696), glm::vec3(0.9f, 1.5f, -6.6f), glm::vec3(2.5f, 0.5f, -8.6f) }, // A docked Game panel's size: small ones are the worst
 				{ "close crate", glm::uvec2(1920, 1080), glm::vec3(2.0f, 1.0f, -7.7f), glm::vec3(2.4f, 0.55f, -8.4f) },
@@ -149,27 +166,34 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			};
 			for (const SampleView& view : views)
 			{
+				// The strip of wall along a crate's outline, whose width in the picture hangs on the crate's lid, stands still too.
+				const std::vector<SampleSurface> surfaces = view.Size.y > 1000 ? std::vector<SampleSurface> { crates } : std::vector<SampleSurface> { crates, walls };
 				post.AutoExposure = true;
 				post.Exposure = compensation;
-				const SurfaceSteadiness without = MeasureCrates(gpu, sample, view, ReflectionsQuality::Off, crates);
-				REQUIRE(without.Pixels > 20'000);
+				const std::vector<SurfaceSteadiness> before = MeasureView(gpu, sample, view, ReflectionsQuality::Off, surfaces);
 				for (const ReflectionsQuality reflections : { ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh })
 				{
-					const std::string what = fmt::format("{}, reflections {}", view.Name, static_cast<int>(reflections));
-					CAPTURE(what);
-					const SurfaceSteadiness with = MeasureCrates(gpu, sample, view, reflections, crates);
-					if (view.Strafe != 0.0f)
+					const std::vector<SurfaceSteadiness> after = MeasureView(gpu, sample, view, reflections, surfaces);
+					for (size_t index = 0; index < surfaces.size(); index++)
 					{
-						// What is left of it in motion (Docs/DeveloperGuide.md, Reflections).
-						CHECK(with.P99BlockJump <= 5.0);
-						CHECK(with.MeanSecondDifference <= 1.7 * without.MeanSecondDifference);
-						continue;
+						const std::string what = fmt::format("{}, {}, reflections {}", view.Name, surfaces[index].Name, static_cast<int>(reflections));
+						CAPTURE(what);
+						const SurfaceSteadiness& without = before[index];
+						const SurfaceSteadiness& with = after[index];
+						REQUIRE(without.Pixels > 20'000);
+						if (view.Strafe != 0.0f)
+						{
+							// What is left of it in motion (Docs/DeveloperGuide.md, Reflections).
+							CHECK(with.P99BlockJump <= 5.0);
+							CHECK(with.MeanSecondDifference <= 1.7 * without.MeanSecondDifference);
+							continue;
+						}
+						CHECK(with.P99Range <= 1.25 * without.P99Range + 1.0);
+						// A known limit: a glint a few pixels wide in a groove of the close crate comes and goes with TracedHigh.
+						const bool glint = view.Size.y > 1000 && reflections == ReflectionsQuality::TracedHigh;
+						CHECK(with.LargestBlock <= (glint ? 17.0 : 1.25 * without.LargestBlock + 1.0));
+						CHECK(with.MeanSecondDifference <= 1.25 * without.MeanSecondDifference + 0.1);
 					}
-					CHECK(with.P99Range <= 1.25 * without.P99Range + 1.0);
-					// A known limit: a glint a few pixels wide in a groove of the close crate comes and goes with TracedHigh.
-					const bool glint = view.Size.y > 1000 && reflections == ReflectionsQuality::TracedHigh;
-					CHECK(with.LargestBlock <= (glint ? 17.0 : 1.25 * without.LargestBlock + 1.0));
-					CHECK(with.MeanSecondDifference <= 1.25 * without.MeanSecondDifference + 0.1);
 				}
 			}
 		}

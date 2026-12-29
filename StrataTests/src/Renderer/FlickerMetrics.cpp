@@ -544,9 +544,10 @@ namespace Strata::Tests
 				}
 				range[pixel] = high - low;
 			}
-			for (uint32_t top = 0; top + c_Block <= last.Height; top += c_Block)
+			// They overlap by half: a strip along another thing's outline falls between ones side by side.
+			for (uint32_t top = 0; top + c_Block <= last.Height; top += c_Block / 2)
 			{
-				for (uint32_t left = 0; left + c_Block <= last.Width; left += c_Block)
+				for (uint32_t left = 0; left + c_Block <= last.Width; left += c_Block / 2)
 				{
 					bool alone = true;
 					for (uint32_t index = 0; index < c_Block * c_Block && alone; index++)

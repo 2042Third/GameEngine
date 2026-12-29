@@ -414,7 +414,7 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		// face loses a quarter of its codes there, and in between patches of it change: known limits, as low as they were measured.
 		const std::vector<Face> faces = {
 			{ 0.3f, 3.0, 8.0, 2.0 },
-			{ 0.1f, 72.0, 28.0, 18.0 },
+			{ 0.1f, 72.0, 28.0, 19.0 },
 			{ 0.095f, 72.0, 28.0, 18.0 },
 			{ 0.09f, 72.0, 28.0, 18.0 },
 			{ 0.085f, 72.0, 28.0, 18.0 },

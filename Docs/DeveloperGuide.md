@@ -550,20 +550,21 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
   three frames and averages the triples from `firstFrame` on. A test measures one surface by setting `ViewDepth` to 0
   elsewhere (`MaskFlickerFrame`). Blocks catch regions that pump; a screen-locked pattern sliding under moving content
   averages out within a block, so the per-pixel `Mean` is what shows a crawl.
-- **Frames in a row**: what jumps from frame to frame while TAA runs is judged by frames as they are presented, never by a
-  settled picture: that is the mean of a cycle of TAA's eight offsets, so an effect that follows the offset flickers for
-  the person and looks right in every capture. `Tests::ReadPresentedFrame` reads the 8-bit output as it is encoded (0 to
-  255) with the entity each pixel shows, and `Tests::PresentedFrames` (`Renderer/FlickerMetrics.h`) measures 16 of them,
-  two cycles, for one material's entities at a time: how far a pixel's value ranges (mean and 99th percentile), the
-  largest 8x8 block's, and the mean second difference; for a moving camera also how much a block of the surface jumps
-  (`P99BlockJump`: its largest range counts the drift too, so it is for still views). A pixel counts only where its
-  neighbors show the same entity in every frame: what stands beside it moves its edge. `RecordPresentedFrames` renders
-  thirty-two frames first, so that the history is whole. Compare with the same frames without the effect: a texture's own
-  edges move by a few codes under TAA. A still camera compares each pixel with itself; a moving one is reprojected, which
-  costs texture some codes too, so compare the same path only. A mean over the view hides a crate that flickers: measure
-  each material by itself, at more than one view size (small ones are the worst). Sixteen frames of 3840x2160 with their
-  entities, normals and depths take several GB: measure at 1920x1080. `GPUSceneSteadyReflectionTests.cpp` (a made-up room)
-  and `Editor/GPUSampleReflectionTests.cpp` (a sample's own scene, for what no made-up one shows) are the examples.
+- **Frames in a row**: what jumps from frame to frame while TAA runs is judged by frames as they are presented, never by
+  a settled picture: that is the mean of a cycle of TAA's eight offsets, so an effect that follows the offset flickers
+  for the person and looks right in every capture. `Tests::ReadPresentedFrame` reads the 8-bit output as it is encoded
+  (0 to 255) with the entity each pixel shows, and `Tests::PresentedFrames` (`Renderer/FlickerMetrics.h`) measures 16 of
+  them, two cycles, for one material's entities at a time: how far a pixel's value ranges (mean and 99th percentile),
+  the largest 8x8 block's (they overlap by half: a strip beside another thing's outline is seen), and the mean second
+  difference; for a moving camera also how much a block of the surface jumps (`P99BlockJump`: its largest range counts
+  the drift too, so it is for still views). A pixel counts only where its neighbors show the same entity in every frame:
+  what stands beside it moves its edge. `RecordPresentedFrames` renders thirty-two frames first, so that the history is
+  whole. Compare with the same frames without the effect: a texture's own edges move by a few codes under TAA. A still
+  camera compares each pixel with itself; a moving one is reprojected, which costs texture some codes too, so compare
+  the same path only. A mean over the view hides a crate that flickers: measure each material by itself, at more than
+  one view size (small ones are the worst). Sixteen frames of 3840x2160 with their entities, normals and depths take
+  several GB: measure at 1920x1080. `GPUSceneSteadyReflectionTests.cpp` (a made-up room) and
+  `Editor/GPUSampleReflectionTests.cpp` (a sample's own scene, for what no made-up one shows) are the examples.
 
 ### The second GPU driver
 
@@ -11380,16 +11381,17 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   - **Which ray** (`Effects/ReflectionRays.comp`, `Include/TracedReflections.slang`): a flat surface's pixels send the
     mirror's, whatever its roughness: together they make a sharp picture of what lies behind it. A pixel is flat where
     the triangles' normals 9 pixels away (at 1080 rows) are its own on at least one side of each pair of opposite ones
-    (`GetForm`): a floor stays flat up to a crease, a wall or a low-poly edge, a ball is nowhere. Above roughness
-    0.2 the flat face must also be wide in the picture (`GetFlatWidth`, measured both ways through the pixel, level and
+    (`GetForm`): a floor stays flat up to a crease, a wall or a low-poly edge, a ball is nowhere. Above roughness 0.2
+    the flat face must also be wide in the picture (`GetFlatWidth`, measured both ways through the pixel, level and
     upright along the face, so that all of a box's side gets one answer, and from a little inside the face for a pixel
-    at its edge, whose way along that edge would leave the face by rounding, `GetInside`): of a narrow one's light all
-    but nothing comes from the few fill rays, and patches of it jump. Up to 48 pixels (at 1080 rows) a face sends rays
-    as curved surfaces do, from 64 on the picture's, between them some pixels of each. Such rays' bright light is held
-    back, so a small face that mirrors a window is dimmer than it should be, and calm. Narrower than 8 pixels (a gap's
-    side, a door's edge) it sends none and shows the probe's light. Bumps of a normal map do not count above roughness
-    0.2 (`c_MirrorRayRoughness`), where the rays leave the triangle and the bumps turn the gather's lobe; below it a
-    pixel whose bumps turn it leaves the picture and sends its own bent ray, which the gather of curved surfaces serves:
+    at its edge, whose way along that edge would leave the face by rounding, `GetInside`; not beside a thing in front of
+    the face, along whose outline the measure would change with TAA's offset): of a narrow one's light all but nothing
+    comes from the few fill rays, and patches of it jump. Up to 48 pixels (at 1080 rows) a face sends rays as curved
+    surfaces do, from 64 on the picture's, between them some pixels of each. Such rays' bright light is held back, so a
+    small face that mirrors a window is dimmer than it should be, and calm. Narrower than 8 pixels (a gap's side, a
+    door's edge) it sends none and shows the probe's light. Bumps of a normal map do not count above roughness 0.2
+    (`c_MirrorRayRoughness`), where the rays leave the triangle and the bumps turn the gather's lobe; below it a pixel
+    whose bumps turn it leaves the picture and sends its own bent ray, which the gather of curved surfaces serves:
     ripples and wet normal maps. Above roughness 0.1 (`c_FillRoughness`) one pixel in sixteen (one in 32 from 1,600 rows
     on) sends a ray of its lobe instead, about the triangle's normal, to find what the picture does not hold
     (`SendsFillRay`; `ReflectionFill.comp` reckons with the very start it left from, `GetFlatRayStart`). Where the lobe
@@ -11477,7 +11479,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     small glossy plates, balls and tubes before a window by up to 14 (without rays 2). First Person stands as still as
     without rays, but for a glint a few pixels wide in a groove of a crate half a meter away at `TracedHigh`. In motion
     the light of windows boils a little where few rays meet them: patches of 8x8 pixels jump, at the 99th percentile over
-    a strafe of 1.5 m/s, by 5.2 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
+    a strafe of 1.5 m/s, by 5.5 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
     and a smoothly painted barrel's pixels range over 7 codes (2.6). Judge a change at the picture's real pre-exposure: a
     scene exposed for night (its pre-exposure near 1) hides what a sunny one's shows.
   - **While there are no rays** (the scene's structures or the pipelines are still being made, a card without ray tracing,
@@ -11505,13 +11507,13 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     1.8), `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.09 ms, target 2) and
     `...Prepass4KStageGPU` (the depth prepass of a room of mapped materials under TAA, which reads their maps without its
     offset: 0.26 ms) are provisional.
-  - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures take
-    0.07 to 0.13 on top): at the Outpost's apron 1.86 / 1.00 / 0.64 (`TracedHigh` 2.00 / 1.06 / 0.67, screen-space 1.16 /
-    0.51 / 0.28), in First Person's room 1.55 / 0.85 / 0.55 (3.26 / 1.68 / 0.99, screen-space 0.76 / 0.34 / 0.20) and with
-    global illumination, whose field every hit reads, 2.51 / 1.36 / 0.86 (5.48 / 2.79 / 1.65). The prepass takes 0.03 ms
-    more in that room at 3840x2160 while rays are traced under TAA (`TemporalParams.w`). Under a planar reflection rays
-    still go out for the surface beside it. What costs most is what a thread waits for: the fill's second dispatch took
-    0.6 ms as one thread per tile and takes 0.05 as a group per tile.
+  - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures
+    take 0.07 to 0.13 on top): at the Outpost's apron 1.89 / 1.02 / 0.65 (`TracedHigh` 2.03 / 1.08 / 0.68, screen-space
+    1.16 / 0.51 / 0.28), in First Person's room 1.55 / 0.85 / 0.55 (3.26 / 1.68 / 0.99, screen-space 0.76 / 0.34 / 0.20)
+    and with global illumination, whose field every hit reads, 2.51 / 1.36 / 0.86 (5.48 / 2.79 / 1.65). The prepass
+    takes 0.03 ms more in that room at 3840x2160 while rays are traced under TAA (`TemporalParams.w`). Under a planar
+    reflection rays still go out for the surface beside it. What costs most is what a thread waits for: the fill's
+    second dispatch took 0.6 ms as one thread per tile and takes 0.05 as a group per tile.
 - Bindings: scene-set SRV 9 is the cube array and SRV 53 the irradiance cube array (each a one-slot black cube array,
   `Renderer::GetBlackCubeArrayTexture`, without probes in view; the device's `imageCubeArray` is required, "Building"),
   SRV 89 the rooms' light by place (a 3D texture, `Renderer::GetBlack3DTexture` without probes in view)

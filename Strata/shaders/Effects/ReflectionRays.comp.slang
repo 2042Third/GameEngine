@@ -89,12 +89,21 @@ uint GetReach(float2 place, float2 most, float3 position, float3 normal)
 }
 
 // Where a way through a place starts so that it stays on the plane: a pixel at a face's edge is moved off it, for the way along that edge, rounded
-// to pixels, runs over what lies beside it now and then. A floor's far strip at a wall's foot was taken for a narrow board.
+// to pixels, runs over what lies beside it now and then. A floor's far strip at a wall's foot was taken for a narrow board. Not beside what
+// stands before the face: the ways along its outline end at its parts in some frames and not in others, and the strip would flicker.
 float2 GetInside(float2 place, float2 aside, float3 position, float3 normal)
 {
 	bool one = GoesOnAt(place + aside, position, normal);
-	bool other = GoesOnAt(place - aside, position, normal);
-	return one == other ? place : one ? place + aside : place - aside;
+	if (one == GoesOnAt(place - aside, position, normal))
+		return place;
+	float2 inward = one ? aside : -aside;
+	int2 beside = int2(round(place - inward));
+	if (any(beside < 0) || any(beside >= int2(u_Frame.ViewportSize.xy)))
+		return place + inward;
+	float depth = u_Depth.Load(int3(beside, 0)).r;
+	float pixelWidth = (u_Frame.CameraForward.w > 0.5 ? 1.0 : length(position)) * 2.0 / (abs(u_Frame.Projection[1][1]) * u_Frame.ViewportSize.y);
+	bool covered = depth > 0.0 && dot(GetViewPosition(beside, depth) - position, normal) > 4.0 * pixelWidth;
+	return covered ? place : place + inward;
 }
 
 // Which way a direction on the surface runs in the picture, a pixel long.
