@@ -2304,8 +2304,8 @@ namespace Strata
 			ReleaseMotionBlurTargets(released);
 		if (quality.DepthOfField == SceneEffectChoice::Off)
 			ReleaseDepthOfFieldTargets(released);
-		// The depth's levels ambient occlusion reads at High and Ultra: likewise.
-		if (!RendererQuality::GetAmbientOcclusionSamples(quality.AmbientOcclusionQuality).DepthLevels)
+		// The depth's levels ambient occlusion reads from Medium on, in views tall enough for it: likewise.
+		if (!RendererQuality::GetAmbientOcclusionSamples(quality.AmbientOcclusionQuality).ReadsDepthLevels(m_ViewportSize.y))
 			ReleaseAmbientOcclusionDepth(released);
 		// Global illumination: released at once on a new layout (or Off); the next frame that wants it starts the clipmap over.
 		if (quality.GlobalIllumination != current.GlobalIllumination && m_GI)

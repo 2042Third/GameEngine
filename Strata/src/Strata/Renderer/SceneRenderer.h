@@ -217,7 +217,7 @@ namespace Strata
 		// the half-precision ambient occlusion and the B10G11R11 scene-color copy transmissive surfaces read. False uses their
 		// fallbacks (R32F, RGBA16F) on every device: tests compare them.
 		bool ExtendedStorageFormats = true;
-		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (High and Ultra:
+		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (from Medium on:
 		// AmbientOcclusionSamples::DepthLevels). False reads the full depth at every quality, as a frame does whose levels could
 		// not be made: tests compare the two.
 		bool AmbientOcclusionDepthLevels = true;
@@ -2180,9 +2180,9 @@ namespace Strata
 		void ExecuteFrame(nvrhi::ICommandList* commandList);
 		void ReleaseOldestFrameConstants();
 		// Ambient occlusion (SceneRendererAmbientOcclusion.cpp): its layout and pipelines (verified), its targets of the viewport's
-		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
-		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
-		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
+		// size (false when they cannot be made), the depth's levels the qualities from Medium on read (made by the first frame
+		// that needs them; false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the
+		// levels were wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
 		void CreateAmbientOcclusionResources(PipelineRequests& pipelines);
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
 		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.

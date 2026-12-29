@@ -316,41 +316,44 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	TEST_CASE("Only High and Ultra make and read the depth's levels")
+	TEST_CASE("Every quality but Low makes and reads the depth's levels")
 	{
-		// Low and Medium read the full depth: the same picture with the levels allowed and not, and no memory. High and Ultra make
-		// the levels with the first frame that needs them (a scene with the occlusion, in a view tall enough for samples 64 pixels
-		// away), and a quality without them or another size releases them.
+		// Low reads the full depth: the same picture with the levels allowed and not, and no memory. The others make the levels with
+		// the first frame that needs them (a scene with the occlusion, in a view tall enough for samples 64 pixels away, at Medium in
+		// one of 1440 rows), and a quality without them or another size releases them.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
 		CreaseScene crease;
 		constexpr uint32_t c_Width = 603;
-		constexpr uint32_t c_Height = 549;
-		crease.Camera = LookAt(glm::vec3(0.0f, 1.2f, 2.2f), glm::vec3(0.0f, 0.0f, 0.5f), static_cast<float>(c_Width) / c_Height);
 		for (const AmbientOcclusionLevel level : c_Levels)
 		{
 			CAPTURE(static_cast<int>(level));
-			const bool levels = level == AmbientOcclusionLevel::High || level == AmbientOcclusionLevel::Ultra;
+			const bool levels = level != AmbientOcclusionLevel::Low;
+			const bool medium = level == AmbientOcclusionLevel::Medium;
+			const uint32_t height = medium ? 1445 : 549; // The largest radius is 174 and 67 pixels
+			const uint32_t fewestRows = medium ? 1440 : 523;
+			const auto roundUp = [](uint32_t size) { return (size + RenderData::c_AODepthGroupSize - 1) / RenderData::c_AODepthGroupSize * RenderData::c_AODepthGroupSize; };
+			crease.Camera = LookAt(glm::vec3(0.0f, 1.2f, 2.2f), glm::vec3(0.0f, 0.0f, 0.5f), static_cast<float>(c_Width) / static_cast<float>(height));
 			CHECK(RendererQuality::GetAmbientOcclusionSamples(level).DepthLevels == levels);
 			SceneRendererSpecification specification = Specification(GPUDrivenMode::Off, level);
 			SceneRenderer renderer(specification);
-			renderer.SetViewportSize(c_Width, c_Height);
+			renderer.SetViewportSize(c_Width, height);
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() == nullptr);
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
 			specification.AmbientOcclusionDepthLevels = false;
 			SceneRenderer full(specification);
-			full.SetViewportSize(c_Width, c_Height);
+			full.SetViewportSize(c_Width, height);
 			REQUIRE(full.Render(crease.SceneData, crease.Camera));
 			CHECK(full.GetAmbientOcclusionDepthTexture() == nullptr);
-			// The samples 64 pixels and more away read other depths (the largest radius here is 66 pixels).
+			// The samples 64 or 96 pixels and more away read other depths.
 			CHECK((ReadOcclusion(renderer) == ReadOcclusion(full)) == !levels);
 			nvrhi::ITexture* texture = renderer.GetAmbientOcclusionDepthTexture();
 			REQUIRE((texture != nullptr) == levels);
 			if (!texture)
 				continue;
-			CHECK(texture->getDesc().width == 608);
-			CHECK(texture->getDesc().height == 560);
+			CHECK(texture->getDesc().width == roundUp(c_Width));
+			CHECK(texture->getDesc().height == roundUp(height));
 			CHECK(texture->getDesc().mipLevels == RenderData::c_AODepthLevels);
 			CHECK(texture->getDesc().format == nvrhi::Format::R32_FLOAT);
 
@@ -359,7 +362,7 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 			quality.AmbientOcclusionQuality = level == AmbientOcclusionLevel::High ? AmbientOcclusionLevel::Ultra : AmbientOcclusionLevel::High;
 			CHECK_FALSE(renderer.SetQuality(quality));
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() == texture);
-			quality.AmbientOcclusionQuality = AmbientOcclusionLevel::Medium;
+			quality.AmbientOcclusionQuality = medium ? AmbientOcclusionLevel::Low : AmbientOcclusionLevel::Medium; // The view is too small for Medium's
 			CHECK_FALSE(renderer.SetQuality(quality));
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() == nullptr);
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
@@ -369,16 +372,16 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() != nullptr);
 
-			// Another size makes them again with it, but one whose samples all lie nearer than 64 pixels does not.
-			renderer.SetViewportSize(64, 523);
+			// Another size makes them again with it, but one whose samples all lie nearer, or a smaller one at Medium, does not.
+			renderer.SetViewportSize(64, fewestRows);
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
 			REQUIRE(renderer.GetAmbientOcclusionDepthTexture() != nullptr);
 			CHECK(renderer.GetAmbientOcclusionDepthTexture()->getDesc().width == 64);
-			CHECK(renderer.GetAmbientOcclusionDepthTexture()->getDesc().height == 528);
-			renderer.SetViewportSize(64, 522);
+			CHECK(renderer.GetAmbientOcclusionDepthTexture()->getDesc().height == roundUp(fewestRows));
+			renderer.SetViewportSize(64, fewestRows - 1);
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() == nullptr);
-			renderer.SetViewportSize(c_Width, c_Height);
+			renderer.SetViewportSize(c_Width, height);
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
 			CHECK(renderer.GetAmbientOcclusionDepthTexture() != nullptr);
 			renderer.SetViewportSize(0, 0);
@@ -388,7 +391,7 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 		// A scene without the occlusion makes none.
 		crease.PostProcess->AmbientOcclusion = false;
 		SceneRenderer without(Specification(GPUDrivenMode::Off, AmbientOcclusionLevel::High));
-		without.SetViewportSize(c_Width, c_Height);
+		without.SetViewportSize(c_Width, 549);
 		REQUIRE(without.Render(crease.SceneData, crease.Camera));
 		CHECK(without.GetAmbientOcclusionDepthTexture() == nullptr);
 		CHECK(gpu.GetNewErrorCount() == 0);
@@ -577,7 +580,7 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 			{ "Box", &crease.SceneData, crease.Camera, 0.0004, 0.006, 0.0005 },
 			{ "Box, orthographic", &crease.SceneData, orthographic, 0.0004, 0.006, 0.0005 },
 		} };
-		for (const AmbientOcclusionLevel level : { AmbientOcclusionLevel::High, AmbientOcclusionLevel::Ultra })
+		for (const AmbientOcclusionLevel level : { AmbientOcclusionLevel::Medium, AmbientOcclusionLevel::High, AmbientOcclusionLevel::Ultra })
 		{
 			SceneRendererSpecification specification = Specification(GPUDrivenMode::Off, level);
 			SceneRenderer renderer(specification);
@@ -600,7 +603,8 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 				CHECK(difference.RMS <= view.RMS);
 				CHECK(difference.P999 <= view.P999);
 				CHECK(difference.Mean >= -0.0005);
-				CHECK(difference.Mean <= view.Lighter);
+				// One pixel's depth a texel loses no blade, as Medium reads it.
+				CHECK(difference.Mean <= (level == AmbientOcclusionLevel::Medium ? 0.0005 : view.Lighter));
 			}
 			// Open ground stays open: at the picture's corners, farther from the box than the radius.
 			REQUIRE(renderer.Render(crease.SceneData, crease.Camera));
@@ -622,7 +626,7 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 		Scene yard;
 		BuildYard(yard, assets);
 		GetPostProcess(yard).AmbientOcclusion = true;
-		for (const AmbientOcclusionLevel level : { AmbientOcclusionLevel::High, AmbientOcclusionLevel::Ultra })
+		for (const AmbientOcclusionLevel level : { AmbientOcclusionLevel::Medium, AmbientOcclusionLevel::High, AmbientOcclusionLevel::Ultra })
 			CheckCalmInMotion("Yard", yard, level, [](uint32_t frame, float aspect) { return YardStrafe(frame, 1.0f, aspect); }, 1.35);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -643,7 +647,7 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 			Entity pole = AddMesh(poles.SceneData, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(-0.6f + 0.4f * index, 1.5f, 0.15f + 0.1f * index), "Pole");
 			pole.GetComponent<TransformComponent>().Scale = glm::vec3(width, 3.0f, width);
 		}
-		for (const AmbientOcclusionLevel level : { AmbientOcclusionLevel::High, AmbientOcclusionLevel::Ultra })
+		for (const AmbientOcclusionLevel level : { AmbientOcclusionLevel::Medium, AmbientOcclusionLevel::High, AmbientOcclusionLevel::Ultra })
 		{
 			CheckCalmInMotion("Fence", yard, level, [](uint32_t frame, float aspect)
 			{

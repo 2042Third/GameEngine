@@ -7593,7 +7593,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
-| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
+| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
 | Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 84 MiB, 335 MiB at 2160 rows, without the scene's structures) | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
@@ -9086,12 +9086,12 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `SetQuality` changes only the push constants and the depth's levels, below) into the raw target, then
   `Effects/AODenoise.comp` writes the target the forward pass reads (scene SRV 11). Both targets are of the viewport's size,
   R16F where stored (else R32F): 2 x 16.6 MiB at 3840x2160, made with the render targets.
-- **The depth's levels** (High and Ultra, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
+- **The depth's levels** (from Medium on, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
   the depth texture (the radius reaches 259 pixels at 2160 rows), where neighbors miss the texture cache. So
   `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and two coarser levels of it in
   one dispatch (0.03 ms at 3840x2160, 0.01 at 1920x1080), and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`)
-  reads the level whose texel is at most `c_AODepthTexelFraction`, 1/32, of the sample's distance: level 1 from 64 pixels, 2
-  from 128, so the first half of the steps reads the full depth. A texel averages what lies near the farthest of the 2x2
+  reads the level whose texel is at most `AmbientOcclusionSamples::DepthTexelFraction`, 1/32 (Medium: 1/48), of the sample's
+  distance: level 1 from 64 pixels, 2 from 128, so the first half of the steps reads the full depth. At High and Ultra a texel averages what lies near the farthest of the 2x2
   below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any slant, an edge's texel
   belongs to the surface behind, and one over background is background. The samples are the same, never fewer.
   - **Cost:** `GPU.AO` over the First Person sample's demo at 3840x2160 falls from 1.23-1.32 to 0.84-0.96 ms at High and
@@ -9113,12 +9113,27 @@ lights, Post Process and the sky), and never a resolution below the output's.
     at both qualities (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra), and
     `PerfGPU.Samples.FirstPersonHigh*.AOMedianMs` holds the time.
   - **Memory:** the levels (R32F, the viewport rounded up to 16 pixels) are made by the first frame that needs them (a view of
-    at least 523 rows, `RenderData::ReachesAODepthLevels`: in smaller ones no sample lies 64 pixels away) and released by
+    at least 523 rows, below which no sample lies 64 pixels away, and at Medium 1440: `AmbientOcclusionSamples::ReadsDepthLevels`) and released by
     `SetQuality` and a resize. When they cannot be made the frame counts as degraded, says so once and reads the full depth, as
     `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does (tests, and `viewport.capture`'s renderer switch of
     that name); `RefuseAmbientOcclusionDepthLevels` refuses them for tests.
-  - Low and Medium read the full depth with Strata 0.6.0's instructions, bit for bit. **Change a sample's mathematics in both
-    of `GTAO.comp`'s loops** (`UpdateHorizon` for the levels).
+  - **Medium reads them too** since 2026-12-29, in its own way: cache misses were half of its time, though it takes fewer samples (with
+    every sample pulled in to a few pixels the pass costs half). Its few samples weigh more, and the averaged levels left a few 8x8
+    blocks beside a room's vertical edges 1 to 2 codes lighter; begun far enough out to avoid that (level 1 at 144 pixels) they saved
+    nothing. So a texel of its levels is **the depth of the first pixel it covers** (`AmbientOcclusionSamples::AveragedLevels` false), and
+    the sample is rebuilt at that pixel: a sample of the full depth, up to 3 pixels beside its place. With level 1 from 96 pixels (1/48) no
+    block of a strafe through the samples changes by a code, and `GPU.AO` falls from 0.81 to 0.62 ms in the dearest views at 3840x2160. At 1080 rows they cost
+    0.01 ms more than they save, so Medium makes them from 1440 on. High and
+    Ultra keep the average, whose thin things are calmer in motion, and their picture. Low's 1 x 4 would gain 0.01 to 0.04 ms in most
+    views, too little for 42 MiB on the cards it is for: it reads the full depth.
+- **One sample function.** Every quality's samples go through `UpdateHorizon`, over the full depth or its levels, and it holds nothing a
+  sample does not need: the view position from the inverse projection's nonzero terms, one unsigned comparison for the viewport's bounds,
+  the level from the distance's exponent. The slice's integral is written with the horizons' own sines and cosines and the normal's,
+  `(sin^2(a) + sin^2(b)) cos(n) + ((a - sin(a) cos(a)) - (b - sin(b) cos(b))) sin(n)` over 2 for the horizons' angles `a` and `b`, the
+  same value as GTAO's arcs without their three sines and cosines and an arc cosine. `GPU.AO` at 3840x2160 over nine views of the First
+  Person kit, the Third-Person Adventure and the Showcase (RTX 5090, driver 621.01, standing and walking, the lowest of two or more processes): Medium 0.37-0.84 ms
+  before, 0.39-0.64 after (with its levels); High 0.58-0.96 before, 0.52-0.85 after; Ultra 0.87-1.60 before, 0.82-1.39 after. Tried and left out, as they gave nothing: levels of linear depth (they save a division a
+  sample), a level 0 that is not copied, and gathered loads in the denoiser, which takes 0.12 to 0.16 ms at every quality.
 - **No history:** GTAO's slice rotation and step offset come from a fixed 4x4 pattern (the 4x4 ordered-dither order
   `IsLODFadeDrawn` uses, two orders of it), never from the frame, so every 4x4 block of pixels holds the 16 rotations once.
   `AODenoise` (16x16 groups over a 24x24 group-shared tile of occlusion, linear depth and normal) resolves the pattern with
@@ -12102,7 +12117,7 @@ constant before the material's flag or the frame:
 | `Tools` | the lighting debug views, reflection probes' captures, and what a capture's renderer switches turned off | every forward draw of such a frame (`SceneRenderer::NeedsToolForms`), none of a game's |
 
 - **What they save** (RTX 5090, 3840x2160, the views of the three samples, 2026-12-29): the opaque pass of a view without coated
-  materials costs 7 to 10% less without the coat's code and 4 to 5% less without the tools', 0.02 to 0.09 ms together. The rooms', planar
+  materials costs 7 to 10% less without the coat's code and 4 to 5% less without the tools', 0.02 to 0.1 ms together. The rooms', planar
   reflections', reflection probes', screen-space reflections', lamps' and air's code measured nothing each on its own, and stays behind
   uniform branches. **Add a bit only for what a measurement gives back**: every one can double a scene's pipelines.
 - **The picture is the same**, to the bit: `GPU.SceneRenderer.Pipelines` draws box-projected, rippling, coated, glass and blended

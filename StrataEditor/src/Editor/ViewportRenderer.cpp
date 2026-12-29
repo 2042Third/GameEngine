@@ -249,7 +249,7 @@ namespace Strata
 			{ "SpatialReflectionSkips", &CaptureRendererSwitches::SpatialReflectionSkips, "The march of spatial screen-space reflections skips depths that "
 				"cannot matter (false: reads all; same picture, slower)" },
 			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
-				"depth at High and Ultra (false: the full depth, slower)" } };
+				"depth from Medium on (false: the full depth, slower)" } };
 
 	}
 

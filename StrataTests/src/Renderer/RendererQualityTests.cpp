@@ -994,14 +994,16 @@ TEST_SUITE("Renderer.Quality")
 			CHECK(MemoryMiB(traced, { 3840, 2160 }, "Reflections") == 335);
 			CHECK(MemoryBytes(traced, { 16, 16 }, "Reflections") == 256 * 36 + (64 + 16 + 4 + 1) * 16 + 280);
 		}
-		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
-		// output's size rounded up to 16 pixels and two halvings of it; none below, nor in a view of fewer than 523 rows, whose
-		// samples all lie nearer than 64 pixels.
+		// Ambient occlusion, for a scene that asks for it: the depth's levels the far samples read from Medium on, R32F, of the
+		// output's size rounded up to 16 pixels and two halvings of it; none at Low, nor in a view of fewer than 523 rows, whose
+		// samples all lie nearer than 64 pixels, or at Medium of fewer than 1440, where they cost what they save.
 		CHECK(MemoryBytes(high, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540) * 4);
 		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "AmbientOcclusionQuality") == (1920ull * 1088 + 960 * 544 + 480 * 272) * 4);
 		CHECK(MemoryBytes(high, { 640, 523 }, "AmbientOcclusionQuality") == (640ull * 528 + 320 * 264 + 160 * 132) * 4);
 		CHECK(MemoryBytes(high, { 640, 522 }, "AmbientOcclusionQuality") == 0);
-		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
+		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540) * 4);
+		CHECK(MemoryBytes(medium, { 2560, 1440 }, "AmbientOcclusionQuality") == (2560ull * 1440 + 1280 * 720 + 640 * 360) * 4);
+		CHECK(MemoryBytes(medium, { 2560, 1439 }, "AmbientOcclusionQuality") == 0);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
 		// Reflection probes, for a view that shows one: 16 slots of six levels and the scratch cube's whole chain, RGBA16F.
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "ReflectionProbeResolution") == 17821680);
