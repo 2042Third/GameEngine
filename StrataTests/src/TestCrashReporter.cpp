@@ -88,6 +88,7 @@ namespace
 		std::fprintf(stderr, "\n");
 	}
 
+	std::atomic<bool> s_HangWatched = false;
 	std::atomic<bool> s_HangReported = false;
 
 	// What every other thread of the process is doing, on the standard error stream.
@@ -127,7 +128,9 @@ namespace
 
 	// STRATA_TEST_STACKS_AFTER=<seconds>: a run that is still going so long after it began writes the test case it is in and the stacks
 	// of its threads, once, and goes on. CI sets it a little below CTest's limit, so that a run which hangs says where before it is
-	// ended. The thread is let go: it must also see a process that hangs as it ends.
+	// ended. The thread is let go: it must also see a process that hangs as it ends. The run waits until it has begun: a short run on a busy
+	// machine could end before, and a thread that starts then makes its thread-local data (doctest has some) on a heap that is gone,
+	// which ends the process with an access violation.
 	void WatchForHang()
 	{
 		const std::optional<std::string> value = Strata::Platform::GetEnvVar("STRATA_TEST_STACKS_AFTER");
@@ -142,6 +145,7 @@ namespace
 		}
 		std::thread([limit = std::chrono::seconds(seconds)]()
 		{
+			s_HangWatched.store(true);
 			std::this_thread::sleep_for(limit);
 			std::fprintf(stderr, "[still running] after %lld s, in: %s\n", static_cast<long long>(limit.count()), s_CurrentTestCase);
 			std::fflush(stderr);
@@ -150,6 +154,8 @@ namespace
 			std::fflush(stdout);
 			s_HangReported.store(true);
 		}).detach();
+		while (!s_HangWatched.load())
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 
 	std::string JoinLines(std::string text)
@@ -300,6 +306,11 @@ namespace
 
 namespace Strata::Tests
 {
+
+	bool IsHangWatched()
+	{
+		return s_HangWatched.load();
+	}
 
 	bool IsHangReported()
 	{

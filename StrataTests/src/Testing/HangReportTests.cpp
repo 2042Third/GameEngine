@@ -59,6 +59,21 @@ namespace
 		std::thread Thread;
 	};
 
+	// Thread-local data that takes long to make, in a process that asks for it: with MSVC every new thread makes a program's thread-local
+	// data before it runs anything of its own. Elsewhere only a thread that uses it does.
+	const bool s_ThreadsBeginSlowly = Platform::GetEnvVar("STRATA_TEST_SLOW_THREADS").has_value();
+
+	struct SlowThreadData
+	{
+		SlowThreadData()
+		{
+			if (s_ThreadsBeginSlowly)
+				std::this_thread::sleep_for(std::chrono::milliseconds(300));
+		}
+	};
+
+	[[maybe_unused]] thread_local SlowThreadData t_SlowThreadData;
+
 	bool HasThreadStacks()
 	{
 #if defined(ST_PLATFORM_WINDOWS) && defined(_M_X64)
@@ -132,5 +147,26 @@ TEST_SUITE("Testing.HangReport")
 			CHECK(result.Output.find(" Hang Report") != std::string::npos);
 			CHECK(result.Output.find("WaitInHangReportTest") != std::string::npos);
 		}
+	}
+
+	// Run by the next case, alone.
+	TEST_CASE("has its watcher from the first case on" * doctest::skip())
+	{
+		CHECK(Tests::IsHangWatched());
+	}
+
+	// A thread that begins only as a short run ends makes its thread-local data on a heap that is gone, which ended the run with an
+	// access violation.
+	TEST_CASE("A run begins once the thread that watches for a hang does, however slowly threads begin")
+	{
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--test-suite=Testing.HangReport", "--test-case=has its watcher*", "--no-skip" };
+		specification.Environment = { { "STRATA_TEST_STACKS_AFTER", "600" }, { "STRATA_TEST_SLOW_THREADS", "1" } };
+		specification.TerminateTree = true;
+		const Process::RunResult result = Process::Run(specification, std::chrono::seconds(120));
+		INFO(result.Output);
+		CHECK(result.ExitCode == 0);
+		CHECK(result.Output.find("1 passed") != std::string::npos);
 	}
 }
