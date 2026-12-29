@@ -100,6 +100,9 @@ StructuredBuffer<GIHistoryRegion> u_HistoryRegions : register(t61);
 // The rays of the probes as GI/CascadeRays.comp traced and merged them, a tile of directions a probe (FieldReduceRays.comp and its near
 // twin march nothing).
 Texture3D<float4> u_Rays : register(t62);
+// The probes' validity and moves as the voxels give them, where the gather reads the probes; u_Validity holds their rays' starts
+// (GI/ProbeOriginRays.comp).
+Texture3D<float4> u_VoxelValidity : register(t63);
 #endif
 
 #define ST_GI_REDUCE_GROUP 64u
@@ -426,10 +429,12 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 	GroupMemoryBarrierWithGroupSync();
 	if (live)
 	{
-		// From the probe as ProbeValidity.comp moved it off a surface it sat on.
+		// From the probe as ProbeValidity.comp moved it off a surface it sat on; traced, from where its rays started (ProbeOriginRays.comp).
 		float3 origin = GetPassProbePosition(probe, spacing) + move;
 #ifndef ST_GI_TRACED
 		bool hasParents = u_Pass.ParentGrid.w > 0u;
+#else
+		float apart = length(move - DecodeProbeMove(u_VoxelValidity.Load(int4(int3(probe), 0)), spacing));
 #endif
 		[loop]
 		for (uint direction = index; direction < a * a; direction += ST_GI_REDUCE_GROUP)
@@ -437,15 +442,19 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			uint2 texel = uint2(direction % a, direction / a);
 			float3 d = RotateFrameDirection(GetTileDirection(texel, a));
 #ifdef ST_GI_TRACED
-			// GI/CascadeRays.comp traced the ray and merged it: its light with the share of the sky, or minus the distance to what it met.
+			// GI/CascadeRays.comp traced the ray and merged it: its light, the share of the sky and how far it went.
 			float4 traced = u_Rays.Load(int4(int2(probe.xy * a + texel), int(probe.z), 0));
+			float2 reach = UnpackRayTexel(traced.a, missDistance);
 			if (direction < ST_GI_FIELD_DIRECTIONS)
 			{
 				s_Directions[direction] = d;
-				float met = traced.a < 0.0 ? min(-traced.a, missDistance) : missDistance;
+				float met = reach.x;
+				// The gather reads the probe where the voxels moved it (u_VoxelValidity), up to a spacing from where its rays start: what they
+				// met is at least so far from there.
+				met = max(met - apart, 0.0);
 				s_Distances[direction] = float2(met, met * met);
 			}
-			precise float4 light = max(traced, float4(0.0, 0.0, 0.0, 0.0));
+			precise float4 light = max(float4(traced.rgb, reach.y), float4(0.0, 0.0, 0.0, 0.0));
 #else
 			// The ray over the interval and its overlap: its hits are the probe's visibility (the depth moments). With parents it
 			// marches without the cells (Include/GIMarch.slang's MarchRay).
@@ -600,7 +609,15 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			// it goes on from a mover's few frames, and the change tests below end it where the new place sees other light. Starting again
 			// with each push, one turn that caught a small bright panel stepped the floor beside a box that stood by 23%.
 			if (relocated)
+			{
 				frames = min(frames, ST_GI_HISTORY_MOVER_FRAMES);
+				if (stage != ST_GI_CYCLE_NONE)
+				{
+					// Out of its cycles: what is drawn is the last whole one's mean, and the running mean goes on from that.
+					stage = ST_GI_CYCLE_NONE;
+					fromDrawn = 1u;
+				}
+			}
 #else
 			if (relocated)
 				frames = 0.0; // Relocated: what it accumulated was seen from elsewhere.
@@ -616,7 +633,7 @@ void main(uint3 groupID : SV_GroupID, uint index : SV_GroupIndex)
 			{
 				newLight[face] = GetLuminance(s_NewFaces[face].rgb);
 				// A probe holding a whole cycle's mean measures the frame against it: its first means hold a part of the next.
-				oldLight[face] = GetLuminance((stage == ST_GI_CYCLE_HELD ? s_DrawnFaces[face] : s_OldFaces[face]).rgb);
+				oldLight[face] = GetLuminance((stage == ST_GI_CYCLE_HELD || fromDrawn != 0u ? s_DrawnFaces[face] : s_OldFaces[face]).rgb);
 			}
 			// Near something that moves the history is short, as short as the probe's own noise allows: (r /
 			// ST_GI_HISTORY_MOVER_NOISE)^2 frames, r its largest face's frame-to-frame spread over its light, within

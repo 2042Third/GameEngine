@@ -2440,38 +2440,43 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		const std::vector<RoomPoint> points = GetMoverPoints();
 		const glm::vec3 red(0.8f, 0.05f, 0.05f);
 		constexpr uint32_t c_Middle = c_MoverFrames / 2;
-		float open = 0.0f;
-		float restingTint = 0.0f;
+		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::High, GlobalIlluminationLevel::Ultra })
 		{
-			MoverRender empty(true, nullptr, 0.0f);
-			open = GetRedShare(empty.Settle(points));
-			MoverRender resting(true, &red, c_MoverStart + c_MoverStep * static_cast<float>(c_Middle));
-			restingTint = GetRedShare(resting.Settle(points)) - open;
-		}
-		CollectReleases();
-		MESSAGE("red over green: " << open << " on the open ground, " << open + restingTint << " before the resting prop");
-		REQUIRE(restingTint > 0.1f);
+			const std::string levelName = RendererQuality::GlobalIlluminationLevelToString(level);
+			CAPTURE(levelName);
+			float open = 0.0f;
+			float restingTint = 0.0f;
+			{
+				MoverRender empty(true, nullptr, 0.0f, level);
+				open = GetRedShare(empty.Settle(points));
+				MoverRender resting(true, &red, c_MoverStart + c_MoverStep * static_cast<float>(c_Middle), level);
+				restingTint = GetRedShare(resting.Settle(points)) - open;
+			}
+			CollectReleases();
+			MESSAGE(levelName << ", red over green: " << open << " on the open ground, " << open + restingTint << " before the resting prop");
+			REQUIRE(restingTint > 0.1f);
 
-		MoverRender moving(true, &red, c_MoverStart);
-		moving.Settle(points);
-		float leastTint = std::numeric_limits<float>::max();
-		float movingTint = 0.0f;
-		for (uint32_t frame = 1; frame <= c_MoverFrames; frame++)
-		{
-			moving.MoveTo(c_MoverStart + c_MoverStep * static_cast<float>(frame));
-			const float tint = GetRedShare(moving.Frame(points)) - open;
-			leastTint = std::min(leastTint, tint);
-			if (frame == c_Middle)
-				movingTint = tint;
+			MoverRender moving(true, &red, c_MoverStart, level);
+			moving.Settle(points);
+			float leastTint = std::numeric_limits<float>::max();
+			float movingTint = 0.0f;
+			for (uint32_t frame = 1; frame <= c_MoverFrames; frame++)
+			{
+				moving.MoveTo(c_MoverStart + c_MoverStep * static_cast<float>(frame));
+				const float tint = GetRedShare(moving.Frame(points)) - open;
+				leastTint = std::min(leastTint, tint);
+				if (frame == c_Middle)
+					movingTint = tint;
+			}
+			MESSAGE("moving through the same place it adds " << movingTint << " (resting " << restingTint << "), at least " << leastTint << " in every frame");
+			CHECK(movingTint >= 0.75f * restingTint);
+			// With rays 0.264 moving and 0.288 resting: they start at the probes' own places, not where the resting box's voxels move
+			// the probes beside it (GI/ProbeOriginRays.comp; from there it tinted the ground by 0.094).
+			CHECK(movingTint <= 1.25f * restingTint);
+			CHECK(leastTint >= 0.5f * restingTint);
+			moving.Renderer.reset();
+			CollectReleases();
 		}
-		MESSAGE("moving through the same place it adds " << movingTint << " (resting " << restingTint << "), at least " << leastTint << " in every frame");
-		CHECK(movingTint >= 0.75f * restingTint);
-		// With rays 0.264 moving and 0.288 resting: they start at the probes' own places, not where the resting box's voxels move
-		// the probes beside it (GI/ProbeOriginRays.comp; from there it tinted the ground by 0.094).
-		CHECK(movingTint <= 1.25f * restingTint);
-		CHECK(leastTint >= 0.5f * restingTint);
-		moving.Renderer.reset();
-		CollectReleases();
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -2823,14 +2828,14 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRoom")
 		//   to its end, both before the orphan rays).
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
-		// With rays: 3.6% before the leading face, and 4.5% while it waits: the turns of the short histories beside it show the panel,
+		// With rays: 3.6% before the leading face, and 3.5% while it waits: the turns of the short histories beside it show the panel,
 		// which some rays meet and some do not (23% where the box pushes the rays' starts and a probe forgot all it knew with each push).
 		constexpr float c_MoveSecond = 0.064f;
 		constexpr float c_ShadeLeast = 0.55f;
 		constexpr float c_RestingLeast = 0.5f;
 		constexpr float c_RestingMost = 2.0f;
 		constexpr float c_StoppedMost = 3.5f;
-		const float c_WaitStep = PerTracer(0.03f, 0.07f);
+		const float c_WaitStep = PerTracer(0.03f, 0.055f);
 		constexpr float c_HandoverStep = 0.32f;
 		constexpr float c_Excursion = 0.18f;
 		constexpr float c_Rested = 0.023f;

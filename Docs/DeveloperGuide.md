@@ -10172,17 +10172,25 @@ probe-field levels and local lights follow.
     tint fell from 0.257 to 0.114 as the box came to rest (the triangle tracer: 0.56). So the rays of a moved probe start at its own
     place, 0.1 spacings off the triangles about it (`Cascade::Origins`, laid out as the validity): fourteen short rays look for them.
     The box tints the ground by 0.288 at rest now and by 0.264 as it moves.
+    - The gather still reads the probe where the voxels put it, so nothing may stand between the two places: one more ray asks, and
+      if it meets anything the voxels' move is kept. A voxel holds both sides of a thin partition, and half of the probes beside one were
+      put on its far side: the dark side of a partition took 9% of the lit side's light, single blocks 82% (now under 0.1%; "A thin
+      partition's probes keep to their side").
     - A place just inside a solid is left through the surface nearest to it, on the side the voxels chose; one deeper in, or one
-      from which every ray meets nothing, starts where the voxels put it.
+      from which every ray meets nothing, starts where the voxels put it. Without these limits the sealed rooms lit up, and a box
+      that waited in a closed room stepped by 11.7% a frame for 3.5.
+    - The distances the rays measured (the depth moments) are shortened by how far the two places lie apart, for the gather
+      holds them against the voxels' place.
     - Where surfaces face each other across the place the voxels' move is kept: from the middle of the gap under a sphere the floor
       darkened to 0.48 of the floor beside it, for 0.58.
     - A start that moves by more than `c_GIHistoryMove` keeps `c_GIHistoryMoverFrames` frames of the probe's history (the march
       starts again): a box pushes the starts beside it a little every frame, and a history that began anew each time showed single
-      turns (23% in a frame beside a box that stood; 4.5% now).
-    - It costs 0.01 to 0.04 ms and 0.35 MiB. Not kept: 0.2 spacings (the ground beside a moving prop kept 0.74 of its shade, for
-      0.85), and the probe itself at its own place, for the gather too. It then stands in voxels, which hide it: the Cornell box's
-      error rose to 0.291 and Low's far corners went black; looked at by the rays' depth moments instead, the light moved with the
-      turns (a slow sun left blocks 26% off for 8).
+      turns (23% in a frame beside a box that stood; 3.5% now).
+    - It costs 0.01 to 0.04 ms and 0.35 MiB. Not kept: starts of their own for Ultra's near probes too, which the voxels move by an
+      eighth of a meter at most (the box's tint 0.296 with and without them); 0.2 spacings (the ground beside a moving prop kept
+      0.74 of its shade, for 0.85), and the probe itself at its own place, for the gather too. It then stands in voxels, which
+      hide it: the Cornell box's error rose to 0.291 and Low's far corners went black; looked at by the rays' depth moments
+      instead, the light moved with the turns (a slow sun left blocks 26% off for 8).
   - **What still marches through the voxels:** the gather's and the field's visibility. Only where a drawn point lies in a gap its
     voxels close does the gather ask the probes' depth moments, which hold what the rays met (`GatherProbesByRays` in
     `Include/GIFieldGrid.slang`; `GIFieldConstants::FieldCenter.w` says that they do): the floor beside the Cornell box's sphere had a row of black teeth on it, and has faint edges now, with no black

@@ -141,7 +141,7 @@ namespace Strata
 		struct Cascade
 		{
 			nvrhi::TextureHandle Validity;
-			nvrhi::TextureHandle Origins; // RGBA8, as Validity: where the finest cascade's rays start (ProbeOriginRays.comp; null without rays)
+			nvrhi::TextureHandle Origins; // RGBA8, as Validity: where cascade 0's rays start (ProbeOriginRays.comp; null for the others and without rays)
 			nvrhi::TextureHandle WeightsA;
 			nvrhi::TextureHandle WeightsB;
 			nvrhi::TextureHandle Atlas;
@@ -256,11 +256,10 @@ namespace Strata
 		{
 			return { &Inject, &Downsample, &Validity, &Weights, &March, &Reduce, &NearValidity, &NearWeights, &NearMarch, &NearReduce };
 		}
-		Pass TracedOrigins; // Where the finest cascade's rays start (GI/ProbeOriginRays.comp)
-		Pass NearTracedOrigins;
-		std::array<Pass*, 8> GetRayPasses()
+		Pass TracedOrigins; // Where cascade 0's rays start (GI/ProbeOriginRays.comp)
+		std::array<Pass*, 7> GetRayPasses()
 		{
-			return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights, &TracedOrigins, &NearTracedOrigins };
+			return { &Trace, &TracedReduce, &NearTrace, &NearTracedReduce, &TracedWeights, &NearTracedWeights, &TracedOrigins };
 		}
 		bool RaysBound = false;                      // The rays' pipelines and binding sets were made
 		bool RaysFailed = false;                     // They could not be (reported once): the march stands in

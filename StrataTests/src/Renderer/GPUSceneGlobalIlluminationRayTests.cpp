@@ -1039,6 +1039,72 @@ TEST_SUITE("GPU.SceneRenderer.GlobalIlluminationRays")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("A thin partition's probes keep to their side")
+	{
+		// Two rooms with a lamp in one, parted by a panel of 4 cm or by a double-sided plane that has no thickness at all. Wherever the
+		// partition stands between the probes (on them, just before them, just behind), a probe whose rays start on its lit side is not
+		// read on the dark one: next to none of the lit room's light is there.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		constexpr float c_PreExposure = 1.0f / 256.0f;
+		for (const GlobalIlluminationLevel level : { GlobalIlluminationLevel::HighTraced, GlobalIlluminationLevel::LowTraced })
+		{
+			const std::string name(RendererQuality::GlobalIlluminationLevelToString(level));
+			CAPTURE(name);
+			for (const bool panel : { true, false })
+			{
+				CAPTURE(panel);
+				for (const float place : { 0.0f, 0.03f, -0.03f, 0.12f, -0.12f, 0.25f })
+				{
+					CAPTURE(place);
+					SceneTestAssets assets;
+					Scene scene;
+					AddNeutralPostProcess(scene);
+					SetGlobalIllumination(scene, true);
+					const AssetHandle gray = AddDiffuse(assets, glm::vec3(0.5f));
+					AddRoom(scene, gray, glm::vec3(-3.0f, 0.0f, -2.0f), glm::vec3(3.0f, 3.0f, 2.0f));
+					if (panel)
+						AddSlab(scene, gray, glm::vec3(place - 0.02f, 0.0f, -2.0f), glm::vec3(place + 0.02f, 3.0f, 2.0f));
+					else
+					{
+						MaterialProperties properties;
+						properties.BaseColor = glm::vec4(0.5f, 0.5f, 0.5f, 1.0f);
+						properties.Roughness = 1.0f;
+						properties.DoubleSided = true;
+						Entity plane = AddMesh(scene, BuiltinAssets::PlaneMesh, assets.AddMaterial(properties), glm::vec3(place, 1.5f, 0.0f), "Partition");
+						TransformComponent& transform = plane.GetComponent<TransformComponent>();
+						transform.Rotation = glm::angleAxis(glm::half_pi<float>(), glm::vec3(0.0f, 0.0f, 1.0f));
+						transform.Scale = glm::vec3(8.0f);
+						plane.MarkModified<TransformComponent>();
+					}
+					Entity lamp = AddPointLight(scene, glm::vec3(1.8f, 1.5f, 0.0f), glm::vec3(1.0f), 1000.0f, 10.0f);
+					scene.GetRegistry().patch<PointLightComponent>(lamp.GetHandle(), [](PointLightComponent& light) { light.CastShadows = true; });
+					const auto measure = [&](float side)
+					{
+						const SceneCamera camera = MeasureCamera(glm::vec3(side * 2.8f, 1.5f, 1.2f), glm::vec3(0.0f, 1.2f, -0.6f), 75.0f, c_ImageSize);
+						const SceneRenderOptions options = FieldOptions(c_PreExposure);
+						SceneRenderer renderer(RaySpecification(level));
+						renderer.SetViewportSize(c_ImageSize.x, c_ImageSize.y);
+						(void)RenderUntilSettled(renderer, scene, camera, options, RenderData::c_GIMaxSettleFrames);
+						const std::vector<float> blocks = ReadBlocks(renderer);
+						float sum = 0.0f;
+						for (const float block : blocks)
+							sum += block;
+						return glm::vec2(sum / static_cast<float>(blocks.size()), *std::max_element(blocks.begin(), blocks.end()));
+					};
+					const glm::vec2 lit = measure(1.0f);
+					const glm::vec2 dark = measure(-1.0f);
+					MESSAGE(name << ", " << std::string(panel ? "a panel" : "a plane") << " at " << place << " m: the dark room holds " << 100.0f * dark.x / lit.x
+						<< "% of the lit one's light, its brightest block " << 100.0f * dark.y / lit.x << "%");
+					CHECK(dark.x <= 0.01f * lit.x);
+				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("The atmosphere's sky moves on with its sun and starts no history again")
 	{
 		// The sun room under the atmosphere, the sun turning by 0.01 degrees a frame. Every half degree the sky is computed anew: the

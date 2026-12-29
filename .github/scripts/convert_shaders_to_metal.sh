@@ -96,7 +96,6 @@ c_RayQueryEntries=(
 	GI/CascadeRays.comp
 	GI/CascadeRaysNear.comp
 	GI/ProbeOriginRays.comp
-	GI/ProbeOriginRaysNear.comp
 	GI/ProbeWeightsNearRays.comp
 	GI/ProbeWeightsRays.comp
 	Effects/TracedReflections.comp

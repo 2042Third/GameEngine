@@ -3,8 +3,7 @@
 // One cascade's rays against the scene's triangles (Docs/DeveloperGuide.md, "Global illumination": GI on rays), cascades top down: what
 // GI/CascadeMarch.comp does through the voxels, from the same probes in the same turned directions into the same atlases, each
 // continued by the next cascade's merged rays (Include/GIMerge.slang). Cascade 0 and the finest near cascade have an atlas too, which
-// GI/FieldReduce.comp's ST_GI_TRACED variant adds up; its alpha says more: the share of the sky where the ray passed its interval, or
-// minus the distance to what it met.
+// GI/FieldReduce.comp's ST_GI_TRACED variant adds up; its alpha says more: how far the rays went too (PackRayTexel).
 
 Texture3D<float4> u_Validity : register(t91, space3);
 [vk::image_format("rgba16f")] RWTexture3D<float4> o_Atlas : register(u0, space3);
@@ -35,6 +34,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 	float spread = 3.545 / float(a * subRays);
 	float4 own = float4(0.0, 0.0, 0.0, 0.0);
 	float distance = 0.0;
+	float met = 0.0; // The distances of the sub-rays, a passing one's the interval's end: what the probe sees over the texel, on average
 	uint passed = 0u;
 	float3 passing = float3(0.0, 0.0, 1.0); // The direction of a sub-ray that met nothing
 	[loop]
@@ -54,6 +54,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		if (distance < start)
 			continue;
 		own += ray;
+		met += ray.a > 0.0 ? end : min(distance, end);
 		passed++;
 		passing = ray.a > 0.0 ? direction : passing;
 	}
@@ -85,7 +86,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 		}
 	}
 	float4 merged = float4(own.rgb + own.a * rest.rgb, own.a * rest.a);
-	if (first && own.a <= 0.0)
-		merged.a = -max(distance, 1e-4);
+	if (first)
+		merged.a = PackRayTexel(met / float(passed), end, merged.a, own.a > 0.0);
 	o_Atlas[globalID] = merged;
 }

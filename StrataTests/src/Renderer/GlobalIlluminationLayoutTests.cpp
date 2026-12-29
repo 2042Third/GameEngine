@@ -262,9 +262,9 @@ TEST_SUITE("Renderer.GlobalIlluminationLayout")
 		}
 		// High: cascade 0's 92,160 probes of 64 rays, 8 bytes each, and their validity of the frame before; Ultra: the 75,712 of the
 		// finest near cascade too; Low: 11,520 probes, their validity too, and the frame's faces, which Low's march keeps none of
-		// (48 bytes a probe instead of a texel). And where the rays of cascade 0 and of the finest near cascade start, 4 bytes a probe.
+		// (48 bytes a probe instead of a texel). And where the rays of cascade 0 start, 4 bytes a probe.
 		CHECK(GetLayout(GlobalIlluminationLevel::HighTraced).GetMemoryBytes() == 244665968 + 47185920 + 2 * 368640);
-		CHECK(GetLayout(GlobalIlluminationLevel::UltraTraced).GetMemoryBytes() == 314751628 + 47185920 + 2 * 368640 + 38764544 + 302848);
+		CHECK(GetLayout(GlobalIlluminationLevel::UltraTraced).GetMemoryBytes() == 314751628 + 47185920 + 2 * 368640 + 38764544);
 		CHECK(GetLayout(GlobalIlluminationLevel::LowTraced).GetMemoryBytes() == 40563320 + 5898240 + 2 * 46080 + 552960 - 8);
 	}
 

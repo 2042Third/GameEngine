@@ -143,8 +143,6 @@ namespace Strata
 			memory.NearProbes += probes * (c_ValidityBytes + c_WeightBytes);
 			if (k == 0)
 				memory.NearProbes += probes * (c_FieldBytes + c_FieldDepthBytes + c_FieldIrradianceBytes + c_FieldHistoryBytes) + 8;
-			if (k == 0 && Rays)
-				memory.NearProbes += probes * c_ValidityBytes; // Where the rays start
 			if (k > 0 || Rays)
 				memory.NearProbes += probes * cascade.DirectionsPerAxis * cascade.DirectionsPerAxis * c_RayBytes;
 		}

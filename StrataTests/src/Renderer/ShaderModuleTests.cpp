@@ -577,9 +577,9 @@ TEST_SUITE("Renderer.ShaderModules")
 			CHECK(fusable == 0);
 		}
 		// Nineteen entries (VoxelFill's arithmetic is integer only): fifteen passes and the cell variants of the four marches and
-		// reduces (CascadeMarch and FieldReduce, each also near), and the traced levels' eight (CascadeRays and ProbeOriginRays, and
+		// reduces (CascadeMarch and FieldReduce, each also near), and the traced levels' seven (ProbeOriginRays, and CascadeRays and
 		// ProbeWeights' and FieldReduce's variants for them, each also near). Thousands of operations among them.
-		CHECK(giEntries == 27);
+		CHECK(giEntries == 26);
 		CHECK(operations > 1000);
 	}
 

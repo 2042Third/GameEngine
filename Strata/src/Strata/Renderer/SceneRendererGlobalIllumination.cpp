@@ -451,8 +451,6 @@ namespace Strata
 				const std::string index = std::to_string(k);
 				GlobalIlluminationResources::Cascade textures;
 				textures.Validity = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearValidity" + index);
-				if (k == 0 && layout.Rays)
-					textures.Origins = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearOrigins");
 				textures.WeightsA = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearWeightsA" + index);
 				textures.WeightsB = createTexture(nvrhi::Format::RGBA8_UNORM, cascade.Grid, name + "NearWeightsB" + index);
 				const uint32_t a = cascade.DirectionsPerAxis;
@@ -1749,8 +1747,9 @@ namespace Strata
 				nvrhi::BindingSetItem::PushConstants(2, pushBytes),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions)
 			};
-			add3D(desc, 57, cascade.Origins);
+			add3D(desc, 57, cascade.Origins ? cascade.Origins : cascade.Validity);
 			add3D(desc, 62, cascade.Atlas);
+			add3D(desc, 63, cascade.Validity);
 			uint32_t slot = 0;
 			for (nvrhi::ITexture* output : outputs)
 				addUAV(desc, slot++, output);
@@ -1776,7 +1775,6 @@ namespace Strata
 				makeSet(gi.NearTracedWeights, weightsSet(nearTextures.Cascades[k], parent, sizeof(RenderData::GINearProbePassParameters)), "GI/ProbeWeightsNearRays.comp",
 					true);
 			}
-			makeSet(gi.NearTracedOrigins, originSet(nearTextures.Cascades.front(), sizeof(RenderData::GINearProbePassParameters)), "GI/ProbeOriginRaysNear.comp", true);
 			makeSet(gi.NearTracedReduce, reduceSet(nearTextures.Cascades.front(), { nearTextures.Field, nearTextures.Depth, nearTextures.Irradiance,
 				nearTextures.History, nearTextures.Unused, nearTextures.FieldMean, nearTextures.IrradianceMean }, sizeof(RenderData::GINearProbePassParameters)),
 				"GI/FieldReduceNearRays.comp", false);
@@ -2109,12 +2107,6 @@ namespace Strata
 				const glm::uvec3 nearGrid = nearCascades[k].Grid;
 				dispatch(gi.NearValidity, k, nearParameters(k), DivideUp(nearGrid.x, c_LightGroupSize), DivideUp(nearGrid.y, c_LightGroupSize),
 					DivideUp(nearGrid.z, c_LightGroupSize));
-			}
-			if (rays)
-			{
-				const glm::uvec3 finestGrid = nearCascades.front().Grid;
-				dispatch(gi.NearTracedOrigins, 0, nearParameters(0), DivideUp(finestGrid.x, c_LightGroupSize), DivideUp(finestGrid.y, c_LightGroupSize),
-					DivideUp(finestGrid.z, c_LightGroupSize));
 			}
 			for (uint32_t k = 0; k < nearCount; k++)
 			{

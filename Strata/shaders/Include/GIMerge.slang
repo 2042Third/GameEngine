@@ -78,4 +78,23 @@ float4 MarchOrphanRay(float3 origin, float3 direction, float start, uint minimum
 	return left ? float4(ray.rgb + ray.a * GetSkyRadiance(direction), ray.a) : float4(ray.rgb, 0.0);
 }
 
+// The alpha of a finest cascade's texel (GI/CascadeRays.comp to GI/FieldReduce.comp): how far its sub-rays went on average, a passing
+// one to the interval's end, and the share of the sky behind those that passed. Where all of them met something, minus the distance.
+// Else the share, and where some met something twice the eighths of the interval that are missing on top of it.
+float PackRayTexel(float distance, float end, float skyShare, bool passed)
+{
+	if (!passed)
+		return -max(distance, 1e-4);
+	return saturate(skyShare) + 2.0 * floor(saturate(1.0 - distance / end) * 8.0 + 0.5);
+}
+
+// The distance and the share of the sky of a texel's alpha.
+float2 UnpackRayTexel(float alpha, float end)
+{
+	if (alpha < 0.0)
+		return float2(min(-alpha, end), 0.0);
+	float eighths = floor(alpha * 0.5);
+	return float2(end * (1.0 - eighths / 8.0), alpha - 2.0 * eighths);
+}
+
 #endif

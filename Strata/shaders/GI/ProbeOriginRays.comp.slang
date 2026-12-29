@@ -9,8 +9,10 @@
 // too: a thin wall has another room behind it, and as a box passed a probe the start would jump. The rays start where the voxels moved
 // the probe when the place lies deeper, when all rays meet nothing (the voxels know more than they reach), and where surfaces face each
 // other across it (the gap under a sphere that stands on a floor): the voxels look for the open side of a gap, and from its middle the
-// floor under the sphere darkened to 0.48 of the floor beside it, for 0.58. A probe the voxels killed stays dead: the gather could not
-// read it.
+// floor under the sphere darkened to 0.48 of the floor beside it, for 0.58. So they do where anything stands between the start and the
+// voxels' place: a voxel holds both sides of a thin partition, and the voxels put half of the probes beside one on its far side. A probe
+// the voxels killed stays dead: the gather could not read it. The near probes' rays start where the voxels moved the probes: by an eighth
+// of a meter at most, which changed no light beside the box.
 
 Texture3D<float4> u_Validity : register(t91, space3);
 [vk::image_format("rgba8")] RWTexture3D<float4> o_Origins : register(u0, space3); // As the validity: its r, and the move of the rays' start
@@ -66,7 +68,7 @@ void main(uint3 globalID : SV_DispatchThreadID)
 			float3 normal = normalize(TransformNormal(instance, cross(LoadRayPosition(vertices.y) - first, LoadRayPosition(vertices.z) - first)));
 			normal = dot(normal, direction) > 0.0 ? -normal : normal; // Toward the place
 			float away = -dot(normal, direction) * hit.Distance;      // From the surface's plane
-			if (!hit.FrontFace && (u_Materials[instance.MaterialIndex].Flags & ST_MATERIAL_DOUBLE_SIDED) == 0u)
+			if (!hit.FrontFace)
 			{
 				inside = true;
 				if (away < depth && dot(-normal, voxelsMove) > ST_GI_ORIGIN_SIDE * length(voxelsMove))
@@ -90,7 +92,15 @@ void main(uint3 globalID : SV_DispatchThreadID)
 			continue;
 		}
 		if (met && !any(min(facingUp, -facingDown) > float3(ST_GI_ORIGIN_FACING, ST_GI_ORIGIN_FACING, ST_GI_ORIGIN_FACING)))
-			o_Origins[globalID] = float4(validity.r, EncodeProbeMove(left + up + down, spacing));
+		{
+			// The gather reads the probe where the voxels put it: nothing may stand between the two.
+			float4 origins = float4(validity.r, EncodeProbeMove(left + up + down, spacing));
+			float3 start = DecodeProbeMove(origins, spacing);
+			float3 between = voxelsMove - start;
+			float apart = length(between);
+			if (apart <= 1e-4 || TraceVisible(position + start, between / apart, 0.0, apart, cone, ST_RAY_WORLD, 0u, ST_GI_RAY_CANDIDATES))
+				o_Origins[globalID] = origins;
+		}
 		return;
 	}
 }
