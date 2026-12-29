@@ -198,13 +198,38 @@ namespace Strata
 			ImGui::EndTable();
 		}
 
-		// Without the class: the stored overrides as text.
-		void DrawStoredOverrides(const ScriptEntry& entry)
+		// Without the class: what the entity stores for its fields, drawn as they are once the module is built (an entity and an
+		// asset by their names) but not edited: what a field may be is the class's to say.
+		void DrawStoredOverrides(Entity entity, const ScriptEntry& entry)
 		{
 			if (entry.Fields.empty())
+			{
 				ImGui::TextDisabled("No field overrides");
+				return;
+			}
+			if (!UI::BeginPropertyTable("StoredFields"))
+				return;
 			for (const ScriptFieldValue& field : entry.Fields)
-				ImGui::TextDisabled("%s = %s", field.Name.c_str(), JsonUtils::Dump(ScriptEdit::FieldValueToJson(field.Value, field.Type)).c_str());
+			{
+				ImGui::PushID(field.Name.c_str());
+				const std::string probe = fmt::format("Inspector.Script.{}.{}", entry.ClassName, field.Name);
+				UI::PropertyLabel(Utils::PascalCaseToDisplayName(field.Name), fmt::format("{} ({}): {}", field.Name, PropertyTypeToString(field.Type),
+					JsonUtils::Dump(ScriptEdit::FieldValueToJson(field.Value, field.Type))), probe);
+				if (field.Value.index() == GetPropertyValueIndex(field.Type))
+				{
+					PropertyInfo property;
+					property.Name = field.Name;
+					property.Type = field.Type;
+					PropertyValue value = field.Value;
+					PropertyWidgetOptions options;
+					options.ProbeKey = probe;
+					ImGui::BeginDisabled();
+					DrawPropertyWidget(property, value, *entity.GetScene(), options);
+					ImGui::EndDisabled();
+				}
+				ImGui::PopID();
+			}
+			UI::EndPropertyTable();
 		}
 
 		// A file name made of a name an entity has: letters, digits, spaces, '-' and '_' only.
@@ -1534,7 +1559,7 @@ namespace Strata
 				{
 					if (moduleLoaded)
 						ImGui::TextColored(UI::GetThemeColors().Warning, "The script module has no class '%s'", entry.ClassName.c_str());
-					DrawStoredOverrides(entry);
+					DrawStoredOverrides(entity, entry);
 				}
 				ImGui::TreePop();
 			}

@@ -4,6 +4,7 @@
 #include "Editor/EditorCommands.h"
 #include "Editor/EditorContext.h"
 #include "UI/EditorFonts.h"
+#include "UI/Icons.h"
 #include "UI/ItemProbe.h"
 #include "UI/Theme.h"
 #include "UI/Widgets.h"
@@ -19,6 +20,7 @@
 #include <cstdint>
 #include <optional>
 #include <set>
+#include <string_view>
 #include <utility>
 
 namespace Strata
@@ -33,6 +35,37 @@ namespace Strata
 		std::string GetFolderLabel(const std::string& folder)
 		{
 			return folder.empty() ? std::string(c_AssetRoot) : fmt::format("{}/{}", c_AssetRoot, folder);
+		}
+
+		// Whether Enter just left the field drawn last.
+		bool IsSubmitted()
+		{
+			return ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+		}
+
+		// Selects the text of the field drawn last once it takes the keyboard, when `select` says so (then it no longer does). ImGui
+		// gives a field it knows its old cursor back instead: what is typed would go beside the name that cannot be.
+		void SelectOnActivation(bool& select)
+		{
+			if (!select || !ImGui::IsItemActivated())
+				return;
+			if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetItemID()))
+				state->SelectAll();
+			select = false;
+		}
+
+		// Why `name` cannot be the name of `what` ("scene", "folder"), or empty.
+		std::string GetNameProblem(const std::string& name, std::string_view what)
+		{
+			if (name.empty())
+				return fmt::format("Type a name for the {}.", what);
+			if (name.find_first_of("<>:\"/\\|?*") != std::string::npos || name.front() == '.' || name.front() == ' ' || name.back() == '.' || name.back() == ' ')
+				return "A name cannot hold any of < > : \" / \\ | ? *, nor begin or end with a dot or a space.";
+			if (std::any_of(name.begin(), name.end(), [](char character) { return static_cast<unsigned char>(character) < 0x20 || character == 0x7F; }))
+				return "The name holds a character that cannot be seen, such as a tab: type it anew.";
+			if (FileSystem::IsReservedDeviceName(name))
+				return fmt::format("Windows keeps the name '{}' for a device: type another name.", name);
+			return {};
 		}
 
 		std::string MakePath(const std::string& folder, const std::string& name)
@@ -104,35 +137,28 @@ namespace Strata
 		if (std::find(m_Folders.begin(), m_Folders.end(), m_Folder) == m_Folders.end())
 			m_Folders.push_back(m_Folder);
 		m_CheckedPath.clear();
+		m_HasNewFolder = false;
 		m_ListOpen = false;
 		m_FocusName = true;
 		m_Then = std::move(then);
 		m_OpenRequested = true;
 	}
 
+	std::string SaveSceneDialog::GetFolder() const
+	{
+		if (!m_HasNewFolder)
+			return m_Folder;
+		return m_Folder.empty() ? m_NewFolder : fmt::format("{}/{}", m_Folder, m_NewFolder);
+	}
+
 	std::string SaveSceneDialog::GetPath(const EditorContext& context, std::string& problem)
 	{
-		if (m_Name.empty())
-		{
-			problem = "Type a name for the scene.";
+		problem = GetNameProblem(m_Name, "scene");
+		if (problem.empty() && m_HasNewFolder)
+			problem = GetNameProblem(m_NewFolder, "folder");
+		if (!problem.empty())
 			return {};
-		}
-		if (m_Name.find_first_of("<>:\"/\\|?*") != std::string::npos || m_Name.front() == '.' || m_Name.front() == ' ' || m_Name.back() == '.' || m_Name.back() == ' ')
-		{
-			problem = "A name cannot hold any of < > : \" / \\ | ? *, nor begin or end with a dot or a space.";
-			return {};
-		}
-		if (std::any_of(m_Name.begin(), m_Name.end(), [](char character) { return static_cast<unsigned char>(character) < 0x20 || character == 0x7F; }))
-		{
-			problem = "The name holds a character that cannot be seen, such as a tab: type it anew.";
-			return {};
-		}
-		if (FileSystem::IsReservedDeviceName(m_Name))
-		{
-			problem = fmt::format("Windows keeps the name '{}' for a device: type another name.", m_Name);
-			return {};
-		}
-		std::string path = MakePath(m_Folder, m_Name);
+		std::string path = MakePath(GetFolder(), m_Name);
 		const EditorAssetManager* assets = context.GetAssetManager();
 		// Asked again when the name, the folder or the project's assets changed, not every frame: a drive that went away can hold
 		// the question for a long time. A file that comes in between is refused by the save.
@@ -144,26 +170,53 @@ namespace Strata
 		}
 		if (assets && m_Taken)
 		{
-			problem = fmt::format("There is a '{}' in {} already: type another name.", m_Name, GetFolderLabel(m_Folder));
+			problem = fmt::format("There is a '{}' in {} already: type another name.", m_Name, GetFolderLabel(GetFolder()));
 			return {};
 		}
 		return path;
 	}
 
-	void SaveSceneDialog::DrawFolder(float width)
+	bool SaveSceneDialog::DrawFolder(float width)
 	{
 		UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
 		ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
 		ImGui::TextUnformatted("Folder");
 		ImGui::PopStyleColor();
 		ImGui::PopFont();
-		ImGui::SetNextItemWidth(width);
+		const float spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+		ImGui::SetNextItemWidth(width - ImGui::GetFrameHeight() - spacing);
 		const std::string label = GetFolderLabel(m_Folder);
 		const bool open = ImGui::BeginCombo("##Folder", label.c_str());
 		UI::ItemProbe::Record("SaveScene.Folder", true, 0, label);
 		m_ListOpen = open;
-		if (!open)
-			return;
+		if (open)
+		{
+			DrawFolderList();
+			ImGui::EndCombo();
+		}
+		ImGui::SameLine(0.0f, spacing);
+		if (UI::IconButton("SaveScene.NewFolder", m_HasNewFolder ? Icons::X : Icons::FolderPlus,
+			m_HasNewFolder ? "No new folder" : "Save into a new folder in this one"))
+		{
+			m_HasNewFolder = !m_HasNewFolder;
+			m_NewFolder.clear();
+			m_FocusNewFolder = m_HasNewFolder;
+		}
+		if (!m_HasNewFolder)
+			return false;
+		ImGui::Spacing();
+		if (std::exchange(m_FocusNewFolder, false))
+		{
+			ImGui::SetKeyboardFocusHere();
+			m_SelectNewFolder = true;
+		}
+		UI::TextField("SaveScene.NewFolderName", "New Folder", m_NewFolder, "What the folder is called", width);
+		SelectOnActivation(m_SelectNewFolder);
+		return IsSubmitted();
+	}
+
+	void SaveSceneDialog::DrawFolderList()
+	{
 		ImGuiListClipper clipper;
 		clipper.Begin(static_cast<int>(m_Folders.size()));
 		while (clipper.Step())
@@ -178,7 +231,6 @@ namespace Strata
 				UI::ItemProbe::Record(fmt::format("SaveScene.Folder.{}", folder));
 			}
 		}
-		ImGui::EndCombo();
 	}
 
 	void SaveSceneDialog::Close()
@@ -219,21 +271,16 @@ namespace Strata
 			m_SelectName = true;
 		}
 		UI::TextField("SaveScene.Name", "Name", m_Name, "What the scene is called", width);
-		// ImGui gives a field it knows its old cursor back instead: what is typed would go beside the name that cannot be.
-		if (m_SelectName && ImGui::IsItemActivated())
-		{
-			if (ImGuiInputTextState* state = ImGui::GetInputTextState(ImGui::GetItemID()))
-				state->SelectAll();
-			m_SelectName = false;
-		}
-		const bool submitted = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+		SelectOnActivation(m_SelectName);
+		const bool nameSubmitted = IsSubmitted();
 		ImGui::Spacing();
-		DrawFolder(width);
+		const bool folderSubmitted = DrawFolder(width);
+		const bool submitted = nameSubmitted || folderSubmitted;
 		ImGui::Spacing();
 
 		std::string problem;
 		const std::string path = GetPath(context, problem);
-		const std::string caption = problem.empty() ? fmt::format("Saves the scene as Assets/{}.", path) : problem;
+		const std::string caption = problem.empty() ? fmt::format("Saves the scene as {}/{}.", c_AssetRoot, path) : problem;
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		UI::PushFont(UI::EditorFont::Regular, UI::TextSize::Caption);
 		ImGui::PushStyleColor(ImGuiCol_Text, problem.empty() ? colors.TextSecondary : colors.Warning);
@@ -248,7 +295,10 @@ namespace Strata
 		// Cancel, then the primary button at the right end, as the editor's other dialogs place them.
 		const float buttons = UI::DialogButtonWidth("Cancel") + ImGui::GetStyle().ItemSpacing.x + UI::DialogButtonWidth("Save");
 		ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(width - buttons, 0.0f));
-		m_FocusName = submitted && !problem.empty();
+		// Enter in a field that cannot be so gives the keyboard back to the one that is wrong.
+		const bool folderIsWrong = m_HasNewFolder && GetNameProblem(m_Name, "scene").empty() && !GetNameProblem(m_NewFolder, "folder").empty();
+		m_FocusName = submitted && !problem.empty() && !folderIsWrong;
+		m_FocusNewFolder = m_FocusNewFolder || (submitted && folderIsWrong);
 		// Escape leaves the field or the open list first (ImGui closed the list before this frame), then closes the dialog.
 		const bool focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
 		const bool cancelled = UI::DialogButton("SaveScene.Cancel", "Cancel") || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !editing && !listWasOpen && focused);

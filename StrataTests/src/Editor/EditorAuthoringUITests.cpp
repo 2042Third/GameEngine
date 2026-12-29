@@ -1035,6 +1035,44 @@ TEST_SUITE("Editor.UI.Hierarchy")
 		CHECK_FALSE(UI::ItemProbe::Find("Inspector.Script.NotBuilt").has_value());
 	}
 
+	TEST_CASE("The fields of a script that is not built say what they point to by name, and cannot be edited")
+	{
+		AuthoringEditor editor;
+		editor.Run("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("InspectorStoredFields") / "Game") }, { "name", "Game" } });
+		const UUID player = editor.Create("Player");
+		const UUID door = editor.Create("Front Door");
+		editor.Run("prefab.create", { { "entities", { UUIDToJson(door) } }, { "path", "Prefabs/Door.stprefab" } });
+		const AssetHandle prefab = editor.Context().GetAssetManager()->FindAssetByPath("Prefabs/Door.stprefab");
+		REQUIRE(prefab.IsValid());
+		editor.Run("component.add", { { "entity", UUIDToJson(player) }, { "component", "Script" } });
+		// As a scene stores them: the module that knows the class is not loaded.
+		Entity entity = editor.Get(player);
+		ScriptEntry entry;
+		entry.ClassName = "Opener";
+		entry.Fields = { { "Target", PropertyType::Entity, door }, { "SpawnedPrefab", PropertyType::Asset, prefab }, { "Speed", PropertyType::Float, 2.5f },
+			{ "Lost", PropertyType::Entity, UUID(0x1234) } };
+		entity.GetComponent<ScriptComponent>().Scripts = { entry };
+		entity.MarkModified<ScriptComponent>();
+		editor.Run("selection.set", { { "entities", { UUIDToJson(player) } } });
+		editor.Frames(3);
+		const auto textOf = [](std::string_view key)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(key);
+			return item ? item->Text : std::string("<not drawn>");
+		};
+		CHECK(textOf("Inspector.Script.Opener.Target.Label") == "Target");
+		CHECK(textOf("Inspector.Script.Opener.Target") == "Front Door");
+		CHECK(textOf("Inspector.Script.Opener.SpawnedPrefab.Label") == "Spawned Prefab");
+		CHECK(textOf("Inspector.Script.Opener.SpawnedPrefab") == "Door");
+		CHECK(textOf("Inspector.Script.Opener.Speed") == "2.5");
+		CHECK(textOf("Inspector.Script.Opener.Lost") == "Missing (0000000000001234)");
+		// A click opens no list, and dragging the number changes nothing.
+		editor.Click("Inspector.Script.Opener.Target");
+		editor.Frames(2);
+		CHECK_FALSE(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
+		CHECK(std::get<UUID>(editor.Get(player).GetComponent<ScriptComponent>().FindScript("Opener")->FindField("Target")->Value) == door);
+	}
+
 	TEST_CASE("An instance's overridden script fields are marked, and revert from their label's menu")
 	{
 		AuthoringEditor editor;

@@ -5653,6 +5653,9 @@ editor, previewed in the Scene view while the scene is edited.
 
 ### Inspectors
 
+- **Scripts whose module is not loaded** (not built yet, or without the class) show the values the entity stores for their
+  fields with the same widgets, disabled (`DrawStoredOverrides`): entities and assets by name, never by ID. Values left at the
+  class's default are not in the scene, so they show only once the module is loaded.
 - **Sections:** a registration groups its properties with `PropertyBuilderBase::Section(name)`, which puts every property
   registered after it into that section until the next call (`PropertyInfo::Section`; `component.list` and the component
   schema snapshot report `Section`). Registration order never changes, so a section need not be contiguous: a property
@@ -5931,7 +5934,8 @@ editor, previewed in the Scene view while the scene is edited.
   holds any other item, undo and redo do nothing.
   Saving a scene without a file, and Save Scene As, ask in the editor (`UI/SaveSceneDialog`): a name and a folder of the project,
   `Scenes` at first (a copy: its own scene's folder), since a scene saved outside the assets is lost to the project; a name that is taken
-  is refused with the reason. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
+  is refused with the reason. The button beside the folder names a new one inside it, which the save makes (Cancel leaves nothing
+  behind). The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,

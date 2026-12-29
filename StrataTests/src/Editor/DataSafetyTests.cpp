@@ -512,6 +512,71 @@ TEST_SUITE("Editor.DataSafety")
 		CHECK_MESSAGE(device.Error.find("keeps the name 'aux.stscene' for a device") != std::string::npos, device.Error);
 	}
 
+	TEST_CASE("Save Scene As saves into a new folder of the chosen one, made only by the save")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveNewFolder"));
+		editor.Frames(2);
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		const std::filesystem::path assets = editor.Context().GetProject()->GetAssetDirectory();
+		const auto captionOf = []()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("SaveScene.Caption");
+			return item ? item->Text : std::string("<not drawn>");
+		};
+		const auto press = [&editor](ImGuiKey key)
+		{
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			editor.Frames(3);
+		};
+		const auto openWithNewFolder = [&editor]()
+		{
+			AskForName(editor);
+			editor.Frames(3);
+			editor.Harness.TypeText("Cave");
+			editor.Frames(1);
+			CHECK_FALSE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+			REQUIRE(editor.Click("SaveScene.NewFolder"));
+			editor.Frames(3);
+			REQUIRE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+		};
+		// The field has the keyboard at once; without a name, or with one that cannot be, Enter gives it back.
+		openWithNewFolder();
+		CHECK(captionOf() == "Type a name for the folder.");
+		for (const auto& [name, reason] : { std::pair("a:b", "A name cannot hold"), std::pair("nul", "Windows keeps the name 'nul' for a device") })
+		{
+			CAPTURE(std::string(name));
+			editor.Harness.TypeText(name);
+			editor.Frames(1);
+			press(ImGuiKey_Enter);
+			CHECK_MESSAGE(captionOf().find(reason) == 0, captionOf());
+			REQUIRE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+		}
+		editor.Harness.TypeText("Levels");
+		editor.Frames(2);
+		CHECK(captionOf() == "Saves the scene as Assets/Scenes/Levels/Cave.stscene.");
+		// Cancel makes nothing, and the next time asks for no folder.
+		REQUIRE(editor.Click("SaveScene.Cancel"));
+		editor.Frames(2);
+		CHECK_FALSE(FileSystem::Exists(assets / "Scenes" / "Levels"));
+
+		openWithNewFolder();
+		// The button again takes the folder back.
+		REQUIRE(editor.Click("SaveScene.NewFolder"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+		CHECK(captionOf() == "Saves the scene as Assets/Scenes/Cave.stscene.");
+		REQUIRE(editor.Click("SaveScene.NewFolder"));
+		editor.Frames(3);
+		editor.Harness.TypeText("Levels");
+		editor.Frames(1);
+		press(ImGuiKey_Enter);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && editor.Context().GetEditScene()->GetName() == "Cave"; }));
+		CHECK(FileSystem::IsRegularFile(assets / "Scenes" / "Levels" / "Cave.stscene"));
+	}
+
 	TEST_CASE("Closing the project after a failed project file write asks about it, and Retry writes it first")
 	{
 		Tests::HarnessEditor editor;
