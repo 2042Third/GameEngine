@@ -113,6 +113,11 @@ namespace Strata
 		void DrawPhysicsJoint(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
 			const ComponentDrawOverrides* overrides, ComponentDrawResult& result);
 
+		// The RigidBody's drawer, for one selected body while the scene runs: what keeps it from where a joint on it or right below
+		// it takes it ("Held at 48 of 95 degrees by 'Wall'"; a click selects that).
+		void DrawRigidBody(EditorContext& context, const EditorCommandRegistry& commands, std::span<const Entity> entities, const ComponentInfo& info,
+			const ComponentDrawOverrides* overrides, ComponentDrawResult& result);
+
 		// A joint's Body A or Body B for one joint: the entity picker saying what an empty reference stands for ("World"; Body B:
 		// "Door (parent)", the body physics takes), a button that selects the entity named (or the body an empty Body B stands
 		// for), and on Body A's row a Swap button (one component.set). Left to the generic row for several joints or mixed values.

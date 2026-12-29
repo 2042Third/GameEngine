@@ -10,6 +10,7 @@
 #include <Strata/Animation/Skeleton.h>
 #include <Strata/Asset/AssetManager.h>
 #include <Strata/GameUI/GameUIComponents.h>
+#include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Physics/PhysicsJointComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -49,6 +50,7 @@ namespace Strata::UI
 			drawers[entt::type_id<UIRectComponent>().hash()] = &DrawUIRect;
 			for (const entt::id_type joint : GetJointComponentTypes())
 				drawers[joint] = &DrawPhysicsJoint;
+			drawers[entt::type_id<RigidBodyComponent>().hash()] = &DrawRigidBody;
 			return drawers;
 		}
 

@@ -133,7 +133,7 @@ namespace Strata
 		m_PrefabLoad->Prefab = prefab;
 		// Its file's name ("Lamp" of Prefabs/Lamp.stprefab), as scenes are named after theirs.
 		m_PrefabLoad->Name = metadata->Name.empty() ? FileSystem::ToUTF8(FileSystem::FromUTF8(metadata->Path).stem()) : metadata->Name;
-		m_PrefabLoad->Prepare = GetScenePreparation();
+		m_PrefabLoad->Prepare = GetScenePreparation(true);
 		m_PrefabLoad->RequestedBy = m_Journal->GetOutermostRunningId();
 		m_SceneLoadStatus = EditorSceneLoadStatus();
 		m_SceneLoadStatus.ID = m_NextSceneLoadID++;

@@ -36,6 +36,7 @@
 #include "Strata/Project/GameManifest.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/GraphicsModule.h"
+#include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
@@ -402,10 +403,11 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "stub-window-graphics" || mode == "window-graphics")
 	{
-		// [--imgui]: an application with the Graphics module (and ImGui's after it) on a stand-in window, which cannot present,
+		// [--imgui] [--pipeline-cache <file>]: an application with the Graphics module (and ImGui's after it) on a stand-in window, which cannot present,
 		// or (window-graphics) on a hidden window of the platform's backend, which presents: says how many of its 10 frames
 		// ran, whether its device can present and the device's errors, and ends with the application's exit code. Its own
-		// process: an application's Graphics module initializes the process-wide renderer.
+		// process: an application's Graphics module initializes the process-wide renderer. With a file for the compiled pipelines it
+		// says how large the device's data of them is at the start and once a renderer compiled its own.
 		Strata::Log::SetLevel(Strata::LogLevel::Info); // The device logs at info level how it presents
 		Strata::ApplicationSpecification specification;
 		specification.Name = "StubWindowGraphics";
@@ -415,13 +417,31 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		specification.Window.Width = 320;
 		specification.Window.Height = 200;
 		specification.Window.Visible = false;
-		specification.Modules = { Strata::GraphicsModule::Factory({}) };
-		if (argc > 2 && std::string_view(argv[2]) == "--imgui")
+		bool imgui = false;
+		std::filesystem::path pipelineCache;
+		for (int index = 2; index < argc; index++)
+		{
+			const std::string_view argument = argv[index];
+			if (argument == "--imgui")
+				imgui = true;
+			else if (argument == "--pipeline-cache" && index + 1 < argc)
+				pipelineCache = Strata::FileSystem::FromUTF8(argv[++index]);
+		}
+		specification.Modules = { Strata::GraphicsModule::Factory({ .PipelineCachePath = pipelineCache }) };
+		if (imgui)
 			specification.Modules.push_back(Strata::ImGuiModule::Factory({}));
 		specification.MaxFrames = 10;
 		specification.Jobs.WorkerThreadCount = 1;
 		specification.Jobs.IOThreadCount = 1;
 		Strata::Application application(specification);
+		if (const Strata::GraphicsModule* module = application.GetModules().Find<Strata::GraphicsModule>(); module && module->GetDevice() && !pipelineCache.empty())
+		{
+			const size_t start = module->GetDevice()->GetPipelineCacheSize();
+			{
+				Strata::SceneRenderer renderer;
+			}
+			std::printf("Compiled pipelines: %zu bytes, then %zu\n", start, module->GetDevice()->GetPipelineCacheSize());
+		}
 		application.Run();
 		const Strata::GraphicsModule* graphics = application.GetModules().Find<Strata::GraphicsModule>();
 		const Strata::GraphicsDevice* device = graphics ? graphics->GetDevice() : nullptr;

@@ -327,6 +327,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 		{
 			const nlohmann::json& probe = FindProbe(first, probes[index]);
 			CHECK(probe["path"].get<std::string>() == "Lighting/Room/" + probes[index] + ".hdr");
+			CHECK(BakedProbeFiles::IsBakedPath(probe["path"].get<std::string>())); // The Inspector calls it Baked by its name
 			CHECK(probe["complete"] == true);
 			CHECK(probe["previous"].is_null());
 			CHECK(probe["previousBaked"] == false);
@@ -409,6 +410,7 @@ TEST_SUITE("GPU.Editor.Lighting")
 		CHECK(third["probes"][0]["previousRoomLight"] == skyMap);
 		CHECK(third["probes"][0]["previousRoomLightBaked"] == false);
 		CHECK(third["probes"][0]["roomLight"]["path"] == "Lighting/Room/" + probes[0] + " light.hdr");
+		CHECK(BakedProbeFiles::IsBakedPath(third["probes"][0]["roomLight"]["path"].get<std::string>()));
 		harness.Save();
 		CHECK(assets.GetMetadata(*UUIDFromJson(skyMap)));
 		const std::optional<std::vector<uint8_t>> kept = FileSystem::ReadBytes(harness.GetAssetPath("Imported/Sky.hdr"));

@@ -57,6 +57,17 @@
 			"Cases": [
 				"GPU.SceneRenderer.PathTracing / Objects that reach the GPU over several frames start the picture again until the last is there"
 			]
+		},
+		{
+			"Reason": "They compare with path-traced pictures of 465 to 6,400 million paths a case, and a CPU was still at it when their 300 s ended (the last one: when the run did). Together they took the time that 291 other cases needed. The suite's comparisons of up to 160 million paths run.",
+			"Cases": [
+				"GPU.SceneRenderer.TracedReflections / Small bright lamps leave no flakes on a rough floor, and every frame is the same",
+				"GPU.SceneRenderer.TracedReflections / A lamp's glow in a rough floor stays while a post passes before the lamp",
+				"GPU.SceneRenderer.TracedReflections / A lamp's glow in a rough floor is one soft light where it leaves the view and behind what stands on the floor",
+				"GPU.SceneRenderer.TracedReflections / A window's sheen on the rough floor of a dark room is as wide as the path tracer's, without holes or edges",
+				"GPU.SceneRenderer.TracedReflections / A floor's reflections go on up to the edge where a ramp begins",
+				"GPU.SceneRenderer.TracedReflections / What a floor reflects sharply leaves no copy of itself on the rough floor beside it"
+			]
 		}
 	],
 	"KnownFailures": [

@@ -61,6 +61,7 @@ namespace Strata
 		constexpr float c_MinSettingWidthInFontSizes = 11.0f;
 		// The GPU line's times change every frame: they are formatted again at most this often.
 		constexpr double c_GPULineSeconds = 0.5;
+		constexpr double c_MarkedSeconds = 4.0;
 		constexpr glm::uvec2 c_Output1080 = { 1920, 1080 };
 		constexpr glm::uvec2 c_Output2160 = { 3840, 2160 };
 
@@ -212,6 +213,8 @@ namespace Strata
 		double GPULineTime = -std::numeric_limits<double>::infinity();
 		std::vector<std::pair<std::string, float>> StageTimes; // Of the stages the rows name, as the GPU line shows them
 		std::string ShowField; // The row to scroll to when it is drawn next
+		std::string Marked;    // The row it scrolled to, colored for a moment
+		double MarkedUntil = 0.0;
 	};
 
 	GraphicsQualityPage::GraphicsQualityPage(const SettingsSection& section)
@@ -678,14 +681,19 @@ namespace Strata
 			{
 				ImGui::SetScrollHereY(0.5f);
 				data.ShowField.clear();
+				data.Marked = name;
+				data.MarkedUntil = ImGui::GetTime() + c_MarkedSeconds;
 			}
+			const bool marked = name == data.Marked && ImGui::GetTime() < data.MarkedUntil;
+			if (marked)
+				ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, UI::ToColorU32(colors.AccentMuted));
 			ImGui::AlignTextToFramePadding();
 			// Titles and values longer than their column (at 150%, in a narrow panel) wrap within it instead of running under
 			// the next column, where they were cut off.
 			ImGui::PushTextWrapPos(0.0f);
 			ImGui::TextUnformatted(row.Field->Title.c_str());
 			ImGui::PopTextWrapPos();
-			UI::ItemProbe::Record(data.Prefix + "Row." + name, true, 0, row.Field->Title);
+			UI::ItemProbe::Record(data.Prefix + "Row." + name, true, marked ? UI::ToColorU32(colors.AccentMuted) : 0, row.Field->Title);
 			if (UI::IsTooltipDue())
 			{
 				std::string tooltip = row.Tooltip;

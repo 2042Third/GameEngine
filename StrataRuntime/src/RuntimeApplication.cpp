@@ -92,6 +92,10 @@ namespace Strata
 			// they start, so the frame that shows one does not build them all.
 			const bool renders = Application::Get().GetWindow() && Renderer::IsInitialized();
 			runtimeOptions.PrepareRenderScenes = renders;
+			// Nor compile what draws it. Not in runs of a number of frames: which of them shows the scene first must not depend on
+			// what the graphics driver has compiled already.
+			if (!m_Options.MaxFrames)
+				runtimeOptions.PrepareRenderer = [this](Scene& scene) { return !m_Renderer || m_Renderer->PrepareScene(scene); };
 			// Players who chose no quality start with what suits their machine.
 			if (renders)
 			{
@@ -459,6 +463,21 @@ namespace Strata
 		return GameGraphicsService::AsksForRays(manifest.Settings.value_or(ProjectSettingsValues()), *saves, quality ? ParseQuality(*quality) : std::nullopt);
 	}
 
+	// Where the game keeps what the graphics driver compiled for its next start: in the player's data folder, or in the folder that
+	// takes the saves' place. Runs that end by themselves keep none unless they name one, so that no check depends on what an
+	// earlier one left; with a number of frames never, as they prepare nothing either.
+	static std::filesystem::path GetPipelineCachePath(const GamePresentation& presentation, const CommandLine& commandLine)
+	{
+		constexpr const char* c_FileName = "Pipelines.cache";
+		if (commandLine.HasFlag("--frames"))
+			return {};
+		if (const std::optional<std::string> directory = commandLine.GetOption("--save-directory"); directory && !directory->empty())
+			return FileSystem::FromUTF8(*directory) / c_FileName;
+		if (commandLine.HasFlag("--seconds"))
+			return {};
+		return Platform::GetUserDataDirectory(presentation.DataDirectoryName) / c_FileName;
+	}
+
 	std::optional<ApplicationLaunch> CreateApplication(const CommandLine& commandLine)
 	{
 		// Answered before anything starts (no log file, no window, no game looked for), like the editor: the usage, the version,
@@ -525,7 +544,7 @@ namespace Strata
 		else
 		{
 			GraphicsModuleSpecification graphics { .RayTracing = !commandLine.HasFlag("--no-ray-tracing"),
-				.ClipDistances = !commandLine.HasFlag("--no-clip-distances") };
+				.ClipDistances = !commandLine.HasFlag("--no-clip-distances"), .PipelineCachePath = GetPipelineCachePath(presentation, commandLine) };
 			// Ray tracing takes GPU memory even unused: a game starts with it when its project or its player asks for it.
 			if (graphics.RayTracing && !AsksForRays(*manifest, commandLine))
 			{

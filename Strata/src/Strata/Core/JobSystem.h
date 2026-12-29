@@ -64,6 +64,7 @@ namespace Strata
 		uint32_t WorkerThreadCount = 0;     // 0 = hardware threads - 1 (at least 1)
 		uint32_t IOThreadCount = 2;         // 0 = I/O jobs run on the worker pool
 		uint32_t BackgroundThreadCount = 0; // 0 = as many as worker threads, at most JobSystem::GetDefaultBackgroundThreadCount
+		uint32_t CompilerThreadCount = 0;   // 0 = JobSystem::GetDefaultCompilerThreadCount of the worker threads
 	};
 
 	// The work of one thread pool since JobSystem::Init: what its own threads ran (a job that a waiting thread runs itself,
@@ -87,8 +88,8 @@ namespace Strata
 		std::chrono::steady_clock::time_point SampleTime;
 	};
 
-	// Thread pools for CPU work, blocking I/O and long background work. Jobs submitted before Init (or after Shutdown) run
-	// inline on the calling thread, so engine code never needs to special-case single-threaded operation.
+	// Thread pools for CPU work, blocking I/O, long background work and the graphics driver's compiler. Jobs submitted before Init
+	// (or after Shutdown) run inline on the calling thread, so engine code never needs to special-case single-threaded operation.
 	//
 	// Workers and I/O threads run at the normal thread priority, like the main thread: frame work runs on the workers
 	// (box3d's tasks, transform propagation, the renderer's extraction), and a frame that waits for a job a worker has started
@@ -111,6 +112,11 @@ namespace Strata
 		// background).
 		static JobHandle Submit(std::function<void()> job, JobPriority priority = JobPriority::Normal);
 		static JobHandle SubmitIO(std::function<void()> job, JobPriority priority = JobPriority::Normal);
+		// Queues a call into the graphics driver's compiler (PipelineCache) on the few threads of its own. They start when there is
+		// something to compile and end soon after; one alone compiles until that took a while (what the driver has stored takes
+		// moments), then the others help. The driver keeps the memory each thread that ever compiled took for as long as the thread
+		// lives: compiled on every worker of the reference machine, a game's pipelines cost it up to 370 MB for the whole session.
+		static JobHandle SubmitCompilation(std::function<void()> job, JobPriority priority = JobPriority::Normal);
 		// Queues a part of background work in progress on the background threads: ahead of the background work that has not
 		// started (JobPriority::Background's jobs, such as the imports a scan queued), with ParallelFor's background helpers.
 		// For work a thread hands out in pieces and waits for, such as a scene asset's parallel read: queued behind every
@@ -141,10 +147,15 @@ namespace Strata
 		// frame's helpers.
 		static constexpr uint32_t c_FrameHardwareThreads = 4;
 
+		// The compiler threads' number when the specification leaves it to the system: half the workers, so that the others go on
+		// loading what a scene uses, and never many (at least 1).
+		static uint32_t GetDefaultCompilerThreadCount(uint32_t workerThreads);
+
 		static uint32_t GetWorkerThreadCount();
 		// Threads that run I/O jobs: the I/O pool's, or the worker pool's when there is no I/O pool (0 before Init).
 		static uint32_t GetIOThreadCount();
 		static uint32_t GetBackgroundThreadCount();
+		static uint32_t GetCompilerThreadCount(); // At most: they start on demand
 		static bool IsWorkerThread();
 		// Whether the calling thread is one of the background threads (JobPriority::Background).
 		static bool IsBackgroundThread();

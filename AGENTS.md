@@ -400,6 +400,10 @@ reaches the application only through `EditorHost`. Details:
   with the frame; loaded materials are never changed in place (`ReplaceLoadedAsset`).
 - Pipelines and binding layouts come from `Renderer::GetPipelines()`, never the device; a vertex shader that draws the
   scene has an `ST_CLIP_PLANE` form ([Planar reflections](Docs/DeveloperGuide.md#planar-reflections)).
+- Nothing compiles in a frame: a new pass or form of a scene pipeline is asked for through `PipelineRequests` in an
+  `Add*Pipelines` function and joins `SceneRenderer::PreparePipelines` (modules: `AddPipelines` hooks); only
+  `JobSystem::SubmitCompilation` calls the driver's compiler
+  ([Scene renderer](Docs/DeveloperGuide.md#scene-renderer-and-lighting)).
 - Every pass draws skinned (`ST_SKINNED`), mirrored (`c_InstanceMirrored`) and fading (`IsLODFadeDrawn`) instances
   ([Skinned meshes](Docs/DeveloperGuide.md#skinned-meshes)); shaders derive normals with `TransformNormal`.
 - Costly knobs are rows of `RendererQualitySettings` and fields of the `Renderer.Quality` section (a row per line, its four

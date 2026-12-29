@@ -614,8 +614,9 @@ namespace Strata
 		uint32_t m_SyncUpdates = 0;
 		// PrepareLoadedScene: the proxies were complete as an earlier call ended (its GPU copy then fills whatever the time).
 		bool m_PreparedProxies = false;
-		// The probes' captures PrepareLoadedScene waits for, until it is done.
+		// The probes' captures PrepareLoadedScene waits for, until it is done. Once: a caller that waits for more goes on calling.
 		std::optional<ReflectionProbePreload> m_ProbePreload;
+		bool m_PreparedProbes = false;
 		std::vector<entt::entity> m_ChangeScratch;
 		std::vector<entt::entity> m_PendingScratch;
 		RenderLights m_Lights;

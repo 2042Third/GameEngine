@@ -12,7 +12,9 @@
 #include "Editor/EditorPlacement.h"
 #include "Editor/GameUIPresets.h"
 #include "Editor/PlanarReflectionFit.h"
+#include "Editor/PlanarReflectionStatus.h"
 #include "Editor/PrefabSync.h"
+#include "Editor/ProjectTemplates.h"
 #include "Editor/SceneCursor.h"
 #include "Editor/UndoStack.h"
 #include "UI/BlenderActions.h"
@@ -33,9 +35,12 @@
 #include <Strata/Core/JsonUtils.h>
 #include <Strata/Core/Log.h>
 #include <Strata/GameUI/GameUIComponents.h>
+#include <Strata/Math/Math.h>
 #include <Strata/Navigation/NavigationComponents.h>
 #include <Strata/Physics/PhysicsComponents.h>
 #include <Strata/Reflection/PropertyJson.h>
+#include <Strata/Renderer/RendererQuality.h>
+#include <Strata/Renderer/SceneRenderer.h>
 #include <Strata/Scene/Components.h>
 #include <Strata/Scene/Entity.h>
 #include <Strata/Scene/PrefabInstances.h>
@@ -123,6 +128,13 @@ namespace Strata
 			return presets;
 		}
 
+		// A sun shines from up in the sky, as a new project's does: unturned, a directional light shines level and lights no ground.
+		nlohmann::json GetSunTransform()
+		{
+			const glm::quat rotation = Math::LookRotation(-ProjectTemplates::GetBasic3DSunDirection());
+			return { { "Rotation", { rotation.x, rotation.y, rotation.z, rotation.w } } };
+		}
+
 		std::vector<EntityPreset> GetPresets()
 		{
 			std::vector<EntityPreset> presets = { { Icons::SquareDashed, "Empty", "Entity", nlohmann::json::object() } };
@@ -130,11 +142,11 @@ namespace Strata
 				presets.push_back(std::move(preset));
 			presets.insert(presets.end(), {
 				{ Icons::Video, "Camera", "Camera", { { "Camera", nlohmann::json::object() } } },
-				{ Icons::Sun, "Directional Light", "Directional Light", { { "DirectionalLight", nlohmann::json::object() } }, "sun lamp" },
+				{ Icons::Sun, "Directional Light", "Directional Light", { { "DirectionalLight", nlohmann::json::object() }, { "Transform", GetSunTransform() } }, "sun lamp" },
 				{ Icons::Lightbulb, "Point Light", "Point Light", { { "PointLight", nlohmann::json::object() } }, "lamp bulb" },
 				{ Icons::Flashlight, "Spot Light", "Spot Light", { { "SpotLight", nlohmann::json::object() } }, "lamp torch" },
 				{ Icons::LampCeiling, "Rect Light", "Rect Light", { { "RectLight", nlohmann::json::object() } }, "area lamp" },
-				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", nlohmann::json::object() } }, "world ambient environment" },
+				{ Icons::CloudSun, "Sky Light", "Sky Light", { { "SkyLight", { { "Source", "Atmosphere" } } } }, "world ambient environment" },
 				{ Icons::Aperture, "Post Process", "Post Process", { { "PostProcess", nlohmann::json::object() } }, "exposure bloom color grading" },
 				{ Icons::Sticker, "Decal", "Decal", { { "Decal", nlohmann::json::object() } } },
 				{ Icons::Type, "3D Text", "Text", { { "Text", nlohmann::json::object() } } },
@@ -190,7 +202,7 @@ namespace Strata
 			else
 			{
 				const glm::vec3 translation = PlacePreset(preset, FindCreateSurface(context, at));
-				parameters["components"]["Transform"] = { { "Translation", { translation.x, translation.y, translation.z } } };
+				parameters["components"]["Transform"]["Translation"] = { translation.x, translation.y, translation.z };
 			}
 			const nlohmann::json created = RunEditorCommand(context, commands, "entity.create", parameters);
 			if (created.is_object())
@@ -312,6 +324,47 @@ namespace Strata
 				}
 				if (const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]))
 					context.Select(*id);
+			}, CommandOrigin { CommandSource::UI });
+		}
+
+		// A mirror to hang on a wall (lighting.addMirror), selected once it is there: flat on the wall under the mouse; on a floor,
+		// or over nothing, it stands there and looks at the camera.
+		void CreateMirror(EditorContext& context, const EditorCommandRegistry& commands, EditorCommandRunner& runner, const std::optional<EditorPlacement::Surface>& at)
+		{
+			constexpr float c_FloorSlope = 0.7f;      // A surface that looks up more than this is a floor
+			constexpr float c_StandingHeight = 0.8f;  // The middle of the command's 1.6 m
+			const EditorPlacement::Surface surface = FindCreateSurface(context, at);
+			glm::vec3 point = surface.Point;
+			glm::vec3 direction = surface.Normal;
+			if (!surface.Hit || direction.y > c_FloorSlope)
+			{
+				point.y += c_StandingHeight;
+				const glm::vec3 toCamera = context.GetViewport().GetCamera().GetPosition() - point;
+				direction = glm::length(glm::vec2(toCamera.x, toCamera.z)) > 1.0e-3f ? glm::vec3(toCamera.x, 0.0f, toCamera.z) : glm::vec3(0.0f, 0.0f, 1.0f);
+			}
+			runner.Run(context, commands, "lighting.addMirror", { { "point", { point.x, point.y, point.z } }, { "direction", { direction.x, direction.y, direction.z } } },
+				[&context](const EditorCommandResult& result)
+			{
+				if (!result.Success)
+				{
+					if (result.ErrorKind != EditorCommandError::Cancelled)
+						ST_ERROR("lighting.addMirror: {}", result.Error);
+					return;
+				}
+				if (const std::optional<UUID> id = UUIDFromJson(result.Value["entity"]))
+					context.Select(*id);
+				// One mirror more than a view draws looks broken, and which one it is changes as the camera moves.
+				const ViewportRenderer* renderer = PlanarReflectionStatus::FindShownRenderer(context);
+				const std::string tooMany = PlanarReflectionStatus::DescribeTooMany(*context.GetEditScene(), renderer ? renderer->GetStats().Quality : context.GetGameQuality());
+				if (tooMany.empty())
+					return;
+				EditorNotification notification;
+				notification.Title = "Not every mirror is drawn at once";
+				notification.Message = tooMany;
+				notification.SettingsPage = RendererQuality::c_SectionId;
+				notification.SettingsField = "PlanarReflections";
+				notification.Group = "TooManyMirrors";
+				context.GetNotifications().Post(std::move(notification));
 			}, CommandOrigin { CommandSource::UI });
 		}
 
@@ -664,10 +717,18 @@ namespace Strata
 					if (items.Item(Icons::ScanBox, "Room Probe", "reflection probe indoor light", tooltip, !context.IsPlaying()))
 						run([&context, &commands, &runner, at]() { CreateRoomProbe(context, commands, runner, at); });
 				}
+				if (std::string_view(preset.Label) == c_LastLightPreset && !parent.IsValid())
+				{
+					const char* tooltip = context.IsPlaying() ? "Stop playing to add a mirror: its reflection is fitted to the edited scene"
+						: "A mirror of 1 x 1.6 m on the wall under the mouse, standing up on a floor. Scale it to any size. A view shows two of them at once at High "
+						  "and Ultra, one at Low and Medium (Graphics Quality). To make a floor or a wall that is there already reflect, use Planar Reflection";
+					if (items.Item(Icons::MirrorRectangular, "Mirror", "looking glass wall reflection", tooltip, !context.IsPlaying()))
+						run([&context, &commands, &runner, at]() { CreateMirror(context, commands, runner, at); });
+				}
 				if (std::string_view(preset.Label) == c_LastLightPreset)
 				{
 					const char* tooltip = context.IsPlaying() ? "Stop playing to add a Planar Reflection: it is fitted to the edited scene"
-						: "A true mirror image on a flat, smooth surface: a mirror, a polished floor, a lake. It is laid on the surface under the "
+						: "A true mirror image on a flat, smooth surface that is there already: a polished floor, a table top. It is laid on the surface under the "
 						  "mouse, else on the selected mesh, as large as the flat face, and moves with it";
 					if (items.Item(Icons::MirrorRectangular, "Planar Reflection", "mirror water lake wet floor glass", tooltip, !context.IsPlaying()))
 						run([&context, &commands, &runner, parent, at]() { CreatePlanarReflection(context, commands, runner, parent, at); });

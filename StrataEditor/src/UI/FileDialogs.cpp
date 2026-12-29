@@ -126,18 +126,6 @@ namespace Strata
 			return files;
 		}
 
-		std::optional<std::filesystem::path> SaveFile(const std::vector<FileDialogFilter>& filters, const std::string& defaultName, const std::filesystem::path& defaultDirectory)
-		{
-			if (!s_Initialized)
-				return std::nullopt;
-			const FilterList list(filters);
-			const std::string directory = ToDefaultDirectory(defaultDirectory);
-			nfdu8char_t* path = nullptr;
-			const nfdresult_t result = NFD_SaveDialogU8(&path, list.Items.empty() ? nullptr : list.Items.data(), static_cast<nfdfiltersize_t>(list.Items.size()),
-				directory.empty() ? nullptr : directory.c_str(), defaultName.empty() ? nullptr : defaultName.c_str());
-			return TakeResult(result, path, "Save");
-		}
-
 		std::optional<std::filesystem::path> PickFolder(const std::filesystem::path& defaultDirectory)
 		{
 			if (!s_Initialized)

@@ -17,6 +17,7 @@ namespace Strata
 
 	class FontAtlasCache;
 	class GPUPassTimer;
+	class PipelineRequests;
 	class Scene;
 	struct VisibleTextureUse;
 
@@ -114,6 +115,9 @@ namespace Strata
 		// Whether the scene has screen-space content this pass would draw (GameRenderer shows a scene without a camera
 		// that has some, e.g. a main menu, instead of its missing-camera message).
 		virtual bool HasScreenContent(Scene& scene) = 0;
+		// Asks for the pipelines the pass will draw with into a framebuffer of these formats, while the scene still loads
+		// (SceneRenderer::PreparePipelines). `jitteredDepth`: as SceneOverlayFrame::JitteredDepth.
+		virtual void AddPipelines(const nvrhi::FramebufferInfo& /*framebuffer*/, bool /*jitteredDepth*/, PipelineRequests& /*pipelines*/) {}
 	};
 
 	struct SceneOverlayPassContext

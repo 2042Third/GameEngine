@@ -41,6 +41,9 @@ namespace Strata
 		// Renders a frame of plain black into `target`: what a game shows while it has no scene yet (its start scene loads
 		// and it has no loading scene). False under the conditions of Render.
 		bool RenderEmpty(nvrhi::IFramebuffer* target, const glm::uvec2& size);
+		// Has what the frames of a loaded scene will draw with compiled on workers while the scene waits to be shown, for the target
+		// of the latest frame: true once it is (SceneRenderer::PreparePipelines; GameRuntimeOptions::PrepareRenderer calls it).
+		bool PrepareScene(Scene& scene);
 
 		// The perf log's Render columns (StrataRuntime --perf-log): what the renderer's latest frame drew, the GPU-driven path's
 		// counts as far as the GPU reported them (AddGPUCounts, usually two or three frames older): DrawCalls, Instances,
@@ -88,6 +91,7 @@ namespace Strata
 		Entity m_MessageText;
 		std::weak_ptr<Scene> m_LastScene;
 		bool m_ShowingMessage = false;
+		std::optional<nvrhi::FramebufferInfo> m_TargetFormats; // Of the latest frame's target
 		std::optional<RendererQualitySettings> m_QualityOverride;
 		std::string m_QualitySource;
 		uint64_t m_GraphicsVersion = 0; // Of the IGameGraphics value m_GraphicsQuality was made from

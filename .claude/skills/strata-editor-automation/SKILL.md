@@ -160,7 +160,7 @@ editor started with `--no-gpu` (use `--headless`):
   pointers of the fields that say what it lacks (`"/pendingAssets"`, `"/preExposureSettled"`, `"/temporalFrames"`,
   `"/previewLighting"`, `"/notice"`, ...). `renderer: {...}` switches techniques for that one picture to show what they
   do (`SpecularAntiAliasing`, `SpecularEnergyCompensation`, `DitherOutput`, `HorizonFade`, `HorizonCut`, `SpatialReflectionResolve`,
-  `AmbientOcclusionDepthLevels`, `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
+  `SpatialReflectionSkips`, `AmbientOcclusionDepthLevels`, `GPUDriven`, `OcclusionCulling`, `VisibilityFeedback`, `BatchAcrossMaterials`, `TextureStreaming`, `FadeLevelsOfDetail`:
   booleans; `GlobalIlluminationBounceGain` 0 for one bounce; `FXAASubpixel` 0.25 or 0.75); the editor's views and the game
   never draw with them, and the result's `renderer` echoes them. Automatic exposure meters each capture alone, so a switch
   that changes how much light there is re-exposes the whole picture: take such off/on pairs with the Post Process's
@@ -428,7 +428,9 @@ Water: `lighting.addWater {"translation": [x, y, z], "size"?: [20, 20], "parent"
 undo step (y is the water's height: over the bed, below the banks; `size` in world meters under any parent, and without a `translation` it lies on a parent
 mesh's top; `entity.resize` takes the reflection along). Its look is the returned `material`'s: `material.set` with `Ripples` (the wind: 0.1 a
 pond, 0.2 a breeze, 0.5 windy), `RippleSize` (meters), `RippleDirection`, `BaseColor` (the depth). Ripples move in play only (`play.start`).
-A mirror, a polished floor or still water shows a true reflection with a Planar Reflection on its face:
+A mirror on a wall: `lighting.addMirror {"point": [x, y, z], "direction"?: [0, 0, 1], "size"?: [1, 1.6], "name"?}`: the point on the wall behind its middle, the
+way it looks (out of the wall), its glass in meters; it answers `entity` and its `reflection`, one undo step.
+A polished floor or a mirror that is there already shows a true reflection with a Planar Reflection on its face:
 `lighting.addPlanarReflection {"surface": <id>, "direction"?: [0, 1, 0], "point"?, "viewer"?}` lays one on the mesh's flat face, as
 large as the face (without `surface`: on what is at `point`). It is a child of the surface and moves with it;
 `lighting.fitPlanarReflection {"entity"}` fits it again after the mesh's shape changed. A face that has one already answers with that one
@@ -999,7 +1001,8 @@ game's look and its HUD from `"camera": "scene"` captures.
 `<Game>.stgame` and the runtime renamed `<Game>[.exe]` (`"includeRuntime": false` skips it). It runs in the background
 and answers when it finished (with `assetCount`, `packBytes`, `seconds`, `excludedAssets` and the editor's `frameTimes`
 from the frame that started it); a large project takes a while, so give the call a long `--timeout`, and watch it with
-`project.exportStatus` (progress 0 to 1 and the stage) from another call; `project.cancelExport` stops it. Mistakes
+`project.exportStatus` (progress 0 to 1 and the stage) from another call; `project.cancelExport` stops it. It packs the scripts as they are loaded: `"build": true`
+builds them first when they need it, as `play.start` does. Mistakes
 (a relative path, a directory inside the project, a file, unsaved changes) fail at once with what to do instead.
 `"prune": true` ships only what the scenes use: assets the scripts load by path must then be named with
 `project.setExportSettings {"alwaysInclude": ["Prefabs", "Sounds/Win.wav"]}` (folders or assets, saved in the project).

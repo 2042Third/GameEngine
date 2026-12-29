@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <filesystem>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -39,6 +40,9 @@ namespace Strata
 		bool ShowRecovery = false; // Recover...: the recovery dialog
 		AssetHandle Asset = UUID::Null(); // Show Asset: the asset it is about, in the Asset tab
 		AssetHandle Graph = UUID::Null(); // Show the Graph: an animation graph controller, in the Animation Graph panel
+		std::filesystem::path Folder; // Open Folder: a directory the editor wrote (an exported game)
+		std::string SettingsPage;     // Show the Setting: a page of the Project Settings, by section id...
+		std::string SettingsField;    // ...and the field it scrolls to (may be empty)
 		std::vector<UUID> BakeProbes; // Bake: bakes these reflection probes until settled (lighting.bakeProbes)
 		// Notifications of one group (when not empty) merge into one that shows the latest of them, e.g. one toast for the
 		// imports that fail while a project opens.

@@ -1,9 +1,11 @@
 #include <doctest/doctest.h>
 
+#include "Strata/Core/FileSystem.h"
 #include "Strata/Core/Log.h"
 #include "Strata/Core/PlatformDetection.h"
 #include "Strata/Core/Process.h"
 #include "Strata/Core/Window.h"
+#include "Strata/Renderer/PipelineCacheFile.h"
 #include "Strata/Runtime/GameWindowService.h"
 #include "TestHelpers.h"
 
@@ -13,6 +15,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -199,5 +204,59 @@ TEST_SUITE("GPU.Window")
 		CHECK(log.find("Swapchain: ") != std::string::npos);
 		CHECK(log.find("images, vsync (FIFO; the surface offers ") != std::string::npos);
 		CHECK(log.find("[error]") == std::string::npos);
+	}
+
+	TEST_CASE("A program's next start has what the graphics driver compiled, unless another driver did")
+	{
+		const std::filesystem::path path = Tests::CreateTemporaryDirectory("PipelineCacheStarts") / "Pipelines.cache";
+		struct Start
+		{
+			unsigned long long First = 0; // Bytes of compiled pipelines the device knows when it was made
+			unsigned long long Last = 0;  // And once a renderer compiled its own
+			std::string Log;
+		};
+		const auto start = [&path]
+		{
+			ProcessSpecification specification;
+			specification.Executable = Tests::GetTestExecutablePath();
+			specification.Arguments = { "--strata-test-helper=stub-window-graphics", "--pipeline-cache", FileSystem::ToUTF8(path) };
+			specification.Output = ProcessOutputMode::CaptureSeparate;
+			const Process::RunResult result = Process::Run(specification, std::chrono::seconds(240));
+			REQUIRE_MESSAGE(result.Started, result.Error);
+			REQUIRE_FALSE(result.TimedOut);
+			INFO(result.Output);
+			INFO(result.ErrorOutput);
+			REQUIRE(result.ExitCode == 0);
+			CHECK(result.Output.find("errors: 0") != std::string::npos);
+			Start start;
+			start.Log = result.Output + result.ErrorOutput;
+			const size_t line = result.Output.find("Compiled pipelines: ");
+			REQUIRE(line != std::string::npos);
+			REQUIRE(std::sscanf(result.Output.c_str() + line, "Compiled pipelines: %llu bytes, then %llu", &start.First, &start.Last) == 2);
+			return start;
+		};
+		const Start first = start();
+		CHECK(first.First >= 32); // The data's header alone: every driver has one
+		if (first.Last == first.First)
+		{
+			MESSAGE("skipped: a driver that gives what it compiled");
+			return;
+		}
+		const std::vector<uint8_t> kept = PipelineCacheFile::Read(path);
+		CHECK(kept.size() >= first.Last);
+		const Start second = start();
+		CHECK(second.First > first.First);
+		CHECK(second.First >= first.Last);
+
+		// The header's last 16 bytes are the driver's: a graphics card or a driver that changed gets nothing of it, which is said.
+		std::vector<uint8_t> other = kept;
+		REQUIRE(other.size() > 32);
+		other[16] ^= 0xFF;
+		std::string error;
+		REQUIRE_MESSAGE(PipelineCacheFile::Write(path, other, error), error);
+		const Start third = start();
+		CHECK(third.Log.find("the pipelines kept from an earlier start are another GPU's or driver's") != std::string::npos);
+		CHECK(third.First == first.First);
+		CHECK(second.Log.find("another GPU's or driver's") == std::string::npos);
 	}
 }

@@ -121,7 +121,8 @@ namespace Strata
 
 	std::string EditorGameWindow::DescribeForPeople() const
 	{
-		if (!HasRequests())
+		// A window, as the editor is one, and vsync change nothing a person would look for, and games set both as they start.
+		if ((!m_Mode || *m_Mode == GameWindowMode::Windowed) && !m_Width)
 			return {};
 		std::string what;
 		if (m_Mode)

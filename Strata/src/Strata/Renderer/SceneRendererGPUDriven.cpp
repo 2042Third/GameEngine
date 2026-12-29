@@ -199,11 +199,10 @@ namespace Strata
 		return info.SupportsMultiDrawIndirect ? GPUIndirectPath::NoCount : GPUIndirectPath::PerDraw;
 	}
 
-	void SceneRenderer::CreateCullResources()
+	void SceneRenderer::CreateCullResources(PipelineRequests& pipelines)
 	{
 		if (m_Specification.GPUDriven == GPUDrivenMode::Off || !Renderer::GetGraphicsDevice().GetInfo().SupportsDrawIndirectFirstInstance)
 			return;
-		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 		nvrhi::BindingLayoutDesc layout;
 		layout.visibility = nvrhi::ShaderType::Compute;
 		layout.bindings = {
@@ -240,20 +239,15 @@ namespace Strata
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(uint32_t))
 		};
 		m_CullBindingLayout = Renderer::GetPipelines().GetBindingLayout(layout);
-		auto createPipeline = [&](const char* name) -> nvrhi::ComputePipelineHandle
+		// What the device cannot create here leaves the path unavailable (FinishCullResources).
+		if (m_CullBindingLayout)
 		{
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = shaders.Get(name);
-			desc.bindingLayouts = { m_CullBindingLayout };
-			if (!desc.CS || !m_CullBindingLayout)
-				return nullptr;
-			return Renderer::GetPipelines().GetComputePipeline(desc);
-		};
-		m_CullViewPipeline = createPipeline("Scene/Cull.comp");
-		m_CullShadowPipeline = createPipeline("Scene/CullShadow.comp");
-		m_CullShadowAreaPipeline = createPipeline("Scene/CullShadowAreaViews.comp");
-		m_CullBuildPipeline = createPipeline("Scene/CullBuild.comp");
-		m_CullFeedbackPipeline = createPipeline("Scene/CullFeedback.comp");
+			AddComputePipeline(pipelines, "Scene/Cull.comp", m_CullBindingLayout, m_CullViewPipeline);
+			AddComputePipeline(pipelines, "Scene/CullShadow.comp", m_CullBindingLayout, m_CullShadowPipeline);
+			AddComputePipeline(pipelines, "Scene/CullShadowAreaViews.comp", m_CullBindingLayout, m_CullShadowAreaPipeline);
+			AddComputePipeline(pipelines, "Scene/CullBuild.comp", m_CullBindingLayout, m_CullBuildPipeline);
+			AddComputePipeline(pipelines, "Scene/CullFeedback.comp", m_CullBindingLayout, m_CullFeedbackPipeline);
+		}
 
 		// The depth pyramid of occlusion culling: a level per dispatch, a minimum filter where the device has one.
 		nvrhi::BindingLayoutDesc pyramidLayout;
@@ -265,13 +259,12 @@ namespace Strata
 			nvrhi::BindingLayoutItem::PushConstants(0, sizeof(DepthPyramidParameters))
 		};
 		m_DepthPyramidLayout = Renderer::GetPipelines().GetBindingLayout(pyramidLayout);
-		nvrhi::ComputePipelineDesc pyramidDesc;
-		pyramidDesc.CS = shaders.Get("Scene/HZBBuild.comp");
-		pyramidDesc.bindingLayouts = { m_DepthPyramidLayout };
-		m_DepthPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? Renderer::GetPipelines().GetComputePipeline(pyramidDesc) : nullptr;
-		// The cascades' pyramids: layers of array textures.
-		pyramidDesc.CS = shaders.Get("Scene/HZBBuildArray.comp");
-		m_ShadowPyramidPipeline = pyramidDesc.CS && m_DepthPyramidLayout ? Renderer::GetPipelines().GetComputePipeline(pyramidDesc) : nullptr;
+		if (m_DepthPyramidLayout)
+		{
+			AddComputePipeline(pipelines, "Scene/HZBBuild.comp", m_DepthPyramidLayout, m_DepthPyramidPipeline);
+			// The cascades' pyramids: layers of array textures.
+			AddComputePipeline(pipelines, "Scene/HZBBuildArray.comp", m_DepthPyramidLayout, m_ShadowPyramidPipeline);
+		}
 		nvrhi::SamplerDesc pyramidSampler;
 		pyramidSampler.setAllAddressModes(nvrhi::SamplerAddressMode::Clamp);
 		if (Renderer::GetGraphicsDevice().GetInfo().SupportsSamplerMinMax)
@@ -292,7 +285,7 @@ namespace Strata
 		m_DummyShadowPyramid = m_Device->createTexture(dummyPyramid);
 
 		bool recreated = false;
-		const bool created = EnsureBufferCapacity(m_BucketTableBuffer, 2 * RenderData::c_CullBuckets, sizeof(uint32_t), "CullBuckets", recreated)
+		m_CullBuffersCreated = EnsureBufferCapacity(m_BucketTableBuffer, 2 * RenderData::c_CullBuckets, sizeof(uint32_t), "CullBuckets", recreated)
 			&& EnsureBufferCapacity(m_CullBucketCountBuffer, RenderData::c_CullBuckets, sizeof(uint32_t), "CullBucketCounts", recreated, BufferKind::IndirectArgumentsUAV)
 			&& EnsureBufferCapacity(m_CullCounterBuffer, sizeof(RenderData::CullCounters) / sizeof(uint32_t), sizeof(uint32_t), "CullCounters", recreated,
 				BufferKind::StructuredUAV);
@@ -311,14 +304,27 @@ namespace Strata
 			.setDebugName(m_Specification.DebugName + ".CullConstants"));
 		for (uint32_t index = 0; index < c_GPURecordCount; index++)
 			m_CounterReadbacks[index].Readback = CreateScope<BufferReadback>(m_Device, sizeof(RenderData::CullCounters), m_Specification.DebugName + ".CullCounterReadback");
+	}
+
+	void SceneRenderer::FinishCullResources()
+	{
+		if (!m_CounterReadbacks.front().Readback)
+			return; // Never started: this renderer draws without the path
 		const bool readbacks = std::all_of(m_CounterReadbacks.begin(), m_CounterReadbacks.end(), [](const CounterReadback& entry) { return entry.Readback->IsValid(); });
 		if (!m_CullViewPipeline || !m_CullShadowPipeline || !m_CullShadowAreaPipeline || !m_CullBuildPipeline || !m_CullFeedbackPipeline || !m_DepthPyramidPipeline || !m_DepthPyramidSampler
-			|| !m_ShadowPyramidPipeline || !m_DummyShadowPyramid || !created || !m_CullConstantBuffer || !m_CullLocalViewBuffer || !readbacks)
+			|| !m_ShadowPyramidPipeline || !m_DummyShadowPyramid || !m_CullBuffersCreated || !m_CullConstantBuffer || !m_CullLocalViewBuffer || !readbacks)
 		{
 			// The CPU path draws instead.
 			ST_CORE_ERROR("{}: the GPU-driven path is unavailable (its pipelines or buffers could not be created); the CPU culls and draws",
 				m_Specification.DebugName);
 			ReleaseCullResources();
+		}
+		else if (!m_LightCullPipeline || !m_LightCompactPipeline)
+		{
+			// The CPU collects the lights instead (capped at MaxLights).
+			ST_CORE_ERROR("{}: GPU light culling is unavailable (its pipelines could not be created); the CPU collects the lights", m_Specification.DebugName);
+			m_LightCullPipeline = nullptr;
+			m_LightCompactPipeline = nullptr;
 		}
 	}
 
@@ -345,11 +351,10 @@ namespace Strata
 			entry.Readback.reset();
 	}
 
-	void SceneRenderer::CreateLightCullResources()
+	void SceneRenderer::CreateLightCullResources(PipelineRequests& pipelines)
 	{
-		if (!m_CullViewPipeline)
+		if (!m_CullBindingLayout)
 			return; // No GPU-driven path: the CPU collects the lights
-		ShaderLibrary& shaders = Renderer::GetShaderLibrary();
 		// The frame's constants at b0 and the passes' parameters at b1, a slot no constant buffer of the layouts uses.
 		nvrhi::BindingLayoutDesc cullLayout;
 		cullLayout.visibility = nvrhi::ShaderType::Compute;
@@ -378,23 +383,10 @@ namespace Strata
 			nvrhi::BindingLayoutItem::StructuredBuffer_UAV(7)  // The lights' faces (RenderData::LightShape)
 		};
 		m_LightCompactLayout = Renderer::GetPipelines().GetBindingLayout(compactLayout);
-		auto createPipeline = [&](const char* name, nvrhi::IBindingLayout* layout) -> nvrhi::ComputePipelineHandle
+		if (m_LightCullLayout && m_LightCompactLayout)
 		{
-			nvrhi::ComputePipelineDesc desc;
-			desc.CS = shaders.Get(name);
-			desc.bindingLayouts = { layout };
-			if (!desc.CS || !layout)
-				return nullptr;
-			return Renderer::GetPipelines().GetComputePipeline(desc);
-		};
-		m_LightCullPipeline = createPipeline("Scene/LightCull.comp", m_LightCullLayout);
-		m_LightCompactPipeline = createPipeline("Scene/LightCompact.comp", m_LightCompactLayout);
-		if (!m_LightCullPipeline || !m_LightCompactPipeline)
-		{
-			// The CPU collects the lights instead (capped at MaxLights).
-			ST_CORE_ERROR("{}: GPU light culling is unavailable (its pipelines could not be created); the CPU collects the lights", m_Specification.DebugName);
-			m_LightCullPipeline = nullptr;
-			m_LightCompactPipeline = nullptr;
+			AddComputePipeline(pipelines, "Scene/LightCull.comp", m_LightCullLayout, m_LightCullPipeline);
+			AddComputePipeline(pipelines, "Scene/LightCompact.comp", m_LightCompactLayout, m_LightCompactPipeline);
 		}
 	}
 

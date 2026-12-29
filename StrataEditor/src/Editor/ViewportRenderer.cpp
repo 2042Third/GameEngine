@@ -246,6 +246,8 @@ namespace Strata
 				"the surface alone (false: from what lies under it too)" },
 			{ "SpatialReflectionResolve", &CaptureRendererSwitches::SpatialReflectionResolve, "Spatial screen-space reflections are resolved over 5x5 pixels "
 				"(false: each pixel's traced reflection as the march found it)" },
+			{ "SpatialReflectionSkips", &CaptureRendererSwitches::SpatialReflectionSkips, "The march of spatial screen-space reflections skips depths that "
+				"cannot matter (false: reads all; same picture, slower)" },
 			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
 				"depth at High and Ultra (false: the full depth, slower)" } };
 
@@ -292,6 +294,8 @@ namespace Strata
 			specification.HorizonCut = *HorizonCut;
 		if (SpatialReflectionResolve)
 			specification.SpatialReflectionResolve = *SpatialReflectionResolve;
+		if (SpatialReflectionSkips)
+			specification.SpatialReflectionSkips = *SpatialReflectionSkips;
 		if (AmbientOcclusionDepthLevels)
 			specification.AmbientOcclusionDepthLevels = *AmbientOcclusionDepthLevels;
 		if (GlobalIlluminationBounceGain)
@@ -425,12 +429,34 @@ namespace Strata
 		m_OutlinedValid = true;
 	}
 
+	SceneRenderOptions ViewportRenderer::MakeRenderOptions(const ViewportView& view, const ViewportSettings& settings, bool overlays, bool playing, bool prefab) const
+	{
+		SceneRenderOptions options = GetViewportRenderOptions(view, settings);
+		// Prefab edit mode shows the prefab under the preview sun and sky whatever lights it has (a lamp prefab's own light adds
+		// to them), as the prefab sits in a scene's daylight rather than alone in the dark.
+		options.PreviewWhatIsMissing = options.PreviewEnvironment && prefab;
+		// Only the game's camera blurs, while the game plays, in the live views: the editor camera never does (camera moves
+		// made by editing are not the game's), and the capture renderer's single pictures never do (it renders a view again for
+		// its settle frames while a running game moves).
+		options.MotionBlur = !m_SingleImages && view.FromScene && playing;
+		options.ShowGrid = overlays && settings.ShowGrid;
+		return options;
+	}
+
+	bool ViewportRenderer::PrepareScene(Scene& scene, const ViewportSettings& settings, bool playing, bool prefab)
+	{
+		return !m_LastView || m_Renderer->PreparePipelines(scene, MakeRenderOptions(*m_LastView, settings, m_LastOverlays, playing, prefab), nullptr);
+	}
+
 	bool ViewportRenderer::Render(EditorContext& context, const glm::uvec2& size, const ViewportView& view, const ViewportSettings& settings, bool overlays,
 		const RendererQualitySettings& quality, const PlacementPreview* placement)
 	{
 		const Ref<Scene>& scene = context.GetActiveScene();
 		m_Renderer->SetViewportSize(size.x, size.y);
 		m_Renderer->SetQuality(quality);
+		m_LastView = view;
+		m_LastView->HoverTint = {}; // An entity of a scene that may go
+		m_LastOverlays = overlays;
 		if (size.x == 0 || size.y == 0)
 			return false;
 
@@ -459,10 +485,7 @@ namespace Strata
 			return rendered;
 		}
 
-		SceneRenderOptions options = GetViewportRenderOptions(view, settings);
-		// Prefab edit mode shows the prefab under the preview sun and sky whatever lights it has (a lamp prefab's own light adds
-		// to them), as the prefab sits in a scene's daylight rather than alone in the dark.
-		options.PreviewWhatIsMissing = options.PreviewEnvironment && context.IsEditingPrefab();
+		SceneRenderOptions options = MakeRenderOptions(view, settings, overlays, context.IsPlaying(), context.IsEditingPrefab());
 		// Another edited scene than the last one shown (a scene opened, prefab edit mode entered or left, play stopped) is
 		// metered from its own frames at once, as a camera cut is, rather than adapted from the previous scene's brightness over
 		// seconds (a prefab under the preview's few lux after a scene under a real sun's hundred thousand would show black), and
@@ -474,10 +497,6 @@ namespace Strata
 			m_Renderer->ResetExposureAdaptation();
 			m_Renderer->ResetHistory();
 		}
-		// Only the game's camera blurs, while the game plays, in the live views: the editor camera never does (camera moves
-		// made by editing are not the game's), and the capture renderer's single pictures never do (it renders a view again for
-		// its settle frames while a running game moves).
-		options.MotionBlur = !m_SingleImages && view.FromScene && context.IsPlaying();
 		// Depth of field is a lens's, not a moment's: views and captures through a scene camera show it, playing or not.
 		options.Lens = view.Lens;
 		options.PlanarReflections = m_PlanarReflections;
@@ -490,7 +509,6 @@ namespace Strata
 		options.SelectionColor = colors.SelectionColor;
 		if (overlays)
 		{
-			options.ShowGrid = settings.ShowGrid;
 			options.GridPlane = view.GridPlane;
 			options.GridFadeDistance = view.GridFadeDistance;
 			options.GridBehindScene = view.GridBehindScene;

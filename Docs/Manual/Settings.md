@@ -13,7 +13,7 @@ settings", "Preferences") says how the engine keeps them.
 ## Project Settings
 
 **File > Project Settings...** opens a panel beside the Scene view. A list of pages on the left (type in its search field
-to find a page or a field), the selected page on the right:
+to find a page or a field; a word no name has, such as ray tracing, finds the pages whose explanations hold it), the selected page on the right:
 
 - **Game**, first its **Project Name**, with **Rename...**: the name is the project file's, the exported game's and the
   one of the folder its players' saves, options and controls go into. When this computer has saves of the exported game

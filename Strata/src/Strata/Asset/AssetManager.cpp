@@ -320,6 +320,13 @@ namespace Strata
 		return result;
 	}
 
+	bool AssetManagerBase::HasAssetOfType(AssetType type) const
+	{
+		std::scoped_lock<std::mutex> lock(m_Mutex);
+		const auto it = m_TypeCounts.find(type);
+		return it != m_TypeCounts.end() && it->second > 0;
+	}
+
 	AssetHandle AssetManagerBase::FindAssetByPath(std::string_view path) const
 	{
 		std::scoped_lock<std::mutex> lock(m_Mutex);
@@ -869,7 +876,7 @@ namespace Strata
 		AssetEntry& entry = AddEntryLocked(metadata.Handle, inserted);
 		if (!inserted)
 			AbandonLoadLocked(entry);
-		entry.Metadata = metadata;
+		SetMetadataLocked(entry, metadata);
 		entry.IsMemoryAsset = true; // Before the object is set: memory assets are resident but never evicted
 		entry.SourceRevision = NextSourceRevision(); // A new object is a new source, also for a memory asset added again
 		released = SetLoadedLocked(entry, asset);
@@ -914,7 +921,7 @@ namespace Strata
 		{
 			m_PathIndex.erase(entry.Metadata.Path);
 		}
-		entry.Metadata = metadata;
+		SetMetadataLocked(entry, metadata);
 		if (!metadata.Path.empty() && !metadata.IsSubAsset())
 			m_PathIndex[metadata.Path] = metadata.Handle;
 	}
@@ -949,7 +956,7 @@ namespace Strata
 		auto pathIt = m_PathIndex.find(it->second.Metadata.Path);
 		if (pathIt != m_PathIndex.end() && pathIt->second == metadata.Handle)
 			m_PathIndex.erase(pathIt);
-		it->second.Metadata = metadata;
+		SetMetadataLocked(it->second, metadata);
 		if (!metadata.Path.empty() && !metadata.IsSubAsset())
 			m_PathIndex[metadata.Path] = metadata.Handle;
 		m_MetadataVersion.fetch_add(1, std::memory_order_release);

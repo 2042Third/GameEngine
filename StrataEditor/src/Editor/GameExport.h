@@ -92,6 +92,9 @@ namespace Strata
 	class GameExport
 	{
 	public:
+		// What Start refuses before it reads anything: a playing game, unsaved changes, an unusable directory; nothing when an
+		// export may start (project.export asks before it builds the scripts).
+		static std::optional<std::string> Check(const EditorContext& context, const GameExportOptions& options);
 		static Ref<GameExport> Start(EditorContext& context, const GameExportOptions& options, std::string* outError = nullptr);
 		// Cancels the export and waits for it.
 		~GameExport();

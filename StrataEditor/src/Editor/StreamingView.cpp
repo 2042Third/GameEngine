@@ -207,6 +207,9 @@ namespace Strata
 		if (path.Failed)
 			return "The path-traced picture could not be made, most likely for want of graphics memory (the log says more).\nThis is the normal picture.";
 		std::string note;
+		// Nothing was traced (another scene opened while the normal picture showed): it is the normal picture and no more.
+		if (showNormal && path.Samples == 0)
+			return note;
 		if (showNormal)
 		{
 			note = flipKey ? fmt::format("The normal picture: {} flips back to {} samples", flipKey, FormatSamples(path.Samples))

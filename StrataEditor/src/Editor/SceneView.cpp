@@ -121,6 +121,14 @@ namespace Strata
 			SetDebugView(ViewportDebugView::PathTraced);
 	}
 
+	ViewportSettings SceneView::GetSavedSettings() const
+	{
+		ViewportSettings settings = m_Settings;
+		if (m_ShowNormalPicture)
+			settings.DebugView = ViewportDebugView::None;
+		return settings;
+	}
+
 	void SceneView::SetDebugView(ViewportDebugView view)
 	{
 		m_Settings.DebugView = view;
@@ -358,7 +366,7 @@ namespace Strata
 			{ "View", m_Slot },
 			{ "Camera", m_Camera.ToJson() },
 			{ "Cameras", std::move(cameras) },
-			{ "Settings", m_Settings.ToJson() },
+			{ "Settings", GetSavedSettings().ToJson() },
 			{ "PreparedFor", m_PreparedLayout ? nlohmann::json(SceneLayoutToString(*m_PreparedLayout)) : nlohmann::json(nullptr) }
 		};
 	}

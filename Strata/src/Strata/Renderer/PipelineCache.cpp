@@ -4,6 +4,7 @@
 #include "Strata/Core/Profiling.h"
 
 #include <algorithm>
+#include <memory>
 
 namespace Strata
 {
@@ -86,10 +87,22 @@ namespace Strata
 
 	PipelineCache::~PipelineCache()
 	{
+		Clear();
+	}
+
+	void PipelineCache::Clear()
+	{
+		CancelPreparations();
 		for (const GraphicsEntry& entry : m_GraphicsPipelines)
 			entry.Job.Wait();
 		for (const ComputeEntry& entry : m_ComputePipelines)
 			entry.Job.Wait();
+		m_Cancelled = CreateRef<std::atomic<bool>>(false);
+		m_GraphicsPipelines.clear();
+		m_ComputePipelines.clear();
+		m_BindingLayouts.clear();
+		m_InputLayouts.clear();
+		m_Specializations.clear();
 	}
 
 	nvrhi::BindingLayoutHandle PipelineCache::GetBindingLayout(const nvrhi::BindingLayoutDesc& desc)
@@ -153,15 +166,33 @@ namespace Strata
 		return nullptr;
 	}
 
+	void PipelineCache::CountWait(const nvrhi::ComputePipelineDesc& desc)
+	{
+		m_Waits.push_back(desc.CS ? desc.CS->getDesc().debugName : std::string());
+	}
+
+	void PipelineCache::CountWait(const nvrhi::GraphicsPipelineDesc& desc)
+	{
+		std::string& name = m_Waits.emplace_back(desc.VS ? desc.VS->getDesc().debugName : std::string());
+		if (desc.PS)
+			name += " + " + desc.PS->getDesc().debugName;
+	}
+
 	nvrhi::ComputePipelineHandle PipelineCache::GetComputePipeline(const nvrhi::ComputePipelineDesc& desc)
 	{
 		ComputeEntry* entry = FindCompute(desc);
 		if (entry)
 		{
-			entry->Job.Wait();
+			if (!entry->Job.IsComplete())
+			{
+				CountWait(desc);
+				entry->Job.Wait();
+			}
 			if (*entry->Pipeline)
 				return *entry->Pipeline;
 		}
+		else
+			CountWait(desc);
 		ST_PROFILE_SCOPE("PipelineCache.CreateCompute");
 		nvrhi::ComputePipelineHandle pipeline = m_Device->createComputePipeline(desc);
 		if (!pipeline)
@@ -179,18 +210,26 @@ namespace Strata
 	bool PipelineCache::PrepareComputePipeline(const nvrhi::ComputePipelineDesc& desc)
 	{
 		m_PrepareRequests++;
+		return StartCompute(desc, JobPriority::Normal);
+	}
+
+	bool PipelineCache::StartCompute(const nvrhi::ComputePipelineDesc& desc, JobPriority priority)
+	{
 		if (const ComputeEntry* entry = FindCompute(desc))
 			return entry->Job.IsComplete();
 		ComputeEntry entry { desc, CreateRef<nvrhi::ComputePipelineHandle>(), {} };
 		// The job holds copies: the cache's entries move as it grows.
-		entry.Job = JobSystem::Submit([device = m_Device, desc, result = entry.Pipeline]()
+		entry.Job = JobSystem::SubmitCompilation([device = m_Device, desc, result = entry.Pipeline, cancelled = m_Cancelled]()
 		{
+			if (cancelled->load())
+				return;
 			ST_PROFILE_SCOPE("PipelineCache.PrepareCompute");
 			*result = device->createComputePipeline(desc);
-		});
+		}, priority);
 		const bool complete = entry.Job.IsComplete();
 		m_ComputePipelines.push_back(std::move(entry));
 		m_Created.ComputePipelines++;
+		m_HandedOver++;
 		return complete;
 	}
 
@@ -209,11 +248,16 @@ namespace Strata
 		GraphicsEntry* entry = FindGraphics(desc, framebufferInfo);
 		if (entry)
 		{
-			// Runs here if no worker started it yet.
-			entry->Job.Wait();
+			if (!entry->Job.IsComplete())
+			{
+				CountWait(desc);
+				entry->Job.Wait(); // Runs here if no compiler thread started it yet
+			}
 			if (*entry->Pipeline)
 				return *entry->Pipeline;
 		}
+		else
+			CountWait(desc);
 		ST_PROFILE_SCOPE("PipelineCache.CreateGraphics");
 		nvrhi::GraphicsPipelineHandle pipeline = m_Device->createGraphicsPipeline(desc, framebufferInfo);
 		if (!pipeline)
@@ -231,19 +275,83 @@ namespace Strata
 	bool PipelineCache::PrepareGraphicsPipeline(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo)
 	{
 		m_PrepareRequests++;
+		return StartGraphics(desc, framebufferInfo, JobPriority::Normal);
+	}
+
+	bool PipelineCache::StartGraphics(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, JobPriority priority)
+	{
 		if (const GraphicsEntry* entry = FindGraphics(desc, framebufferInfo))
 			return entry->Job.IsComplete();
 		GraphicsEntry entry { desc, framebufferInfo, CreateRef<nvrhi::GraphicsPipelineHandle>(), {} };
 		// The job holds copies: the cache's entries move as it grows.
-		entry.Job = JobSystem::Submit([device = m_Device, desc, framebufferInfo, result = entry.Pipeline]()
+		entry.Job = JobSystem::SubmitCompilation([device = m_Device, desc, framebufferInfo, result = entry.Pipeline, cancelled = m_Cancelled]()
 		{
+			if (cancelled->load())
+				return;
 			ST_PROFILE_SCOPE("PipelineCache.PrepareGraphics");
 			*result = device->createGraphicsPipeline(desc, framebufferInfo);
-		});
+		}, priority);
 		const bool complete = entry.Job.IsComplete();
 		m_GraphicsPipelines.push_back(std::move(entry));
 		m_Created.GraphicsPipelines++;
+		m_HandedOver++;
 		return complete;
+	}
+
+	void PipelineRequests::Add(const nvrhi::ComputePipelineDesc& desc, nvrhi::ComputePipelineHandle& outPipeline)
+	{
+		// Not &: NVRHI's handles let go of what they hold when their address is taken that way.
+		m_Compute.push_back({ desc, m_Purpose == Purpose::Create ? std::addressof(outPipeline) : nullptr });
+	}
+
+	void PipelineRequests::Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo, nvrhi::GraphicsPipelineHandle& outPipeline)
+	{
+		m_Graphics.push_back({ desc, framebufferInfo, m_Purpose == Purpose::Create ? std::addressof(outPipeline) : nullptr });
+	}
+
+	void PipelineRequests::Add(const nvrhi::GraphicsPipelineDesc& desc, const nvrhi::FramebufferInfo& framebufferInfo)
+	{
+		m_Graphics.push_back({ desc, framebufferInfo, nullptr });
+	}
+
+	bool PipelineRequests::Create(PipelineCache& pipelines) const
+	{
+		ST_PROFILE_FUNCTION();
+		ST_CORE_VERIFY(m_Purpose == Purpose::Create, "These pipelines were asked for to be prepared: there is nowhere to put them");
+		// A single one is compiled here: another thread could only do the same while this thread waits.
+		if (m_Compute.size() + m_Graphics.size() > 1)
+		{
+			for (const ComputeRequest& request : m_Compute)
+				pipelines.StartCompute(request.Desc, JobPriority::High);
+			for (const GraphicsRequest& request : m_Graphics)
+				pipelines.StartGraphics(request.Desc, request.Framebuffer, JobPriority::High);
+		}
+		// What no compiler thread started yet is compiled here, in order, while they go through the rest.
+		bool created = !m_Missing;
+		for (const ComputeRequest& request : m_Compute)
+		{
+			*request.Pipeline = pipelines.GetComputePipeline(request.Desc);
+			created = created && *request.Pipeline;
+		}
+		for (const GraphicsRequest& request : m_Graphics)
+		{
+			nvrhi::GraphicsPipelineHandle pipeline = pipelines.GetGraphicsPipeline(request.Desc, request.Framebuffer);
+			created = created && pipeline;
+			if (request.Pipeline)
+				*request.Pipeline = std::move(pipeline);
+		}
+		return created;
+	}
+
+	bool PipelineRequests::Prepare(PipelineCache& pipelines) const
+	{
+		ST_PROFILE_FUNCTION();
+		bool ready = true;
+		for (const ComputeRequest& request : m_Compute)
+			ready = pipelines.PrepareComputePipeline(request.Desc) && ready;
+		for (const GraphicsRequest& request : m_Graphics)
+			ready = pipelines.PrepareGraphicsPipeline(request.Desc, request.Framebuffer) && ready;
+		return ready;
 	}
 
 }

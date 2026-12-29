@@ -515,7 +515,8 @@ namespace Strata
 		// The probe buffer (scene set SRV 10): the frame's list, written by the CPU every frame.
 		struct ReflectionProbeBuffer
 		{
-			glm::uvec4 Counts; // x: probes in the list
+			// x: probes in the list, y: the irradiance cubes' texels across, z: the rooms' light's width and (from bit 16) height, w: its depth
+			glm::uvec4 Counts;
 			ReflectionProbeData Probes[c_MaxReflectionProbes];
 		};
 		static_assert(sizeof(ReflectionProbeBuffer) == 16 + c_MaxReflectionProbes * 80);
@@ -706,6 +707,15 @@ namespace Strata
 		};
 		static_assert(sizeof(ScreenReflectionParameters) == 16);
 
+		// Pixels a side of a texel of the nearest depths the spatial march asks before a pixel's own (Effects/ReflectionNearestDepth.comp;
+		// c_NearestDepthCell in Include/ScreenReflectionDepth.slang).
+		constexpr uint32_t c_ReflectionNearestDepthCell = 8;
+		// The size of their texture: every pixel of the viewport has a cell, and its edges may cut the last ones.
+		constexpr glm::uvec2 GetReflectionNearestDepthSize(glm::uvec2 viewport)
+		{
+			return (viewport + (c_ReflectionNearestDepthCell - 1)) / c_ReflectionNearestDepthCell;
+		}
+
 		// Effects/ScreenSpaceReflectionsSpatial.comp's push constants (RendererQualitySettings::Reflections Spatial, SpatialHigh).
 		struct SpatialReflectionParameters
 		{
@@ -716,8 +726,9 @@ namespace Strata
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
+			uint32_t FetchAll = 0;      // 1: every step's depth is fetched, whatever the nearest depth around it says
 		};
-		static_assert(sizeof(SpatialReflectionParameters) == 28);
+		static_assert(sizeof(SpatialReflectionParameters) == 32);
 
 		// Effects/TracedReflections.comp's and ReflectionGather.comp's push constants (Include/TracedReflections.slang mirrors it).
 		struct TracedReflectionParameters

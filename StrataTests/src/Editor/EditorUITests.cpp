@@ -6,6 +6,7 @@
 #include "Editor/ImGuiHarness.h"
 #include "Editor/UIRectEdit.h"
 #include "Editor/EditorFrameRate.h"
+#include "Editor/EditorKeymapActions.h"
 #include "Editor/EditorPreferences.h"
 #include "EditorLayer.h"
 #include "FeatureTest/FeatureTestUtils.h"
@@ -2325,7 +2326,16 @@ TEST_SUITE("Editor.UI")
 		REQUIRE(editor.Context().IsGameInputActive());
 		CHECK(Input::GetCursorMode() == CursorMode::Locked);
 		CHECK((io.ConfigFlags & ImGuiConfigFlags_NoMouse) != 0);
-		CHECK(viewport->GetShownMouseHint() == GameViewPanel::c_MouseHint);
+		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse \xC2\xB7 Ctrl+P stops the game");
+		// With Blender's keys another one plays and stops.
+		REQUIRE(editor.Context().GetKeymap().SetPreset(EditorKeymap::c_BlenderPreset));
+		editor.Frames(1);
+		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse \xC2\xB7 F5 stops the game");
+		// Without a key of its own Play has nothing to name.
+		REQUIRE(editor.Context().GetKeymap().Unbind(KeymapActions::c_Play, EditorKeymap::c_BlenderPreset));
+		editor.Frames(1);
+		CHECK(viewport->GetShownMouseHint() == "Shift+F1 frees the mouse");
+		REQUIRE(editor.Context().GetKeymap().SetPreset(EditorKeymap::c_StrataPreset));
 
 		// Shift+F1 leaves the game view: the cursor and the mouse are the editor's again, and the hint goes.
 		editor.Harness.SetKey(ImGuiMod_Shift, true);
@@ -2356,6 +2366,53 @@ TEST_SUITE("Editor.UI")
 		CHECK(Input::GetCursorMode() == CursorMode::Normal);
 		CHECK((io.ConfigFlags & ImGuiConfigFlags_NoMouse) == 0);
 		CHECK(viewport->GetShownMouseHint().empty());
+	}
+
+	TEST_CASE("Opening another project while the game plays shows its scene, not the Game view Play had brought forward")
+	{
+		HarnessEditor editor({}, WithFeatureProject("EditorUIPlayThenOpen"));
+		editor.Frames(2);
+		const GameViewPanel* game = editor.Layer->GetPanels().Get<GameViewPanel>(EditorPanels::c_Game);
+		REQUIRE(game);
+		CHECK_FALSE(game->IsShown());
+		REQUIRE(editor.Click("Toolbar.Play"));
+		REQUIRE(editor.FramesUntil([game]() { return game->IsShown(); }));
+		editor.RunToCompletion("project.create", { { "directory", FileSystem::ToUTF8(CreateTemporaryDirectory("EditorUIPlayThenOpen") / "Next") }, { "name", "Next" },
+			{ "template", "basic3d" }, { "force", true } });
+		editor.Frames(3);
+		CHECK_FALSE(editor.Context().IsPlaying());
+		CHECK_FALSE(game->IsShown());
+		CHECK(UI::ItemProbe::Find("Viewport.Image").has_value());
+	}
+
+	TEST_CASE("The View menu's Path Traced Picture is ticked while the view shows it, and unticked leaves the view for good")
+	{
+		HarnessEditor editor({}, WithFeatureProject("EditorUIPathTracedMenu"));
+		editor.Frames(2);
+		const auto choose = [&editor]()
+		{
+			REQUIRE(editor.Click("Menu.View"));
+			editor.Frames(1);
+			REQUIRE(editor.Click("Menu.View.PathTraced"));
+			editor.Frames(2);
+		};
+		const SceneView& view = editor.Context().GetViewport().GetActiveView();
+		choose();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		choose();
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::None);
+		CHECK_FALSE(view.ShowsNormalPicture());
+		// F9's flip shows the normal picture meanwhile: the entry is unticked, and brings the path-traced one back.
+		choose();
+		editor.Harness.SetKey(ImGuiKey_F9, true);
+		editor.Frames(1);
+		editor.Harness.SetKey(ImGuiKey_F9, false);
+		editor.Frames(2);
+		REQUIRE(view.ShowsNormalPicture());
+		choose();
+		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 	}
 
 	TEST_CASE("The game view says what the game asked of its window, which play mode does not apply")

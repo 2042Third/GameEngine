@@ -222,6 +222,26 @@ namespace Strata
 		return std::nullopt;
 	}
 
+	std::optional<std::string> GameExport::Check(const EditorContext& context, const GameExportOptions& options)
+	{
+		if (!context.GetAssetManager())
+			return "No project is open";
+		if (context.IsPlaying())
+			return "Stop playing before exporting";
+		// A save in flight of the scene as it is now counts as saved: the export plans once it is written, and fails if it fails.
+		if (context.IsSceneModified() && context.FindSaveOfCurrentState() == 0)
+		{
+			return context.IsEditingPrefab() ? "The prefab being edited has unsaved changes; save it first (the export uses the saved files)"
+				: "The open scene has unsaved changes; save it first (the export uses the saved files)";
+		}
+		if (context.IsParkedSceneModified())
+		{
+			return fmt::format("The scene '{}', parked behind the prefab edited in prefab edit mode, has unsaved changes; go back (prefab.endEdit) "
+				"and save it first (the export uses the saved files)", context.GetParkedScene()->GetName());
+		}
+		return CheckExportDirectory(options.Directory, context.GetProject()->GetProjectDirectory());
+	}
+
 	Ref<GameExport> GameExport::Start(EditorContext& context, const GameExportOptions& options, std::string* outError)
 	{
 		auto fail = [outError](std::string message) -> Ref<GameExport>
@@ -231,23 +251,11 @@ namespace Strata
 			return nullptr;
 		};
 
-		EditorAssetManager* assets = context.GetAssetManager();
-		if (!assets)
-			return fail("No project is open");
-		if (context.IsPlaying())
-			return fail("Stop playing before exporting");
-		// A save in flight of the scene as it is now counts as saved: the export plans once it is written, and fails if it fails.
-		const uint64_t awaitedSave = context.IsSceneModified() ? context.FindSaveOfCurrentState() : 0;
-		if (context.IsSceneModified() && awaitedSave == 0)
-			return fail("The open scene has unsaved changes; save it first (the export uses the saved files)");
-		if (context.IsParkedSceneModified())
-		{
-			return fail(fmt::format("The scene '{}', parked behind the prefab edited in prefab edit mode, has unsaved changes; go back (prefab.endEdit) "
-				"and save it first (the export uses the saved files)", context.GetParkedScene()->GetName()));
-		}
-		const Project& project = *context.GetProject();
-		if (std::optional<std::string> problem = CheckExportDirectory(options.Directory, project.GetProjectDirectory()))
+		if (std::optional<std::string> problem = Check(context, options))
 			return fail(std::move(*problem));
+		EditorAssetManager* assets = context.GetAssetManager();
+		const uint64_t awaitedSave = context.IsSceneModified() ? context.FindSaveOfCurrentState() : 0;
+		const Project& project = *context.GetProject();
 
 		AssetHandle startScene = project.GetConfig().StartScene;
 		if (!startScene.IsValid())
@@ -638,8 +646,8 @@ namespace Strata
 					const std::string user = FindAssetUsingScripts(*assets, data->Plan);
 					if (!user.empty())
 					{
-						return end(GameExportState::Failed, fmt::format("'{}' uses scripts, but no script module is loaded: build the scripts (script.build) "
-							"or load the built module (script.reload)", user));
+						return end(GameExportState::Failed, fmt::format("'{}' uses scripts, and the project's are not built: build them first "
+							"(Scripts > Build Scripts; script.build), or load the module they were built into (script.reload)", user));
 					}
 				}
 				GameExportResult result;

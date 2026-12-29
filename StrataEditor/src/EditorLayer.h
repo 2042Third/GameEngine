@@ -20,6 +20,7 @@
 #include "UI/PreferencesDialog.h"
 #include "UI/ProjectDialogs.h"
 #include "UI/RecoveryDialog.h"
+#include "UI/SaveSceneDialog.h"
 #include "UI/ScriptDialogs.h"
 #include "UI/SettingsPages.h"
 #include "UI/StartLocomotionDialog.h"
@@ -348,10 +349,11 @@ namespace Strata
 		bool HasScriptBuild();
 
 		// File > Save, Ctrl+S and the unsaved-changes question's Save: scene.save (or, for a scene never saved, scene.saveAs with
-		// the path the file dialog gives) through the command runner, since the save writes in the background. `then` runs
-		// once the save ended, with whether it succeeded. Returns whether a save started.
-		bool SaveScene(std::function<void(bool saved)> then = {});
-		bool SaveSceneAs(std::function<void(bool saved)> then = {});
+		// the name SaveSceneDialog asks for) through the command runner, since the save writes in the background. `then` runs
+		// once the save ended, with whether it succeeded; never when the person gave no name.
+		void SaveScene(std::function<void(bool saved)> then = {});
+		void SaveSceneAs(std::function<void(bool saved)> then = {});
+		void NotifyStopToSave();
 		// The status bar's pill of saves in flight ("Saving 'World1M' 45%"); clicking it opens the Activity panel.
 		void DrawSavingPill();
 		// File > Open Scene...: the file dialog in the project's asset directory, then OpenSceneFile.
@@ -366,8 +368,10 @@ namespace Strata
 		void BuildScripts();
 		// Play (the toolbar, Ctrl+P): play.start through the command runner, which builds the scripts first when they need it.
 		void StartPlay();
-		// play.stop from the UI (the toolbar, Ctrl+P): brings the Scene view back when Play brought the Game view forward.
+		// play.stop from the UI (the toolbar, the Play key).
 		void StopPlay();
+		// Back to the Scene view when Play had brought the Game view forward, however the game ended (another project opened too).
+		void ShowSceneAfterPlay();
 		// File > Export Game... and the toolbar's Export button: the Export dialog, showing a running export.
 		void ShowExportDialog();
 		// Scripts > External Editor... and editor.showDialog: the program that opens script files, and the editors found.
@@ -412,6 +416,7 @@ namespace Strata
 		// Like the Export dialog, its completions refer to it.
 		RecoveryDialog m_RecoveryDialog;
 		CreatePrefabDialog m_CreatePrefabDialog;
+		SaveSceneDialog m_SaveSceneDialog;
 		ArrayDialog m_ArrayDialog;
 		bool m_ScreenshotRequested = false;
 		std::vector<std::shared_ptr<ScreenshotCapture>> m_ScreenshotsToRead; // Armed by their polls (editor.screenshot)
@@ -450,7 +455,7 @@ namespace Strata
 		int m_UnsavedChangesModalFrame = -1; // ImGui's frame the question was drawn in last
 		bool m_ShowImGuiDemo = false;
 		bool m_ResetLayout = false;
-		// Play (the toolbar, Ctrl+P) brought the Game view forward: Stop brings the Scene view back.
+		// Play (the toolbar, the Play key) brought the Game view forward: ShowSceneAfterPlay brings the Scene view back.
 		bool m_PlayShowedGame = false;
 		bool m_LayoutChecked = false;
 		bool m_UIDrawn = false; // OnImGuiRender ran at least once

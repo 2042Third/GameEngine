@@ -19,6 +19,7 @@ namespace Strata
 
 	class Font;
 	class FontAtlasCache;
+	class PipelineRequests;
 	class RenderScene;
 	class Scene;
 
@@ -69,6 +70,8 @@ namespace Strata
 		// depth (world-space text is hidden behind it; `jitteredDepth`: that depth has temporal anti-aliasing's jitter, and
 		// the test is biased, SetJitteredDepthBias).
 		void Draw(nvrhi::ICommandList* commandList, nvrhi::IFramebuffer* framebuffer, bool screenSpace, bool jitteredDepth);
+		// Asks for the pipelines Draw needs for framebuffers of these formats (SceneRenderer::PreparePipelines).
+		void AddPipelines(const nvrhi::FramebufferInfo& framebufferInfo, PipelineRequests& requests) const;
 	private:
 		struct TextVertex
 		{
@@ -115,6 +118,7 @@ namespace Strata
 			nvrhi::GraphicsPipelineHandle JitteredWorld;
 			nvrhi::GraphicsPipelineHandle Screen;
 		};
+		void AddPipelines(const nvrhi::FramebufferInfo& framebufferInfo, PipelineRequests& requests, Pipelines& outPipelines) const;
 		std::vector<std::pair<nvrhi::FramebufferInfo, Pipelines>> m_Pipelines;
 
 		FontAtlasCache& m_Atlases;

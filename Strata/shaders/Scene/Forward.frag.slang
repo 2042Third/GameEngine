@@ -218,6 +218,8 @@ float3 SampleSpecularLight(float3 relativePosition, float3 normal, ImageLobe lob
 	probes.Weight = 0.0;
 	if (u_ProbeCounts.x > 0u)
 		probes = EvaluateReflectionProbes(relativePosition, normal, lobe.Direction, lobe.Roughness);
+	if (probes.Weight >= 1.0)
+		return probes.Radiance; // Nothing is left for the sky (as in GetIndirectInputs)
 	float3 sky = environment ? u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction), lobe.Roughness * u_Frame.EnvironmentParams.z).rgb * u_Frame.EnvironmentParams.x : u_Frame.AmbientColor.rgb;
 	return probes.Radiance + sky * (1.0 - probes.Weight);
 }
@@ -272,7 +274,7 @@ IndirectInputs GetIndirectInputs(SurfaceData surface, float3 f0, float2 dfg, flo
 	inputs.Environment = u_Frame.EnvironmentParams.w > 0.0;
 	inputs.SkyIrradiance = float3(0.0);
 	inputs.SkyRadiance = float3(0.0);
-	if (inputs.Environment)
+	if (inputs.Environment && inputs.Sky > 0.0) // Where a probe covers the surface whole the sky's share is 0: it is not looked up
 	{
 		inputs.SkyIrradiance = u_IrradianceMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(surface.Normal), 0.0).rgb;
 		inputs.SkyRadiance = u_PrefilteredMap.SampleLevel(u_LinearClampSampler, RotateEnvironmentDirection(lobe.Direction),
@@ -372,8 +374,11 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 #endif
 		}
 		// The sun's highlight takes its disk's size (ReflectionParams.w: RenderData::GetSunLobeAlpha2).
-		color += LightSurface(surface, coat, diffuseWeight, -u_Frame.DirectionalLightDirection.xyz, u_Frame.DirectionalLightColor.rgb,
-			u_Frame.ReflectionParams.w) * shadow;
+		if (shadow > 0.0)
+		{
+			color += LightSurface(surface, coat, diffuseWeight, -u_Frame.DirectionalLightDirection.xyz, u_Frame.DirectionalLightColor.rgb,
+				u_Frame.ReflectionParams.w) * shadow;
+		}
 	}
 
 	// The lights reaching this pixel's cluster.

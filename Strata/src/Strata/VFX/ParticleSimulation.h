@@ -12,6 +12,7 @@ namespace Strata
 {
 
 	class ParticleWorld;
+	class PipelineRequests;
 	struct ParticleStepRecord;
 
 	// The GPU simulation's steps, planned on the CPU from a world's step records: what each kernel of a step runs over, in
@@ -185,30 +186,40 @@ namespace Strata
 		class Kernels
 		{
 		public:
-			explicit Kernels(nvrhi::IDevice* device);
+			Kernels();
+
+			// Asks for the kernels' pipelines, for a scene that will need them.
+			static void AddPipelines(PipelineRequests& pipelines);
 
 			bool IsValid() const { return m_Valid; }
-			nvrhi::IBindingLayout* GetLayout() const { return m_Layout; }
+			nvrhi::IBindingLayout* GetLayout() const { return m_Pipelines.Layout; }
 
-			nvrhi::IComputePipeline* GetClear() const { return m_Clear; }
-			nvrhi::IComputePipeline* GetUpdate() const { return m_Update; }
-			nvrhi::IComputePipeline* GetSpawn() const { return m_Spawn; }
-			nvrhi::IComputePipeline* GetEventsCount() const { return m_EventsCount; }
-			nvrhi::IComputePipeline* GetEventsSpawn() const { return m_EventsSpawn; }
-			nvrhi::IComputePipeline* GetEventsAdvance() const { return m_EventsAdvance; }
-			nvrhi::IComputePipeline* GetScanBlock() const { return m_ScanBlock; }
-			nvrhi::IComputePipeline* GetScanAdd() const { return m_ScanAdd; }
+			nvrhi::IComputePipeline* GetClear() const { return m_Pipelines.Clear; }
+			nvrhi::IComputePipeline* GetUpdate() const { return m_Pipelines.Update; }
+			nvrhi::IComputePipeline* GetSpawn() const { return m_Pipelines.Spawn; }
+			nvrhi::IComputePipeline* GetEventsCount() const { return m_Pipelines.EventsCount; }
+			nvrhi::IComputePipeline* GetEventsSpawn() const { return m_Pipelines.EventsSpawn; }
+			nvrhi::IComputePipeline* GetEventsAdvance() const { return m_Pipelines.EventsAdvance; }
+			nvrhi::IComputePipeline* GetScanBlock() const { return m_Pipelines.ScanBlock; }
+			nvrhi::IComputePipeline* GetScanAdd() const { return m_Pipelines.ScanAdd; }
 
 		private:
-			nvrhi::BindingLayoutHandle m_Layout;
-			nvrhi::ComputePipelineHandle m_Clear;
-			nvrhi::ComputePipelineHandle m_Update;
-			nvrhi::ComputePipelineHandle m_Spawn;
-			nvrhi::ComputePipelineHandle m_EventsCount;
-			nvrhi::ComputePipelineHandle m_EventsSpawn;
-			nvrhi::ComputePipelineHandle m_EventsAdvance;
-			nvrhi::ComputePipelineHandle m_ScanBlock;
-			nvrhi::ComputePipelineHandle m_ScanAdd;
+			struct Pipelines
+			{
+				nvrhi::BindingLayoutHandle Layout;
+				nvrhi::ComputePipelineHandle Clear;
+				nvrhi::ComputePipelineHandle Update;
+				nvrhi::ComputePipelineHandle Spawn;
+				nvrhi::ComputePipelineHandle EventsCount;
+				nvrhi::ComputePipelineHandle EventsSpawn;
+				nvrhi::ComputePipelineHandle EventsAdvance;
+				nvrhi::ComputePipelineHandle ScanBlock;
+				nvrhi::ComputePipelineHandle ScanAdd;
+			};
+			// Makes the layout and asks for every kernel; false where the layout or a shader is missing.
+			static bool Add(PipelineRequests& requests, Pipelines& outPipelines);
+
+			Pipelines m_Pipelines;
 			bool m_Valid = false;
 		};
 

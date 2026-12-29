@@ -4517,6 +4517,13 @@ namespace Strata
 			return fail(fmt::format("'{}' is outside the asset directory", relativePath));
 		if (IsHiddenRelativePath(FileSystem::FromUTF8(relative)))
 			return fail(fmt::format("'{}' is in a hidden folder", relative));
+		// On every system alike: the project may be opened on Windows, which has no file of these names.
+		for (const std::filesystem::path& part : FileSystem::FromUTF8(relative))
+		{
+			const std::string name = FileSystem::ToUTF8(part);
+			if (FileSystem::IsReservedDeviceName(name))
+				return fail(fmt::format("'{}' cannot be a file: Windows keeps the name '{}' for a device", relative, name));
+		}
 		const AssetImporter* importer = AssetImporterRegistry::FindByExtension(GetExtension(path));
 		if (!importer || !importer->StoresSourceDirectly() || GetNativeAssetExtension(importer->GetType()).empty())
 			return fail(fmt::format("'{}' is not an engine asset file (.stscene, .stprefab, .stmat)", relative));

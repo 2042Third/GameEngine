@@ -44,7 +44,7 @@ namespace Strata
 	ParticleSceneGPU::ParticleSceneGPU(nvrhi::IDevice* device, uint64_t worldID)
 		: m_Device(device), m_WorldID(worldID)
 	{
-		m_Kernels = CreateScope<ParticleSimulation::Kernels>(device);
+		m_Kernels = CreateScope<ParticleSimulation::Kernels>();
 		m_Planner = CreateScope<ParticleSimulation::Planner>();
 	}
 

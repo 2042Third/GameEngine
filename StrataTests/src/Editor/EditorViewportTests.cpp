@@ -102,6 +102,7 @@ namespace
 		bool HorizonFade = false;
 		bool HorizonCut = false;
 		bool SpatialReflectionResolve = false;
+		bool SpatialReflectionSkips = false;
 		bool AmbientOcclusionDepthLevels = false;
 		float BounceGain = 0.0f;
 		float FXAASubpixel = 0.0f;
@@ -124,6 +125,7 @@ namespace
 		fields.HorizonFade = specification.HorizonFade;
 		fields.HorizonCut = specification.HorizonCut;
 		fields.SpatialReflectionResolve = specification.SpatialReflectionResolve;
+		fields.SpatialReflectionSkips = specification.SpatialReflectionSkips;
 		fields.AmbientOcclusionDepthLevels = specification.AmbientOcclusionDepthLevels;
 		fields.BounceGain = specification.GlobalIllumination.BounceGain;
 		fields.FXAASubpixel = specification.FXAASubpixel;
@@ -412,6 +414,7 @@ TEST_SUITE("Editor.Viewport")
 			{ { { "HorizonCut", !defaults.HorizonCut } }, [](Fields& fields) { fields.HorizonCut = !fields.HorizonCut; } },
 			{ { { "SpatialReflectionResolve", !defaults.SpatialReflectionResolve } },
 				[](Fields& fields) { fields.SpatialReflectionResolve = !fields.SpatialReflectionResolve; } },
+			{ { { "SpatialReflectionSkips", !defaults.SpatialReflectionSkips } }, [](Fields& fields) { fields.SpatialReflectionSkips = !fields.SpatialReflectionSkips; } },
 			{ { { "AmbientOcclusionDepthLevels", !defaults.AmbientOcclusionDepthLevels } },
 				[](Fields& fields) { fields.AmbientOcclusionDepthLevels = !fields.AmbientOcclusionDepthLevels; } },
 			{ { { "GlobalIlluminationBounceGain", 0.25 } }, [](Fields& fields) { fields.BounceGain = 0.25f; } },
@@ -1390,6 +1393,9 @@ TEST_SUITE("Editor.Viewport")
 		stats.PathTracing.Missing = {};
 		stats.PathTracing.Samples = 512;
 		CHECK(GetPathTracedLegendNote(stats, 0, true, nullptr, {}) == "The normal picture; 512 samples are kept");
+		// Nothing traced to flip back to (another scene was opened): no note at all.
+		stats.PathTracing.Samples = 0;
+		CHECK(GetPathTracedLegendNote(stats, 0, true, "F9", {}).empty());
 		// A picture that could not be made says so, whatever else is known.
 		stats.PathTracing.Failed = true;
 		CHECK(GetPathTracedLegendNote(stats, 3, false, "F9", {}) == "The path-traced picture could not be made, most likely for want of graphics memory "
@@ -1412,9 +1418,18 @@ TEST_SUITE("Editor.Viewport")
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK_FALSE(view.ShowsNormalPicture());
+		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::PathTraced);
 		view.FlipPathTraced();
 		CHECK(view.GetSettings().DebugView == ViewportDebugView::PathTraced);
 		CHECK(view.ShowsNormalPicture());
+		// Kept across sessions is what is seen: the next one does not start with a picture that was put aside.
+		CHECK(view.GetSavedSettings().DebugView == ViewportDebugView::None);
+		EditorViewport viewport;
+		const nlohmann::json untouched = viewport.GetSettingsJson();
+		viewport.GetActiveView().FlipPathTraced();
+		CHECK(viewport.GetSettingsJson() != untouched);
+		viewport.GetActiveView().FlipPathTraced();
+		CHECK(viewport.GetSettingsJson() == untouched);
 		view.FlipPathTraced();
 		CHECK_FALSE(view.ShowsNormalPicture());
 		view.FlipPathTraced();
