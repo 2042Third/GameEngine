@@ -272,8 +272,59 @@ TEST_SUITE("Renderer.FlickerMetrics")
 		CHECK(jumping.LargestBlock == doctest::Approx(12.0));
 		CHECK(jumping.MeanRange == doctest::Approx(12.0 * lit));
 		CHECK(jumping.MeanSecondDifference == doctest::Approx(24.0 * lit));
+		CHECK(rising.P99BlockJump == doctest::Approx(0.0));
 		CHECK(frames.Measure({ c_Still, c_Jumping }).Pixels == 88u * c_Size);
 		CHECK(frames.Measure({ 5u }).Pixels == 0u);
+	}
+
+	TEST_CASE("Presented frames leave out what another thing covers or stands beside")
+	{
+		constexpr uint32_t c_Wall = 3;
+		constexpr uint32_t c_Lamp = 4;
+		// A still view: a lamp ten codes brighter is before a part of the wall in one frame of nine.
+		PresentedFrames still;
+		for (int index = 0; index < 9; index++)
+		{
+			FlickerFrame frame = ConstantFrame(100.0f);
+			frame.EntityIDs.assign(frame.Value.size(), c_Wall);
+			for (uint32_t y = 0; y < c_Size && index == 4; y++)
+			{
+				for (uint32_t x = 32; x < 48; x++)
+				{
+					frame.EntityIDs[static_cast<size_t>(y) * c_Size + x] = c_Lamp;
+					frame.Value[static_cast<size_t>(y) * c_Size + x] = 110.0f;
+				}
+			}
+			still.Add(std::move(frame));
+		}
+		const SurfaceSteadiness wall = still.Measure({ c_Wall });
+		CHECK(wall.Pixels == (c_Size - 16u) * c_Size);
+		CHECK(wall.P99Range == 0.0);
+		CHECK(wall.LargestBlock == 0.0);
+		CHECK(wall.P99BlockJump == 0.0);
+		CHECK(still.Measure({ c_Lamp }).Pixels == 0u);
+
+		// A moving one: the plane's right half blinks, and is another entity.
+		PresentedFrames moving;
+		for (int index = 0; index < 6; index++)
+		{
+			const glm::dvec3 camera(3.4 * PixelMeters() * index, 0.0, 10.0);
+			FlickerFrame frame = MakeFrame(camera, Plane, [&](const glm::dvec3& point, uint32_t, uint32_t)
+			{
+				return point.x > 0.0 && index % 2 == 1 ? 104.0f : 100.0f;
+			});
+			// Which half a pixel shows: the plane again, its places as values.
+			const FlickerFrame places = MakeFrame(camera, Plane, [](const glm::dvec3& point, uint32_t, uint32_t) { return static_cast<float>(point.x); });
+			frame.EntityIDs.resize(frame.Value.size());
+			for (size_t pixel = 0; pixel < places.Value.size(); pixel++)
+				frame.EntityIDs[pixel] = places.Value[pixel] > 0.0f ? c_Lamp : c_Wall;
+			moving.Add(std::move(frame));
+		}
+		CHECK(moving.Measure({ c_Wall }).Pixels > 1000u);
+		CHECK(moving.Measure({ c_Wall }).MeanRange < 0.05); // Of its last column alone, whose texels in the earlier frames are both things'
+		CHECK(moving.Measure({ c_Wall }).P99BlockJump < 1.0);
+		CHECK(moving.Measure({ c_Lamp }).MeanRange > 3.9);
+		CHECK(moving.Measure({ c_Lamp }).P99BlockJump == doctest::Approx(8.0).epsilon(0.01));
 	}
 
 	TEST_CASE("Presented frames follow the surface under a camera that moves")
@@ -301,5 +352,7 @@ TEST_SUITE("Renderer.FlickerMetrics")
 		const SurfaceSteadiness blinking = measure(4.0f);
 		CHECK(blinking.MeanRange == doctest::Approx(4.0).epsilon(0.01));
 		CHECK(blinking.MeanSecondDifference == doctest::Approx(8.0).epsilon(0.01));
+		CHECK(steady.P99BlockJump < 0.01);
+		CHECK(blinking.P99BlockJump == doctest::Approx(8.0).epsilon(0.01));
 	}
 }

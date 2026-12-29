@@ -476,6 +476,13 @@ namespace Strata::Tests
 				shown[pixel] &= isKnown;
 			}
 		}
+		// Blocks of 8x8 pixels: their mean change, of those whose every pixel shows the entities in all three frames.
+		constexpr uint32_t c_Block = 8;
+		const uint32_t blocksX = last.Width / c_Block;
+		const uint32_t blocksY = last.Height / c_Block;
+		std::vector<double> jumps;
+		std::vector<double> blockSum(static_cast<size_t>(blocksX) * blocksY);
+		std::vector<uint32_t> blockCount(blockSum.size());
 		std::vector<float> range(pixels, -1.0f);
 		std::vector<double> second(pixels, 0.0);
 		std::vector<uint32_t> triples(pixels, 0);
@@ -484,9 +491,19 @@ namespace Strata::Tests
 			const auto measure = [&](size_t pixel, float valueA, float valueB, float valueC)
 			{
 				range[pixel] = std::max(range[pixel], std::max({ valueA, valueB, valueC }) - std::min({ valueA, valueB, valueC }));
-				second[pixel] += std::abs(static_cast<double>(valueC) - 2.0 * valueB + valueA);
+				const double jump = static_cast<double>(valueC) - 2.0 * valueB + valueA;
+				second[pixel] += std::abs(jump);
 				triples[pixel]++;
+				const uint32_t blockX = static_cast<uint32_t>(pixel % last.Width) / c_Block;
+				const uint32_t blockY = static_cast<uint32_t>(pixel / last.Width) / c_Block;
+				if (blockX < blocksX && blockY < blocksY)
+				{
+					blockSum[static_cast<size_t>(blockY) * blocksX + blockX] += jump;
+					blockCount[static_cast<size_t>(blockY) * blocksX + blockX]++;
+				}
 			};
+			std::fill(blockSum.begin(), blockSum.end(), 0.0);
+			std::fill(blockCount.begin(), blockCount.end(), 0u);
 			const FlickerFrame& a = m_Frames[index - 2];
 			const FlickerFrame& b = m_Frames[index - 1];
 			const FlickerFrame& c = m_Frames[index];
@@ -497,12 +514,19 @@ namespace Strata::Tests
 					if (asked[index][pixel])
 						measure(pixel, valueA, valueB, valueC);
 				});
-				continue;
 			}
-			for (size_t pixel = 0; pixel < pixels; pixel++)
+			else
 			{
-				if (shown[pixel])
-					measure(pixel, a.Value[pixel], b.Value[pixel], c.Value[pixel]);
+				for (size_t pixel = 0; pixel < pixels; pixel++)
+				{
+					if (shown[pixel])
+						measure(pixel, a.Value[pixel], b.Value[pixel], c.Value[pixel]);
+				}
+			}
+			for (size_t block = 0; block < blockSum.size(); block++)
+			{
+				if (blockCount[block] == c_Block * c_Block)
+					jumps.push_back(std::abs(blockSum[block]) / blockCount[block]);
 			}
 		}
 		if (still)
@@ -520,7 +544,6 @@ namespace Strata::Tests
 				}
 				range[pixel] = high - low;
 			}
-			constexpr uint32_t c_Block = 8;
 			for (uint32_t top = 0; top + c_Block <= last.Height; top += c_Block)
 			{
 				for (uint32_t left = 0; left + c_Block <= last.Width; left += c_Block)
@@ -558,7 +581,25 @@ namespace Strata::Tests
 		result.MeanRange = Mean(ranges);
 		result.P99Range = Percentile99(ranges);
 		result.MeanSecondDifference = Mean(seconds);
+		result.P99BlockJump = Percentile99(jumps);
 		return result;
+	}
+
+	PresentedFrames RecordPresentedFrames(SceneRenderer& renderer, Scene& scene, const std::function<SceneCamera(int)>& lookFrom)
+	{
+		constexpr int c_Before = 32;
+		constexpr int c_Frames = 16;
+		for (int frame = -c_Before; frame < 0; frame++)
+			REQUIRE(renderer.Render(scene, lookFrom(frame)));
+		PresentedFrames frames;
+		for (int frame = 0; frame < c_Frames; frame++)
+		{
+			const SceneCamera camera = lookFrom(frame);
+			REQUIRE(renderer.Render(scene, camera));
+			REQUIRE(renderer.GetStats().TemporalFrames >= static_cast<uint32_t>(c_Before + frame)); // The history began before them
+			frames.Add(ReadPresentedFrame(renderer, camera));
+		}
+		return frames;
 	}
 
 }

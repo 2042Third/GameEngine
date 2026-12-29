@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <vector>
 
 // The wave's one flicker meter (suite Renderer.FlickerMetrics): how much a sequence's light changes from frame to frame at
@@ -77,15 +78,16 @@ namespace Strata::Tests
 		size_t Pixels = 0;               // That were measured
 		double MeanRange = 0;            // Per pixel: the brightest less the darkest it was
 		double P99Range = 0;
-		double LargestBlock = 0;         // The same of the mean of one block of 8x8 pixels: a patch that jumps, not a pixel's edge
+		double LargestBlock = 0;         // Still views only: the same of the mean of one block of 8x8 pixels, a patch that jumps, not a pixel's edge
 		double MeanSecondDifference = 0; // Per pixel and frame |c - 2b + a|: a steady change scores nothing
+		double P99BlockJump = 0;         // The same of the blocks' means, moving views' too: what is left when a texture's own edges average out
 	};
 
 	// Frames in a row as they are presented, with whatever anti-aliasing and history run: what a settled picture hides, because it is the
 	// mean of a cycle of TAA's offsets (SceneRenderer::GetTemporalJitter: eight). A camera that stands still compares each pixel with itself
 	// over all frames. One that moves reprojects each frame into the two before it, as MeasureFlicker does, and a pixel's range is the
 	// largest of any three frames; its numbers hold what the reprojection itself does to texture, so compare them with the same path's
-	// with the effect off, never with a still view's.
+	// with the effect off, never with a still view's. All frames are held until they are measured, 24 bytes a pixel: 16 of 1920x1080 are 800 MB.
 	class PresentedFrames
 	{
 	public:
@@ -96,5 +98,9 @@ namespace Strata::Tests
 	private:
 		std::vector<FlickerFrame> m_Frames;
 	};
+
+	// Renders 16 frames in a row, two cycles of TAA's offsets, as a window presents them, after 32 that fill its history; `lookFrom` has the
+	// camera of each, below 0 before the first that is kept. The renderer has to be ready (nothing pending) and TAA on.
+	PresentedFrames RecordPresentedFrames(SceneRenderer& renderer, Scene& scene, const std::function<SceneCamera(int)>& lookFrom);
 
 }
