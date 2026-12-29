@@ -57,6 +57,8 @@ namespace Strata
 		constexpr float c_SpeedInFontSizes = 6.0f;
 		constexpr std::chrono::seconds c_ReadingTime { 15 }; // Of the notification that says how to go on
 		constexpr size_t c_MostOtherRows = 7;
+		constexpr size_t c_FewestOtherRows = 3;
+		constexpr float c_HeightWithoutOthersInFontSizes = 55.0f; // Of the window, where the centered form grows without its list
 
 		const char* GetLabel(Use use)
 		{
@@ -472,7 +474,12 @@ namespace Strata
 			!m_Others.empty() ? m_Others.front() : !rows.empty() ? *rows.front() : std::string("Wave")), colors.TextSecondary, width, "StartLocomotion.Others.Hint");
 		UI::SearchField("StartLocomotion.Others.Search", m_Search, "Search clips", width);
 		const float rowHeight = ImGui::GetFrameHeightWithSpacing();
-		const size_t shown = std::clamp<size_t>(count, 1, c_MostOtherRows);
+		// Fewer rows where the window is low for its font: the list scrolls, and the dialog, which was centered without the list and
+		// grows downwards, keeps clear of the window's lower edge. A lower window (1080 pixels at 150%, a laptop's) moves it up
+		// (BeginModal): with the fewest rows all of it shows from about 900 pixels at 150% and 600 at 100%.
+		const float room = ImGui::GetMainViewport()->WorkSize.y / ImGui::GetFontSize() - c_HeightWithoutOthersInFontSizes;
+		const size_t fitting = static_cast<size_t>(std::max(room * ImGui::GetFontSize() / rowHeight, 0.0f));
+		const size_t shown = std::clamp<size_t>(count, 1, std::clamp<size_t>(fitting, c_FewestOtherRows, c_MostOtherRows));
 		if (ImGui::BeginChild("StartLocomotion.Others.List", ImVec2(width, rowHeight * static_cast<float>(shown)), ImGuiChildFlags_None))
 		{
 			ImGuiListClipper clipper;

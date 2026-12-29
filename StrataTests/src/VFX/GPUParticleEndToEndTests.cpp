@@ -5,11 +5,13 @@
 	#include "Editor/ParticleSystemEdit.h"
 	#include "Editor/VFXPreview.h"
 #endif
+#include "Asset/AssetTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Scripting/ScriptTestUtils.h"
 #include "VFX/ParticleFixtures.h"
 #include "VFX/ParticleRenderFixtures.h"
 #include "Strata/Renderer/BufferReadback.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/RendererQuality.h"
@@ -252,6 +254,36 @@ TEST_SUITE("GPU.VFX.EndToEnd")
 		const ReadbackImage b = ReadHDR(*second);
 		CHECK(a.Pixels == b.Pixels);
 		CHECK(ColumnsLight(a, c_Size / 2 - 4, c_Size / 2 + 4) > 0.0f);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The first particles of a game whose scene was prepared compile nothing, whether the scene plays them or a script does")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ScopedJobSystem jobs(3, 1);
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::DefaultMaterial));
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		pipelines.Clear();
+		Scope<SceneRenderer> renderer = MakeRenderer();
+		// The scene prepared has no effect of its own.
+		RunningEffect effect(MakeGlowContent(240.0f, 2.0f), glm::vec3(0.0f), {}, SceneRuntimeMode::Simulate, &assets);
+		Scene loaded;
+		AddNeutralPostProcess(loaded);
+		AddMesh(loaded, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(0.0f), "Cube");
+		PrepareLoadedScene(loaded, [&] { return renderer->PreparePipelines(loaded, {}, nullptr); });
+		const size_t waits = pipelines.GetWaits().size();
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 0.0f, 4.0f), glm::vec3(0.0f));
+		REQUIRE(renderer->Render(loaded, camera));
+		for (int frame = 0; frame < 6; frame++)
+		{
+			effect.SceneData.OnUpdateRuntime(c_Step);
+			REQUIRE(renderer->Render(effect.SceneData, camera));
+			CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "frame ", frame, " waited for ", DescribeWaitsSince(waits));
+		}
+		CHECK(RenderUntilDrawn(*renderer, effect.SceneData, camera, 1).DrawnParticles > 0);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

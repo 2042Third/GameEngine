@@ -681,6 +681,7 @@ namespace Strata
 		else
 		{
 			const char* text = !thumbnails ? "No preview without a GPU"
+				: thumbnails->IsWithoutPicture(handle) ? "Nothing to picture: no mesh and no text in the world"
 				: thumbnails->GetState(handle) == ThumbnailState::Unavailable ? "No preview: it could not be rendered" : "Rendering the preview...";
 			const ImVec2 size = ImGui::CalcTextSize(text);
 			drawList->AddText(ImVec2(std::round((min.x + max.x - size.x) * 0.5f), std::round((min.y + max.y - size.y) * 0.5f)), ImGui::GetColorU32(colors.TextSecondary), text);

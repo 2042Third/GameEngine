@@ -1448,7 +1448,7 @@ namespace Strata
 		nvrhi::TextureDesc desc;
 		desc.width = m_LocalShadowAllocator.GetAtlasSize();
 		desc.height = m_LocalShadowAllocator.GetAtlasSize();
-		desc.format = nvrhi::Format::D32;
+		desc.format = c_LocalShadowFormat;
 		desc.isRenderTarget = true;
 		desc.debugName = m_Specification.DebugName + ".LocalShadowAtlas";
 		desc.initialState = nvrhi::ResourceStates::ShaderResource;
@@ -1495,6 +1495,17 @@ namespace Strata
 		return true;
 	}
 
+	void SceneRenderer::AddLocalShadowClearPipeline(PipelineRequests& pipelines)
+	{
+		// The fullscreen triangle lies at depth 0, the far plane (reversed-Z): written into the tile whatever it held.
+		nvrhi::GraphicsPipelineDesc desc;
+		desc.primType = nvrhi::PrimitiveType::TriangleList;
+		desc.VS = m_FullscreenVertexShader;
+		desc.renderState.rasterState.setCullNone();
+		desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthFunc(nvrhi::ComparisonFunc::Always);
+		pipelines.Add(desc, nvrhi::FramebufferInfo().setDepthFormat(c_LocalShadowFormat), m_LocalShadowClearPipeline);
+	}
+
 	void SceneRenderer::ClearLocalShadowTile(nvrhi::ICommandList* commandList, const ShadowAtlasTile& tile, bool backFaces)
 	{
 		if (!m_LocalShadowAtlasCleared)
@@ -1505,14 +1516,10 @@ namespace Strata
 		}
 		if (!m_LocalShadowClearPipeline)
 		{
-			// The fullscreen triangle lies at depth 0, the far plane (reversed-Z): written into the tile whatever it held.
-			nvrhi::GraphicsPipelineDesc desc;
-			desc.primType = nvrhi::PrimitiveType::TriangleList;
-			desc.VS = m_FullscreenVertexShader;
-			desc.renderState.rasterState.setCullNone();
-			desc.renderState.depthStencilState.setDepthTestEnable(true).setDepthWriteEnable(true).setDepthFunc(nvrhi::ComparisonFunc::Always);
-			m_LocalShadowClearPipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, m_LocalShadowFramebuffer->getFramebufferInfo());
-			ST_CORE_VERIFY(m_LocalShadowClearPipeline, "SceneRenderer: failed to create the shadow tiles' clear pipeline");
+			PipelineRequests pipelines;
+			AddLocalShadowClearPipeline(pipelines);
+			const bool created = pipelines.Create(Renderer::GetPipelines());
+			ST_CORE_VERIFY(created, "SceneRenderer: failed to create the shadow tiles' clear pipeline");
 		}
 		nvrhi::GraphicsState state;
 		state.pipeline = m_LocalShadowClearPipeline;

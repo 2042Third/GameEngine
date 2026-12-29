@@ -11,6 +11,7 @@
 
 #include <Strata/Asset/BuiltinAssets.h>
 #include <Strata/Core/FileSystem.h>
+#include <Strata/Core/JobSystem.h>
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/MeshFactory.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -21,14 +22,17 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <deque>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Strata;
@@ -60,6 +64,22 @@ namespace
 		EditorCommandResult Try(std::string_view command, const nlohmann::json& parameters)
 		{
 			return Commands.Execute(Context, command, parameters);
+		}
+
+		// A command that may take frames, to its end.
+		EditorCommandResult Finish(std::string_view command, const nlohmann::json& parameters = nlohmann::json::object())
+		{
+			EditorCommandResult result = Commands.Execute(Context, command, parameters);
+			const auto start = std::chrono::steady_clock::now();
+			while (result.IsPending())
+			{
+				REQUIRE(std::chrono::steady_clock::now() - start < std::chrono::seconds(60));
+				if (std::optional<EditorCommandResult> next = result.Pending(Context))
+					result = std::move(*next);
+				else
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			}
+			return result;
 		}
 
 		Scene& GetScene() { return *Context.GetEditScene(); }
@@ -822,7 +842,7 @@ TEST_SUITE("Editor.RoomHaze")
 		CHECK(watch.GetProbes().size() == 1);
 		CHECK(GetHazeToasts(harness).empty());
 		// What the edit settles is gone at once.
-		harness.Run("lighting.keepHazeOut");
+		REQUIRE(harness.Finish("lighting.keepHazeOut").Success);
 		harness.Context.Update(Timestep(1.0f / 60.0f));
 		CHECK(watch.GetProbes().empty());
 		CHECK(watch.GetText().empty());
@@ -963,7 +983,7 @@ TEST_SUITE("Editor.RoomHaze")
 			CHECK(watch.GetProbes().empty());
 			CHECK(GetHazeToasts(harness).empty());
 			const size_t steps = harness.Context.GetUndoStack().GetPosition();
-			const EditorCommandResult refused = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+			const EditorCommandResult refused = harness.Finish("lighting.keepHazeOut");
 			CHECK_FALSE(refused.Success);
 			CHECK(refused.Error.find("still loading") != std::string::npos);
 			CHECK_FALSE(harness.Find(probe).GetComponent<ReflectionProbeComponent>().Room);
@@ -987,7 +1007,7 @@ TEST_SUITE("Editor.RoomHaze")
 			manager->Update();
 			REQUIRE(manager->GetAssetState(broken) == AssetState::Failed);
 			CHECK(RoomHaze::JudgeEnclosure(scene, harness.Find(probe)) == RoomHaze::Enclosure::Open);
-			CHECK(harness.Run("lighting.keepHazeOut")["entities"].empty());
+			CHECK(harness.Finish("lighting.keepHazeOut").Value["entities"].empty());
 			setMeshes(BuiltinAssets::CubeMesh);
 		}
 	}
@@ -1002,7 +1022,7 @@ TEST_SUITE("Editor.RoomHaze")
 		const std::string outdoors = AddBoxProbe(harness, "Outdoors", { 0.0f, 10.0f, 30.0f }, { 8.0f, 12.0f, 8.0f });
 		const auto isRoom = [&](const std::string& id) { return harness.Find(id).GetComponent<ReflectionProbeComponent>().Room; };
 		const size_t steps = harness.Context.GetUndoStack().GetPosition();
-		const nlohmann::json kept = harness.Run("lighting.keepHazeOut");
+		const nlohmann::json kept = harness.Finish("lighting.keepHazeOut").Value;
 		CHECK(kept["entities"].size() == 2);
 		CHECK(kept["outdoorAir"] == nlohmann::json { { "haze", true }, { "fog", false } });
 		CHECK(isRoom(first));
@@ -1010,7 +1030,7 @@ TEST_SUITE("Editor.RoomHaze")
 		CHECK_FALSE(isRoom(outdoors));
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
 		// Nothing left to change: no step.
-		CHECK(harness.Run("lighting.keepHazeOut")["entities"].empty());
+		CHECK(harness.Finish("lighting.keepHazeOut").Value["entities"].empty());
 		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
 		harness.Run("edit.undo");
 		CHECK_FALSE(isRoom(first));
@@ -1035,5 +1055,100 @@ TEST_SUITE("Editor.RoomHaze")
 		CHECK_FALSE(playing.Success);
 		CHECK(playing.Error.find("Stop playing first") != std::string::npos);
 		harness.Run("play.stop");
+	}
+
+	TEST_CASE("lighting.keepHazeOut judges a probe a frame on another thread, and gives up when the scene changes meanwhile")
+	{
+		RoomHarness harness("RoomHazeFrames");
+		AddWeather(harness, true, false);
+		for (int index = 0; index < 3; index++)
+			AddClosedRoom(harness, fmt::format("Crypt {}", index).c_str(), glm::vec3(30.0f * static_cast<float>(index), 0.0f, 0.0f));
+		const size_t steps = harness.Context.GetUndoStack().GetPosition();
+		// The command itself judges nothing: without a job system a job runs at once, so every poll after it judges one.
+		EditorCommandResult result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		REQUIRE(result.IsPending());
+		int polls = 0;
+		std::optional<EditorCommandResult> answer;
+		while (!answer && polls < 10)
+		{
+			answer = result.Pending(harness.Context);
+			polls++;
+		}
+		REQUIRE(answer);
+		CHECK(polls == 4); // Three rooms, and the answer
+		CHECK(answer->Success);
+		CHECK(answer->Value["entities"].size() == 3);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == steps + 1);
+		harness.Run("edit.undo");
+
+		result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		REQUIRE(result.IsPending());
+		CHECK_FALSE(result.Pending(harness.Context));
+		harness.Run("entity.create", { { "name", "Edited" } });
+		const size_t edited = harness.Context.GetUndoStack().GetPosition();
+		answer = result.Pending(harness.Context);
+		REQUIRE(answer);
+		CHECK_FALSE(answer->Success);
+		CHECK(answer->Error.find("changed while") != std::string::npos);
+		CHECK(harness.Context.GetUndoStack().GetPosition() == edited);
+
+		// With threads the judging is theirs: while the only one is held, a poll comes back at once, without an answer.
+		{
+			Tests::ScopedJobSystem jobs(1, 1);
+			std::atomic<bool> open = false;
+			std::atomic<bool> held = false;
+			const JobHandle gate = JobSystem::Submit([&open, &held]()
+			{
+				held = true;
+				while (!open)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			});
+			REQUIRE(Tests::WaitUntil([&held]() { return held.load(); }, std::chrono::minutes(1)));
+			const size_t before = harness.Context.GetUndoStack().GetPosition();
+			result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+			bool pending = result.IsPending();
+			for (int poll = 0; poll < 20 && pending; poll++)
+				pending = !result.Pending(harness.Context);
+			CHECK(pending); // Judged on this thread, the 20 polls would have answered
+			CHECK(harness.Context.GetUndoStack().GetPosition() == before);
+			open = true;
+			gate.Wait();
+			answer.reset();
+			REQUIRE(Tests::WaitUntil([&]() { return (answer = result.Pending(harness.Context)).has_value(); }, std::chrono::minutes(1)));
+			REQUIRE_MESSAGE(answer->Success, answer->Error);
+			CHECK(answer->Value["entities"].size() == 3);
+			harness.Run("edit.undo");
+		}
+
+		// A save meanwhile changes nothing it looks at; a scene that is being opened ends it.
+		result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		REQUIRE(result.IsPending());
+		CHECK_FALSE(result.Pending(harness.Context));
+		const EditorCommandResult saved = Tests::CompleteCommand(harness.Context, harness.Commands.Execute(harness.Context, "scene.saveAs", { { "path", "Scenes/Crypts.stscene" } }));
+		REQUIRE_MESSAGE(saved.Success, saved.Error);
+		answer.reset();
+		REQUIRE(Tests::WaitUntil([&]() { return (answer = result.Pending(harness.Context)).has_value(); }, std::chrono::minutes(1)));
+		CHECK_MESSAGE(answer->Success, answer->Error);
+		harness.Run("edit.undo");
+		result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+		REQUIRE(result.IsPending());
+		EditorCommandResult opening = harness.Commands.Execute(harness.Context, "scene.open", { { "scene", saved.Value["scene"] }, { "force", true } });
+		REQUIRE_MESSAGE(opening.Success, opening.Error);
+		REQUIRE(opening.IsPending());
+		answer = result.Pending(harness.Context);
+		REQUIRE(answer);
+		CHECK_FALSE(answer->Success);
+		CHECK_MESSAGE(answer->Error.find("being opened") != std::string::npos, answer->Error);
+		opening = Tests::CompleteCommand(harness.Context, std::move(opening));
+		REQUIRE_MESSAGE(opening.Success, opening.Error);
+
+		// Given up on (the client left) with a judgement on its way: the thread is let go before what it reads.
+		{
+			Tests::ScopedJobSystem jobs(1, 1);
+			result = harness.Try("lighting.keepHazeOut", nlohmann::json::object());
+			REQUIRE(result.IsPending());
+			CHECK_FALSE(result.Pending(harness.Context));
+			result = {};
+		}
 	}
 }

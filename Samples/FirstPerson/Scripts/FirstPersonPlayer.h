@@ -108,4 +108,5 @@ private:
 	bool m_HudBrought = false;                // The scene's HUD was made from HudPrefab
 	glm::vec2 m_DemoMove = glm::vec2(0.0f);
 	bool m_DemoInteract = false;
+	float m_DemoSeconds = 0.0f;               // In the demo, since the level began
 };

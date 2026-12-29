@@ -338,6 +338,7 @@ namespace Strata
 		m_Result = DescribeStart(m_Purpose, clip);
 		m_Node = clip.value("node", std::string());
 		m_Script = value.value("script", std::string());
+		m_Mover = {};
 		m_Notes.clear();
 		m_Details = { fmt::format("It has the state '{}'", clip.value("state", std::string())) };
 		ReadAnswer(value);
@@ -435,6 +436,9 @@ namespace Strata
 			m_Details.push_back(fmt::format("{} plays at {:.2f} times its own speed", clip.value("name", std::string()), clip.value("playingSpeed", 1.0f)));
 		}
 		m_Node = clips.empty() ? std::string() : clips[0].value("node", std::string());
+		m_Mover = {};
+		if (const Ref<Scene>& scene = context.Context.GetEditScene(); scene && value.value("slides", false))
+			m_Mover = AnimationGraphMovement::FindScriptReach(*scene, AnimationGraphMovement::FindCharacter(*scene, controller));
 
 		const char* subject = clips.size() == 1 ? "It is" : "They are";
 		const std::string state = value.value("state", std::string());
@@ -624,6 +628,14 @@ namespace Strata
 			ImGui::TextUnformatted(text.c_str());
 			ImGui::PopStyleColor();
 			UI::ItemProbe::Record(fmt::format("UseForMovement.Note.{}", index), true, 0, m_Notes[index]);
+		}
+		if (m_Mover.ID.IsValid())
+		{
+			if (UI::LinkButton("UseForMovement.SelectMover", fmt::format("Select {}", m_Mover.Entity).c_str(), Icons::MousePointerClick, "Closes this and shows its script's fields in the Inspector"))
+			{
+				context.Context.Select(m_Mover.ID);
+				ImGui::CloseCurrentPopup();
+			}
 		}
 		if (!m_Script.empty())
 		{

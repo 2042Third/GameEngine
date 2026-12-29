@@ -170,6 +170,8 @@ namespace Strata
 		void FlipPathTraced();
 		// Shows `view`, the path-traced one with its own picture.
 		void SetDebugView(ViewportDebugView view);
+		// The settings the next session starts with: flipped to the normal picture, the view is not traced again then.
+		ViewportSettings GetSavedSettings() const;
 
 		// The view was drawn at `now` (its panel rendered it): the release waits again.
 		void MarkShown(Clock::time_point now) { m_LastShown = now; }

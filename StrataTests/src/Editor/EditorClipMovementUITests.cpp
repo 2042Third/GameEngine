@@ -327,6 +327,19 @@ TEST_SUITE("Editor.UI.AnimationGraph.Movement")
 		// The graph is a click away.
 		REQUIRE(editor.Click(popup + ".ShowGraph"));
 		REQUIRE(editor.FramesUntil([]() { return UI::ItemProbe::Find("AnimationGraph.Show.AnimationGraphProperties").has_value(); }));
+
+		// Its steps are short for the player's speed, which is a field of the Player's script: a click selects that, not the robot under it.
+		editor.Run("edit.undo"); // The action Aim
+		editor.Run("edit.undo"); // The clips
+		Inspect(editor, "StrafeLeft");
+		REQUIRE(editor.Click("AssetInspector.UseForMovement"));
+		REQUIRE(editor.FramesUntil([&]() { return UI::ItemProbe::Find(popup + ".Result").has_value(); }));
+		editor.Frames(3);
+		CHECK(ProbeText(popup + ".Note.0").find("on 'Player', whose script moves it") != std::string::npos);
+		REQUIRE(editor.Click(popup + ".SelectMover"));
+		editor.Frames(3);
+		CHECK_FALSE(UI::ItemProbe::Find(popup + ".Result").has_value());
+		CHECK(editor.Context().GetSelection() == std::vector<UUID> { editor.Context().GetEditScene()->FindEntityByName("Player").GetUUID() });
 	}
 
 	TEST_CASE("Use for Movement tells why it cannot, asks which graph when several could take the clip, and refuses it twice")

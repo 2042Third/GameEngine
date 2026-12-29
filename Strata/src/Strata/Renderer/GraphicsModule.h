@@ -5,6 +5,7 @@
 #include "Strata/Renderer/TextureReadback.h"
 
 #include <chrono>
+#include <filesystem>
 #include <functional>
 #include <mutex>
 #include <optional>
@@ -16,6 +17,7 @@ namespace Strata
 {
 
 	class GraphicsDevice;
+	class PipelineCacheSaver;
 	class Window;
 	struct ReadbackImage;
 
@@ -30,6 +32,8 @@ namespace Strata
 		std::string RayTracingOffReason; // Why not (GraphicsDeviceSpecification::RayTracingOffReason, whose text an empty one keeps)
 		// Clip distances likewise (GraphicsDeviceSpecification::ClipDistances; --no-clip-distances).
 		bool ClipDistances = true;
+		// Where what the driver compiles is kept for the program's next start (PipelineCacheFile); empty: nowhere.
+		std::filesystem::path PipelineCachePath;
 	};
 
 	// The engine module of the graphics device and the Renderer: it creates the device (with a swapchain for the program's
@@ -93,6 +97,7 @@ namespace Strata
 		GraphicsModuleSpecification m_Specification;
 		Window* m_Window = nullptr;
 		Scope<GraphicsDevice> m_Device;
+		Scope<PipelineCacheSaver> m_PipelineCacheSaver; // Null without a path
 		EngineModuleStartFailure m_StartFailure;
 
 		std::mutex m_CaptureMutex;

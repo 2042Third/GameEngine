@@ -1319,7 +1319,8 @@ short. Their full wording:
   then wait scheduling quanta for the graphics driver's threads): it runs on background threads
   below the normal thread priority, which leave four hardware threads to the main thread, the driver and the frame's
   helpers but keep at least half of them (`JobSystem::GetDefaultBackgroundThreadCount`), so it never takes the
-  processors from the frame, whose own work runs on the normal-priority workers). Pieces of background work in progress
+  processors from the frame, whose own work runs on the normal-priority workers; `SubmitCompilation` for calls into the
+  graphics driver's compiler, on threads of its own: only `PipelineCache` makes them). Pieces of background work in progress
   that a thread hands out and waits for (the read's chunks) go through `SubmitBackgroundPart`, ahead of background work
   that has not started, as `ParallelFor`'s background helpers do: queued behind the imports a scan started, they would
   run one by one on the waiting thread while the imports compress. A thread that waits for a job runs
@@ -5349,7 +5350,8 @@ editor, previewed in the Scene view while the scene is edited.
   game's identity and the project's settings sections: [Project settings](#project-settings)), the game's icon
   and the runtime executable renamed after the game. It checks what it can before it starts (a usable directory outside
   the project, among others) and fails at once otherwise; the editor stays editable meanwhile, and a document saved
-  during the export that references what its plan did not hold fails it, naming the document (export again).
+  during the export that references what its plan did not hold fails it, naming the document (export again). It packs the script module as it is loaded; with
+  `build` it builds scripts that need it first, as `play.start` does (the dialog always passes it: "Build and Export").
   `project.exportStatus` reports its progress and stage, `project.cancelExport` stops it, `project.setExportSettings
   {alwaysInclude, loadingScene}` names the assets and folders scripts load by path and the scene the game plays while its
   start scene loads (saved in the project file; not the start scene, which the game would start twice: refused, and
@@ -5445,7 +5447,9 @@ editor, previewed in the Scene view while the scene is edited.
   `Scene::ReleaseInBackground` (stopped on the main thread, destroyed by a background job). Owners that render the scenes
   they load build their render proxies over frames before the swap (`SceneLoadOptions::Prepare` with
   `RenderScene::PrepareLoadedScene`, state `Preparing`: the editor with a GPU, `GameRuntimeOptions::PrepareRenderScenes`
-  for StrataRuntime with a window), so the frame that shows a scene builds none. The GPU copy is made a frame before the
+  for StrataRuntime with a window), so the frame that shows a scene builds none, and have the pipelines it will draw with
+  compiled meanwhile (`GameRuntimeOptions::PrepareRenderer`; "Nothing compiles in a frame" in
+  [Scene renderer and lighting](#scene-renderer-and-lighting)). The GPU copy is made a frame before the
   swap too (the call that makes it returns false): work added to the swap frame of a scene's first show belongs in
   the preparation instead, where it is spread over frames. So does what the first frame would only ask for: the captures
   of the scene's reflection probes are held whole before the swap (`ReflectionProbePreload`: the nearest
@@ -5646,7 +5650,7 @@ editor, previewed in the Scene view while the scene is edited.
   `MaxMipWaitFrames`) and their skinned meshes stand in their skeleton's rest pose (the scene's own `AnimationPreview`); PNG files in `<project>/.strata/Thumbnails`, keyed by the content stamps of the asset and
   its dependencies (`EditorAssetManager::GetContentStamp`), carry them across sessions. Bump `ThumbnailCache::c_Version`
   when thumbnails would look different. A model file of clips alone (`ModelClipEdit::CountClipsAlone`) keeps its type's
-  icon. A texture with an alpha lies on a checkerboard, here and in the Asset tab (`UI::Checkerboard`). The Asset tab
+  icon, as does a prefab that shows nothing by itself (`HasPicture`: a player that is a camera and a script, a menu, music). A texture with an alpha lies on a checkerboard, here and in the Asset tab (`UI::Checkerboard`). The Asset tab
   shows a preview rendered at the pixels it covers
   (`RequestPreview`; the thumbnail stands in until it is ready), a model's summary and an audio clip's waveform with Play and Stop on a
   preview voice that belongs to no scene (`Editor/AudioPreview`).
@@ -5929,6 +5933,9 @@ editor, previewed in the Scene view while the scene is edited.
   value back, also one that was selected while it ran (`UI/RunningDrag.h`, which the Inspector's rows and the UI Rect
   drawer's follow). It works in a modal dialog too (Array's fields), where every other shortcut waits. While the mouse
   holds any other item, undo and redo do nothing.
+  Saving a scene without a file, and Save Scene As, ask in the editor (`UI/SaveSceneDialog`): a name and a folder of the project,
+  `Scenes` at first (a copy: its own scene's folder), since a scene saved outside the assets is lost to the project; a name that is taken
+  is refused with the reason. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
@@ -6063,13 +6070,17 @@ editor, previewed in the Scene view while the scene is edited.
 - **`lighting.addPlanarReflection`** and **`lighting.fitPlanarReflection`** (`Commands/PlanarReflectionCommands.cpp`, `MayDefer`:
   they wait while the surface's mesh loads) lay a Planar Reflection on a flat face (["Planar reflections in the
   editor"](#planar-reflections-in-the-editor)), one undo step each, refused while playing.
+- **`lighting.addMirror`** (`Commands/MirrorCommands.cpp`, `MayDefer`) hangs a mirror on a wall: a plate 2 cm thick whose glass is `size` meters ([1, 1.6]) with the
+  built-in Mirror material, its back at `point`, looking along `direction`, and a Planar Reflection fitted to its face as its child; one undo step, refused while playing.
+  The Create menu's Mirror lays it on the wall under the mouse; on a floor, or over nothing, it stands there and looks at the camera.
 - **`lighting.addWater`** (`Commands/WaterCommands.cpp`, `MayDefer`: it waits for the built-in plane) makes a lake: a plane of `size` meters
   (20 x 20) in the world, whatever its parent's scale, with the project's water material and a Planar Reflection fitted to it ("Ripples"). One undo step takes back the entities
   and the material's file (`UndoStack::CombineLatest`), and what fails leaves neither; refused without a project and while playing. The Create menu's Water runs it 5 cm above the
   surface under the mouse, so that uneven ground does not show through; under a parent with a mesh it lies as far above that one's top.
-- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::FindHazyRooms`), or for the
-  probes in `entities`, in one undo step (none when nothing changes); it fails while a mesh around a probe it judges is
-  loading. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
+- **`lighting.keepHazeOut`** turns `Room` on for the closed rooms that have it off (`RoomHaze::Search`, which judges a probe a
+  frame on a background thread, so that the command is deferred then), or for the probes in `entities`, at once, in one
+  undo step (none when nothing changes); it fails while a mesh around a probe it judges is loading, and when the scene is
+  edited while it looks. It does not bake: the captures keep the haze's light until `lighting.bakeProbes` ("Rooms").
 - **`lighting.extractSun`** (`Editor/EditorLightingCommands.cpp`, deferred: the sky's map is read on an I/O job and
   searched on a background thread, `HDRSun`) writes the sun of the sky's environment map into the scene's directional light (`light`,
   else the brightest active one, the renderer's, else a new "Sun"), in one undo step (none when the light already is that
@@ -6205,7 +6216,8 @@ editor, previewed in the Scene view while the scene is edited.
 - **Templates and recent projects:** `project.create {template}` and `scene.new {template}` start from
   `Editor/ProjectTemplates` (`project.templates` lists them): `empty` (the commands' default, what they always did) or
   `basic3d` (a saved, lit start scene `Scenes/Main.stscene`: Main Camera with an audio listener, Sun and the physical
-  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it). Its
+  atmosphere of the Clear preset, a faint Height Fog, Ground, Post Process with TAA; the editor UI and the skills use it).
+  File > New Scene starts from `basic3d` too, New Empty Scene from `empty`. The start scene's
   Ground, a kilometer across, reaches the horizon (beyond a 20 m plane the atmosphere's own ground showed as a beige band;
   the sky's `GroundAlbedo` is the stone's 0.15, so the sliver below the horizon matches), and has a
   dark stone material of the project, `Materials/Ground.stmat` (made by `EditorContext::NewScene` when the project has
@@ -6723,7 +6735,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   `TextureStreaming`, `SpecularAntiAliasing`, `VisibilityFeedback`, `OcclusionCulling`, `DitherOutput`, and the capture-only
   fields `SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut` (false: image light is read as if nothing lay under the horizon),
   `SpatialReflectionResolve` (false: the forward pass reads each pixel's
-  traced reflection, copied over the resolved target), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
+  traced reflection, copied over the resolved target), `SpatialReflectionSkips` (false: their march reads every step's depth, for the
+  same picture), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
   occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
   default's shader is unchanged). A capture with any renders through a renderer of its own
@@ -7404,7 +7417,8 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    decorates the position `Invariant` for the entries of an `INVARIANT_POSITION` source (`Scene/Mesh.vert` and its
    variants: the depth prepass's EQUAL test needs the forward pass's positions bit-identical, and Slang cannot say
    `invariant`) and writes `<name>.spv` and the `<name>.h` the registry includes. `ShaderEntries.txt` lists every entry
-   (name, source, stage, defines) for CI and the tests. slangc's flags, each with its reason in the CMake file:
+   (name, source, stage, defines) for CI and the tests. The shaders are compiled again when another slangc is configured
+   (`EmbeddedShaders/ShaderCompiler.txt` holds its path and digest): after exchanging one in place, configure again. slangc's flags, each with its reason in the CMake file:
    `-target spirv -profile spirv_1_5` (Vulkan 1.2's highest), `-matrix-layout-column-major` (glm's bytes),
    `-fvk-{t,s,b,u}-shift` (NVRHI's ranges), `-default-image-format-unknown` (no guessed storage formats),
    `-warnings-disable 39001,41012` (binding overlaps of declarations no entry point uses together, and profile upgrades
@@ -7416,7 +7430,9 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
    `-fvk-use-dx-layout`, `-fvk-use-scalar-layout` (other buffer offsets), `-g` (configuration-dependent outputs),
    `-O`, `-source-embed-style` (the header must follow the patch), `-depfile`, `-emit-spirv-via-glsl`. Shader bytes are
    the same in Debug, Release and Dist. Every entry depends on its own file and every include: editing an include
-   recompiles all shaders, editing `Forward.frag.slang` its twelve entries.
+   recompiles all shaders, editing `Forward.frag.slang` its twelve entries. For the compiler stands `ShaderCompiler.txt`
+   of the build folder (its path and digest): a command must never depend on a file under `%LOCALAPPDATA%`, which MSBuild
+   leaves out of what it remembers, so that the command runs in every build (`StrataShaders.Dependencies` checks it).
 5. **The pin** (`CMake/StrataSlang.cmake`). Slang 2026.20's release archives for Windows x64, Linux x64 and macOS (arm64
    and x64), each with its SHA-256. The first configure downloads the host's archive (25-64 MB) under a file lock into a
    per-user cache, `%LOCALAPPDATA%\Strata\Toolchains`, `~/Library/Caches/Strata/Toolchains` or
@@ -7505,9 +7521,41 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   editor view more, a thumbnail, a mirrored view) compiles nothing the first one did; the driver takes 5 to 7 ms for a
   forward pipeline. A new pass asks it too, never the device (`Architecture.Pipelines`). A graphics pipeline is the same when its whole description and
   the framebuffer's formats and samples are (`PipelineCache::IsSame`: a new field of NVRHI's description joins it and its
-  test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on a worker with
-  `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
-  Particle simulation (compiled with its own steps) and the ray tracing structures keep pipelines of their own.
+  test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on another
+  thread with `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
+  The ray tracing structures and the editor's UI keep pipelines of their own.
+- **Nothing compiles in a frame:** where the driver has a pipeline nowhere stored (a first start, a new driver, a new
+  build), one takes it 20 ms to 1.5 s, and the first frame of a level needs fifty: First Person's stood still for 5.3 s after
+  2.9 s in the renderer's constructor. Three things keep that from the players, in this order:
+  - *Side by side.* What a pass draws with is asked for in one place, an `Add<Pass>Pipelines(PipelineRequests&)` function
+    that also makes the pass's layouts, and `PipelineRequests::Create` has all of it compiled at once and waits. Never create
+    the pipelines of a pass one after the other, and gather those of passes that always come together. The driver is called on
+    the job system's compiler threads alone (`JobSystem::SubmitCompilation`: half the workers, at most six) and on the thread
+    that waits: NVIDIA's keeps about 17 MB for every thread that ever compiled, for as long as the thread lives. So they
+    start when there is something to compile and end a tenth of a second after the last of it, and the first works alone until
+    that took a tenth of a second: with what the driver has stored, the others are never needed.
+  - *While the scene loads.* `SceneRenderer::PreparePipelines` (called every frame by `GameRenderer::PrepareScene` and
+    `ViewportRenderer::PrepareScene` while a loaded scene is `Preparing`) asks for what the scene's frames will draw with:
+    its materials' kinds from the scene's GPU copy, its lights (also those that are off), sky, probes and decals, and what its
+    Post Process and the quality turn on, through the same `GetFrameFeatures`, `CompletePipelineKey` and `Add` functions as the frame. **A new pass, or a
+    new form of a scene pipeline, joins `PreparePipelines`** (`SceneRendererPipelines.cpp`), a module's through
+    `ISceneEffectPass::AddPipelines` or `ISceneOverlayPass::AddPipelines`; `GPU.SceneRenderer.Pipelines` renders prepared
+    scenes after `PipelineCache::Clear` and names what a frame still waited for (`GetWaits`): give it a scene that has the
+    new thing. Effects and skinned meshes are prepared in every scene of a project that has one, and the
+    UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: global
+    illumination's own passes, what prepares itself beside the running frames (traced and planar reflections), kinds of
+    materials and of lights that nothing in the scene has yet, another quality or Post Process chosen while the scene runs, and
+    what an editor view that never drew will show. StrataRuntime prepares nothing for a run of `--frames`, whose last frame
+    has to show the scene on a machine that compiled nothing yet too.
+  - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
+    pipelines are read from before the device is made and written to once nothing new came for five seconds, and at the
+    end (`Renderer/PipelineCacheFile`): `Pipelines.cache` in the game's data folder (in the folder of `--save-directory` when
+    it is given; none for a run of `--frames`, nor of `--seconds` without that folder, so that no check depends on an earlier
+    one), and in the editor's user data (in `STRATA_SESSION_DIR` when it is set; none for a scripted run). It is the driver's data given back to the driver, so it is
+    read only if no one else could have written it, whole, of this build and for this GPU and driver
+    (`IsPipelineCacheDataOf`); otherwise it counts as none. With it, no pipeline of the samples takes more than 3 ms.
+  What only tools draw with (the grid, outlines, tints, debug shapes) is made for renderers with an entity-ID buffer, or by the
+  first frame that has such a thing.
 - Image-based lighting comes from the first active `SkyLightComponent`: an equirectangular HDR map (`EnvironmentMap`) or,
   with `Source = Procedural`, `IBL/ProceduralSky.comp` (zenith, horizon and ground colors as linear radiance, and the
   sun's disk where the directional light the scene is lit by comes from, 45 degrees up without one). Either source only
@@ -10182,8 +10230,8 @@ probe-field levels and local lights follow.
     level it takes 3.5 to 3.8 ms (5.3 at UltraTraced), then halves with the same picture at the same clocks (the driver's
     pipelines, it seems), so the perf cases wait until it has come to rest and say both. In the First Person kit and the Showcase
     (118 meshes' structures, 455,000 triangles in reach) 2.3 ms against 5.0 to 5.1, after 3.4 to 5.6. The structures and characters are timed
-    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.28 to 0.34 in the kit and the Showcase, still or not (the top level is built
-    anew every frame), `GPU.RayCharacters` 0.03 a character that moves.
+    apart: `GPU.RayScene` 0.04 to 0.07 ms in the test rooms and 0.12 in the kit and the Showcase, still or not (the top level is built
+    anew every frame, and that build is all of it; most frames say 0.34, "Reading a stage's time" under GPU timing says why), `GPU.RayCharacters` 0.03 a character that moves.
     Memory: 45.4 MiB more at High, the rays' atlas of cascade 0, which the reduce reads back (the march writes the field directly; one
     shader for both was not tried), and the copy of the frame before's validity; 6.2 MiB at LowTraced; the scene's structures besides.
   - **Half the probes a frame** (measured in a process's first seconds, not kept): every other probe of each cascade traced in turn takes 0.8 to 0.9 ms off
@@ -11096,6 +11144,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     and how it changes the view, files, undo, trash), "The audit rooms with their fitted probes against the triangle tracer"
     (walls, floors and ceilings, and every visible point of spheres in the corners), `Samples` (the samples' baked rooms have
     theirs).
+- **What the forward pass leaves out:** a probe behind one that covers the surface whole, the sky's lookups where probes leave it no
+  share (the base's two and a clear coat's), and the sun's highlight in full shadow. Each would be multiplied by 0. The sizes
+  of the irradiance cubes and of the rooms' light come in the probe buffer (`ReflectionProbeBuffer::Counts`): asked of the textures they cost a fetch per pixel. Written as constants into the
+  shader they round the lookups differently, which turned a level in up to 3% of a picture's pixels through the exposure: from the buffer
+  the pictures are the same to the byte.
 - **Fit to Room** (`lighting.fitProbe`, `Editor/RoomFit.cpp`): from the probe's position, 49 rays toward each of its box's
   six faces (along the entity's axes, tilted up to 0.45 toward the face's edges, so a window, a doorway or a cupboard
   in the axis's way leaves the others to find the wall) meet the room's surfaces (`SceneRaycast`, both sides of
@@ -11340,9 +11393,24 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   chosen over a 3x3 order of the march with a 3x3 window by noise (`lookdev.sheet`'s crops at 4K, High and Ultra, every
   anti-aliasing mode: 0.31-0.37% and 0.95-1.01% against 0.38-0.43% and 1.15-1.24%), at 0.43 ms on
   `PerfGPU.Renderer.SSRSpatial4KStageGPU`, within its 1.2 ms target (so its separable form was not built). With the
-  validated crossings the stage measures 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
+  validated crossings the stage measured 0.59 ms there at Spatial and 0.70 ms at SpatialHigh (`GPU.Opaque` 0.64 ms), and
   on `lookdev.sheet` and `tp.scene` at 4K about 2.1 and 2.3 times the base build's `GPU.Reflections` as a share of
-  `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). It writes the full-resolution target the
+  `GPU.Opaque` (R1's A/B; the plan proposed 1.3 times). A group of the resolve whose 12x12 pixels traced nothing (the sky, matte
+  surfaces, a wet floor that mirrors what is off the screen) ends after loading those traces and writes 0, what the whole sum gives: the
+  Showcase's pictures stay the same to the byte, and at 4K High it takes 0.12 to 0.4 ms off the stage where the screen shows few reflections
+  (0.58 to 0.29 ms, 0.57 to 0.17; the Third-Person sample 0.41 to 0.15) and 0.02 to 0.2 where it is full of them. Tried beside it and not
+  kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing).
+  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` first makes, for every 8x8
+  pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare (`GetClearDepth` in
+  `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front of its own cell's and the previous
+  step's could pass neither candidate test, whatever its pixel's depth, and leaves that depth unread. Every step is still taken (the
+  hierarchical march above skipped steps, and lost surfaces), so what a ray finds is the same to the bit:
+  `SceneRendererSpecification::SpatialReflectionSkips` off reads every depth, and `GPU.SceneRenderer.SSR` compares the two. At 4K High
+  it takes 0.07 to 0.21 ms off the Showcase's wet views (0.95 to 0.78 ms, 1.28 to 1.22) and adds 0.03 ms where little reflects; cells of 16
+  pixels gain the same there and cost 0.07. The perf case's cubes gain nothing (0.52 to 0.55 ms; the resolve's early end had taken it from 0.59),
+  SpatialHigh 0.58 (0.70 before both), so another case guards both savings: `PerfGPU.Renderer.SSRSkippingToReading4K` is the stage's time
+  over wet ground by that of the march that reads every depth (0.72), `SSRDryGround4KStageGPU` its time over dry ground with a puddle.
+  A change of a candidate test must keep what `GetClearDepth` promises. The resolve writes the full-resolution target the
   forward pass reads at SRV 18 (the same premultiplied lookup). Memory at 3840x2160: the surface target 63 MiB (as
   Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), the full-resolution copy 32 MiB (B10G11R11; 63 MiB in
   the RGBA16F fallback), beside the scene-color copy (11 MiB): about 150 MiB more than Checkerboard,
@@ -12501,6 +12569,18 @@ samples}` and `viewport.comparePathTraced` are its only users.
   when it opens it (on the host, `GPUTimestampPool::ResetCompleted`, never in a frame's command list, where a list executed
   earlier could write the slot before the reset ran), resolves the frame's timestamps once the GPU completed what was
   submitted in it, and drops a frame whose timestamps were never written.
+- **Reading a stage's time.** On the reference machine something outside the engine takes the graphics card for 0.36 ms about 300 times a
+  second at 3840x2160 (0.32 ms at 1920x1080), about a tenth of its time, at any frame rate and size, with MAILBOX and IMMEDIATE alike and in
+  a borderless full-screen window too (the desktop's compositor, it seems). It lands in whichever stage is running, so a stage's median
+  steps between fixed levels from one run to the next (`GPU.AO` 0.68, 1.08 or 1.46 ms for the same view): a change of a tenth of a
+  millisecond is not judged by medians. Compare a stage's 15th percentile over a second or two of one view, the lowest of several
+  interleaved runs of each build, all in one hold of the GPU lock: hours apart the same build gives 0.1 to 0.2 ms more. Even so a stage may
+  keep one of a few levels for a whole run (`GPU.AO` at Medium in the First Person room 0.79, 0.88 or 1.08 ms, in every build): a difference
+  that is one step of them needs more runs. About 0.21 ms of every frame lands in the first stage with work to do: `GPU.RayScene` with rays
+  on, `GPU.Shadows` without them where the camera moves, which reads 0.2 ms less as soon as rays are on. And once or twice in most runs, for
+  0.05 to 0.3 seconds (once 1.5) and also while nothing moves, the stages that live on memory (`GPU.AO`, `GPU.Shadows`, `GPU.Prepass`,
+  `GPU.Transparent`, `GPU.TAA`) take 1.3 to 4 times as long while `GPU.Opaque` keeps its time: frames of 5 to 8 ms among ones of 3 to 5.
+  Version 0.10.0 has them as well; the clocks, the uploads and the stage counts are the same during them, and what causes them is not known.
 - Never wait for timestamps in a frame: `SceneRenderer::GetGPUStats` and the frame profiler's GPU times arrive 2-3 frames
   late. Tests and tools that need the last frame's call `SceneRenderer::ResolveGPUStats(true)`.
 - A timestamp recorded inside a render pass instance may be written when the pass ends on tile-based drivers (MoltenVK):

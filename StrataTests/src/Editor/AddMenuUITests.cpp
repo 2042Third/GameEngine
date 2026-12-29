@@ -193,6 +193,29 @@ TEST_SUITE("Editor.UI.AddMenu")
 		CHECK(menu.GetSelectedName() == "Kept");
 	}
 
+	TEST_CASE("A sun and a sky added to an empty scene light it: the sun shines down, the sky is the air it lights")
+	{
+		AddMenu menu;
+		HarnessEditor& editor = menu.Editor;
+		menu.Open();
+		menu.Type("sun");
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		const Entity sun = editor.Context().GetPrimarySelection();
+		REQUIRE(sun);
+		REQUIRE(sun.HasComponent<DirectionalLightComponent>());
+		const glm::vec3 shines = -glm::normalize(glm::vec3(sun.GetScene()->GetWorldTransform(sun)[2]));
+		CHECK(shines.y < -0.5f);
+		menu.Open();
+		menu.Type("sky");
+		menu.Press(ImGuiKey_Enter);
+		editor.Frames(2);
+		const Entity sky = editor.Context().GetPrimarySelection();
+		REQUIRE(sky);
+		REQUIRE(sky.HasComponent<SkyLightComponent>());
+		CHECK(sky.GetComponent<SkyLightComponent>().Source == SkyLightSource::Atmosphere);
+	}
+
 	TEST_CASE("A mirror, water and a wet floor are found by those names, and the item is off while the game plays")
 	{
 		AddMenu menu;

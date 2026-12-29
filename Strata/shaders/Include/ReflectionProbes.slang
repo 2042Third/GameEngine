@@ -22,7 +22,9 @@ struct ReflectionProbeData
 
 struct ReflectionProbeBuffer
 {
-	uint4 u_ProbeCounts; // x: probes in the list
+	// x: probes in the list, y: u_ReflectionProbeIrradiance's texels across, z: u_RoomLight's width and (from bit 16) height, w: its depth. Asking the
+	// textures costs a fetch per pixel each; as constants of the shader the sizes would round the lookups differently.
+	uint4 u_ProbeCounts;
 	ReflectionProbeData u_ReflectionProbes[ST_MAX_REFLECTION_PROBES];
 };
 StructuredBuffer<ReflectionProbeBuffer> st_ReflectionProbeBuffer : register(t10);
@@ -61,9 +63,7 @@ float3 SampleProbeIrradianceTexel(float slot, float3 major, float3 axisU, float3
 // world axes; whichever way the cube's layout turns a face, its texel centers lie at the same places.
 float3 EvaluateProbeIrradiance(uint slot, float3 normal)
 {
-	uint width, height, elements, levels;
-	u_ReflectionProbeIrradiance.GetDimensions(0, width, height, elements, levels);
-	float size = float(width);
+	float size = float(u_ProbeCounts.y);
 	float3 magnitude = abs(normal);
 	float3 major;
 	float3 axisU;
@@ -119,14 +119,12 @@ float3 EvaluateProbeIrradiance(uint slot, float3 normal)
 // black, a color at a time.) Never negative: the cube is at least 0, and the share at most the place's light over the center's.
 float3 GetRoomLight(ReflectionProbeData probe, float3 local, float3 normal, float3 middle)
 {
-	uint width, height, depth;
-	u_RoomLight.GetDimensions(width, height, depth);
 	float3 grid = ST_ROOM_LIGHT_GRID;
 	float3 extents = float3(probe.AxisX.w, probe.AxisY.w, probe.AxisZ.w);
 	// Never past the outermost points' centers: the next texel is another direction's or another slot's.
 	float3 cell = clamp((local / extents * 0.5 + 0.5) * grid, float3(0.5), grid - 0.5);
 	float3 facing = float3(dot(normal, probe.AxisX.xyz), dot(normal, probe.AxisY.xyz), dot(normal, probe.AxisZ.xyz));
-	float3 size = float3(float(width), float(height), float(depth));
+	float3 size = float3(float(u_ProbeCounts.z & 0xffffu), float(u_ProbeCounts.z >> 16u), float(u_ProbeCounts.w));
 	float slotDepth = floor(probe.Parameters.z + 0.5) * grid.z;
 	float3 light = float3(0.0);
 	float3 center = float3(0.0);
@@ -195,7 +193,8 @@ ProbeLight EvaluateReflectionProbes(float3 relativePosition, float3 normal, floa
 	light.Weight = 0.0;
 	uint count = min(u_ProbeCounts.x, ST_MAX_REFLECTION_PROBES);
 	uint found = 0u;
-	for (uint index = 0u; index < count && found < 2u; index++)
+	// Behind a probe that covers the point whole the next one's share is 0: it is not evaluated.
+	for (uint index = 0u; index < count && found < 2u && light.Weight < 1.0; index++)
 	{
 		ReflectionProbeData probe = u_ReflectionProbes[index];
 		float3 local = ToProbeBox(probe, relativePosition);

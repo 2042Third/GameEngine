@@ -24,6 +24,7 @@
 #include "Editor/ScriptProject.h"
 #include "Editor/ThumbnailCache.h"
 #include "Editor/VFXPreview.h"
+#include "Editor/ViewportRenderer.h"
 #include "Editor/WorldCook.h"
 
 #include <Strata/Asset/AssetDependencies.h>
@@ -963,14 +964,29 @@ namespace Strata
 		return true;
 	}
 
-	std::function<bool(Scene&, SceneWorkBudget&)> EditorContext::GetScenePreparation()
+	std::function<bool(Scene&, SceneWorkBudget&)> EditorContext::GetScenePreparation(bool prefab)
 	{
 		// The viewport draws a scene from its render proxies: built while the scene waits to replace the shown one, so the
-		// frame that swaps it in builds none (a hundred thousand mesh renderers take tens of milliseconds). Without a GPU
-		// nothing draws them.
+		// frame that swaps it in builds none (a hundred thousand mesh renderers take tens of milliseconds), and compiles none of
+		// the pipelines that draw it. Without a GPU nothing draws them.
 		if (!Renderer::IsInitialized())
 			return {};
-		return &RenderScene::PrepareLoadedScene;
+		return [this, prefab](Scene& scene, SceneWorkBudget& budget)
+		{
+			// The renderers are asked in every call, so that they get ready while the rest of the scene does; their answer counts once
+			// it is about the whole scene. A view that never drew has none yet.
+			bool ready = RenderScene::PrepareLoadedScene(scene, budget);
+			SceneView& view = m_Viewport.GetActiveView();
+			const auto prepare = [&](ViewportRenderer* renderer)
+			{
+				ready = (!renderer || renderer->PrepareScene(scene, view.GetSettings(), IsPlaying(), prefab)) && ready;
+			};
+			prepare(view.FindRenderer());
+			// The Game view shows what the running game switches to.
+			if (IsPlaying())
+				prepare(m_Viewport.HasGameRenderer() ? m_Viewport.GetGameRenderer() : nullptr);
+			return ready;
+		};
 	}
 
 	bool EditorContext::OpenScene(AssetHandle handle, std::string* outError)
@@ -1032,6 +1048,9 @@ namespace Strata
 				const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
 				m_AssetManager->WaitForImportProgress(std::max(remaining, std::chrono::milliseconds(0)));
 			}
+			// What it is prepared with compiles on other threads for up to seconds: they get the processor.
+			if (m_SceneLoad && m_SceneLoadStatus.State == SceneLoadState::Preparing)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		return m_SceneLoadStatus.State == SceneLoadState::Ready;
 	}
@@ -3215,9 +3234,13 @@ namespace Strata
 			{
 				notification.Level = NotificationLevel::Success;
 				notification.Title = "Game exported";
-				const double seconds = exporter.GetResult().Seconds;
-				notification.Message = fmt::format("{} ({} assets, {})", FileSystem::ToUTF8(exporter.GetOptions().Directory), exporter.GetResult().AssetCount,
-					seconds < 1.0 ? fmt::format("{:.0f} ms", seconds * 1000.0) : fmt::format("{:.1f} s", seconds));
+				// The dialog says the same (ExportDialog); a long export is hidden meanwhile, and this is then all a person gets.
+				const std::filesystem::path& directory = exporter.GetOptions().Directory;
+				const std::filesystem::path& executable = exporter.GetResult().Executable;
+				const std::string folder = FileSystem::ToUTF8(FileSystem::RemoveTrailingSeparators(directory).filename());
+				notification.Message = executable.empty() ? fmt::format("The game's data is in the folder '{}', without the program that plays it.", folder)
+					: fmt::format("Start '{}' in the folder '{}' to play it. Players need the whole folder.", FileSystem::ToUTF8(executable.filename()), folder);
+				notification.Folder = directory;
 				break;
 			}
 			case GameExportState::Failed:

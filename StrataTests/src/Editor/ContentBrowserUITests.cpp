@@ -25,6 +25,7 @@
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <deque>
 #include <set>
@@ -814,18 +815,8 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		const uint64_t sequence = Log::GetBuffer().GetLatestSequence();
 		WindowFileDropEvent drop({ dropped / "Notes.txt", dropped / "Dropped.png", dropped / "Pack" });
 		editor.Harness.DispatchEvent(drop, *editor.Layer);
-		REQUIRE(editor.FramesUntil([&]()
-		{
-			return editor.Assets().FindAssetByPath("Textures/Dropped.png").IsValid() && editor.Assets().FindAssetByPath("Textures/Pack/Inner.png").IsValid()
-				&& editor.Assets().GetExternalImportCount() == 0;
-		}));
-		CHECK(editor.Assets().GetImportInfo(editor.Assets().FindAssetByPath("Textures/Dropped.png")).Error.empty());
-		CHECK_FALSE(FileSystem::Exists(editor.Assets().GetAssetDirectory() / "Textures" / "Notes.txt"));
-		bool named = false;
-		for (const LogEntry& entry : Log::GetBuffer().GetEntries(sequence))
-			named = named || (entry.Message.find("Not imported") != std::string::npos && entry.Message.find("Notes.txt") != std::string::npos);
-		CHECK(named);
-		// The person sees why without looking in the Console: a warning toast names the file.
+		// The person sees why without looking in the Console: a warning toast names the file. It shows from the drop on
+		// for its 8 seconds, which the imports of a stalled machine may outlast.
 		const std::deque<EditorNotification>& toasts = editor.Context().GetNotifications().GetActive();
 		REQUIRE(toasts.size() == 1);
 		CHECK(toasts.front().Level == NotificationLevel::Warning);
@@ -835,6 +826,18 @@ TEST_SUITE("Editor.UI.ContentBrowser")
 		const std::optional<UI::ItemProbe::Item> toast = UI::ItemProbe::Find("Toast.0");
 		REQUIRE(toast.has_value());
 		CHECK(toast->Text.rfind("A file was not imported\nNotes.txt: ", 0) == 0);
+
+		REQUIRE(editor.FramesUntil([&]()
+		{
+			return editor.Assets().FindAssetByPath("Textures/Dropped.png").IsValid() && editor.Assets().FindAssetByPath("Textures/Pack/Inner.png").IsValid()
+				&& editor.Assets().GetExternalImportCount() == 0;
+		}, std::chrono::seconds(60)));
+		CHECK(editor.Assets().GetImportInfo(editor.Assets().FindAssetByPath("Textures/Dropped.png")).Error.empty());
+		CHECK_FALSE(FileSystem::Exists(editor.Assets().GetAssetDirectory() / "Textures" / "Notes.txt"));
+		bool named = false;
+		for (const LogEntry& entry : Log::GetBuffer().GetEntries(sequence))
+			named = named || (entry.Message.find("Not imported") != std::string::npos && entry.Message.find("Notes.txt") != std::string::npos);
+		CHECK(named);
 
 		// A drop of only such files imports nothing; the toast counts them all and names a few.
 		editor.Context().GetNotifications().Clear();

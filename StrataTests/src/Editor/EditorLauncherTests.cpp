@@ -209,6 +209,9 @@ TEST_SUITE("Editor.Launcher")
 			editor.Frames(3);
 		}
 		CHECK(IsDrawn("OpenSample.Open"));
+		// What to press once it is open: Play builds what it needs itself.
+		CHECK_MESSAGE(UI::ItemProbe::Find("OpenSample.Outcome")->Text.find("Play (Ctrl+P) builds its scripts the first time, which takes a while.") != std::string::npos,
+			UI::ItemProbe::Find("OpenSample.Outcome")->Text);
 	}
 
 	TEST_CASE("Before a location is remembered, New Project suggests a name free in the editor's default location")

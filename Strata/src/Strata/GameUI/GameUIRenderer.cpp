@@ -719,6 +719,21 @@ namespace Strata
 			if (info == framebufferInfo)
 				return pipeline;
 		}
+		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(DescribePipeline(world, jitteredDepth), framebufferInfo);
+		ST_CORE_VERIFY(pipeline, "GameUIRenderer: failed to create the UI pipeline");
+		pipelines.emplace_back(framebufferInfo, pipeline);
+		return pipeline;
+	}
+
+	void GameUIRenderer::AddPipelines(const nvrhi::FramebufferInfo& framebuffer, bool jitteredDepth, PipelineRequests& pipelines)
+	{
+		// Asked for in every scene: menus and HUDs often come from prefabs a script spawns.
+		pipelines.Add(DescribePipeline(false, false), framebuffer);
+		pipelines.Add(DescribePipeline(true, jitteredDepth), framebuffer);
+	}
+
+	nvrhi::GraphicsPipelineDesc GameUIRenderer::DescribePipeline(bool world, bool jitteredDepth) const
+	{
 		// Blended in display values over the finished image, like every overlay.
 		nvrhi::BlendState::RenderTarget blend;
 		blend.setBlendEnable(true)
@@ -737,10 +752,7 @@ namespace Strata
 		desc.renderState.depthStencilState.setDepthTestEnable(world).setDepthWriteEnable(false).setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual);
 		if (world && jitteredDepth)
 			SetJitteredDepthBias(desc.renderState.rasterState);
-		nvrhi::GraphicsPipelineHandle pipeline = Renderer::GetPipelines().GetGraphicsPipeline(desc, framebufferInfo);
-		ST_CORE_VERIFY(pipeline, "GameUIRenderer: failed to create the UI pipeline");
-		pipelines.emplace_back(framebufferInfo, pipeline);
-		return pipeline;
+		return desc;
 	}
 
 	nvrhi::IBindingSet* GameUIRenderer::GetBindingSet(const std::array<nvrhi::ITexture*, RenderData::c_MaxBoundAtlases>& atlases)

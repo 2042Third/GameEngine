@@ -4,6 +4,24 @@
 
 using namespace Strata;
 
+namespace
+{
+
+	// Where the graphics preset comes from: the player, a run's --quality, or nobody's choice yet.
+	GraphicsOptionSource GetGraphicsSource()
+	{
+		const std::optional<GraphicsOption> preset = Graphics::FindOption("Preset");
+		return preset ? preset->Source : GraphicsOptionSource::Project;
+	}
+
+	bool IsGraphicsChosen()
+	{
+		const GraphicsOptionSource source = GetGraphicsSource();
+		return source == GraphicsOptionSource::Player || source == GraphicsOptionSource::CommandLine;
+	}
+
+}
+
 void SettingsMenu::OnCreate()
 {
 	Assets::RequestLoad(ToggleSound);
@@ -15,6 +33,9 @@ void SettingsMenu::OnUpdate(float)
 {
 	if (m_SavePending && Time::GetRealTime() - m_LastChange >= static_cast<double>(SaveDelaySeconds))
 		Save(false);
+	// The engine applies a graphics choice between frames: only then its source says what the fifth toggle is called.
+	if (IsOpen())
+		ShowGraphicsDefault();
 }
 
 void SettingsMenu::OnUIClick(Entity widget)
@@ -32,6 +53,17 @@ void SettingsMenu::OnUIValueChanged(Entity widget, float value)
 		if (value == 0.0f)
 			return;
 		Graphics::SetPreset(*preset);
+		if (Graphics::Save())
+			GraphicsSaves++;
+		ThirdPerson::PlayInterfaceSound(ToggleSound);
+		return;
+	}
+	if (GraphicsRecommended.IsValid() && widget == GraphicsRecommended)
+	{
+		if (value == 0.0f)
+			return;
+		// Without a choice of the player's the game draws with what suits their graphics card.
+		Graphics::Reset("Preset");
 		if (Graphics::Save())
 			GraphicsSaves++;
 		ThirdPerson::PlayInterfaceSound(ToggleSound);
@@ -110,12 +142,29 @@ void SettingsMenu::ShowValues()
 		FullscreenToggle.GetUI().SetValue(settings.Fullscreen ? 1.0f : 0.0f);
 	if (VSyncToggle.IsValid())
 		VSyncToggle.GetUI().SetValue(settings.VSync ? 1.0f : 0.0f);
-	// The preset in effect (a session's --quality included); Custom shows none of the four.
-	const std::optional<QualityPreset> preset = Graphics::GetPreset();
+	// The player's choice (a session's --quality included; Custom shows none of the four), or none: the fifth toggle.
+	const bool chosen = IsGraphicsChosen() || !GraphicsRecommended.IsValid();
+	const std::optional<QualityPreset> preset = chosen ? Graphics::GetPreset() : std::nullopt;
+	if (GraphicsRecommended.IsValid())
+		GraphicsRecommended.GetUI().SetValue(chosen ? 0.0f : 1.0f);
+	ShowGraphicsDefault();
 	for (const Entity toggle : { GraphicsLow, GraphicsMedium, GraphicsHigh, GraphicsUltra })
 	{
 		if (toggle.IsValid())
 			toggle.GetUI().SetValue(preset && GetGraphicsPreset(toggle) == preset ? 1.0f : 0.0f);
+	}
+}
+
+void SettingsMenu::ShowGraphicsDefault()
+{
+	// An exported game recommends a preset for the player's card, the editor plays with the project's; while the player's
+	// choice stands the engine does not say which of the two would follow, and the name stays.
+	if (!GraphicsRecommended.IsValid() || IsGraphicsChosen())
+		return;
+	for (const Entity child : GraphicsRecommended.GetChildren())
+	{
+		if (child.HasComponent("UIText"))
+			child.GetUI().SetText(GetGraphicsSource() == GraphicsOptionSource::Recommended ? "Recommended" : "Default");
 	}
 }
 
@@ -154,6 +203,7 @@ ST_SCRIPT_CLASS(SettingsMenu)
 	ST_SCRIPT_FIELD(GraphicsMedium);
 	ST_SCRIPT_FIELD(GraphicsHigh);
 	ST_SCRIPT_FIELD(GraphicsUltra);
+	ST_SCRIPT_FIELD(GraphicsRecommended);
 	ST_SCRIPT_FIELD(ToggleSound);
 	ST_SCRIPT_FIELD(SaveDelaySeconds);
 	ST_SCRIPT_FIELD(Saves);

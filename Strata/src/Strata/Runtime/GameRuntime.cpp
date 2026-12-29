@@ -12,6 +12,7 @@
 #include "Strata/Scene/SceneWorkBudget.h"
 
 #include <algorithm>
+#include <thread>
 #include <utility>
 
 namespace Strata
@@ -102,7 +103,15 @@ namespace Strata
 		runtime->m_Interpolation = options.Interpolation;
 		runtime->m_KeepEveryFixedStep = options.KeepEveryFixedStep;
 		if (options.PrepareRenderScenes)
-			runtime->m_LoadOptions.Prepare = &RenderScene::PrepareLoadedScene;
+		{
+			runtime->m_LoadOptions.Prepare = [prepareRenderer = options.PrepareRenderer](Scene& scene, SceneWorkBudget& budget)
+			{
+				// The renderer is asked in every call, so that it gets ready while the rest of the scene does; its answer counts
+				// once it is about the whole scene.
+				const bool complete = RenderScene::PrepareLoadedScene(scene, budget);
+				return (!prepareRenderer || prepareRenderer(scene)) && complete;
+			};
+		}
 		// Every scene the game loads will run: its systems prepare it (physics' bodies, a world's first cells), so that its
 		// first frame builds nothing.
 		runtime->m_LoadOptions.PrepareSystems = true;
@@ -306,6 +315,9 @@ namespace Strata
 			const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
 			m_AssetManager->WaitForPendingLoads(std::max(left, std::chrono::milliseconds(1)));
 			UpdateSceneLoads();
+			// What it is prepared with compiles on other threads for up to seconds: they get the processor.
+			if (!m_Started && m_SceneLoad && m_SceneLoad->Request.GetState() == SceneLoadState::Preparing)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		return m_Started;
 	}

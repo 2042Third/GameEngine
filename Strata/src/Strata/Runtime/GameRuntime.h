@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -54,6 +55,9 @@ namespace Strata
 		// RenderScene::PrepareLoadedScene), for applications that render the game (StrataRuntime with a window): otherwise the
 		// first frame that draws a scene builds all of them. Off for headless runs, where nothing draws them.
 		bool PrepareRenderScenes = false;
+		// With PrepareRenderScenes: called with the loaded scene every frame until it returns true too, for what the application's
+		// renderer makes ready for its first frame (GameRenderer::PrepareScene). Empty: nothing.
+		std::function<bool(Scene& scene)> PrepareRenderer;
 		// The sections the manifest's settings are validated with (tests' local registries); null: the process's.
 		const SettingsRegistry* Settings = nullptr;
 		// StrataRuntime --quality: the session's Graphics Quality preset over the project's and the player's (never saved).

@@ -9,6 +9,8 @@
 namespace Strata
 {
 
+	class PipelineRequests;
+
 	// A stable GPU radix sort of 32-bit keys with 32-bit payloads (VFX/Sort.comp, ported from FidelityFX Parallel Sort):
 	// ascending keys, equal keys in their input order, the key count read on the GPU from a buffer another pass wrote, so no
 	// count comes back to the CPU. Eight passes of four bits; the result lands back in the keys and payloads buffers it was
@@ -27,6 +29,9 @@ namespace Strata
 		ParticleSort(const ParticleSort&) = delete;
 		ParticleSort& operator=(const ParticleSort&) = delete;
 
+		// Asks for the sort's pipelines, for a scene that will need them.
+		static void AddPipelines(PipelineRequests& pipelines);
+
 		// Whether the shaders and pipelines exist (false: logged when made, Record does nothing).
 		bool IsValid() const { return m_Valid; }
 
@@ -40,6 +45,19 @@ namespace Strata
 		uint64_t GetScratchBytes() const;
 
 	private:
+		struct Pipelines
+		{
+			nvrhi::BindingLayoutHandle SetupLayout;
+			nvrhi::BindingLayoutHandle SortLayout;
+			nvrhi::ComputePipelineHandle Setup;
+			nvrhi::ComputePipelineHandle Count;
+			nvrhi::ComputePipelineHandle Reduce;
+			nvrhi::ComputePipelineHandle Scan;
+			nvrhi::ComputePipelineHandle ScanAdd;
+			nvrhi::ComputePipelineHandle Scatter;
+		};
+		// Makes the layouts and asks for every pass; false where a layout or a shader is missing.
+		static bool Add(PipelineRequests& requests, Pipelines& outPipelines);
 		bool EnsureScratch(uint32_t capacity);
 		nvrhi::BindingSetHandle GetSortSet(uint32_t direction, nvrhi::IBuffer* keys, nvrhi::IBuffer* payloads);
 
@@ -48,14 +66,7 @@ namespace Strata
 		std::string m_DebugName;
 		bool m_Valid = false;
 
-		nvrhi::BindingLayoutHandle m_SetupLayout;
-		nvrhi::BindingLayoutHandle m_SortLayout;
-		nvrhi::ComputePipelineHandle m_SetupPipeline;
-		nvrhi::ComputePipelineHandle m_CountPipeline;
-		nvrhi::ComputePipelineHandle m_ReducePipeline;
-		nvrhi::ComputePipelineHandle m_ScanPipeline;
-		nvrhi::ComputePipelineHandle m_ScanAddPipeline;
-		nvrhi::ComputePipelineHandle m_ScatterPipeline;
+		Pipelines m_Pipelines;
 
 		uint32_t m_Capacity = 0;
 		nvrhi::BufferHandle m_Constants;      // One SortConstants

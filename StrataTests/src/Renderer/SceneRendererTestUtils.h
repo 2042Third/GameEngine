@@ -9,12 +9,16 @@
 #include "Strata/Math/Math.h"
 #include "Strata/Renderer/GPUSceneData.h"
 #include "Strata/Renderer/Material.h"
+#include "Strata/Renderer/PipelineCache.h"
+#include "Strata/Renderer/RenderScene.h"
+#include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/RendererComponents.h"
 #include "Strata/Renderer/SceneRenderData.h"
 #include "Strata/Renderer/SceneRenderer.h"
 #include "Strata/Renderer/Texture.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Scene.h"
+#include "Strata/Scene/SceneWorkBudget.h"
 #include "TestHelpers.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -23,10 +27,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 // Helpers shared by the scene renderer GPU tests.
@@ -638,6 +644,34 @@ namespace Strata::Tests
 		Ref<Texture> texture = Texture::Create(specification, std::move(levels));
 		REQUIRE(texture);
 		return texture;
+	}
+
+	// Has a loaded scene prepared as the program that loads it does, call after call until everything is there: `prepare` answers
+	// for what will draw it (SceneRenderer::PreparePipelines, or what calls it) and runs what a frame of the program would.
+	template<typename Prepare>
+	void PrepareLoadedScene(Scene& scene, const Prepare& prepare)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+		bool ready = false;
+		while (!ready && std::chrono::steady_clock::now() < deadline)
+		{
+			SceneWorkBudget budget = SceneWorkBudget::ForFrame(scene.GetSettings());
+			const bool complete = RenderScene::PrepareLoadedScene(scene, budget);
+			ready = prepare() && complete;
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		REQUIRE(ready);
+	}
+
+	// The pipelines the main thread waited for since there were `count` of them (PipelineCache::GetWaits), as one text: empty where a
+	// scene was prepared for all its frames drew.
+	inline std::string DescribeWaitsSince(size_t count)
+	{
+		std::string names;
+		const std::vector<std::string>& waits = Renderer::GetPipelines().GetWaits();
+		for (size_t index = count; index < waits.size(); index++)
+			names += (names.empty() ? "" : ", ") + waits[index];
+		return names;
 	}
 
 }

@@ -294,9 +294,12 @@ namespace Strata
 		m_MouseHintShown = m_GameOwnsMouse && ImGui::GetTime() < m_MouseHintUntil;
 		if (m_MouseHintShown)
 		{
-			const float width = ImGui::CalcTextSize(c_MouseHint).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+			m_MouseHint = "Shift+F1 frees the mouse";
+			if (const char* stop = KeymapInput::GetShortcutText(KeymapActions::c_Play))
+				m_MouseHint += fmt::format(" \xC2\xB7 {} stops the game", stop);
+			const float width = ImGui::CalcTextSize(m_MouseHint.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(m_Image.Min.x + (m_Image.Size.x - width) * 0.5f, m_Image.Min.x), m_Image.Min.y + margin),
-				{ c_MouseHint }, colors.Text);
+				{ m_MouseHint }, colors.Text);
 		}
 		DrawGameWindowNotice(context, drawList, m_Image.Min.y + margin + (m_MouseHintShown ? ImGui::GetTextLineHeightWithSpacing() + ImGui::GetStyle().FramePadding.y * 2.0f + margin : 0.0f));
 	}
@@ -315,7 +318,7 @@ namespace Strata
 			m_GameWindowNoticeSession = context.GetPlaySession();
 			m_GameWindowNoticeUntil = ImGui::GetTime() + c_GameWindowNoticeSeconds;
 		}
-		if (ImGui::GetTime() >= m_GameWindowNoticeUntil)
+		if (ImGui::GetTime() >= m_GameWindowNoticeUntil || m_GameWindowNotice.empty())
 			return;
 		m_GameWindowNoticeShown = true;
 		const ImVec2 padding = ImGui::GetStyle().FramePadding;

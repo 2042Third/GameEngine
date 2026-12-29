@@ -77,6 +77,30 @@ namespace Strata
 				100.0f * cost / *view.FrameMilliseconds, resolution > 1.0f ? "Resolution 1" : "A lower Resolution, Draw Effects off");
 		}
 
+		Entity FindOfSurface(Entity surface)
+		{
+			if (!surface || !surface.HasComponent<MeshRendererComponent>() || surface.HasComponent<PlanarReflectionComponent>())
+				return {};
+			for (const Entity child : surface.GetChildren())
+			{
+				if (child.HasComponent<PlanarReflectionComponent>())
+					return child;
+			}
+			return {};
+		}
+
+		std::string DescribeTooMany(const Scene& scene, const RendererQualitySettings& quality)
+		{
+			const uint32_t shown = RendererQuality::GetPlanarReflectionCount(quality.PlanarReflections);
+			const size_t count = scene.GetRegistry().view<const PlanarReflectionComponent>().size();
+			if (count <= shown)
+				return {};
+			if (shown == 0)
+				return "This graphics quality draws no mirrors and planar reflections: they show the blurred light of the room instead";
+			return fmt::format("The scene has {} mirrors and planar reflections, and this graphics quality draws {} at once. While more are in view, the others show the "
+				"blurred light of the room: those with the highest Priority, then the largest on the screen, are drawn", count, shown == 1 ? "one" : std::to_string(shown));
+		}
+
 		const ViewportRenderer* FindShownRenderer(const EditorContext& context)
 		{
 			const EditorViewport& viewport = context.GetViewport();

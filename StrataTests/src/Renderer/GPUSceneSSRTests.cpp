@@ -2,7 +2,9 @@
 #include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/ReflectionMetrics.h"
 #include "Renderer/TAATestUtils.h"
+#include "Strata/Math/Math.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/fmt/fmt.h>
 
 #include <algorithm>
@@ -818,6 +820,217 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 				}
 			}
 		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A march that skips what lies clear of the nearest depths around it finds what one that looks at every pixel finds")
+	{
+		// The march asks Effects/ReflectionNearestDepth.comp's cells first and fetches a step's own depth only where something could be
+		// crossed. A cell that missed a pixel would lose thin things and edges: rows of posts and cubes stand near and far, some a pixel wide,
+		// over a mirror floor, in a viewport whose last cells are cut. Seen three ways: standing still, with a post so close to the camera that
+		// nothing lies clear in front of it; moving with TAA, whose jitter takes thin things in and out of the cells every frame, each
+		// frame compared; and by an orthographic camera.
+		constexpr uint32_t c_Width = 317;
+		constexpr uint32_t c_Height = 203;
+		constexpr float c_Aspect = static_cast<float>(c_Width) / static_cast<float>(c_Height);
+		constexpr float c_Near = 0.01f;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.0f);
+		const AssetHandle white = assets.AddMaterial(UnlitColor({ 1.0f, 1.0f, 1.0f, 1.0f }));
+		for (int32_t row = 0; row < 6; row++)
+		{
+			for (int32_t column = -5; column <= 5; column++)
+			{
+				const float depth = 2.5f - 1.7f * static_cast<float>(row * row) * 0.5f;
+				const bool post = (row + column) % 2 == 0;
+				const float height = post ? 1.5f + 0.4f * static_cast<float>(row) : 0.3f;
+				Entity thing = AddMesh(scene.Contents, BuiltinAssets::CubeMesh, white,
+					glm::vec3((0.55f + 0.35f * static_cast<float>(row)) * (static_cast<float>(column) + 0.3f), 0.5f * height, depth), "Thing");
+				thing.GetComponent<TransformComponent>().Scale = post ? glm::vec3(0.02f, height, 0.02f) : glm::vec3(height);
+				thing.GetComponent<TransformComponent>().Rotation = glm::angleAxis(0.7f * static_cast<float>(column + row), glm::vec3(0.0f, 1.0f, 0.0f));
+			}
+		}
+		// The still view's camera sees from a centimeter on: the post before it, 3 cm away, is nearer than the 5 cm a surface is thick.
+		SceneCamera closeCamera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.5f, 0.0f), c_Aspect);
+		closeCamera.Projection = Math::PerspectiveReverseZ(closeCamera.VerticalFOV, c_Aspect, c_Near, closeCamera.Far);
+		closeCamera.Near = c_Near;
+		const glm::vec3 forward = glm::normalize(glm::vec3(0.0f, 0.5f, 0.0f) - closeCamera.Position);
+		Entity closePost = AddMesh(scene.Contents, BuiltinAssets::CubeMesh, white, closeCamera.Position + forward * 0.035f + glm::vec3(0.01f, 0.0f, 0.0f), "Close Post");
+		closePost.GetComponent<TransformComponent>().Scale = glm::vec3(0.002f, 0.2f, 0.002f);
+		SceneCamera orthographicCamera = OrthographicLookAt(glm::vec3(0.0f, 4.0f, 9.0f), glm::vec3(0.0f, 0.5f, 0.0f), 7.0f);
+		orthographicCamera.Projection = Math::OrthographicReverseZ(-3.5f * c_Aspect, 3.5f * c_Aspect, -3.5f, 3.5f, orthographicCamera.Near, orthographicCamera.Far);
+
+		struct View
+		{
+			const char* Name;
+			SceneCamera Camera;
+			glm::vec3 Step;  // How far the camera moves a frame
+			uint32_t Frames; // Frames compared, one after the other
+			bool Temporal;
+		};
+		const View views[] = { { "Still", closeCamera, glm::vec3(0.0f), 1, false },
+			{ "Moving with TAA", LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, 0.5f, 0.0f), c_Aspect), glm::vec3(0.03f, 0.0f, -0.02f), 8, true },
+			{ "Orthographic", orthographicCamera, glm::vec3(0.0f), 1, false } };
+		for (const View& view : views)
+		{
+			CAPTURE(view.Name);
+			GetPostProcess(scene.Contents).AntiAliasing = view.Temporal;
+			for (const ReflectionsQuality quality : { ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh })
+			{
+				CAPTURE(static_cast<int>(quality));
+				const auto render = [&](const char* name, bool skips)
+				{
+					SceneRendererSpecification specification;
+					specification.TextureStreaming = false;
+					specification.DebugName = name;
+					specification.Quality.Reflections = quality;
+					specification.SpatialReflectionResolve = false;
+					specification.SpatialReflectionSkips = skips;
+					SceneRenderer renderer(specification);
+					renderer.SetViewportSize(c_Width, c_Height);
+					WarmUp(gpu, renderer, scene.Contents, view.Camera);
+					RenderFrames(gpu, renderer, scene.Contents, view.Camera, 2);
+					std::vector<ReadbackImage> images;
+					for (uint32_t frame = 0; frame < view.Frames; frame++)
+					{
+						SceneCamera camera = view.Camera;
+						const glm::vec3 moved = view.Step * static_cast<float>(frame + 1);
+						camera.Position += moved;
+						camera.View = glm::translate(camera.View, -moved);
+						RenderFrames(gpu, renderer, scene.Contents, camera, 1);
+						REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+						REQUIRE(renderer.GetStats().TemporalAntiAliasing == view.Temporal);
+						REQUIRE(Renderer::ReadTexture(renderer.GetScreenReflectionTexture(), images.emplace_back()));
+					}
+					return images;
+				};
+				const std::vector<ReadbackImage> every = render("Every", false);
+				const std::vector<ReadbackImage> skipping = render("Skipping", true);
+				for (uint32_t frame = 0; frame < view.Frames; frame++)
+				{
+					CAPTURE(frame);
+					uint32_t finds = 0;
+					uint32_t different = 0;
+					for (uint32_t y = 0; y < c_Height; y++)
+					{
+						for (uint32_t x = 0; x < c_Width; x++)
+						{
+							const glm::vec4 expected = ReadHalfTexel(every[frame], x, y);
+							finds += expected.a > 0.0f ? 1 : 0;
+							different += ReadHalfTexel(skipping[frame], x, y) != expected ? 1 : 0;
+						}
+					}
+					MESSAGE(fmt::format("{}, frame {}: {} finds, {} pixels differ", view.Name, frame, finds, different));
+					CHECK(finds > 2000u);
+					CHECK(different == 0u);
+				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The resolve fills beside every find and leaves the rest empty, also across its groups")
+	{
+		// Effects/ReflectionResolve.comp leaves an 8x8 group early when nothing in the 12x12 pixels it reads was found. What each
+		// pixel must hold follows from the traces alone, which a renderer without the resolve shows: a pixel keeps a share of its own
+		// find, and one without any find in its 5x5 neighborhood holds exactly nothing. On the flat floor every pixel with a find on the
+		// floor in that neighborhood takes a share of it, also at its corners and where the find belongs to another group and its own found
+		// nothing. A viewport that is no multiple of the groups has them cut at its edges.
+		constexpr uint32_t c_Width = 203;
+		constexpr uint32_t c_Height = 157;
+		constexpr int32_t c_GroupSize = 8;
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.0f);
+		GetPostProcess(scene.Contents).AntiAliasing = false;
+		// Things a pixel or two wide, whose reflections lie at every place of a group: also those of which only the outermost row or column
+		// of the neighbor's 12x12 pixels has one.
+		const AssetHandle white = assets.AddMaterial(UnlitColor({ 1.0f, 1.0f, 1.0f, 1.0f }));
+		for (int32_t index = 0; index < 160; index++)
+		{
+			const glm::vec3 position(-2.8f + 0.37f * static_cast<float>(index % 16), 0.35f + 0.013f * static_cast<float>(index % 7), 2.6f - 0.53f * static_cast<float>(index / 16));
+			AddMesh(scene.Contents, BuiltinAssets::CubeMesh, white, position, "Dot").GetComponent<TransformComponent>().Scale = glm::vec3(0.03f);
+		}
+		std::vector<uint32_t> entities;
+		const auto render = [&](const char* name, bool resolve)
+		{
+			SceneRendererSpecification specification;
+			specification.TextureStreaming = false;
+			specification.DebugName = name;
+			specification.Quality.Reflections = ReflectionsQuality::Spatial;
+			specification.SpatialReflectionResolve = resolve;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Width, c_Height);
+			WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+			RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
+			REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetScreenReflectionTexture(), image));
+			REQUIRE(image.Width == c_Width);
+			REQUIRE(image.Height == c_Height);
+			entities = ReadIDs(renderer);
+			return image;
+		};
+		const ReadbackImage traced = render("Traced", false);
+		const ReadbackImage resolved = render("Resolved", true);
+		const auto isFound = [&traced](int32_t x, int32_t y) { return ReadHalfTexel(traced, static_cast<uint32_t>(x), static_cast<uint32_t>(y)).a > 0.0f; };
+		const auto isFloor = [&](int32_t x, int32_t y) { return entities[static_cast<size_t>(y) * c_Width + static_cast<size_t>(x)] == GetID(scene.Floor); };
+		uint32_t finds = 0;
+		uint32_t lost = 0;         // Finds the resolve dropped
+		uint32_t unshared = 0;     // Pixels of the floor that hold nothing beside a find on it
+		uint32_t made = 0;         // Reflections without a find in reach
+		uint32_t emptyGroups = 0;
+		uint32_t acrossGroups = 0; // Reflections in groups without a find of their own
+		for (int32_t groupY = 0; groupY < static_cast<int32_t>(c_Height); groupY += c_GroupSize)
+		{
+			for (int32_t groupX = 0; groupX < static_cast<int32_t>(c_Width); groupX += c_GroupSize)
+			{
+				const int32_t endX = std::min(groupX + c_GroupSize, static_cast<int32_t>(c_Width));
+				const int32_t endY = std::min(groupY + c_GroupSize, static_cast<int32_t>(c_Height));
+				bool groupFinds = false;
+				for (int32_t y = groupY; y < endY; y++)
+				{
+					for (int32_t x = groupX; x < endX; x++)
+						groupFinds = groupFinds || isFound(x, y);
+				}
+				emptyGroups += groupFinds ? 0 : 1;
+				for (int32_t y = groupY; y < endY; y++)
+				{
+					for (int32_t x = groupX; x < endX; x++)
+					{
+						bool beside = false;
+						bool besideOnFloor = false;
+						for (int32_t v = std::max(y - 2, 0); v <= std::min(y + 2, static_cast<int32_t>(c_Height) - 1); v++)
+						{
+							for (int32_t u = std::max(x - 2, 0); u <= std::min(x + 2, static_cast<int32_t>(c_Width) - 1); u++)
+							{
+								beside = beside || isFound(u, v);
+								besideOnFloor = besideOnFloor || (isFound(u, v) && isFloor(u, v));
+							}
+						}
+						const glm::vec4 texel = ReadHalfTexel(resolved, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+						const bool holds = texel != glm::vec4(0.0f);
+						finds += isFound(x, y) ? 1 : 0;
+						lost += isFound(x, y) && !holds ? 1 : 0;
+						made += holds && !beside ? 1 : 0;
+						unshared += isFloor(x, y) && besideOnFloor && !holds ? 1 : 0;
+						acrossGroups += holds && !groupFinds ? 1 : 0;
+					}
+				}
+			}
+		}
+		MESSAGE(fmt::format("{} finds, {} groups without one, {} pixels lit across a group's edge", finds, emptyGroups, acrossGroups));
+		CHECK(finds > 500u);
+		CHECK(lost == 0u);
+		CHECK(made == 0u);
+		CHECK(unshared == 0u);
+		CHECK(emptyGroups > 100u);
+		CHECK(acrossGroups > 20u);
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

@@ -145,17 +145,6 @@ namespace
 		return file;
 	}
 
-	// Puts the API test module at `module` as a module built before the project's sources were written. A copy keeps the
-	// original's write time on Windows but gets the current time on Linux and macOS, so the time is set explicitly.
-	void WriteOutdatedModule(const std::filesystem::path& module)
-	{
-		REQUIRE(FileSystem::CreateDirectories(module.parent_path()));
-		REQUIRE(FileSystem::Copy(GetTestScriptModule(STRATA_TEST_SCRIPTS_API), module));
-		std::error_code error;
-		std::filesystem::last_write_time(module, std::filesystem::file_time_type::clock::now() - std::chrono::hours(1), error);
-		REQUIRE_FALSE(error);
-	}
-
 	bool IsSameFile(const std::filesystem::path& a, const std::filesystem::path& b)
 	{
 		std::error_code error;
@@ -715,6 +704,71 @@ TEST_SUITE("Editor.ScriptWorkflow")
 		CHECK(harness.Run("script.status")["build"]["last"]["cancelled"] == true);
 		for (const LogEntry& entry : log.GetEntries())
 			CHECK_MESSAGE(entry.Level < LogLevel::Error, entry.Message);
+	}
+
+	TEST_CASE("project.export with build builds the scripts first, once nothing else stands in its way, and fails when the build does")
+	{
+		ScopedEnvironmentVariable fakeCMake("STRATA_TEST_FAKE_CMAKE", "succeed");
+		WorkflowHarness harness(MakeFakeBuildSpecification());
+		harness.Run("scene.saveAs", { { "path", "Scenes/Level.stscene" } });
+		harness.Run("project.setStartScene", { { "scene", "Scenes/Level.stscene" } });
+		const std::filesystem::path output = harness.Directory.parent_path() / "Exported";
+		const auto parameters = [&output](bool build) -> nlohmann::json { return { { "directory", FileSystem::ToUTF8(output) }, { "includeRuntime", false }, { "build", build } }; };
+		WriteOutdatedModule(harness.GetProject().GetScriptModulePath());
+		harness.Run("script.reload");
+		REQUIRE(harness.Context.GetPlayBuildReason());
+		const uint64_t builds = harness.Context.GetScriptBuilder().GetLastResult().ID;
+
+		// What the export would refuse anyway is refused before a build.
+		harness.Run("entity.create", { { "name", "Unsaved" } });
+		CHECK(harness.Fail("project.export", parameters(true)).Error.find("unsaved changes") != std::string::npos);
+		CHECK_FALSE(harness.Context.GetScriptBuilder().IsRunning());
+		harness.Run("scene.save");
+
+		// Without build the module goes as it is loaded; with it, built first.
+		EditorCommandResult exported = harness.Complete("project.export", parameters(false));
+		REQUIRE_MESSAGE(exported.Success, exported.Error);
+		CHECK(harness.Context.GetScriptBuilder().GetLastResult().ID == builds);
+		exported = harness.Complete("project.export", parameters(true));
+		REQUIRE_MESSAGE(exported.Success, exported.Error);
+		CHECK(harness.Context.GetScriptBuilder().GetLastResult().ID == builds + 1);
+		CHECK(FileSystem::Exists(output / "Workflow.stpak"));
+		CHECK(exported.Value["scriptModule"].is_string());
+		// Built, nothing is left to build.
+		exported = harness.Complete("project.export", parameters(true));
+		REQUIRE_MESSAGE(exported.Success, exported.Error);
+		CHECK(harness.Context.GetScriptBuilder().GetLastResult().ID == builds + 1);
+
+		// It waits for a build that runs already, and starts no second one.
+		const std::filesystem::path source = harness.GetProject().GetScriptSourceDirectory() / "Spinner.cpp";
+		const auto change = [&source]() { REQUIRE(FileSystem::WriteText(source, *FileSystem::ReadText(source) + "// Changed\n")); };
+		change();
+		harness.Run("script.build", { { "wait", false } });
+		exported = harness.Complete("project.export", parameters(true));
+		REQUIRE_MESSAGE(exported.Success, exported.Error);
+		CHECK(harness.Context.GetScriptBuilder().GetLastResult().ID == builds + 2);
+
+		// Cancelled, the build takes the export with it.
+		REQUIRE(FileSystem::Remove(output));
+		change();
+		std::optional<EditorCommandResult> outcome;
+		harness.Runner.Run(harness.Context, harness.Commands, "project.export", parameters(true), [&outcome](const EditorCommandResult& result) { outcome = result; });
+		REQUIRE(harness.Context.GetScriptBuilder().IsRunning());
+		harness.Context.CancelScriptBuild();
+		harness.Context.Update(Timestep(1.0f / 60.0f));
+		harness.Runner.Update(harness.Context);
+		REQUIRE(outcome);
+		CHECK(outcome->ErrorKind == EditorCommandError::Cancelled);
+		CHECK_FALSE(FileSystem::Exists(output));
+
+		// A build that fails says why, once: its own notification told the person already.
+		ScopedEnvironmentVariable failing("STRATA_TEST_FAKE_CMAKE", "fail");
+		exported = harness.Complete("project.export", parameters(true));
+		CHECK_FALSE(exported.Success);
+		CHECK_MESSAGE(exported.Error.find("must be built before exporting") != std::string::npos, exported.Error);
+		CHECK_MESSAGE(exported.Error.find("Broken.cpp(7,5)") != std::string::npos, exported.Error);
+		CHECK(exported.Announced);
+		CHECK_FALSE(FileSystem::Exists(output));
 	}
 
 	TEST_CASE("Console messages that name a source line point to it")

@@ -826,7 +826,7 @@ namespace Strata
 			if (info.TypeId == entt::type_id<ScriptComponent>().hash())
 			{
 				if (entities.size() == 1)
-					DrawScripts(context, commands, entities.front(), prefab);
+					DrawScripts(panelContext, entities.front(), prefab);
 				else
 					ImGui::TextDisabled("Select one entity to edit its scripts");
 			}
@@ -862,6 +862,12 @@ namespace Strata
 			}
 			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash())
 				DrawMaterialSection(panelContext, entities);
+			// A click on a mirror selects its plate: that tells why it does not show the room, as its reflection's own section does.
+			if (info.TypeId == entt::type_id<MeshRendererComponent>().hash() && entities.size() == 1)
+			{
+				if (const Entity reflection = PlanarReflectionStatus::FindOfSurface(entities.front()))
+					DrawMirrorStatus(panelContext, reflection);
+			}
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash() && entities.size() == 1)
 				DrawAnimatorStart(panelContext, entities.front());
 			if (info.TypeId == entt::type_id<AnimatorComponent>().hash())
@@ -1473,8 +1479,10 @@ namespace Strata
 		ImGui::EndPopup();
 	}
 
-	void InspectorPanel::DrawScripts(EditorContext& context, const EditorCommandRegistry& commands, Entity entity, const PrefabView* prefab)
+	void InspectorPanel::DrawScripts(EditorPanelContext& panelContext, Entity entity, const PrefabView* prefab)
 	{
+		EditorContext& context = panelContext.Context;
+		const EditorCommandRegistry& commands = panelContext.Commands;
 		std::optional<ScriptFieldOverrides> fieldOverrides;
 		if (prefab)
 		{
@@ -1491,9 +1499,15 @@ namespace Strata
 		const bool moduleLoaded = engine && engine->IsModuleLoaded();
 		if (!moduleLoaded)
 		{
+			const bool building = context.GetScriptBuilder().IsRunning();
+			const char* text = building ? "The scripts are being built: their fields show with their names and values once that is done."
+				: "The scripts are not built yet: build them to edit their fields. Play builds them too.";
 			ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
-			ImGui::TextWrapped("No script module is loaded: build the scripts (Scripts > Build Scripts) to edit their fields.");
+			ImGui::TextWrapped("%s", text);
 			ImGui::PopStyleColor();
+			UI::ItemProbe::Record("Inspector.Script.NotBuilt", true, 0, text);
+			if (!building && UI::ToolbarButton("Inspector.Script.Build", Icons::Hammer, "Build Scripts", "Build the project's scripts and load them", UI::ButtonStyle { .Enabled = context.HasProject() }))
+				RunEditorCommandDeferred(panelContext.Runner, context, commands, "script.build");
 		}
 
 		// A copy: removing a script changes the component while it is drawn.
@@ -2154,19 +2168,47 @@ namespace Strata
 		const Entity surface = status.OfferMirror ? entity.GetScene()->GetEntityByUUID(status.SurfaceReport.Surface) : Entity();
 		if (surface && surface.HasComponent<MeshRendererComponent>())
 		{
+			// The next step while the surface is too rough, and only a choice after that.
+			UI::ButtonStyle mirrorStyle = style;
+			mirrorStyle.Active = !status.Surface.empty();
 			if (UI::ToolbarButton("Inspector.PlanarReflection.UseMirror", Icons::MirrorRectangular, "Use Mirror Material", playing ? "Stop playing to change the material"
-				: "Give the surface the built-in Mirror material, a perfect mirror. Its own material stays in the project", style))
+				: "Give the surface the built-in Mirror material, a perfect mirror. Its own material stays in the project", mirrorStyle))
 			{
 				RunEditorCommand(context, panelContext.Commands, "component.set", { { "entity", UUIDToJson(surface.GetUUID()) }, { "component", "MeshRenderer" },
 					{ "values", { { "Material", UUIDToJson(BuiltinAssets::MirrorMaterial) } } } });
 			}
 		}
-		if (status.OfferQuality && UI::LinkButton("Inspector.PlanarReflection.Quality", "Graphics Quality", Icons::ExternalLink, "How many planar "
-			"reflections are drawn is the project's Planar Reflections row: choose it in Project Settings") && panelContext.Shell)
+		if (status.OfferQuality)
+			DrawPlanarQualityLink(panelContext, "Inspector.PlanarReflection.Quality");
+		ImGui::Spacing();
+	}
+
+	void InspectorPanel::DrawPlanarQualityLink(EditorPanelContext& panelContext, const char* id)
+	{
+		if (UI::LinkButton(id, "Graphics Quality", Icons::ExternalLink, "How many planar reflections are drawn is the project's Planar Reflections row: choose "
+			"it in Project Settings") && panelContext.Shell)
 		{
 			panelContext.Shell->ShowProjectSettings(std::string(RendererQuality::c_SectionId), "PlanarReflections");
 		}
-		ImGui::Spacing();
+	}
+
+	void InspectorPanel::DrawMirrorStatus(EditorPanelContext& panelContext, Entity reflection)
+	{
+		const PlanarReflectionWatch::Status& status = m_PlanarReflection.Update(panelContext.Context, reflection, ImGui::GetTime());
+		if (status.State.empty() && status.Surface.empty())
+			return;
+		const std::string text = fmt::format("{}  Its reflection: {}", Icons::MirrorRectangular, status.Surface.empty() ? status.State : status.Surface);
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextUnformatted(text.c_str());
+		ImGui::PopTextWrapPos();
+		UI::ItemProbe::Record("Inspector.Mirror.State", true, 0, text);
+		if (status.OfferQuality)
+		{
+			DrawPlanarQualityLink(panelContext, "Inspector.Mirror.Quality");
+			ImGui::SameLine();
+		}
+		if (UI::LinkButton("Inspector.Mirror.Select", "Select It", Icons::MousePointerClick, "Selects the Planar Reflection under this surface: its Priority, its Resolution and more"))
+			panelContext.Context.Select(reflection.GetUUID());
 	}
 
 	void InspectorPanel::DrawNavAgentStatus(Entity entity)

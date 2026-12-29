@@ -34,6 +34,9 @@ namespace Strata
 		// "<stem>", or "<stem> (n)": the name (without its extension) of a new HDR file in this folder of the asset directory.
 		// Free there, and not a trashed file's, so that a step that brings that one back finds its place empty.
 		std::string MakeName(const std::string& directory, const std::string& stem) const;
+		// Whether an asset (its path in the asset directory) is a bake's file: its name is a probe's ID, which tells a person
+		// nothing.
+		static bool IsBakedPath(std::string_view path);
 
 		// The edited scene (or prefab, or world) was saved: Update moves what nothing uses to the trash.
 		void OnSceneSaved() { m_SweepDue = true; }

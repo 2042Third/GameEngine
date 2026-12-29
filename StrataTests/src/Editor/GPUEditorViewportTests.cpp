@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Asset/AssetTestUtils.h"
 #include "Editor/CommandTestUtils.h"
 #include "Editor/CommandUtils.h"
 #include "Editor/EditorCommandRunner.h"
@@ -39,6 +40,7 @@
 #include <Strata/Renderer/Material.h>
 #include <Strata/Renderer/Mesh.h>
 #include <Strata/Renderer/MeshAccelerationStructures.h>
+#include <Strata/Renderer/PipelineCache.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RendererComponents.h>
@@ -1025,6 +1027,78 @@ TEST_SUITE("GPU.Editor.Viewport")
 		REQUIRE(running);
 		CHECK(running->GetPendingCount() == 0);
 		CHECK(running->GetStats().Proxies == count);
+		harness.Run("play.stop");
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A scene the editor opens, or a running game switches to, is shown with nothing left to compile")
+	{
+		Tests::GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		Tests::ScopedJobSystem jobs(3, 1);
+		ViewportGPUHarness harness;
+		harness.DeviceFrames = &gpu;
+		EditorContext& context = harness.Context;
+		harness.Run("project.create", { { "directory", FileSystem::ToUTF8(Tests::CreateTemporaryDirectory("PreparedPipelines") / "Game") }, { "name", "Game" } });
+		// A lamp over glass and a thin sheet: nothing an empty scene is drawn with.
+		const nlohmann::json glass = harness.Run("material.create", { { "path", "Materials/Glass.stmat" }, { "properties", { { "Transmission", 1.0 }, { "Roughness", 0.1 } } } });
+		const nlohmann::json sheet = harness.Run("material.create", { { "path", "Materials/Sheet.stmat" }, { "properties", { { "DoubleSided", true } } } });
+		const auto addCube = [&](const char* name, const nlohmann::json& material, float x)
+		{
+			harness.Run("entity.create", { { "name", name }, { "components", { { "Transform", { { "Translation", { x, 0, 0 } } } },
+				{ "MeshRenderer", { { "Mesh", UUIDToJson(BuiltinAssets::CubeMesh) }, { "Material", material["asset"] } } } } } });
+		};
+		addCube("Glass", glass, -1.0f);
+		addCube("Sheet", sheet, 1.0f);
+		harness.Run("entity.create", { { "name", "Lamp" }, { "components", { { "PointLight", { { "Intensity", 300.0 }, { "Range", 20.0 }, { "CastShadows", true } } },
+			{ "Transform", { { "Translation", { 0, 2, 2 } } } } } } });
+		harness.Run("entity.create", { { "name", "Camera" }, { "components", { { "Camera", { { "Primary", true } } }, { "Transform", { { "Translation", { 0, 0, 5 } } } } } } });
+		const nlohmann::json room = harness.Run("scene.saveAs", { { "path", "Scenes/Room.stscene" } })["scene"];
+		REQUIRE(harness.RunDeviceFramesUntil([&] { return !context.GetProjectThumbnail().IsPending(); }));
+		PipelineCache& pipelines = Renderer::GetPipelines();
+
+		// Frames of a view of the shown scene until all of it is there: the names of what they waited for.
+		const auto drawAll = [&](ViewportRenderer& renderer, ViewportCameraSource source, bool overlays)
+		{
+			const size_t waits = pipelines.GetWaits().size();
+			uint32_t complete = 0;
+			const bool shown = harness.RunDeviceFramesUntil([&] { return complete >= 8; }, [&]
+			{
+				const std::optional<ViewportView> view = ResolveViewportView(context, source, 1.0f);
+				REQUIRE(view);
+				REQUIRE(renderer.Render(context, glm::uvec2(64, 64), *view, context.GetViewport().GetSettings(), overlays && view->EditorOverlays, RendererQuality::GetProjectQuality()));
+				complete = renderer.GetStats().PendingAssets == 0 ? complete + 1 : 0;
+			});
+			CHECK(shown);
+			return Tests::DescribeWaitsSince(waits);
+		};
+
+		// A view that never drew asks for nothing, and keeps no scene from opening.
+		harness.Run("scene.new");
+		ViewportRenderer* view = context.GetViewport().GetView(1).GetRenderer();
+		REQUIRE(view);
+		CHECK(harness.RunFrames("scene.open", { { "scene", room } }).Success);
+
+		// One that drew an empty scene.
+		harness.Run("scene.new");
+		static_cast<void>(drawAll(*view, ViewportCameraSource::Editor, true));
+		pipelines.Clear();
+		CHECK(harness.RunFrames("scene.open", { { "scene", room } }).Success);
+		CHECK(drawAll(*view, ViewportCameraSource::Editor, true) == "");
+		CHECK(view->GetStats().LocalShadowLights == 1);
+
+		// The Game view, whose camera blurs and which shows no grid, for the scene the running game asks for.
+		harness.Run("scene.new");
+		harness.Run("entity.create", { { "name", "Camera" }, { "components", { { "Camera", { { "Primary", true } } } } } });
+		harness.Run("play.start", { { "build", false } });
+		ViewportRenderer* game = context.GetViewport().GetGameRenderer();
+		REQUIRE(game);
+		static_cast<void>(drawAll(*game, ViewportCameraSource::Scene, false));
+		pipelines.Clear();
+		context.GetActiveScene()->RequestSceneLoad(UUIDFromJson(room).value());
+		REQUIRE(harness.RunDeviceFramesUntil([&] { return static_cast<bool>(context.GetActiveScene()->FindEntityByName("Lamp")); }));
+		CHECK(drawAll(*game, ViewportCameraSource::Scene, false) == "");
+		CHECK(game->GetStats().LocalShadowLights == 1);
 		harness.Run("play.stop");
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

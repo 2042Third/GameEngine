@@ -48,7 +48,7 @@ namespace Strata
 	// graphs do), then says what that changed, what is still missing and what to do next: for clips to the side and back what the
 	// character's script needs (StrafeHelp), else Play the Game. The mirror image of a clip goes along while nothing in the graph
 	// steps its way; while something else does, a button offers it. Probe keys: "UseForMovement" with ".Controller.<name>" (the
-	// choices), ".Result" (what it did or why it cannot), ".Note.<n>", ".Details" (the header, with their text), ".OtherSide",
+	// choices), ".Result" (what it did or why it cannot), ".Note.<n>", ".SelectMover" (the entity whose speed a note speaks of), ".Details" (the header, with their text), ".OtherSide",
 	// ".Strafe" (StrafeHelp's), ".Undo", ".Close", ".ShowGraph" and ".Play".
 	class UseForMovementDialog
 	{
@@ -93,6 +93,7 @@ namespace Strata
 		std::string m_Node;                 // The first one's node there
 		std::string m_Result;               // Where they went, or why they cannot; empty: the person still chooses
 		std::vector<std::string> m_Notes;   // What is missing or slides
+		AnimationGraphMovement::ScriptReach m_Mover; // Whose speed a clip that slides asks for; without an ID: none does
 		std::vector<std::string> m_Details;
 		AssetHandle m_OtherSide = UUID::Null(); // A mirror image that something else steps in place of
 		std::string m_OtherSideName;

@@ -46,7 +46,7 @@ namespace Strata
 
 	}
 
-	void SceneRenderer::CreateAmbientOcclusionResources()
+	void SceneRenderer::CreateAmbientOcclusionResources(PipelineRequests& pipelines)
 	{
 		nvrhi::BindingLayoutDesc aoLayout;
 		aoLayout.visibility = nvrhi::ShaderType::Compute;
@@ -62,9 +62,9 @@ namespace Strata
 
 		const bool halfAO = m_Specification.ExtendedStorageFormats && Renderer::GetGraphicsDevice().GetInfo().SupportsExtendedStorageFormats;
 		m_AOFormat = halfAO ? c_AOFormat : c_AOFallbackFormat;
-		m_GTAOPipeline = CreateComputePipeline(halfAO ? "Effects/GTAOHalf.comp" : "Effects/GTAO.comp", m_AOBindingLayout);
-		m_AODenoisePipeline = CreateComputePipeline(halfAO ? "Effects/AODenoiseHalf.comp" : "Effects/AODenoise.comp", m_AOBindingLayout);
-		m_GTAOLevelsPipeline = CreateComputePipeline(halfAO ? "Effects/GTAODepthMipsHalf.comp" : "Effects/GTAODepthMips.comp", m_AOBindingLayout);
+		AddComputePipeline(pipelines, halfAO ? "Effects/GTAOHalf.comp" : "Effects/GTAO.comp", m_AOBindingLayout, m_GTAOPipeline);
+		AddComputePipeline(pipelines, halfAO ? "Effects/AODenoiseHalf.comp" : "Effects/AODenoise.comp", m_AOBindingLayout, m_AODenoisePipeline);
+		AddComputePipeline(pipelines, halfAO ? "Effects/GTAODepthMipsHalf.comp" : "Effects/GTAODepthMips.comp", m_AOBindingLayout, m_GTAOLevelsPipeline);
 
 		nvrhi::BindingLayoutDesc depthLayout;
 		depthLayout.visibility = nvrhi::ShaderType::Compute;
@@ -73,9 +73,7 @@ namespace Strata
 			depthLayout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_UAV(level));
 		depthLayout.bindings.push_back(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::AOParameters)));
 		m_AODepthLayout = Renderer::GetPipelines().GetBindingLayout(depthLayout);
-		m_AODepthPipeline = CreateComputePipeline("Effects/AODepthMips.comp", m_AODepthLayout);
-		ST_CORE_VERIFY(m_AOBindingLayout && m_GTAOPipeline && m_AODenoisePipeline && m_GTAOLevelsPipeline && m_AODepthLayout && m_AODepthPipeline,
-			"SceneRenderer: failed to create the ambient occlusion resources");
+		AddComputePipeline(pipelines, "Effects/AODepthMips.comp", m_AODepthLayout, m_AODepthPipeline);
 	}
 
 	nvrhi::ComputePipelineDesc SceneRenderer::GetClippedDenoiseDesc() const

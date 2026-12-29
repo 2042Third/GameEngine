@@ -621,7 +621,7 @@ namespace Strata
 
 	nlohmann::json EditorViewport::GetSettingsJson() const
 	{
-		nlohmann::json settings = GetView(1).GetSettings().ToJson();
+		nlohmann::json settings = GetView(1).GetSavedSettings().ToJson();
 		m_ToolSettings.WriteJson(settings);
 		settings[c_EditPoseKeptKey] = true;
 		// Older editors know no Resize gizmo and would reject the whole file: they read the tool T returns to, this one
