@@ -3103,6 +3103,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(traced["globalIlluminationSettled"] == true);
 		CHECK(traced["renderStats"]["quality"]["GlobalIllumination"] == "HighTraced");
 		CHECK(traced["renderStats"]["globalIllumination"]["rays"] == gpu.GetDevice().GetInfo().SupportsRayQuery);
+		CHECK(traced["renderStats"]["globalIllumination"]["rayBoost"] == 1); // Settled: the level's own rays
 		// Its view describes the rays too.
 		parameters["debugView"] = "gi";
 		harness.Capture(parameters, &traced);
@@ -3208,6 +3209,7 @@ TEST_SUITE("GPU.Editor.Viewport")
 		CHECK(gi["pending"] == false);
 		CHECK(gi["settled"] == true);
 		CHECK(gi["rays"] == false);
+		CHECK(gi["rayBoost"] == 1);
 		CHECK(gi["memoryMiB"].get<double>() > 0.0);
 		REQUIRE(gi["voxelLevels"].size() == 4);
 		CHECK(gi["voxelLevels"][0]["voxelSize"].get<float>() == doctest::Approx(0.1f));

@@ -9938,14 +9938,14 @@ probe-field levels and local lights follow.
   radiance (`rgb / a`, levels' Radiance at t8-11) through the frame's pre-exposure and the curve `x / (1 + x)`, no darker
   than its albedo times 0.03 (where no light arrives); two-sided voxels in the theme's error color, nothing hit in the background color. The legend
   names the two-sided color and the note the levels ("levels 4, 10-80 cm, valid 4 of 4"); `viewport.capture` adds
-  `debugView.globalIllumination: {ran, pending, settled, rays, voxelizedTriangles, queuedRegions, waitingProxies,
+  `debugView.globalIllumination: {ran, pending, settled, rays, rayBoost, voxelizedTriangles, queuedRegions, waitingProxies,
   movingProxies, memoryMiB, voxelLevels: [{voxelSize, dimensions, valid}], probeSpacing, probeGrid, cascades,
   directions, liveProbes, deadProbes}` (the probes' fields once a layout has cascades, the counts once the GPU's counters
   arrived) for the four GI views, `gi` and `open` also the `lighting` statistics (EV100, and `open`'s value median), and
   waits up to `c_MaxCaptureGIFrames` (`c_GIMaxSettleFrames` + 16) frames for it to settle (the capture renderer voxelizes
   without a budget, so only scenes past a frame's work items or triangle groups, or bouncing light, wait; `waitedFrames`
   counts them); every capture's result has
-  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays}`.
+  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays, rayBoost}`.
 - **Statistics** (`SceneRendererStats`): `GlobalIllumination`, `GlobalIlluminationPending`, `GlobalIlluminationSettled`,
   `GlobalIlluminationShaded` (the frame drew with the forward shaders that read the field),
   `GIVoxelizedTriangles`, `GIQueuedRegions`, `GIWaitingProxies`, `GIMovingProxies` (moving, or resting for less than
