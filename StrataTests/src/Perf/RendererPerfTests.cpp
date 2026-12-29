@@ -2437,6 +2437,58 @@ TEST_SUITE("PerfGPU.Renderer")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The prepass of a room of box-projected bumps for traced reflections under temporal anti-aliasing")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		Perf::ScopedApplicationJobSystem jobs;
+		if (!Perf::MeasuresGPU())
+			return;
+		// What it reads without the offset it projects anew, and box projections are the dearest: every pixel's here (FXAA would not take that way).
+		SceneTestAssets assets;
+		std::vector<uint8_t> normals;
+		for (uint32_t y = 0; y < 64; y++)
+		{
+			for (uint32_t x = 0; x < 64; x++)
+				AppendPixel(normals, static_cast<uint8_t>(118 + (x * 7 + y * 3) % 20), static_cast<uint8_t>(118 + (x * 5 + y * 11) % 20), 254, 255);
+		}
+		MaterialProperties concrete;
+		concrete.NormalMap = assets.AddTexture(64, 64, normals, TextureFormat::RGBA8);
+		concrete.Roughness = 0.5f;
+		concrete.UVProjection = MaterialUVProjection::BoxObject;
+		const AssetHandle material = assets.AddMaterial(concrete);
+		Scene scene("TracedReflectionPrepass4K");
+		scene.CreateEntity("Sun").AddComponent<DirectionalLightComponent>().Intensity = 3.0f;
+		for (const auto& [center, size] : { std::pair(glm::vec3(0.0f, -0.1f, 0.0f), glm::vec3(8.0f, 0.2f, 8.0f)), std::pair(glm::vec3(0.0f, 3.1f, 0.0f), glm::vec3(8.0f, 0.2f, 8.0f)),
+				 std::pair(glm::vec3(-4.1f, 1.5f, 0.0f), glm::vec3(0.2f, 3.0f, 8.0f)), std::pair(glm::vec3(4.1f, 1.5f, 0.0f), glm::vec3(0.2f, 3.0f, 8.0f)),
+				 std::pair(glm::vec3(0.0f, 1.5f, -4.1f), glm::vec3(8.0f, 3.0f, 0.2f)) })
+			AddMesh(scene, BuiltinAssets::CubeMesh, material, center, "Wall").GetComponent<TransformComponent>().Scale = size;
+		PostProcessComponent& postProcess = scene.CreateEntity("Post Process").AddComponent<PostProcessComponent>();
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+		postProcess.ScreenSpaceReflections = true;
+		SceneRendererSpecification specification = Perf::MeasuredRendererSpecification();
+		specification.Quality.Reflections = ReflectionsQuality::Traced;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(3840, 2160);
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.6f, 3.5f), glm::vec3(0.5f, 1.2f, -4.0f), 16.0f / 9.0f);
+		Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.TracedReflectionsPrepass4KStageGPU" }, [&]
+		{
+			REQUIRE(RunFramesUntil(gpu, [&]
+			{
+				REQUIRE(renderer.Render(scene, camera));
+				return renderer.GetStats().TracedReflections;
+			}));
+			(void)MeasureRender(gpu, renderer, scene, camera, "Traced reflections' prepass 4K");
+			CHECK(renderer.GetStats().TracedReflections);
+			const double stage = MedianGPUStageMs("GPU.Prepass");
+			CHECK(stage > 0.0);
+			return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflectionsPrepass4KStageGPU", stage } };
+		});
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Traced reflections' cost on 100,000 cubes, and beside 5,000 cards of grass")
 	{
 		GPUContext gpu;
@@ -2465,8 +2517,8 @@ TEST_SUITE("PerfGPU.Renderer")
 		if (!Perf::MeasuresGPU())
 			return;
 		{
-			// The scene and view of SSRSpatial4K, every pixel rough and flat: the mirror's rays from one in four, their hits lit by the sun, and the
-			// gather of their picture.
+			// The scene and view of SSRSpatial4K, every pixel rough and flat: large faces send the picture's rays, one in four pixels, those a few
+			// pixels wide their lobe's from every other, as curved surfaces do, and hairs none. Their hits are lit by the sun.
 			constexpr size_t c_Count = 100'000;
 			const float halfExtent = static_cast<float>(std::ceil(std::sqrt(static_cast<double>(c_Count)))) * Perf::c_GridSpacing * 0.5f;
 			Scene scene("TracedReflectionCubes4K");

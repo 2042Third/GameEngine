@@ -83,6 +83,9 @@ namespace Strata::Tests
 			}
 		}
 
+		// Another scene of the sample. Its assets load as a renderer asks for them; Meshes stays the first one's.
+		void OpenScene(const std::string& path) { RunCommandToCompletion(m_Context, m_Commands, "scene.open", { { "scene", path } }); }
+
 		Scene& GetScene() { return *m_Context.GetActiveScene(); }
 		// A frame of the editor's core: what the assets' loads have ready is taken in.
 		void Update() { m_Context.Update(Timestep(1.0f / 60.0f)); }

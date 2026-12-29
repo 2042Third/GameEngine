@@ -38,6 +38,12 @@
 #define ST_INSTANCE_LIGHT_SURFACE 4u
 // Its mesh renderer receives no decals (MeshRendererComponent::ReceiveDecals off): the decal forms skip their loop
 #define ST_INSTANCE_NO_DECALS 8u
+
+// Traced reflections (Include/TracedReflections.slang): surfaces up to this roughness send the mirror's ray, whose neighbors' rays fill the
+// lobe (on a flat surface they leave side by side); rougher ones send one of the lobe's own, as sixteen pixels together cover it whatever
+// the surface's curvature. Both make the same lobe, so a floor whose roughness varies across the limit shows no line.
+static const float c_MirrorRayRoughness = 0.2;
+
 // The surface target's metallic factor (w) of a light surface's pixels: below 0, which no material writes.
 static const float c_SurfaceLightMarker = -1.0;
 // The same of an unlit surface's, which reflects nothing but sends light where it is reflected.
@@ -149,7 +155,8 @@ struct FrameConstants
 	// x: 1 when u_PreviousInstances and u_PreviousJoints hold the renderer's previous frame; y: the pre-exposure, a power of two
 	// every writer of the HDR target multiplies its luminance by (SceneRenderer: values near 100,000 lux stay within half
 	// floats); z: the frame's rotation of per-pixel noise (local shadows' PCF, the checkerboard screen-space reflections) in
-	// turns, 0 without temporal anti-aliasing
+	// turns, 0 without temporal anti-aliasing; w: 1 where the prepass writes the surface target (normal, roughness) of rough surfaces as
+	// without temporal anti-aliasing's offset (frames with traced reflections: Scene/DepthPrepass.frag)
 	float4 TemporalParams;
 	// Temporal anti-aliasing's offset of the frame's samples in clip units (in Projection, ViewProjection and their inverses; 0
 	// without it): xy this frame's, zw the renderer's previous frame's

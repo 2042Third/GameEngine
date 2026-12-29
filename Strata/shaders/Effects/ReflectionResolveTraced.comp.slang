@@ -9,8 +9,9 @@
 //
 // Reads GatheredReflections, whose light and weights it adds up before it divides: what one pattern's places missed another's found. Writes
 // rgb the light and a how many pixels wide the lobe is. Pixels that no ray serves (a planar reflection's, too rough ones) do not count, so
-// the light keeps its strength beside them. Bright light is held back in the average (HoldBrightBack) and given back by
-// Effects/ReflectionSpread.comp, but for the mirror's picture's, which is even already.
+// the light keeps its strength beside them. Bright light is held back in the average (HoldBrightBack), below a knee of its
+// surroundings', and given back; what is written is held back again, for Effects/ReflectionSpread.comp. Not the mirror's picture's, which
+// is even already.
 
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
@@ -23,6 +24,10 @@ static const int c_Tile = c_Group + 4;
 static const float c_Kernel[5] = { 0.5, 1.0, 1.0, 1.0, 0.5 };
 static const float c_PlaneSharpness = 50.0; // As ReflectionResolve.comp's, and the next
 static const float c_NormalPower = 8.0;
+// The knee of the light held back lies this many times over what most of the pixels show (their harmonic mean), as the gather's over what its rays
+// brought: a pixel whose few rays met a window in one of temporal anti-aliasing's frames would else light a patch around it.
+static const float c_KneeOverSurroundings = 8.0;
+static const float c_LowestKnee = 0.25;
 
 groupshared float4 s_Gathered[c_Tile * c_Tile];        // rgb: the light times its weight, a: how many pixels wide the lobe is
 groupshared float s_Weight[c_Tile * c_Tile];
@@ -44,6 +49,26 @@ float3 GetViewPosition(int2 pixel)
 {
 	float4 position = mul(u_Frame.InverseProjection, float4(UVToNDC((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw), max(u_Depth.Load(int3(pixel, 0)).r, 1.0e-7), 1.0));
 	return position.xyz / position.w;
+}
+
+// c_ReflectionKnee where most pixels around the center are bright, less where they are dark.
+float GetKneeAround(int2 center)
+{
+	float inverse = 0.0;
+	float weights = 0.0;
+	for (int y = -2; y <= 2; y++)
+	{
+		for (int x = -2; x <= 2; x++)
+		{
+			int index = (center.y + y) * c_Tile + center.x + x;
+			if (s_Gathered[index].a <= 0.0)
+				continue;
+			float weight = max(s_Weight[index], 1.0e-4);
+			inverse += weight / (GetReflectedLuminance(s_Gathered[index].rgb) / weight + 0.001);
+			weights += weight;
+		}
+	}
+	return clamp(c_KneeOverSurroundings * weights / max(inverse, 1.0e-6), c_LowestKnee, c_ReflectionKnee);
 }
 
 [numthreads(8, 8, 1)]
@@ -91,8 +116,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThread
 	bool holds = !IsPictureWidth(sum.a);
 	float weights = 1.0;
 	float lit = s_Weight[center.y * c_Tile + center.x];
+	float knee = holds ? GetKneeAround(center) : c_ReflectionKnee;
 	if (holds)
-		sum.rgb = HoldBrightBack(sum.rgb);
+		sum.rgb = HoldBrightBack(sum.rgb, knee * max(lit, 1.0e-4));
 	if (sum.a < 0.0) // No ray serves it: its neighbors' light may
 	{
 		sum = float4(0.0);
@@ -115,7 +141,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThread
 			weight *= pow(max(dot(UnpackNormal(positionNormal.w), geometricNormal), 0.0), c_NormalPower);
 			float4 gathered = s_Gathered[index];
 			if (holds)
-				gathered.rgb = HoldBrightBack(gathered.rgb);
+				gathered.rgb = HoldBrightBack(gathered.rgb, knee * max(s_Weight[index], 1.0e-4));
 			if (holds == IsPictureWidth(gathered.a)) // The width alone, marked as the center's
 				gathered.a += holds ? -c_PictureWidth : c_PictureWidth;
 			sum += gathered * weight;
@@ -128,5 +154,8 @@ void main(uint3 dispatchID : SV_DispatchThreadID, uint3 localID : SV_GroupThread
 		o_Resolved[pixel] = float4(0.0);
 		return;
 	}
-	o_Resolved[pixel] = float4(SanitizeHDR(sum.rgb / lit), max(sum.a / weights, holds ? 1.0e-3 : c_PictureWidth));
+	sum.rgb /= lit;
+	if (holds)
+		sum.rgb = HoldBrightBack(GiveBrightBack(sum.rgb, knee), c_ReflectionKnee);
+	o_Resolved[pixel] = float4(SanitizeHDR(sum.rgb), max(sum.a / weights, holds ? 1.0e-3 : c_PictureWidth));
 }

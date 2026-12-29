@@ -79,5 +79,5 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		}
 		center.rgb = sum.rgb / sum.a;
 	}
-	o_Reflections[pixel] = float4(SanitizeHDR(picture ? center.rgb : GiveBrightBack(center.rgb)) * confidence, confidence);
+	o_Reflections[pixel] = float4(SanitizeHDR(picture ? center.rgb : GiveBrightBack(center.rgb, c_ReflectionKnee)) * confidence, confidence);
 }

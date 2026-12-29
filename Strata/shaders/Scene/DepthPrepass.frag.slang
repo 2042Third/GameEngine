@@ -15,7 +15,8 @@
 // DepthPrepassSurfaceStill.frag, DepthPrepassNoEntityIDsSurfaceStill.frag without) it also writes the surface target screen-space
 // and planar reflections read, after the others: the normal-mapped
 // view-space normal (octahedral), the roughness and the metallic factor, as the forward pass shades them (unlit surfaces:
-// roughness 1 and c_SurfaceUnlitMarker for the metallic factor, nothing to reflect). With ST_PREPASS_LIGHT_SURFACES too (DepthPrepassSurfaceLightSurfaces.frag,
+// roughness 1 and c_SurfaceUnlitMarker for the metallic factor, nothing to reflect). In frames with traced reflections it reads rough
+// surfaces without temporal anti-aliasing's offset (st_Main). With ST_PREPASS_LIGHT_SURFACES too (DepthPrepassSurfaceLightSurfaces.frag,
 // DepthPrepassNoEntityIDsSurfaceLightSurfaces.frag: frames with a rect light) the face of an area light
 // (ST_INSTANCE_LIGHT_SURFACE) writes c_SurfaceLightMarker as its metallic factor: the light's own highlight is the panel's
 // reflection, so screen-space reflections send no light from it.
@@ -57,16 +58,39 @@ void st_Main()
 	// Sampled before the discards: a quad whose other pixels discarded has no implicit derivatives (texture levels of
 	// detail) left (Architecture.Shaders).
 	const bool masked = (material.Flags & ST_MATERIAL_ALPHA_MASK) != 0u;
-	MaterialUV uv = GetMaterialUV(material, instance, v_TexCoord, v_RelativePosition, st_FrontFacing);
 	float alpha = 1.0;
-	if (masked)
+	float3 relativePosition = v_RelativePosition;
+	float2 texCoord = v_TexCoord;
+#ifdef ST_PREPASS_SURFACE
+	// Traced reflections' rays leave along this normal, spread as wide as this roughness. Read under temporal anti-aliasing's offset, a bump
+	// would send a pixel's ray another way in each frame, to a bright window in some and past it in others, and the surface would flicker. So
+	// materials whose roughness factor is above the mirror rays' are read where the pixel's middle lies without the offset. Smoother ones keep
+	// it: it smooths a sharp reflection's edges. (The factor alone decides: a map that is smooth in places is read at the middle there too.)
+	const bool steady = u_Frame.TemporalParams.w > 0.0 && (material.Flags & ST_MATERIAL_UNLIT) == 0u && material.Roughness > c_MirrorRayRoughness && !IsRippling(material);
+	float3 vertexNormal = v_Normal;
+	float4 vertexTangent = v_Tangent;
+	if (steady)
+	{
+		if (masked) // At the drawn place, as the forward pass cuts it: the only materials that look their coordinates up twice
+			alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, GetMaterialUV(material, instance, v_TexCoord, v_RelativePosition, st_FrontFacing)).a;
+		float2 toMiddle = float2(0.5, -0.5) * u_Frame.JitterParams.xy * u_Frame.ViewportSize.xy; // In pixels
+		relativePosition += ddx(v_RelativePosition) * toMiddle.x + ddy(v_RelativePosition) * toMiddle.y;
+		texCoord += ddx(v_TexCoord) * toMiddle.x + ddy(v_TexCoord) * toMiddle.y;
+		vertexNormal += ddx(v_Normal) * toMiddle.x + ddy(v_Normal) * toMiddle.y;
+		vertexTangent += ddx(v_Tangent) * toMiddle.x + ddy(v_Tangent) * toMiddle.y;
+	}
+#else
+	const bool steady = false;
+#endif
+	MaterialUV uv = GetMaterialUV(material, instance, texCoord, relativePosition, st_FrontFacing);
+	if (masked && !steady)
 		alpha = material.BaseColor.a * SampleMaterialTexture(material.BaseColorMap, uv).a;
 #ifdef ST_PREPASS_SURFACE
 	float4 surface = float4(0.0, 0.0, 1.0, c_SurfaceUnlitMarker);
 	if ((material.Flags & ST_MATERIAL_UNLIT) == 0u)
 	{
 		MaterialMapValues maps = SampleMaterialMaps(material, uv, false);
-		ShadingNormal shading = GetShadingNormal(material, uv, v_RelativePosition, v_Normal, v_Tangent, st_FrontFacing);
+		ShadingNormal shading = GetShadingNormal(material, uv, relativePosition, vertexNormal, vertexTangent, st_FrontFacing);
 		// The roughness the forward pass shades (its specular anti-aliasing, the same derivatives of the same normal), so
 		// screen-space reflections trace the lobe the surface shows.
 		float materialRoughness = clamp(material.Roughness * maps.Roughness, 0.0, 1.0);
@@ -74,7 +98,7 @@ void st_Main()
 		// The normal the forward pass's specular lobe stands on: what mirrors the ground under it finds nothing on the screen.
 		float3 reflecting = shading.Normal;
 		if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) == 0u)
-			reflecting = GetReflectingNormal(shading.Normal, normalize(v_Normal) * (st_FrontFacing ? 1.0 : -1.0), GetViewVector(v_RelativePosition));
+			reflecting = GetReflectingNormal(shading.Normal, normalize(vertexNormal) * (st_FrontFacing ? 1.0 : -1.0), GetViewVector(relativePosition));
 		surface = float4(OctahedralEncode(normalize(mul(((float3x3)(u_Frame.View)), reflecting))), roughness, clamp(material.Metallic * maps.Metallic, 0.0, 1.0));
 		if (IsRippling(material))
 			surface.w = MarkRipples(surface.w, materialRoughness, material.RippleIndex);

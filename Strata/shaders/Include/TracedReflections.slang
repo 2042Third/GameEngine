@@ -8,12 +8,8 @@
 #include "Include/Common.slang"
 #include "Include/Scene.slang"
 
-// Surfaces up to this roughness send the mirror's ray, whose neighbors' rays fill the lobe (on a flat surface they leave side by
-// side); rougher ones send one of the lobe's own, as sixteen pixels together cover it whatever the surface's curvature. Both make
-// the same lobe, so a floor whose roughness varies across the limit shows no line.
-static const float c_MirrorRayRoughness = 0.2;
 static const float c_LobeShareTaken = 0.92; // Of the lobe's light: GetReflectionPlace
-static const float c_ReflectionKnee = 4.0;  // HoldBrightBack's, in pre-exposed luminance (1 is about the displayed white)
+static const float c_ReflectionKnee = 4.0;  // HoldBrightBack's highest, in pre-exposed luminance (1 is about the displayed white)
 static const float c_MinReflectionRoughness = 0.045; // PBR.slang's lower bound of the perceptual roughness
 // Rays stay this far above the triangle they leave (the sine of the angle): a normal map or the lobe may turn them into it.
 static const float c_LowestReflection = 0.01;
@@ -200,7 +196,8 @@ float3 UnpackPictureLight(uint packed)
 struct GatheredReflection
 {
 	float3 Light; // Times the weight
-	float Weight; // How much of the lobe the pixel's places held: the resolve divides by what its pixels' held together
+	float Weight; // How much of the lobe the pixel's places held, or how sure its rays are (Effects/ReflectionGather.comp: c_WeightAtBreak): the
+	              // resolve divides by what its pixels' held together
 	float Width;  // 0: the pixel reflects nothing here, below 0: no ray serves it, else how many pixels wide the lobe is (c_PictureWidth)
 };
 
@@ -227,15 +224,15 @@ float GetReflectedLuminance(float3 color)
 }
 
 // The passes after the gather average pixels with the bright held back and give it back afterwards (c / (1 + luminance / knee)): the edge of
-// something many times as bright as white then moves over a pixel in even steps.
-float3 HoldBrightBack(float3 color)
+// something many times as bright as white then moves over a pixel in even steps. Light that comes times its weight takes the knee times it too.
+float3 HoldBrightBack(float3 color, float knee)
 {
-	return color / (1.0 + GetReflectedLuminance(color) / c_ReflectionKnee);
+	return color / (1.0 + GetReflectedLuminance(color) / knee);
 }
 
-float3 GiveBrightBack(float3 color)
+float3 GiveBrightBack(float3 color, float knee)
 {
-	return color / max(1.0 - GetReflectedLuminance(color) / c_ReflectionKnee, 1.0e-4);
+	return color / max(1.0 - GetReflectedLuminance(color) / knee, 1.0e-4);
 }
 
 static const float c_FillDensity = 0.98437;    // What PackReflectionRay makes 254 of

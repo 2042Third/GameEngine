@@ -103,7 +103,8 @@ namespace Strata
 			glm::vec4 MaterialParams;
 			// x: 1 when the motion history holds the renderer's previous frame; y: the pre-exposure, the power of two every writer of
 			// the HDR target multiplies its luminance by (SceneRendererStats::PreExposure); z: the frame's rotation of per-pixel noise
-			// (local shadows' PCF, the checkerboard screen-space reflections) in turns, 0 without temporal anti-aliasing
+			// (local shadows' PCF, the checkerboard screen-space reflections) in turns, 0 without temporal anti-aliasing; w: 1 where the
+			// prepass reads rough surfaces (normal, roughness) without that offset (frames with traced reflections: Scene/DepthPrepass.frag)
 			glm::vec4 TemporalParams;
 			// Temporal anti-aliasing's offset of the frame's samples in clip units (added to Projection, ViewProjection and their
 			// inverses; 0 without it): xy this frame's, zw the renderer's previous frame's
