@@ -1223,9 +1223,10 @@ exercised by it.
   does not fit a 4K display with its caption, and the runtime has no exclusive fullscreen), and measures 70 s of the tour
   from the first frame drawn with nothing loading: `GPUBusyMs` (median and 95th percentile) and, at High, `WorkMs`
   (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`).
-- **The frames people play** are guarded on the First Person Kit at High, with vsync off:
+- **The frames people play** are guarded on the First Person Kit at High and Medium, with vsync off:
   `PerfGPU.Samples.FirstPersonHighGI4K.*` (its level's global illumination on, 3840 x 2160, fullscreen, so the primary
-  display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
+  display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), and
+  `.FirstPersonMedium4K.*` (as it ships, fullscreen: what holds the cheap presets), each
   `GPUBusyMs` (median and 95th percentile), `GPU.AO` and `WorkMs` (medians) over 6 s of the level's own demo, by the time the
   frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
   sun's cascades come faster, and how long the cascades are kept differs from run to run (the message gives
