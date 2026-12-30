@@ -11431,7 +11431,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   where rejected candidates cost. `SSRCheckerboard4KStageGPU` and `SSRSpatialTAA4KStageGPU`
   (provisional) are the stage over wet ground in frames with TAA, which close narrow gaps first. They depend on what the
   process did before, as ambient occlusion's stage does: after `PerfGPU.Editor`'s cases, as in `StrataTests.PerfGPU`,
-  0.56 and 0.74 ms, alone or after any other suite 0.22 and 0.59. Compare runs of the same cases only.
+  0.56 and 0.60 to 0.74 ms, alone or after any other suite 0.22 and 0.59. Compare runs of the same cases only.
   **Still in every frame:** these modes keep no history, and TAA moves the picture by another part of a pixel in each
   frame of its cycle: a pixel whose ray finds a thing in some of the eight and misses it in others flickers, and no
   settled picture shows it (the Showcase's puddle at shot 4 jumped by 24 codes at High and 33 at Ultra with a still
