@@ -3980,8 +3980,9 @@ namespace Strata
 		nvrhi::TextureHandle m_ReflectionNearestTexture; // From which depth on a ray is in front of 8x8 pixels of it: what the march asks first
 		nvrhi::BindingSetHandle m_ReflectionColorCopySet;
 		nvrhi::BindingLayoutHandle m_SpatialReflectionLayout;
-		nvrhi::ComputePipelineHandle m_SpatialReflectionPipeline;
-		nvrhi::ComputePipelineHandle m_SpatialReflectionLightSurfacePipeline;
+		// Of the frames without temporal anti-aliasing's offset and of those with it.
+		std::array<nvrhi::ComputePipelineHandle, 2> m_SpatialReflectionPipelines;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_SpatialReflectionLightSurfacePipelines;
 		// The pictures a spatial trace reads: the color copy, or one of the TAA history's two textures. The trace's set for each, the sets that
 		// make the scene-color copy's first level of the history's, and the one the latest frame left for the next.
 		static constexpr uint32_t c_ReflectionColorCopy = 0;

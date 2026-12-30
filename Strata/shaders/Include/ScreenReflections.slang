@@ -107,6 +107,9 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 	float3 position = viewPoint.xyz / viewPoint.w;
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
 	float3 geometricNormal = OctahedralDecode(TexelFetch(u_Normals, pixel, 0).rg);
+#ifdef ST_NO_OFFSET
+	float3 incident = orthographic ? float3(0.0, 0.0, -1.0) : normalize(position);
+#else
 	// The ray starts where the middle of the pixel shows the surface, not where the frame's offset (temporal anti-aliasing's) puts it: the same place
 	// in every frame. A ray that wanders over its pixel meets a thing in some frames and passes it in others.
 	float4 middlePoint = mul(u_Frame.InverseProjection, float4(UVToNDC(uv) + u_Frame.JitterParams.xy, depth, 1.0));
@@ -118,6 +121,7 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 		position = middle + incident * (dot(geometricNormal, position - middle) / facing);
 	else
 		incident = orthographic ? incident : normalize(position);
+#endif
 	float3 direction = reflect(incident, normal);
 	// Bumps at flat angles reflect along the face (PBR.slang's GetReflectingNormal), give or take the targets' rounding: such a ray is lifted off its surface, as
 	// traced and mirrored ones are (TracedReflections.slang, PlanarSurfaces.slang). One that points into the surface has nothing in front of it to reflect.

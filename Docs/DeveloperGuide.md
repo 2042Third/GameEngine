@@ -11411,7 +11411,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   hierarchical march above skipped steps, and lost surfaces), so what a ray finds is the same to the bit:
   `SceneRendererSpecification::SpatialReflectionSkips` off reads every depth, and `GPU.SceneRenderer.SSR` compares the two. At 4K High
   it takes 0.07 to 0.21 ms off the Showcase's wet views (0.95 to 0.78 ms, 1.28 to 1.22) and adds 0.03 ms where little reflects; cells of 16
-  pixels gain the same there and cost 0.07. The perf case's cubes gain nothing (0.52 to 0.55 ms; the resolve's early end had taken it from 0.59),
+  pixels gain the same there and cost 0.07. The perf case's cubes gained nothing (0.52 to 0.55 ms, 0.59 today; the resolve's early end had taken it from 0.59),
   SpatialHigh 0.58 (0.70 before both), so another case guards both savings: `PerfGPU.Renderer.SSRSkippingToReading4K` is the stage's time
   over wet ground by that of the march that reads every depth (0.72), `SSRDryGround4KStageGPU` its time over dry ground with a puddle.
   A change of a candidate test must keep what `GetClearDepth` promises. The resolve writes the full-resolution target the
@@ -11429,13 +11429,18 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
   where rejected candidates cost. `SSRCheckerboard4KStageGPU` and `SSRSpatialTAA4KStageGPU`
-  (provisional) are the stage over wet ground in frames with TAA, which close narrow gaps first.
+  (provisional) are the stage over wet ground in frames with TAA, which close narrow gaps first. They depend on what the
+  process did before, as ambient occlusion's stage does: after `PerfGPU.Editor`'s cases, as in `StrataTests.PerfGPU`,
+  0.56 and 0.74 ms, alone or after any other suite 0.22 and 0.59. Compare runs of the same cases only.
   **Still in every frame:** these modes keep no history, and TAA moves the picture by another part of a pixel in each
   frame of its cycle: a pixel whose ray finds a thing in some of the eight and misses it in others flickers, and no
   settled picture shows it (the Showcase's puddle at shot 4 jumped by 24 codes at High and 33 at Ultra with a still
   camera). Nothing averages that away afterwards, so each choice below makes a ray find the same thing every time, or
-  too little of it every time. Frames without TAA have no offset: they march the depth as it is and pay for none of it
-  (in a strafe past the Showcase's shot 4 closing took the puddle's jumps from 25 codes to 24 there, for 0.2 ms).
+  too little of it every time. Frames without TAA have no offset: they march the depth as it is
+  (in a strafe past the Showcase's shot 4 closing took the puddle's jumps from 25 codes to 24 there, for 0.2 ms), with a
+  form of the trace that leaves this out (`ST_NO_OFFSET`, `...SpatialNoOffset.comp`: a branch on the frame constants saved
+  0.01 ms, the form 0.05 to 0.1). Only lone finds are held back there too, for movement brings them as the offset does: in
+  a strafe without TAA the largest jump on shot 4's steel fell from 80 codes to 26, on shot 2's mud from 43 to 29.
   - *What the depth holds.* `Effects/ReflectionDepth.comp` copies the depth without what is a pixel or two wide: a slit
     with one surface on both sides closes, and a thin thing close before one surface lies on it (at most four thickness
     tolerances; the picture still has it there). Whether such a slit or slat is drawn at all is up to the frame's
@@ -11473,7 +11478,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   0.34 at Medium, whose trace before took 0.04 to 0.23, and 0.01 to 0.05 of `GPU.Prepass`; `GPU.Transparent`, without
   the full-resolution copy, gives 0.03 to 0.11 back. Of Medium's part 0.1 ms is there with every one of its shaders
   ending at once (the threads and the barriers of three passes) and 0.06 the resolve's; groups of a quarter of the
-  threads made the depths no faster.
+  threads made the depths no faster. Without TAA it costs 0.02 to 0.04 ms (the perf cases' cubes).
 - **Traced reflections** (the row's `Traced` and `TracedHigh`; `SceneRenderer::TraceReflections` in
   `SceneRendererScreenReflections.cpp`, in `GPU.Reflections`): rays through the frame's ray tracing scene
   ("Ray tracing") from the prepass's depth and surface target, so floors, water and metal also show what the screen does

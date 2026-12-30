@@ -24,9 +24,9 @@
 // background pixels write 0. With ST_HALF_TRACE (registered as Effects/ReflectionResolveHalf.comp) it is Checkerboard's, whose trace holds
 // a ray for a pixel of every 2x2 block (GetHalfTracePixel): the same over those pixels.
 //
-// Up to three finds far brighter than all else around them are held back: the rays that met a glint of the sun, in the frames whose offset lets
-// them, make a dim spot, not a square that lights up. What four rays of the twenty-five found is there: a lamp or a flame a few pixels wide keeps its
-// light.
+// Up to three finds far brighter than all else around them are held back: the rays that met a glint of the sun, in the frames whose offset or
+// movement lets them, make a dim spot, not a square that lights up. What four rays of the twenty-five found is there: a lamp or a flame a few
+// pixels wide keeps its light.
 //
 // Effects/ReflectionResolveTraced.comp resolves traced reflections with the same kernel and weights.
 

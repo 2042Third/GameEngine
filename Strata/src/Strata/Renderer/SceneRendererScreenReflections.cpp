@@ -351,8 +351,10 @@ namespace Strata
 			nvrhi::BindingLayoutItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
 		};
 		m_SpatialReflectionLayout = Renderer::GetPipelines().GetBindingLayout(traceLayout);
-		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatial.comp", m_SpatialReflectionLayout, m_SpatialReflectionPipeline);
-		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp", m_SpatialReflectionLayout, m_SpatialReflectionLightSurfacePipeline);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatialNoOffset.comp", m_SpatialReflectionLayout, m_SpatialReflectionPipelines[0]);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatial.comp", m_SpatialReflectionLayout, m_SpatialReflectionPipelines[1]);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatialNoOffsetLightSurfaces.comp", m_SpatialReflectionLayout, m_SpatialReflectionLightSurfacePipelines[0]);
+		AddComputePipeline(pipelines, "Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp", m_SpatialReflectionLayout, m_SpatialReflectionLightSurfacePipelines[1]);
 		AddReflectionDepthPipeline(pipelines);
 		CreateReflectionResolveLayout();
 		AddComputePipeline(pipelines, "Effects/ReflectionResolve.comp", m_ReflectionResolveLayout, m_ReflectionResolvePipeline);
@@ -360,7 +362,7 @@ namespace Strata
 
 	bool SceneRenderer::EnsureSpatialReflectionResources()
 	{
-		if (!m_SpatialReflectionPipeline)
+		if (!m_SpatialReflectionPipelines[0])
 		{
 			PipelineRequests pipelines;
 			AddSpatialReflectionPipelines(pipelines);
@@ -526,9 +528,12 @@ namespace Strata
 		constexpr uint32_t c_GroupSize = 8;
 		// The picture is the previous frame's, at its own pre-exposure.
 		RenderData::ScreenReflectionParameters parameters = GetScreenReflectionParameters(settings, m_PreExposure / m_ReflectionColorPreExposure);
-		MakeReflectionDepths(commandList, m_ReflectionSource != c_ReflectionColorCopy);
+		// The first frame after temporal anti-aliasing went off still reads the history, and the depth with its gaps closed.
+		const bool closed = m_ReflectionSource != c_ReflectionColorCopy;
+		const size_t form = closed || m_TemporalFrame ? 1 : 0;
+		MakeReflectionDepths(commandList, closed);
 		nvrhi::ComputeState state;
-		state.pipeline = m_AreaLightsFrame ? m_SpatialReflectionLightSurfacePipeline : m_SpatialReflectionPipeline;
+		state.pipeline = m_AreaLightsFrame ? m_SpatialReflectionLightSurfacePipelines[form] : m_SpatialReflectionPipelines[form];
 		state.bindings = { m_SpatialReflectionSets[m_ReflectionSource] };
 		commandList->setComputeState(state);
 		commandList->setPushConstants(&parameters, sizeof(parameters));

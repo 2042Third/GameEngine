@@ -289,6 +289,8 @@ strata_add_shaders(Strata_Renderer
 		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflections.comp|ST_HALF_TRACE"
 		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflectionsLightSurfaces.comp|ST_HALF_TRACE,ST_SSR_LIGHT_SURFACES"
 		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp|ST_SSR_LIGHT_SURFACES"
+		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflectionsSpatialNoOffset.comp|ST_NO_OFFSET"
+		"Effects/ScreenSpaceReflectionsSpatial.comp|Effects/ScreenSpaceReflectionsSpatialNoOffsetLightSurfaces.comp|ST_NO_OFFSET,ST_SSR_LIGHT_SURFACES"
 		"Scene/HZBBuild.comp|Scene/HZBBuildArray.comp|ST_HZB_ARRAY"
 		"Scene/ShadowRanges.comp|Scene/ShadowRangesDownsample.comp|ST_SHADOW_RANGES_DOWNSAMPLE"
 		"Scene/LocalShadowRanges.comp|Scene/LocalShadowRangesDownsample.comp|ST_LOCAL_SHADOW_RANGES_DOWNSAMPLE"

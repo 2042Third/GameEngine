@@ -1085,10 +1085,17 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 			glm::vec3(8.0f, 4.0f, 0.2f);
 		MaterialProperties glow = UnlitColor({ 20.0f, 16.0f, 10.0f, 1.0f });
 		AddMesh(scene.Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(glow), glm::vec3(0.0f, 1.0f, -0.5f), "Lamp").GetComponent<TransformComponent>().Scale = glm::vec3(0.35f);
-		for (const ReflectionMode& mode : c_ReflectionModes)
+		struct LampMode
+		{
+			ReflectionsQuality Quality;
+			AntiAliasingMode AntiAliasing;
+			const char* Name;
+		};
+		for (const LampMode& mode : { LampMode{ ReflectionsQuality::Checkerboard, AntiAliasingMode::TAA, "Checkerboard with TAA" }, LampMode{ ReflectionsQuality::Spatial, AntiAliasingMode::TAA, "Spatial with TAA" },
+				 LampMode{ ReflectionsQuality::Spatial, AntiAliasingMode::FXAA, "Spatial with FXAA" } })
 		{
 			CAPTURE(mode.Name);
-			SetAntiAliasingFor(scene.Contents, mode.Quality);
+			GetPostProcess(scene.Contents).AntiAliasingMethod = mode.AntiAliasing;
 			const auto render = [&](bool resolve, float intensity)
 			{
 				GetPostProcess(scene.Contents).ScreenSpaceReflectionsIntensity = intensity;

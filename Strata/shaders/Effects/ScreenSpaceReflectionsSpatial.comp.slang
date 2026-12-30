@@ -25,6 +25,10 @@
 // every 2x2 block, into a half-resolution target (its resolve: Effects/ReflectionResolveHalf.comp), with fewer steps, and the history at full
 // resolution whatever the roughness.
 //
+// With ST_NO_OFFSET (registered as Effects/ScreenSpaceReflectionsSpatialNoOffset.comp and ...NoOffsetLightSurfaces.comp) it is that of frames
+// without temporal anti-aliasing, which show the same in every frame of a still view: the depth has no gaps closed, and what keeps a find from
+// coming and going with the frame's offset is left out: it cost 0.05 to 0.1 ms at 3840x2160 behind a branch that was never taken.
+//
 // Output: rgb the reflected luminance (pre-exposed) times the confidence, a the confidence. With ST_SSR_LIGHT_SURFACES (Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp,
 // frames with a rect light) light surfaces trace nothing and send no light; frames without rect lights run this form as it
 // always was.
@@ -81,7 +85,11 @@ struct MarchPoint
 // Whether a pixel's cell held something narrow: what rays meet there is in u_ClosedDepth, elsewhere it is the frame's depth.
 bool IsCellClosed(int2 pixel)
 {
+#ifdef ST_NO_OFFSET
+	return false;
+#else
 	return u_ClearDepth.Load(int3(pixel / c_NearestDepthCell, 0)).r < 0.0;
+#endif
 }
 
 MarchPoint MakeMarchPoint(float along, float rayDepth, float metDepth)
@@ -165,6 +173,9 @@ bool FindMetPixel(ScreenRay ray, float along, int2 size, out int2 pixel)
 	pixel = center;
 	if (!IsRayGround(ray, center))
 		return true;
+#ifdef ST_NO_OFFSET
+	return false;
+#else
 	float rayDistance = GetViewDistance(point.z);
 	for (uint index = 0u; index < 4u; index++)
 	{
@@ -177,6 +188,7 @@ bool FindMetPixel(ScreenRay ray, float along, int2 size, out int2 pixel)
 		}
 	}
 	return false;
+#endif
 }
 
 // Bisects a segment along which the ray passes behind the plane of a surface it was in front of (a line crosses a plane once)
@@ -352,7 +364,11 @@ float4 TraceReflection(int2 pixel, int2 size)
 		int2 stepPixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
 		float cell = u_ClearDepth.Load(int3(stepPixel / c_NearestDepthCell, 0)).r;
 		float currentClear = abs(cell);
+#ifdef ST_NO_OFFSET
+		bool currentClosed = false;
+#else
 		bool currentClosed = cell < 0.0;
+#endif
 		if (u_Reflections.FetchAll == 0u && point.z >= max(previousClear, currentClear))
 		{
 			previous.Along = along;
@@ -365,10 +381,12 @@ float4 TraceReflection(int2 pixel, int2 size)
 			previous = MarchPointAt(ray, previous.Along, size, previousClosed);
 		MarchPoint current = MarchPointAt(ray, along, size, currentClosed);
 		bool candidate = false;
+		bool front = previous.RayDistance <= current.SceneDistance;
+#ifndef ST_NO_OFFSET
 		// The ray's start is on what its pixel shows, so it is behind nothing; right at the foot of a wall it may seem to be by a hair, the wall's depth
 		// a row higher being less.
-		bool front = previous.RayDistance <= current.SceneDistance
-			|| (previous.Along <= 0.0 && previous.RayDistance <= current.SceneDistance + GetThickness(current.SceneDistance));
+		front = front || (previous.Along <= 0.0 && previous.RayDistance <= current.SceneDistance + GetThickness(current.SceneDistance));
+#endif
 		if (front && current.RayDistance > current.SceneDistance)
 		{
 			candidate = true;
