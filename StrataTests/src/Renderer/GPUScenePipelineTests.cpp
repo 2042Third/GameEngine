@@ -3,6 +3,7 @@
 #include "Animation/SkinnedMeshTestUtils.h"
 #include "Animation/TestSkinningPoses.h"
 #include "Asset/AssetTestUtils.h"
+#include "Renderer/PlanarReflectionTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
 #include "TestHelpers.h"
 
@@ -15,10 +16,12 @@
 #include "Strata/Renderer/RendererQuality.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace Strata;
@@ -98,7 +101,10 @@ namespace
 	{
 		PipelineCache& pipelines = Renderer::GetPipelines();
 		pipelines.Clear();
-		SceneRenderer renderer(ExactSpecification());
+		// As the programs' renderers do; what a scene needs from its start is there without it.
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.DeferMaterialForms = true;
+		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(c_Size, c_Size);
 		renderer.SetQuality(frames.Quality);
 		const uint32_t constructed = pipelines.GetCreatedCounts().GraphicsPipelines;
@@ -114,6 +120,7 @@ namespace
 			const SceneCamera camera = LookAt(glm::vec3(0.05f * static_cast<float>(frame), 1.0f, 6.0f), glm::vec3(0.0f));
 			REQUIRE(renderer.Render(scene, camera, nullptr, frames.Options));
 			shown = shown || frames.Shows(renderer.GetStats());
+			CHECK_FALSE(renderer.GetStats().MaterialFormsPending);
 			gpu.GetDevice().WaitForIdle();
 		}
 		CHECK(shown);
@@ -123,6 +130,26 @@ namespace
 			CHECK_MESSAGE((frames.Allowed && frames.Allowed(name)), "a frame waited for ", name);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// What measures and colors a lighting view's finished picture: made when one is first shown.
+	bool IsLightingViewPass(const std::string& name)
+	{
+		return name.starts_with("Effects/LightingView") || name.ends_with("Overlay/LightingView.frag");
+	}
+
+	// The largest difference of two pictures' half floats, in steps from one to the next (1/1024 to 1/2048 of a value).
+	int FindLargestStep(const ReadbackImage& a, const ReadbackImage& b)
+	{
+		REQUIRE(a.BytesPerPixel == 8);
+		REQUIRE(a.Pixels.size() == b.Pixels.size());
+		int largest = 0;
+		for (size_t index = 0; index + 1 < a.Pixels.size(); index += 2)
+		{
+			const auto read = [index](const ReadbackImage& image) { return static_cast<int>(image.Pixels[index]) | static_cast<int>(image.Pixels[index + 1]) << 8; };
+			largest = std::max(largest, std::abs(read(a) - read(b)));
+		}
+		return largest;
 	}
 
 	// What every case needs: the shared device, an application's threads and the built-in assets the scenes use.
@@ -151,6 +178,152 @@ namespace
 			return lamp;
 		}
 	};
+
+	// A renderer of a program in a scene that runs: no frame waits for the pipelines of a kind of material or of a lighting view the scene
+	// begins to need, and once they are there the picture is what a renderer that waits for them draws. `mirror`: a mirror shows it too.
+	void CheckFormsThatCome(GPUDrivenMode path, bool mirror)
+	{
+		CAPTURE(static_cast<int>(path));
+		CAPTURE(mirror);
+		PipelineFixture fixture;
+		Scene& scene = fixture.Level;
+		fixture.PostProcess->AntiAliasing = false; // Nothing that a picture keeps of the frames before it
+		fixture.PostProcess->AutoExposure = false;
+		AddSun(scene, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		fixture.AddLamp(0.0f);
+		AddMesh(scene, BuiltinAssets::PlaneMesh, UUID::Null(), glm::vec3(0.0f, -0.6f, 0.0f), "Floor").GetComponent<TransformComponent>().Scale = glm::vec3(8.0f);
+		AddMesh(scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(-2.0f, 0.0f, 0.0f), "Plain");
+		// The first cut out surface is another state of the pipelines, not a form of them: one is there from the start.
+		const std::vector<uint8_t> checker = { 255, 255, 255, 255,   255, 255, 255, 0,   255, 255, 255, 0,   255, 255, 255, 255 };
+		const AssetHandle holes = fixture.Assets.AddTexture(2, 2, checker, TextureFormat::RGBA8SRGB);
+		AddMesh(scene, BuiltinAssets::CubeMesh, AddMaterial(fixture.Assets, [&](MaterialProperties& material)
+		{
+			material.AlphaMode = MaterialAlphaMode::Mask;
+			material.BaseColorMap = holes;
+		}), glm::vec3(-3.2f, 0.0f, 0.0f), "Cut out");
+		if (mirror)
+		{
+			AddMirrorSurface(fixture.Assets, scene, glm::vec3(0.0f, -0.55f, 1.5f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec2(4.0f, 2.0f));
+			AddMirror(scene, glm::vec3(0.0f, -0.55f, 1.5f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec2(4.0f, 2.0f));
+		}
+
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		pipelines.Clear();
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.GPUDriven = path;
+		specification.Quality = HighQuality();
+		specification.MaxPlanarReflections = mirror ? 1 : 0;
+		specification.SpreadLightingUpdates = false; // A new shadow of the lamp is whole at once, not faded in by the clock
+		SceneRendererSpecification waiting = specification;
+		specification.DeferMaterialForms = true;
+		SceneRenderer renderer(specification);
+		constexpr uint32_t c_PictureSize = 128;
+		renderer.SetViewportSize(c_PictureSize, c_PictureSize);
+		PrepareLoadedScene(scene, [&] { return renderer.PreparePipelines(scene, {}, nullptr); });
+		const SceneCamera camera = LookAt(glm::vec3(0.4f, 1.6f, 6.0f), glm::vec3(0.0f, -0.2f, 0.0f));
+		const auto draw = [&](SceneRenderer& drawing, const SceneRenderOptions& options)
+		{
+			REQUIRE(drawing.Render(scene, camera, nullptr, options));
+			fixture.GPU.GetDevice().WaitForIdle();
+		};
+		const auto read = [](SceneRenderer& drawn)
+		{
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(drawn.GetHDRTexture(), image));
+			return image;
+		};
+		// Draws until `isPending` ends, with no wait but the `allowed`, and returns how many frames that took.
+		const auto drawUntil = [&](const SceneRenderOptions& options, bool SceneRendererStats::* isPending, const std::function<bool(const std::string&)>& allowed)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+			const size_t waits = pipelines.GetWaits().size();
+			uint32_t frames = 0;
+			do
+			{
+				draw(renderer, options);
+				frames++;
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			} while (renderer.GetStats().*isPending && std::chrono::steady_clock::now() < deadline);
+			CHECK_FALSE(renderer.GetStats().*isPending);
+			for (size_t index = waits; index < pipelines.GetWaits().size(); index++)
+			{
+				const std::string& name = pipelines.GetWaits()[index];
+				CHECK_MESSAGE((allowed && allowed(name)), "a frame waited for ", name);
+			}
+			return frames;
+		};
+		// A mirror's own pipelines come first: until they are there it does not show.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+		do
+			draw(renderer, {});
+		while (!renderer.ArePlanarReflectionsReady() && std::chrono::steady_clock::now() < deadline);
+		REQUIRE(renderer.ArePlanarReflectionsReady());
+		draw(renderer, {});
+		CHECK(renderer.GetStats().PlanarReflections == (mirror ? 1 : 0));
+		const ReadbackImage before = read(renderer);
+		const auto checkPicture = [&](const SceneRenderOptions& options)
+		{
+			SceneRenderer whole(waiting);
+			whole.SetViewportSize(c_PictureSize, c_PictureSize);
+			draw(whole, options);
+			for (uint32_t frame = 0; !whole.ArePlanarReflectionsReady() && frame < 10000; frame++)
+				draw(whole, options);
+			draw(whole, options);
+			REQUIRE(whole.GetStats().PlanarReflections == renderer.GetStats().PlanarReflections);
+			CHECK(FindLargestStep(read(renderer), read(whole)) == 0);
+		};
+
+		// Materials of every kind, one of them cut out: the shadows of its casters are drawn again once their holes lie as the projection
+		// lays them, though nothing in the scene changed.
+		AddMesh(scene, BuiltinAssets::CubeMesh, AddMaterial(fixture.Assets, [&](MaterialProperties& material)
+		{
+			material.AlphaMode = MaterialAlphaMode::Mask;
+			material.BaseColorMap = holes;
+			material.UVProjection = MaterialUVProjection::BoxWorld;
+			material.UVTiling = glm::vec2(1.7f);
+		}), glm::vec3(-0.7f, 0.1f, 0.0f), "Projected");
+		AddMesh(scene, BuiltinAssets::CubeMesh, AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Ripples = 0.5f; }), glm::vec3(0.7f, 0.0f, 0.0f), "Rippling");
+		Entity coated = AddMesh(scene, BuiltinAssets::CubeMesh, AddMaterial(fixture.Assets, [](MaterialProperties& material)
+		{
+			material.Clearcoat = 1.0f;
+			material.Roughness = 0.9f;
+		}), glm::vec3(2.0f, 0.0f, 0.0f), "Coated");
+		CHECK(drawUntil({}, &SceneRendererStats::MaterialFormsPending, nullptr) > 1);
+		draw(renderer, {});
+		CHECK(FindLargestStep(read(renderer), before) > 100);
+		checkPicture({});
+
+		// The last coat leaves, and the pipelines stay as they are.
+		scene.DestroyEntity(coated);
+		size_t waits = pipelines.GetWaits().size();
+		for (uint32_t frame = 0; frame < 4; frame++)
+		{
+			draw(renderer, {});
+			CHECK_FALSE(renderer.GetStats().MaterialFormsPending);
+		}
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+		checkPicture({});
+
+		// A lighting view: the lit picture until it is there.
+		const ReadbackImage lit = read(renderer);
+		SceneRenderOptions view;
+		view.LightingView = SceneLightingView::Specular; // Lighting would show these white surfaces as they are
+		waits = pipelines.GetWaits().size();
+		draw(renderer, view);
+		CHECK(renderer.GetStats().LightingViewPending);
+		CHECK(FindLargestStep(read(renderer), lit) == 0);
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+		drawUntil(view, &SceneRendererStats::LightingViewPending, IsLightingViewPass);
+		draw(renderer, view);
+		CHECK(FindLargestStep(read(renderer), lit) > 100);
+		checkPicture(view);
+		// And back.
+		waits = pipelines.GetWaits().size();
+		draw(renderer, {});
+		CHECK(FindLargestStep(read(renderer), lit) == 0);
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+	}
 
 }
 
@@ -354,7 +527,7 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 	}
 
 	// The debug views of the lighting and reflection probes' captures: a form of the forward shaders that games never draw with.
-	TEST_CASE("A view of the lighting is prepared with its scene")
+	TEST_CASE("A view of the lighting and a probe's capture are prepared with their scene")
 	{
 		PipelineFixture fixture;
 		AddSurfaces(fixture.Assets, fixture.Level);
@@ -362,9 +535,27 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 		PreparedFrames frames;
 		frames.Options.LightingView = SceneLightingView::Specular;
 		frames.Shows = [](const SceneRendererStats& stats) { return stats.ShadowMapSize > 0; };
-		// What measures and colors the finished picture is the views' own.
-		frames.Allowed = [](const std::string& name) { return name.starts_with("Effects/LightingView") || name.ends_with("Overlay/LightingView.frag"); };
+		frames.Allowed = IsLightingViewPass;
 		CheckPreparedFrames(fixture.GPU, fixture.Level, frames);
+		frames.Options = {};
+		frames.Options.ProbeCapture = true;
+		frames.Allowed = nullptr;
+		CheckPreparedFrames(fixture.GPU, fixture.Level, frames);
+	}
+
+	TEST_CASE("The first materials of a kind and a lighting view that come while a scene runs stop no frame, on the CPU and the GPU path")
+	{
+		CheckFormsThatCome(GPUDrivenMode::Off, false);
+		CheckFormsThatCome(GPUDrivenMode::Auto, false);
+	}
+
+	TEST_CASE("The first materials of a kind and a lighting view that come while a mirror shows the scene stop no frame")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		CheckFormsThatCome(GPUDrivenMode::Auto, true);
 	}
 
 	TEST_CASE("A pipeline holds only what its draws' materials and its frame need")
@@ -431,32 +622,39 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
 			return image;
 		};
-		// The largest difference of two pictures' half floats, in steps from one to the next (1/1024 to 1/2048 of a value).
-		const auto compare = [](const ReadbackImage& a, const ReadbackImage& b)
-		{
-			REQUIRE(a.BytesPerPixel == 8);
-			REQUIRE(a.Pixels.size() == b.Pixels.size());
-			int largest = 0;
-			for (size_t index = 0; index + 1 < a.Pixels.size(); index += 2)
-			{
-				const auto read = [index](const ReadbackImage& image) { return static_cast<int>(image.Pixels[index]) | static_cast<int>(image.Pixels[index + 1]) << 8; };
-				largest = std::max(largest, std::abs(read(a) - read(b)));
-			}
-			return largest;
-		};
 		// What a game shows is the same to the bit. What only tools draw is compiled with other code around it, and the driver may round
 		// it otherwise: up to 7 steps under a rect light, 1 without (NVIDIA 621.01).
 		constexpr int c_Rounding = 16;
-		for (const bool rectLight : { false, true })
+		TestSkinningPoses poses;
+		REQUIRE(fixture.Level.RegisterService<ISkinningPoses>(poses));
+		// Each adds what the forward draws of the ones before have other shaders without.
+		enum class Content { Surfaces, RectLight, DecalAndCharacter, GlobalIllumination };
+		for (const Content content : { Content::Surfaces, Content::RectLight, Content::DecalAndCharacter, Content::GlobalIllumination })
 		{
-			if (rectLight)
+			if (content == Content::RectLight)
 				AddBoxLight(fixture.Level, glm::vec3(1.0f, 2.0f, 1.0f));
+			if (content == Content::DecalAndCharacter)
+			{
+				Entity decal = fixture.Level.CreateEntity("Decal");
+				decal.GetComponent<TransformComponent>().Translation = glm::vec3(-0.5f, -0.7f, 0.5f);
+				DecalComponent& paint = decal.AddComponent<DecalComponent>();
+				paint.Material = AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.BaseColor = glm::vec4(0.1f, 0.2f, 0.9f, 1.0f); });
+				paint.Size = glm::vec3(3.0f, 3.0f, 1.0f);
+				const AssetHandle tube = fixture.Assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 4, .Sides = 12, .JointLength = 0.5f, .Radius = 0.15f }), "Tube");
+				Entity arm = AddMesh(fixture.Level, tube, coats[0], glm::vec3(0.0f, -0.6f, 1.5f), "Arm");
+				arm.AddComponent<SkinComponent>().Animator = arm.GetComponent<IDComponent>().ID;
+				poses.Poses[arm.GetHandle()] = BentChain(3, 1, 0.5f);
+			}
+			if (content == Content::GlobalIllumination)
+				fixture.PostProcess->GlobalIllumination = true;
 			for (const GPUDrivenMode path : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
 			{
-				CAPTURE(rectLight);
+				CAPTURE(static_cast<int>(content));
 				CAPTURE(static_cast<int>(path));
 				SceneRendererSpecification specification = ExactSpecification();
 				specification.GPUDriven = path;
+				if (content == Content::GlobalIllumination)
+					specification.Quality = HighQuality();
 				SceneRenderer renderer(specification);
 				specification.WholeMaterialForms = true;
 				SceneRenderer whole(specification);
@@ -467,12 +665,14 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 					CAPTURE(static_cast<int>(view));
 					SceneRenderOptions options;
 					options.LightingView = view;
-					CHECK(compare(draw(renderer, options), draw(whole, options)) <= (view == SceneLightingView::None ? 0 : c_Rounding));
+					CHECK(FindLargestStep(draw(renderer, options), draw(whole, options)) <= (view == SceneLightingView::None ? 0 : c_Rounding));
 				}
+				CHECK(renderer.GetStats().DecalShading == (content >= Content::DecalAndCharacter));
+				CHECK(renderer.GetStats().GlobalIllumination == (content == Content::GlobalIllumination));
 				SceneRenderOptions capture;
 				capture.ProbeCapture = true;
-				CHECK(compare(draw(renderer, capture), draw(whole, capture)) <= c_Rounding);
-				CHECK(compare(draw(renderer, {}), draw(whole, capture)) > 100); // A capture leaves the lights' highlights out
+				CHECK(FindLargestStep(draw(renderer, capture), draw(whole, capture)) <= c_Rounding);
+				CHECK(FindLargestStep(draw(renderer, {}), draw(whole, capture)) > 100); // A capture leaves the lights' highlights out
 			}
 		}
 		CHECK(fixture.GPU.GetNewErrorCount() == 0);

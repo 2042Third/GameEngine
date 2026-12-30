@@ -87,7 +87,7 @@ namespace
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
-	// `temporal`: its frames have motion vectors, for which the passes have forms of their own. `rippling`: water and box-projected blocks,
+	// `temporal`: its frames have motion vectors, for which the passes have forms of their own. `rippling`: water, box-projected and coated blocks,
 	// with screen-space reflections for `reflections` (whose surface target is there before the mirror shows). The cache is every test's, so
 	// both draw them in a state of their own: double-sided, or mirrored.
 	void CheckPreparation(GPUContext& gpu, bool temporal, bool rippling = false, bool reflections = false)
@@ -111,6 +111,9 @@ namespace
 			block.UVProjection = MaterialUVProjection::BoxObject;
 			block.DoubleSided = !reflections;
 			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(block), glm::vec3(-1.5f, 1.0f, -1.5f), "Block").GetComponent<TransformComponent>().Scale = glm::vec3(side, 1.0f, 1.0f);
+			block.UVProjection = MaterialUVProjection::Mesh;
+			block.Clearcoat = 1.0f;
+			AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(block), glm::vec3(1.5f, 1.0f, -1.5f), "Coated").GetComponent<TransformComponent>().Scale = glm::vec3(side, 1.0f, 1.0f);
 		}
 		Entity mirror = AddMirror(scene, glm::vec3(0.0f), c_Flat, glm::vec2(5.0f));
 		// Decals far below: the scene has some, and neither view does.

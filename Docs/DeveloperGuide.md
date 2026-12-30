@@ -7529,8 +7529,9 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
     scenes after `PipelineCache::Clear` and names what a frame still waited for (`GetWaits`): give it a scene that has the
     new thing. Effects and skinned meshes are prepared in every scene of a project that has one, and the
     UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: global
-    illumination's own passes, what prepares itself beside the running frames (traced and planar reflections), kinds of
-    materials and of lights that nothing in the scene has yet, another quality or Post Process chosen while the scene runs, and
+    illumination's own passes, what prepares itself beside the running frames (traced and planar reflections, and the pipelines of a
+    running scene's first box-projected, rippling or coated material and of a lighting view: [Material forms](#material-forms)), other kinds of
+    materials (the first glass, blended, masked or double-sided one) and of lights that nothing in the scene has yet, another quality or Post Process chosen while the scene runs, and
     what an editor view that never drew will show. StrataRuntime prepares nothing for a run of `--frames`, whose last frame
     has to show the scene on a machine that compiled nothing yet too.
   - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
@@ -8799,7 +8800,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   history in world or probe space the same way, or resolves within the frame.
 - **Lighting debug views** (`SceneRenderOptions::LightingView`, `SceneLightingView`; `R/SceneRendererLightingView.cpp`) show
   and measure the scene's light, so a lighting change is checked against numbers rather than by eye. The forward pass reads
-  the view from `MaterialParams.y` (a uniform branch, nothing when 0): **Lighting** shades every lit surface with albedo 1 and
+  the view from `MaterialParams.y`, in pipelines of its own ([Material forms](#material-forms)): **Lighting** shades every lit surface with albedo 1 and
   no emission (unlit ones as they are), **Indirect** keeps only the image light (sky, probes, screen-space reflections) and
   drops emission, **AmbientOcclusion** returns the occlusion that darkens indirect light (material times screen, before
   multi-bounce), **Albedo** writes the base color; the last two are *value views*: written without the pre-exposure (a
@@ -12132,17 +12133,24 @@ constant before the material's flag or the frame:
   materials costs 7 to 10% less without the coat's code and 4 to 5% less without the tools', 0.02 to 0.1 ms together. The rooms', planar
   reflections', reflection probes', screen-space reflections', lamps' and air's code measured nothing each on its own, and stays behind
   uniform branches. **Add a bit only for what a measurement gives back**: every one can double a scene's pipelines.
-- **The picture is the same**, to the bit: `GPU.SceneRenderer.Pipelines` draws box-projected, rippling, coated, glass and blended
-  materials, the lighting views and a probe's capture on both draw paths beside `SceneRendererSpecification::WholeMaterialForms`, whose
-  every forward draw takes the form that holds everything. A new bit extends that test.
+- **The picture is the same**: to the bit in what a game shows, within 16 steps of a half float (7 measured, under a rect light) in the
+  lighting views and a probe's capture, where the driver rounds otherwise. `GPU.SceneRenderer.Pipelines` draws box-projected, rippling,
+  coated, glass and blended materials, a decal, a character and global illumination on both draw paths beside
+  `SceneRendererSpecification::WholeMaterialForms`, whose every forward draw takes the form that holds everything. A new bit extends that test.
 - **Which draws take them** is decided once, by the culling flag: `MaterialGPU::GetFlags` gives a material `c_CullMaterialBoxProjected`,
   `c_CullMaterialRipples` or `c_CullMaterialCoated`, any of which puts its draws in the view's specialized bucket
   (`c_CullMaterialViewSpecialized`; `SceneDrawBatch::BoxProjected` on the CPU path), and `SceneRenderer::GetMaterialForms` gives a key what its
-  pass reads of what the scene has (`GetSceneMaterialForms`). They share one bucket, so a coated draw in a scene with box-projected
+  pass reads of the frame's forms (`m_MaterialForms`: what the scene has, `GetSceneMaterialForms`, and the tools'). They share one bucket, so a coated draw in a scene with box-projected
   materials holds the box's code too.
-- **Nothing compiles in a frame** for them: `PreparePipelines` asks for the scene's (the tools' with a frame that draws a lighting view or
-  a capture). A scene's first coated or rippling material that comes while it plays makes its forms in the frame that draws it first,
-  as its first glass does.
+- **No frame people watch waits for them.** `PreparePipelines` asks for the scene's (the tools' with a frame that draws a lighting view or
+  a capture). What a running scene begins to need `SceneRenderer::ChooseMaterialForms` has compiled on workers, for every pipeline the
+  frames drew with so far, the mirrored views' and the prepass's other form included, and takes it once all of them are there: until
+  then the first coated, rippling or box-projected material is drawn without its coat, waves or projection
+  (`SceneRendererStats::MaterialFormsPending`), and a lighting view shows the lit picture (`LightingViewPending`). The shadow caches draw masked casters again when the
+  projection comes (`BoxProjections` in what they compare). Forms never leave while the scene goes on, its copy in Play too: the picture is the same without, and all
+  would be compiled anew. This is `SceneRendererSpecification::DeferMaterialForms`, which the editor's views and `GameRenderer` set;
+  captures, thumbnails, bakes, runs of `--frames` and tests wait instead, for a picture must be whole. The mirrored views draw with their view's forms.
+  Still made in the frame that needs them: a pipeline state no draw had before (the first double-sided coat, the first glass), and the selection's outline.
 
 ### Ripples
 
@@ -12168,7 +12176,7 @@ constant before the material's flag or the frame:
   pixels long. Its **light** is the finely drawn one's within a fifth there, on the path and beside it, and within a tenth from far away.
 - **No cost for others.** Rippling materials draw with the box-projected ones' buckets, sort key bit and pipelines ("No cost for Mesh" above:
   `BoxProjected` there means any of them), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::MaterialForms`) only while the scene
-  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one makes those pipelines, 11 ms in one frame for the two of a scene of blocks; after that
+  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one that comes while it runs lies still until they are compiled ([Material forms](#material-forms)); after that
   400 box-projected cubes at 4K cost 0.01 ms more with a rippling pond beside them than with a still one. A moving lake that fills most of a 4K view at High costs 0.5 to
   0.6 ms more than the same one flat (`PerfGPU.Renderer.RipplesLakeHigh4K`, RTX 5090), four fifths of it where its reflection is found and followed.
 - **Per view:** each renderer writes `MaterialRipples::c_RowCount` rows for each rippling material (`GetRipples`, by

@@ -28,7 +28,9 @@ namespace Strata
 	class GameRenderer
 	{
 	public:
-		GameRenderer();
+		// `waitsForPipelines`: for runs whose last frame has to show the scene whatever the driver has compiled already, frames wait for
+		// the pipelines of a kind of material that comes into the running scene (SceneRendererSpecification::DeferMaterialForms is off).
+		explicit GameRenderer(bool waitsForPipelines = false);
 		~GameRenderer();
 
 		GameRenderer(const GameRenderer&) = delete;

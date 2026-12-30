@@ -123,7 +123,7 @@ namespace Strata
 			}
 			// The renderer follows the game's graphics options (IGameGraphics), --quality among them.
 			if (renders)
-				m_Renderer = CreateScope<GameRenderer>();
+				m_Renderer = CreateScope<GameRenderer>(m_Options.MaxFrames.has_value());
 			// The game's pacing (vsync, uncapped), which loading caps (GameRuntime::GetFrameRateCap).
 			m_GamePacing = Application::Get().GetMaxFrameRate();
 			if (!m_Options.PerfLogPath.empty())

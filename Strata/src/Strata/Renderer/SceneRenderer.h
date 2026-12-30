@@ -328,6 +328,11 @@ namespace Strata
 		// Every forward draw takes the form of its shader that holds everything a material or a tool can ask for (PipelineKey::MaterialForms):
 		// the same picture for more time, which the tests compare the others with.
 		bool WholeMaterialForms = false;
+		// For renderers whose frames people watch: when a scene that is already drawn comes to need another form of the pipelines (its first
+		// coated, rippling or box-projected material, a lighting view: PipelineKey::MaterialForms), the pipelines are compiled on workers, and
+		// until they are there the frames draw such materials without it and the lit picture in the place of the view
+		// (SceneRendererStats::MaterialFormsPending, LightingViewPending). Off, the frame waits for them, as single pictures must.
+		bool DeferMaterialForms = false;
 
 		// A shadow view (a light's tile) is drawn again only when what it shows changed: the light (its position, direction,
 		// range, cone, tile or filter), a shadow caster whose bounds before or after its change reach the light's range and
@@ -1046,6 +1051,9 @@ namespace Strata
 		// A lighting view is on (SceneRenderOptions::LightingView) and no statistics of a frame drawn with it since it was chosen
 		// arrived yet (SceneRenderer::GetLightingViewStats).
 		bool LightingViewPending = false;
+		// The scene has a kind of material whose pipelines are still being compiled (SceneRendererSpecification::DeferMaterialForms): its
+		// draws lack the coat, the ripples or the box projection until then.
+		bool MaterialFormsPending = false;
 	};
 
 	// What the GPU did for a frame of a renderer, known frames later (SceneRenderer::GetGPUStats).
@@ -1560,8 +1568,8 @@ namespace Strata
 			bool Clipped = false;
 			// What the pixel shader's specialization holds (RenderData::c_MaterialForm* bits; GetMaterialForms). With BoxProjected, those of
 			// the box projections, ripples and clear coats that the scene has a material of and the pass reads; in the forward passes of a
-			// frame that draws with what only tools ask for (NeedsToolForms), its bit in every draw. GetScenePipeline sets it from the
-			// scene and the frame, so that a game's pipelines hold none of the tools' code and most draws' none of the materials'.
+			// frame that draws with what only tools ask for (NeedsToolForms), its bit in every draw. GetScenePipeline sets it from
+			// m_MaterialForms, so that a game's pipelines hold none of the tools' code and most draws' none of the materials'.
 			uint32_t MaterialForms = 0;
 			bool operator==(const PipelineKey&) const = default;
 		};
@@ -1573,7 +1581,7 @@ namespace Strata
 			bool NearProbes = false; // The field's near probes are in use
 			bool Decals = false;     // Decals are in view
 			bool Clipped = false;    // The frame has a clip plane
-			uint32_t MaterialForms = 0; // GetSceneMaterialForms, with c_MaterialFormTools in a frame drawn for tools
+			uint32_t MaterialForms = 0; // m_MaterialForms, or what they are to become
 			bool WholeMaterialForms = false; // SceneRendererSpecification::WholeMaterialForms
 		};
 
@@ -1833,6 +1841,7 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureEntryVersion = 0;  // While the scene has alpha-masked materials (0 otherwise)
+			bool BoxProjections = false;       // While it has them: whether the casters' pipelines hold them yet (m_MaterialForms)
 			uint64_t DeferredFrame = 0;        // The frame while the scene's GPU copy defers new proxies (0 otherwise)
 			float LODErrorPixels = 0.0f;       // The quality's (SetQuality): the views chose their casters' levels by it
 			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
@@ -2094,7 +2103,7 @@ namespace Strata
 		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
 		bool PreparePlanarSurfaces(bool atOnce);
 		// Has the prepass's other form compiled: with the surface target for one without, and the other way around.
-		bool PrepareSurfaceTwin(const PipelineKey& key);
+		bool PrepareSurfaceTwin(const PipelineKey& key, const PipelineForms& forms);
 		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc(bool moving) const;
 		nvrhi::ComputePipelineDesc GetPlanarTemporalDesc() const;
 		nvrhi::ComputePipelineDesc GetPlanarMergeDesc(bool traced) const;
@@ -2309,6 +2318,16 @@ namespace Strata
 		// PipelineKey::MaterialForms of a key that is whole but for it: of `forms` what its pass reads and its draws have. What makes one
 		// key from another asks again: the prepass reads the ripples only with the surface target.
 		static uint32_t GetMaterialForms(const PipelineKey& key, const PipelineForms& forms);
+		static bool ReadsMaterials(Pass pass); // Whether its pixel shaders do: only those have specializations
+		// The forms the frames draw with (m_MaterialForms). ChooseMaterialForms takes what the scene and the options need, and keeps what
+		// earlier frames of the scene (or of the one it is a clone of: GoesOnWithMaterialForms) needed; with
+		// SceneRendererSpecification::DeferMaterialForms only once PrepareMaterialForms has the pipelines of the frames before in them, those
+		// of the mirrored views and of the frames that begin or cease to show a plane too. True once all are there.
+		bool GoesOnWithMaterialForms(const RenderScene& renderScene) const;
+		void ChooseMaterialForms(const RenderScene& renderScene, const SceneRenderOptions& options);
+		bool PrepareMaterialForms(uint32_t materialForms);
+		// Whether the frame shows the lit picture because its lighting view's pipelines are not there yet.
+		bool WaitsForLightingView(const RenderScene& renderScene, const SceneRenderOptions& options);
 		PipelineForms GetFramePipelineForms() const; // What the frame gives GetScenePipeline's keys
 		// The key a frame with `forms` draws `key`'s submeshes with: only the forms its pass has.
 		static PipelineKey CompletePipelineKey(PipelineKey key, const PipelineForms& forms);
@@ -2325,8 +2344,8 @@ namespace Strata
 		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of
 		// a pass whose targets come late come with them.
 		nvrhi::IFramebuffer* GetScenePassFramebuffer(const PipelineKey& key) const;
-		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
-		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
+		// Has the pipeline of such a key compiled on a worker; true once it is there. The scene's passes, not the tools'. False, and nothing
+		// asked for, without its shaders: those with motion vectors come to a new mirrored view after its targets (EnsureMotionTargets).
 		bool PrepareScenePipeline(const PipelineKey& key);
 		// A scene pixel shader's form that holds `forms` (RenderData::c_MaterialForm* bits, not 0; Include/MaterialTextures.slang's
 		// c_MaterialForms), made once.
@@ -2705,6 +2724,7 @@ namespace Strata
 			bool Temporal = false;
 			glm::vec2 Jitter = glm::vec2(0.0f);
 			float NoiseTurn = 0.0f;
+			uint32_t MaterialForms = 0; // The view's (SceneRenderer::ChooseMaterialForms), whose pipelines it had prepared for its mirrors
 			// Its frame has motion vectors, and so has the borrower's: against the view's previous frame, whose instances and joints the
 			// view still holds, and the borrower's own previous camera. MotionHistory: both are of the frame before this one.
 			bool Motion = false;
@@ -3311,7 +3331,9 @@ namespace Strata
 		std::vector<RenderData::DecalData> m_FrameDecals;
 		std::vector<RenderData::DecalBounds> m_FrameDecalBounds;
 		bool m_DecalsFrame = false;
-		bool m_ToolFormsFrame = false; // NeedsToolForms
+		uint32_t m_MaterialForms = 0;        // RenderData::c_MaterialForm* bits the frame's pipelines hold (ChooseMaterialForms)
+		uint64_t m_MaterialFormsSceneId = 0; // RenderScene::GetId of the scene they are of (0: none yet), and its GetCloneSource
+		uint64_t m_MaterialFormsCloneSource = 0;
 
 		nvrhi::BindingLayoutHandle m_SceneBindingLayout;
 		nvrhi::BindingSetHandle m_SceneBindingSet;
@@ -3889,6 +3911,7 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureUploadVersion = 0; // While the scene has alpha-masked materials (0 otherwise)
+			bool BoxProjections = false;       // While it has them: whether the casters' pipelines hold them yet (m_MaterialForms)
 			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
 			std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> ShadowMaps = {};
 			bool operator==(const ShadowCacheContent&) const = default;

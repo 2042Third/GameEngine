@@ -1375,6 +1375,7 @@ namespace Strata
 		content.TablesVersion = m_SceneGPU->GetTablesVersion();
 		content.PoolContentVersion = Renderer::GetGeometryPool()->GetContentVersion();
 		content.TextureUploadVersion = m_SceneGPU->HasAlphaMaskedMaterials() ? Renderer::GetTextureTable().GetUploadVersion() : 0;
+		content.BoxProjections = m_SceneGPU->HasAlphaMaskedMaterials() && (m_MaterialForms & RenderData::c_MaterialFormBox) != 0;
 		content.Visibility = m_ProxyFilter;
 		content.ShadowMaps = { m_ShadowMaps[0].Get(), m_ShadowMaps[1].Get() };
 		for (uint32_t cascade = 0; cascade < m_CascadeCount; cascade++)

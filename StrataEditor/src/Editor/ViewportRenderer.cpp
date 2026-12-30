@@ -393,6 +393,7 @@ namespace Strata
 		// The capture renderer draws single pictures: every shadow view of every shadowed light in its first frame (no fades),
 		// at the quality of the view it captures (its atlas is released with its targets after each picture).
 		specification.SpreadLightingUpdates = fades;
+		specification.DeferMaterialForms = fades;
 		// Single pictures: global illumination voxelizes everything in its first frame (no budget spreads it).
 		if (!fades)
 		{

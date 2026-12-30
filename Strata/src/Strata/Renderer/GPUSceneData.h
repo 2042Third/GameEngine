@@ -140,7 +140,7 @@ namespace Strata::RenderData
 	constexpr uint32_t c_CullBuckets = c_CullFirstLocalShadowBucket + c_CullMaxLocalShadowViews * c_CullLocalShadowBucketsPerView;
 	constexpr uint32_t c_CullNoBucket = ~0u;
 
-	constexpr uint32_t c_CullViewBoxProjected = 32; // A view bucket's box-projected (or rippling) bit
+	constexpr uint32_t c_CullViewBoxProjected = 32; // A view bucket's bit for the specialized draws: box-projected, rippling or coated
 
 	constexpr uint32_t MakeViewBucket(bool mirrored, bool doubleSided, uint32_t geometry, bool secondPhase = false, bool boxProjected = false)
 	{

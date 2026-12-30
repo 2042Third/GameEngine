@@ -163,7 +163,7 @@ namespace Strata
 				return false;
 			bool ready = true;
 			for (const auto& [key, pipeline] : m_ScenePipelines)
-				ready = PrepareSurfaceTwin(key) && ready;
+				ready = PrepareSurfaceTwin(key, GetFramePipelineForms()) && ready;
 			if (!ready)
 				return false;
 			m_PlanarSurfaceForms = m_MotionFrame ? SurfaceForms::Moving : SurfaceForms::Still;
@@ -171,14 +171,14 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::PrepareSurfaceTwin(const PipelineKey& key)
+	bool SceneRenderer::PrepareSurfaceTwin(const PipelineKey& key, const PipelineForms& forms)
 	{
 		if (key.PassType != Pass::Prepass || key.Velocity != m_MotionFrame || m_ReflectionFrame || !m_SurfaceTexture)
 			return true;
 		PipelineKey twin = key;
 		twin.Surface = !key.Surface;
 		twin.AreaLights = m_AreaLightsFrame && twin.Surface && twin.Velocity;
-		twin.MaterialForms = GetMaterialForms(twin, GetFramePipelineForms());
+		twin.MaterialForms = GetMaterialForms(twin, forms);
 		return PrepareScenePipeline(twin);
 	}
 

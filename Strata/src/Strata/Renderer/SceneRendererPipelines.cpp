@@ -84,6 +84,12 @@ namespace Strata
 		return features;
 	}
 
+	bool SceneRenderer::ReadsMaterials(Pass pass)
+	{
+		return pass == Pass::Opaque || pass == Pass::Transparent || pass == Pass::Glass || pass == Pass::Prepass || pass == Pass::SelectionMask
+			|| pass == Pass::ShadowMasked || pass == Pass::LocalShadowMasked || pass == Pass::LocalShadowBackMasked;
+	}
+
 	SceneRenderer::PipelineKey SceneRenderer::CompletePipelineKey(PipelineKey key, const PipelineForms& forms)
 	{
 		const bool forward = key.PassType == Pass::Opaque || key.PassType == Pass::Transparent || key.PassType == Pass::Glass;
@@ -99,9 +105,7 @@ namespace Strata
 		key.Clipped = forms.Clipped && !castersPass;
 		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
 		// none): the others share one pipeline.
-		key.BoxProjected = key.BoxProjected
-			&& (forward || key.PassType == Pass::Prepass || key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked
-				|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBackMasked);
+		key.BoxProjected = key.BoxProjected && ReadsMaterials(key.PassType);
 		key.MaterialForms = GetMaterialForms(key, forms);
 		return key;
 	}
