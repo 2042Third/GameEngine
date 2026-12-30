@@ -33,7 +33,7 @@ what each one costs:
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
 | Memory of one view, 1920 x 1080 (see below) | 136 MiB | 384 MiB | 1.09 GiB | 2.53 GiB |
-| Memory of one view, 3840 x 2160 | 263 MiB | 685 MiB | 2.48 GiB | 3.3 GiB |
+| Memory of one view, 3840 x 2160 | 263 MiB | 684 MiB | 2.48 GiB | 3.3 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -194,7 +194,7 @@ default, an exported game looks at the player's computer each time it starts and
 ### The four settings that matter most
 
 When your game runs too slowly, or looks worse than it could, start with these four. The times are GPU time per frame of
-the First Person kit and the Showcase on an RTX 5090; expect about four to seven times as much on the cards most people
+the First Person kit and the Showcase on an RTX 5090, once the game has run for some seconds (the driver improves its shaders meanwhile); expect about four to seven times as much on the cards most people
 have.
 
 What the rows that differ between the presets take there at 3840 x 2160, in milliseconds, from the cheapest view to the dearest, standing

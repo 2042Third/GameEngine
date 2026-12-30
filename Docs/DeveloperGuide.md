@@ -6721,8 +6721,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   fields `SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut` (false: image light is read as if nothing lay under the horizon),
   `SpatialReflectionResolve` (false: the forward pass reads each pixel's
   traced reflection, copied over the resolved target), `SpatialReflectionSkips` (false: their march reads every step's depth, for the
-  same picture), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
-  occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
+  same picture), `AmbientOcclusionDepthLevels` (false: ambient
+  occlusion reads the full depth at every quality), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
   default's shader is unchanged). A capture with any renders through a renderer of its own
   (`EditorViewport::GetSwitchedCaptureRenderer`: the capture renderer's specification with the switches over it, kept for
@@ -7601,7 +7601,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Planar reflections per view (scenes with as many planes; estimate) | 70 MiB, 197 MiB at 2160 rows | 122 MiB, 249 MiB at 2160 rows | 253 MiB, 435 MiB at 2160 rows | 363 MiB, 878 MiB at 2160 rows |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
-- **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
+- **Medium is Strata 0.6.0's costs** (less for its ambient occlusion, for 42 MiB more from 2160 rows) and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
@@ -7630,7 +7630,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   frame that wants it starts the clipmap over. Rows that turn the motion blur off (`MotionBlurQuality` Off, the players'
   `MotionBlur` Off) release its targets and sets (`ReleaseMotionBlurTargets`), and the players' `DepthOfField` Off the
   depth of field's (`ReleaseDepthOfFieldTargets`, with the motion blur's gather of its output), and an
-  `AmbientOcclusionQuality` of Low or Medium the depth's levels (`ReleaseAmbientOcclusionDepth`), so the memory the rows'
+  `AmbientOcclusionQuality` that reads no levels in a view of these rows (Low; Medium below 2160) the depth's (`ReleaseAmbientOcclusionDepth`), so the memory the rows'
   estimates no longer count is free at once; the next frame that blurs or focuses makes them again. It returns whether
   the cascades, the atlas, the environment or the reflections changed, and then restarts the temporal history. Callers
   apply the quality right after `SetViewportSize` in a frame, so Auto resolves for its rows; equal knobs cost one comparison. An allocation that fails halves the cascades (down to 1024) or the atlas (down to 2048),
@@ -9115,7 +9115,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
     1.00 and 1.03 at Medium), and
     `PerfGPU.Samples.FirstPersonHigh*.AOMedianMs` holds the time.
   - **Memory:** the levels (R32F, the viewport rounded up to 16 pixels) are made by the first frame that needs them (a view of
-    at least 523 rows, below which no sample lies 64 pixels away, and at Medium 1440:
+    at least 523 rows, below which no sample lies 64 pixels away, and at Medium 2160:
     `AmbientOcclusionSamples::ReadsDepthLevels`) and released by `SetQuality` and a resize. When they cannot be made the frame
     counts as degraded, says so once and reads the full depth, as `SceneRendererSpecification::AmbientOcclusionDepthLevels`
     false does (tests, and `viewport.capture`'s renderer switch of that name); `RefuseAmbientOcclusionDepthLevels` refuses
@@ -9125,9 +9125,13 @@ lights, Post Process and the sky), and never a resolution below the output's.
     levels left a few 8x8 blocks beside a room's vertical edges 1 to 2 codes lighter; begun far enough out to avoid that (level
     1 at 144 pixels) they saved nothing. So a texel of its levels is **the depth of the first pixel it covers**
     (`AmbientOcclusionSamples::AveragedLevels` false), and the sample is rebuilt at that pixel: a sample of the full depth, up
-    to 3 pixels beside its place. With level 1 from 96 pixels (1/48) no block of a strafe through the samples changes by a code,
-    and `GPU.AO` falls from 0.81 to 0.62 ms in the dearest views at 3840x2160. At 1080 rows they cost 0.01 ms more than they
-    save, so Medium makes them from 1440 on. High and Ultra keep the average, whose thin things are calmer in motion, and their
+    to 3 pixels beside its place. Level 1 begins at 96 pixels (1/48),
+    and `GPU.AO` falls from 0.81 to 0.62 ms in the dearest views at 3840x2160. They save nothing at 1800 rows and cost 0.01 ms more
+    than they save at 1440, so Medium makes them from 2160 on.
+    *What it changes:* 99.9% of a picture's pixels stay within a code of 255, but single 8x8 blocks do not in their mean: in the Showcase's
+    shot 5 some 20 of them, where the lit rafters meet the slit above the wall, are up to 1.9 codes lighter, at rest and in motion,
+    in every run; in the First Person room one or two by 1.1. The spots stay on their rafters from frame to frame, and nobody saw them
+    in presented frames. High and Ultra keep the average, whose thin things are calmer in motion, and their
     picture. Low's 1 x 4 would gain 0.01 to 0.04 ms in most views, too little for 42 MiB on the cards it is for: it reads the
     full depth.
 - **One sample function.** Every quality's samples go through `UpdateHorizon`, over the full depth or its levels, and it holds
@@ -9136,7 +9140,8 @@ lights, Post Process and the sky), and never a resolution below the output's.
   and cosines and the normal's, `(sin^2(a) + sin^2(b)) cos(n) + ((a - sin(a) cos(a)) - (b - sin(b) cos(b))) sin(n)` over 2 for
   the horizons' angles `a` and `b`, the same value as GTAO's arcs without their three sines and cosines and an arc cosine.
   `GPU.AO` at 3840x2160 over nine views of the First Person kit, the Third-Person Adventure and the Showcase (RTX 5090, driver
-  621.01, standing and walking, the lowest of two or more processes): Medium 0.37-0.84 ms before, 0.39-0.64 after (with its
+  621.01, standing and walking, the lowest of two or more processes that have run for some seconds: before the driver
+  swaps its pipelines in, the dearest rooms take up to half as much again): Medium 0.37-0.84 ms before, 0.39-0.64 after (with its
   levels); High 0.58-0.96 before, 0.52-0.85 after; Ultra 0.87-1.60 before, 0.82-1.39 after. Tried and left out, as they gave
   nothing: levels of linear depth (they save a division a sample), a level 0 that is not copied, and gathered loads in the
   denoiser, which takes 0.12 to 0.16 ms at every quality.

@@ -64,7 +64,7 @@ namespace
 		return values;
 	}
 
-	// A level of the depth High's and Ultra's far samples read (SceneRenderer::GetAmbientOcclusionDepthTexture).
+	// A level of the depth the far samples read from Medium on (SceneRenderer::GetAmbientOcclusionDepthTexture).
 	ReadbackImage ReadDepthLevel(SceneRenderer& renderer, uint32_t level)
 	{
 		ReadbackImage image;
@@ -320,7 +320,7 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 	{
 		// Low reads the full depth: the same picture with the levels allowed and not, and no memory. The others make the levels with
 		// the first frame that needs them (a scene with the occlusion, in a view tall enough for samples 64 pixels away, at Medium in
-		// one of 1440 rows), and a quality without them or another size releases them.
+		// one of 2160 rows), and a quality without them or another size releases them.
 		GPUContext gpu;
 		REQUIRE(gpu.IsValid());
 		SceneTestAssets assets;
@@ -331,8 +331,8 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 			CAPTURE(static_cast<int>(level));
 			const bool levels = level != AmbientOcclusionLevel::Low;
 			const bool medium = level == AmbientOcclusionLevel::Medium;
-			const uint32_t height = medium ? 1445 : 549; // The largest radius is 174 and 67 pixels
-			const uint32_t fewestRows = medium ? 1440 : 523;
+			const uint32_t height = medium ? 2165 : 549; // The largest radius is 260 and 66 pixels
+			const uint32_t fewestRows = medium ? 2160 : 523;
 			const auto roundUp = [](uint32_t size) { return (size + RenderData::c_AODepthGroupSize - 1) / RenderData::c_AODepthGroupSize * RenderData::c_AODepthGroupSize; };
 			crease.Camera = LookAt(glm::vec3(0.0f, 1.2f, 2.2f), glm::vec3(0.0f, 0.0f, 0.5f), static_cast<float>(c_Width) / static_cast<float>(height));
 			CHECK(RendererQuality::GetAmbientOcclusionSamples(level).DepthLevels == levels);
@@ -501,6 +501,46 @@ TEST_SUITE("GPU.SceneRenderer.AmbientOcclusion")
 				below = image;
 			}
 			CHECK(edges > 0);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Medium's levels of the depth hold the first pixel each texel covers")
+	{
+		// Not an average: the texel stands for that pixel, where GTAO.comp rebuilds its position. A size no level divides, whose last
+		// row and column are repeated past the viewport, with sky, edges and slanted ground in view.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		CreaseScene crease;
+		constexpr uint32_t c_Width = 403;
+		constexpr uint32_t c_Height = 2165;
+		SceneRenderer renderer(Specification(GPUDrivenMode::Off, AmbientOcclusionLevel::Medium));
+		renderer.SetViewportSize(c_Width, c_Height);
+		REQUIRE(renderer.Render(crease.SceneData, LookAt(glm::vec3(0.7f, 1.2f, 3.0f), glm::vec3(0.0f, 0.9f, 0.0f), static_cast<float>(c_Width) / c_Height)));
+		ReadbackImage depth;
+		REQUIRE(Renderer::ReadTexture(renderer.GetDepthTexture(), depth));
+		for (uint32_t level = 0; level < RenderData::c_AODepthLevels; level++)
+		{
+			CAPTURE(level);
+			const ReadbackImage image = ReadDepthLevel(renderer, level);
+			REQUIRE(image.Width == 416u >> level);
+			REQUIRE(image.Height == 2176u >> level);
+			uint32_t wrong = 0;
+			uint32_t background = 0;
+			uint32_t surface = 0;
+			for (uint32_t y = 0; y < image.Height; y++)
+			{
+				for (uint32_t x = 0; x < image.Width; x++)
+				{
+					const float expected = ReadFloatTexel(depth, { std::min(x << level, c_Width - 1), std::min(y << level, c_Height - 1) });
+					wrong += ReadFloatTexel(image, { x, y }) != expected ? 1 : 0;
+					(expected > 0.0f ? surface : background)++;
+				}
+			}
+			CHECK(wrong == 0);
+			CHECK(background > 0);
+			CHECK(surface > 0);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

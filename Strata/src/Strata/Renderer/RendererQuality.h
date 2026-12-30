@@ -84,9 +84,9 @@ namespace Strata
 		uint32_t Slices = 2;
 		uint32_t StepsPerSide = 6;
 		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): from Medium on. Low's
-		// few samples miss the texture cache too rarely to pay for the levels and their memory.
-		// In views of at least `DepthLevelRows` rows: below 523 no sample of High and Ultra lies the 64 pixels away where level 1
-		// begins, and in Medium's below 1440 the levels cost about what they save.
+		// few samples miss the texture cache too rarely to pay for the levels and their memory. In views of at least
+		// `DepthLevelRows` rows: below 523 no sample of High and Ultra lies the 64 pixels away where level 1 begins
+		// (RendererQuality.cpp checks it), and Medium's levels cost more than they save at 1440 rows, as much at 1800, and less at 2160.
 		bool DepthLevels = false;
 		uint32_t DepthLevelRows = 523;
 		// With the levels a sample's texel is at most this fraction of its distance from the pixel: at 1/32 level 1 begins 64 pixels
@@ -95,8 +95,8 @@ namespace Strata
 		// occlusion flickers more in motion. Medium's few samples each weigh more: 1/48 (level 1 from 96 pixels).
 		float DepthTexelFraction = 1.0f / 32.0f;
 		// Whether a coarser level's texel is the average of what it covers, which keeps thin things calm in motion, or one pixel's
-		// depth (Medium): the average leaves corners a little lighter, up to 2 codes in 8x8 pixels with Medium's few samples, and one
-		// pixel's depth none of a code (Docs/DeveloperGuide.md, "Ambient occlusion").
+		// depth (Medium): the average leaves the corners of rooms up to 2 codes lighter in 8x8 pixels with Medium's few samples, one
+		// pixel's depth hardly any (Docs/DeveloperGuide.md, "Ambient occlusion").
 		bool AveragedLevels = true;
 
 		// Whether a view of this many rows reads the levels.

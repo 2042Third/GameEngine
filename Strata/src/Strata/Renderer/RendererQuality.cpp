@@ -279,8 +279,23 @@ namespace Strata
 			AmbientOcclusionSamples Samples;
 		};
 		constexpr AmbientOcclusionName c_AmbientOcclusionNames[] = { { AmbientOcclusionLevel::Low, "Low", { 1, 4 } },
-			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6, true, 1440, 1.0f / 48.0f, false } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
+			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6, true, 2160, 1.0f / 48.0f, false } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
 			{ AmbientOcclusionLevel::Ultra, "Ultra", { 4, 12, true } } };
+
+		// Whether a view of so many rows has samples far enough from their pixel to read a coarser level: the farthest lies at the
+		// largest radius, and at most the 1.3 pixels that GTAO.comp keeps from the pixel itself beyond it.
+		constexpr bool ReachesAODepthLevels(const AmbientOcclusionSamples& samples, uint32_t rows)
+		{
+			return (RenderData::c_AOMaxRadiusFraction * static_cast<float>(rows) + 1.3f) * samples.DepthTexelFraction >= 2.0f;
+		}
+		// AmbientOcclusionSamples::DepthLevelRows: levels are never made that no sample reads, and High and Ultra leave none out.
+		static_assert(std::ranges::all_of(c_AmbientOcclusionNames, [](const AmbientOcclusionName& entry)
+		{
+			return !entry.Samples.DepthLevels || ReachesAODepthLevels(entry.Samples, entry.Samples.DepthLevelRows);
+		}));
+		static_assert(!ReachesAODepthLevels(c_AmbientOcclusionNames[2].Samples, c_AmbientOcclusionNames[2].Samples.DepthLevelRows - 1)
+			&& !ReachesAODepthLevels(c_AmbientOcclusionNames[3].Samples, c_AmbientOcclusionNames[3].Samples.DepthLevelRows - 1));
+
 		struct ReflectionsName
 		{
 			ReflectionsQuality Quality;

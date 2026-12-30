@@ -1188,7 +1188,7 @@ namespace Strata
 		nvrhi::ITexture* GetNormalTexture() const { return m_NormalTexture; }
 		nvrhi::ITexture* GetEntityIDTexture() const { return m_EntityIDTexture; } // Null without one (SceneRendererSpecification::EntityIDs)
 		nvrhi::ITexture* GetAmbientOcclusionTexture() const { return m_AOTexture; } // 1 = unoccluded
-		// The depth's levels High's and Ultra's ambient occlusion reads (Effects/AODepthMips.comp: R32F, RenderData::
+		// The depth's levels ambient occlusion reads from Medium on (Effects/AODepthMips.comp: R32F, RenderData::
 		// c_AODepthLevels levels, the viewport's size rounded up to whole groups); null until a frame needs them, and again once a
 		// quality without them or a new size released them.
 		nvrhi::ITexture* GetAmbientOcclusionDepthTexture() const { return m_AODepthTexture; }
