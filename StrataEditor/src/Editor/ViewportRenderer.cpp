@@ -249,7 +249,7 @@ namespace Strata
 			{ "SpatialReflectionSkips", &CaptureRendererSwitches::SpatialReflectionSkips, "The march of spatial screen-space reflections skips depths that "
 				"cannot matter (false: reads all; same picture, slower)" },
 			{ "AmbientOcclusionDepthLevels", &CaptureRendererSwitches::AmbientOcclusionDepthLevels, "Ambient occlusion's far samples read coarser copies of the "
-				"depth at High and Ultra (false: the full depth, slower)" } };
+				"depth from Medium on (false: the full depth, slower)" } };
 
 	}
 
@@ -393,7 +393,9 @@ namespace Strata
 		// The capture renderer draws single pictures: every shadow view of every shadowed light in its first frame (no fades),
 		// at the quality of the view it captures (its atlas is released with its targets after each picture).
 		specification.SpreadLightingUpdates = fades;
-		specification.WaitForPipelines = !fades; // A view somebody works in does not freeze when global illumination is switched on
+		// A view somebody works in goes on as it is while what it comes to need compiles: global illumination switched on, the first
+		// coated material, a lighting view.
+		specification.WaitForPipelines = !fades;
 		// Single pictures: global illumination voxelizes everything in its first frame (no budget spreads it).
 		if (!fades)
 		{

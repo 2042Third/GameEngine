@@ -79,8 +79,15 @@ namespace Strata
 			features.SpatialReflections = RendererQuality::IsSpatialReflections(RendererQuality::GetReflectionsWithoutRays(quality));
 			features.CheckerboardReflections = quality == ReflectionsQuality::Checkerboard;
 		}
+		features.ToolForms = NeedsToolForms(options);
 		features.GlobalIllumination = postProcess.GlobalIllumination && m_Specification.Quality.GlobalIllumination != GlobalIlluminationLevel::Off;
 		return features;
+	}
+
+	bool SceneRenderer::ReadsMaterials(Pass pass)
+	{
+		return pass == Pass::Opaque || pass == Pass::Transparent || pass == Pass::Glass || pass == Pass::Prepass || pass == Pass::SelectionMask
+			|| pass == Pass::ShadowMasked || pass == Pass::LocalShadowMasked || pass == Pass::LocalShadowBackMasked;
 	}
 
 	SceneRenderer::PipelineKey SceneRenderer::CompletePipelineKey(PipelineKey key, const PipelineForms& forms)
@@ -98,10 +105,8 @@ namespace Strata
 		key.Clipped = forms.Clipped && !castersPass;
 		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
 		// none): the others share one pipeline.
-		key.BoxProjected = key.BoxProjected
-			&& (forward || key.PassType == Pass::Prepass || key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked
-				|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBackMasked);
-		key.Ripples = forms.Ripples && ReadsRipples(key);
+		key.BoxProjected = key.BoxProjected && ReadsMaterials(key.PassType);
+		key.MaterialForms = GetMaterialForms(key, forms);
 		return key;
 	}
 
@@ -146,7 +151,8 @@ namespace Strata
 			return;
 		PipelineForms forms;
 		forms.AreaLights = renderScene.GetLights().GetTypeCount(RenderData::c_LightRect) > 0;
-		forms.Ripples = mirror.HasRipplingMaterials();
+		forms.MaterialForms = GetSceneMaterialForms(mirror) | (features.ToolForms ? RenderData::c_MaterialFormTools : 0u);
+		forms.WholeMaterialForms = m_Specification.WholeMaterialForms;
 		// Skinned meshes are drawn with their pose or, until they have one, as they were made. Characters come after the scene did
 		// more often than not, spawned or with a world's cells: they are expected wherever the project has any.
 		const AssetManagerBase* assets = scene.GetAssetManager();

@@ -33,7 +33,7 @@ what each one costs:
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
 | Memory of one view, 1920 x 1080 (see below) | 136 MiB | 384 MiB | 1.09 GiB | 2.53 GiB |
-| Memory of one view, 3840 x 2160 | 263 MiB | 643 MiB | 2.48 GiB | 3.3 GiB |
+| Memory of one view, 3840 x 2160 | 263 MiB | 684 MiB | 2.48 GiB | 3.3 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -59,8 +59,8 @@ what each one costs:
   frame found hidden, and what was in view a frame before is drawn once more and gets its box in the next frame.
 - **Ambient occlusion samples** set how finely the ambient occlusion that darkens creases and contacts is traced, in
   scenes whose Post Process turns it on: more samples give smoother, truer occlusion for GPU time in the `GPU.AO` stage
-  (Medium's 2 x 6 is Strata 0.6.0's). High and Ultra also keep a few smaller copies of the depth, which make them
-  about a quarter cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p).
+  (Medium's 2 x 6 is Strata 0.6.0's). Medium to Ultra also keep a few smaller copies of the depth, which make them
+  cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p, where Medium needs none).
 - **Sky reflection resolution** is the size of the sky's reflection map: 512 keeps mirror-like reflections of the sky
   sharp at 4K, for 12 MiB more memory (4 MiB at 256, 16 MiB at 512; the physical atmosphere keeps two maps while the sun
   moves). It is filtered only when the sky changes.
@@ -195,7 +195,7 @@ default, an exported game looks at the player's computer each time it starts and
 ### The four settings that matter most
 
 When your game runs too slowly, or looks worse than it could, start with these four. The times are GPU time per frame of
-the First Person kit and the Showcase on an RTX 5090; expect about four to seven times as much on the cards most people
+the First Person kit and the Showcase on an RTX 5090, once the game has run for some seconds (the driver improves its shaders meanwhile); expect about four to seven times as much on the cards most people
 have.
 
 What the rows that differ between the presets take there at 3840 x 2160, in milliseconds, from the cheapest view to the dearest, standing
@@ -203,23 +203,22 @@ still, walking and turning. A whole frame also draws the scene itself, which cos
 
 | Setting (and its GPU stage) | Low | Medium | High | Ultra |
 | --- | --- | --- | --- | --- |
-| The whole frame, without global illumination | 1.5 to 2.7 | 2.1 to 3.7 | 2.6 to 6.0 | 3.0 to 6.9 |
-| Ambient occlusion samples (`GPU.AO`) | 0.3 to 0.5 | 0.3 to 1.1 | 0.4 to 1.3 | 0.7 to 2.0 |
+| The whole frame, without global illumination | 1.4 to 2.6 | 1.8 to 3.5 | 2.3 to 5.8 | 2.7 to 6.7 |
+| Ambient occlusion samples (`GPU.AO`) | 0.2 to 0.5 | 0.3 to 0.6 | 0.4 to 0.9 | 0.6 to 1.4 |
 | Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.02 to 0.2 | 0.2 to 1.2 | 0.2 to 1.5 |
-| Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.05 to 0.4 | 0.05 to 0.5 | 0.5 to 1.1 | 0.7 to 1.2 |
-| Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.7 | 0.2 to 0.8 |
+| Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.04 to 0.2 | 0.06 to 0.5 | 0.5 to 1.2 | 0.5 to 1.2 |
+| Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.8 | 0.2 to 0.8 |
 
 The graph on the statistics panel usually shows a little more: other programs and the desktop take the graphics card too, for about a
 tenth of the time.
 
 1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
-   HighTraced takes about 3 ms less than High.
+   HighTraced takes 1.3 to 1.5 ms less than High.
 2. **Reflections**, in scenes that use them: 0.2 to 1.2 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
    traced ones 0.4 to 2.5, up to 5.5 with TracedHigh and global illumination in a room, on a card with ray tracing.
-3. **Ambient occlusion samples**: up to 1.1 ms at Medium, 1.3 at High (which reads smaller copies of the depth and so costs only a little
-   more) and 2.0 at Ultra at 3840 x 2160, less on smaller displays.
-4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.1 ms at High at 3840 x 2160 while the camera moves, next to
+3. **Ambient occlusion samples**: up to 0.6 ms at Medium, 0.9 at High and 1.4 at Ultra at 3840 x 2160, less on smaller displays.
+4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.2 ms at High at 3840 x 2160 while the camera moves, next to
    nothing while it and the sun stand still, and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 
 ## Ray tracing

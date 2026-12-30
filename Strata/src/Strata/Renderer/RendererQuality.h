@@ -83,9 +83,24 @@ namespace Strata
 	{
 		uint32_t Slices = 2;
 		uint32_t StepsPerSide = 6;
-		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): High and Ultra. Low and
-		// Medium keep Strata 0.6.0's reads.
+		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): from Medium on. Low's
+		// few samples miss the texture cache too rarely to pay for the levels and their memory. In views of at least
+		// `DepthLevelRows` rows: below 523 no sample of High and Ultra lies the 64 pixels away where level 1 begins
+		// (RendererQuality.cpp checks it), and Medium's levels cost more than they save at 1440 rows, as much at 1800, and less at 2160.
 		bool DepthLevels = false;
+		uint32_t DepthLevelRows = 523;
+		// With the levels a sample's texel is at most this fraction of its distance from the pixel: at 1/32 level 1 begins 64 pixels
+		// away and level 2 at 128, so of the largest radius (259 pixels at 2160 rows) the first half of the steps keeps the full
+		// depth, and with it the creases and the thin things near a pixel. A larger fraction is a little faster, but thin things'
+		// occlusion flickers more in motion. Medium's few samples each weigh more: 1/48 (level 1 from 96 pixels).
+		float DepthTexelFraction = 1.0f / 32.0f;
+		// Whether a coarser level's texel is the average of what it covers, which keeps thin things calm in motion, or one pixel's
+		// depth (Medium): the average leaves the corners of rooms up to 2 codes lighter in 8x8 pixels with Medium's few samples, one
+		// pixel's depth hardly any (Docs/DeveloperGuide.md, "Ambient occlusion").
+		bool AveragedLevels = true;
+
+		// Whether a view of this many rows reads the levels.
+		constexpr bool ReadsDepthLevels(uint32_t rows) const { return DepthLevels && rows >= DepthLevelRows; }
 	};
 
 	// How point and spot lights' shadow edges are filtered (RendererQualitySettings::LocalShadowSoftness): Fixed, Strata 0.6.0's

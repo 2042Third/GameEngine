@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-// Ambient occlusion (PostProcessComponent::AmbientOcclusion): at High and Ultra first the depth with two coarser levels, which
+// Ambient occlusion (PostProcessComponent::AmbientOcclusion): from Medium on first the depth with two coarser levels, which
 // the samples far from their pixel read (Effects/AODepthMips.comp); GTAO from the depth prepass's depth and normals into a raw
 // texture (Effects/GTAO.comp: the quality's slices and steps, turned by a fixed 4x4 pattern), then the denoiser that needs no
 // history into the texture the forward pass reads (Effects/AODenoise.comp: the pattern resolved, then blurred within edges;
@@ -209,14 +209,15 @@ namespace Strata
 		parameters.MaxRadiusPixels = std::max(RenderData::c_AOMaxRadiusFraction * height, parameters.MinRadiusPixels);
 		// The relaxation per step that keeps the relaxation per meter of 0.1 per step at 6 steps.
 		parameters.ThinOccluderDecay = 1.0f - std::pow(0.9f, 6.0f / static_cast<float>(samples.StepsPerSide));
-		parameters.DepthTexelFraction = RenderData::c_AODepthTexelFraction;
+		parameters.DepthTexelFraction = samples.DepthTexelFraction;
 		parameters.LastDepthLevel = RenderData::c_AODepthLevels - 1;
+		parameters.AveragedLevels = samples.AveragedLevels ? 1.0f : 0.0f;
 		constexpr float c_ClippedVisibility = 4.0f; // More than any slice finds
 		parameters.MostVisibility = m_ClipPlane ? c_ClippedVisibility : 1.0f;
 		m_Stats.AmbientOcclusionSamples = samples.Slices * samples.StepsPerSide * 2;
 
 		nvrhi::ComputeState state;
-		const bool levelsWanted = samples.DepthLevels && m_Specification.AmbientOcclusionDepthLevels && RenderData::ReachesAODepthLevels(m_ViewportSize.y);
+		const bool levelsWanted = m_Specification.AmbientOcclusionDepthLevels && samples.ReadsDepthLevels(m_ViewportSize.y);
 		const bool depthLevels = levelsWanted && EnsureAmbientOcclusionDepth();
 		if (depthLevels)
 		{
