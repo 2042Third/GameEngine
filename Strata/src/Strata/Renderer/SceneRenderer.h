@@ -923,8 +923,9 @@ namespace Strata
 		// Whether the frame traced screen-space reflections (PostProcessComponent::ScreenSpaceReflections, scaled by
 		// RendererQualitySettings::Reflections): Checkerboard only with temporal anti-aliasing, from the second frame of its
 		// history on (they read the previous frame's resolved image); Spatial and SpatialHigh with or without it, from the
-		// second frame on (they read the previous frame's color copy). ScreenSpaceReflectionsPending: a Spatial frame that
-		// asked for them had no previous copy to read (the first frame, a camera cut, a reset); it made one for the next.
+		// second frame on (they read that image too, or without it the previous frame's color copy). ScreenSpaceReflectionsPending:
+		// a Spatial frame that asked for them had no previous picture to read (the first frame, a camera cut, a reset); it kept
+		// one for the next.
 		bool ScreenSpaceReflections = false;
 		bool ScreenSpaceReflectionsPending = false;
 		// Whether the frame's reflections were traced through the scene (Traced, TracedHigh); ScreenSpaceReflections is false then. While
@@ -2055,12 +2056,13 @@ namespace Strata
 		// the scene-color copy (EnsureSceneColorResources), and the pipelines and the resolve's binding set; false (reported) when they
 		// cannot be created.
 		bool EnsureSpatialReflectionResources();
-		// What the frame keeps its picture in for the next (KeepReflectionColor), beside the resources above: made for the way it is drawn, so
-		// that frames with TAA make no color copy.
+		// What the frame keeps its picture in for the next (KeepReflectionColor), beside the resources above, made for the way it is drawn: frames
+		// with TAA hold the depth with its narrow gaps closed, the others a color copy, and what is no longer read is released.
 		bool EnsureReflectionColorSource();
-		// The depths every screen-space trace marches against, and their pass.
-		bool EnsureReflectionDepths();
-		void MakeReflectionDepths(nvrhi::ICommandList* commandList);
+		// The depths every screen-space trace marches against, and their pass. `closed`: with the narrow gaps closed, for traces that read a
+		// picture TAA resolved; without its offset nothing narrow comes and goes in a still view.
+		bool EnsureReflectionDepths(bool closed);
+		void MakeReflectionDepths(nvrhi::ICommandList* commandList, bool closed);
 		// Traces every pixel against the depth with the previous frame's color copy (Effects/ScreenSpaceReflectionsSpatial.comp)
 		// and resolves the result into the target the forward pass reads (Effects/ReflectionResolve.comp), in GPU.Reflections.
 		void TraceSpatialReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
@@ -2087,7 +2089,9 @@ namespace Strata
 		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
 		// The traces' binding sets.
 		bool CreateScreenReflectionSets();
-		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color);
+		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* depth);
+		// What only traces of that source need (c_ReflectionColorCopy, c_ReflectionHistory).
+		void ReleaseReflectionSource(uint32_t source, std::vector<nvrhi::ResourceHandle>& released);
 		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
 		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
 		bool PreparePlanarSurfaces(bool atOnce);
@@ -3972,7 +3976,7 @@ namespace Strata
 		bool m_ReflectionCopyFrame = false;
 		nvrhi::TextureHandle m_TracedReflectionTexture;
 		nvrhi::TextureHandle m_ReflectionColorTexture;
-		nvrhi::TextureHandle m_ReflectionDepthTexture;   // The depth with its narrow gaps closed: what rays meet, in every screen-space mode
+		nvrhi::TextureHandle m_ReflectionDepthTexture;   // The depth with its narrow gaps closed: what rays meet in frames with TAA
 		nvrhi::TextureHandle m_ReflectionNearestTexture; // From which depth on a ray is in front of 8x8 pixels of it: what the march asks first
 		nvrhi::BindingSetHandle m_ReflectionColorCopySet;
 		nvrhi::BindingLayoutHandle m_SpatialReflectionLayout;
@@ -3985,6 +3989,9 @@ namespace Strata
 		std::array<nvrhi::BindingSetHandle, 3> m_SpatialReflectionSets;
 		std::array<nvrhi::BindingSetHandle, 2> m_ReflectionLevelSets;
 		uint32_t m_ReflectionSource = c_ReflectionColorCopy;
+		nvrhi::BindingLayoutHandle m_ReflectionNearestLayout;
+		nvrhi::ComputePipelineHandle m_ReflectionNearestPipeline;
+		nvrhi::BindingSetHandle m_ReflectionNearestSet;
 		nvrhi::BindingLayoutHandle m_ReflectionDepthLayout;
 		nvrhi::ComputePipelineHandle m_ReflectionDepthPipeline;
 		nvrhi::BindingSetHandle m_ReflectionDepthSet;

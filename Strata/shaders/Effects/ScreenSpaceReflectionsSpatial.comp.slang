@@ -84,29 +84,38 @@ bool IsCellClosed(int2 pixel)
 	return u_ClearDepth.Load(int3(pixel / c_NearestDepthCell, 0)).r < 0.0;
 }
 
-// The depth that rays meet at a pixel.
-float GetMetDepth(int2 pixel)
+MarchPoint MakeMarchPoint(float along, float rayDepth, float metDepth)
 {
-	if (IsCellClosed(pixel))
-		return u_ClosedDepth.Load(int3(pixel, 0)).r;
-	return u_Depth.Load(int3(pixel, 0)).r;
+	MarchPoint result;
+	result.Along = along;
+	result.RayDistance = GetViewDistance(rayDepth);
+	result.SceneDistance = metDepth > 0.0 ? GetViewDistance(metDepth) : c_SkyDistance;
+	return result;
 }
 
-float SceneDistanceAt(float3 point, int2 size)
+// The point `along` the ray, whose pixel's cell is known to hold something narrow or not.
+MarchPoint MarchPointAt(ScreenRay ray, float along, int2 size, bool closed)
 {
+	float3 point = ray.Start + ray.Delta * along;
 	int2 pixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
-	float depth = GetMetDepth(pixel);
-	return depth > 0.0 ? GetViewDistance(depth) : c_SkyDistance;
+	float met;
+	if (closed)
+		met = u_ClosedDepth.Load(int3(pixel, 0)).r;
+	else
+		met = u_Depth.Load(int3(pixel, 0)).r;
+	return MakeMarchPoint(along, point.z, met);
 }
 
+// The same where it is not known. Both are fetched at once: few cells hold something narrow, and to wait for the cell first took a tenth of the
+// trace's time.
 MarchPoint MarchPointAt(ScreenRay ray, float along, int2 size)
 {
 	float3 point = ray.Start + ray.Delta * along;
-	MarchPoint result;
-	result.Along = along;
-	result.RayDistance = GetViewDistance(point.z);
-	result.SceneDistance = SceneDistanceAt(point, size);
-	return result;
+	int2 pixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
+	float met = u_Depth.Load(int3(pixel, 0)).r;
+	if (IsCellClosed(pixel))
+		met = u_ClosedDepth.Load(int3(pixel, 0)).r;
+	return MakeMarchPoint(along, point.z, met);
 }
 
 // The view-space position of the ray's point `along` it.
@@ -328,6 +337,7 @@ float4 TraceReflection(int2 pixel, int2 size)
 	// depth. Those depths, scattered over the screen, were most of the march's cost, so they are fetched only where the nearest depth of the
 	// cell around the point, or around the one before, leaves room for a crossing. The steps are the same ones either way.
 	float previousClear = -1.0; // The start's own surface is none
+	bool previousClosed = false;
 	bool previousFetched = true;
 	uint candidates = 0u;
 	float hitAlong = -1.0;
@@ -340,17 +350,20 @@ float4 TraceReflection(int2 pixel, int2 size)
 			break; // A short ray's last step is already past that point
 		float3 point = ray.Start + ray.Delta * along;
 		int2 stepPixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
-		float currentClear = abs(u_ClearDepth.Load(int3(stepPixel / c_NearestDepthCell, 0)).r);
+		float cell = u_ClearDepth.Load(int3(stepPixel / c_NearestDepthCell, 0)).r;
+		float currentClear = abs(cell);
+		bool currentClosed = cell < 0.0;
 		if (u_Reflections.FetchAll == 0u && point.z >= max(previousClear, currentClear))
 		{
 			previous.Along = along;
 			previousClear = currentClear;
+			previousClosed = currentClosed;
 			previousFetched = false;
 			continue;
 		}
 		if (!previousFetched)
-			previous = MarchPointAt(ray, previous.Along, size);
-		MarchPoint current = MarchPointAt(ray, along, size);
+			previous = MarchPointAt(ray, previous.Along, size, previousClosed);
+		MarchPoint current = MarchPointAt(ray, along, size, currentClosed);
 		bool candidate = false;
 		// The ray's start is on what its pixel shows, so it is behind nothing; right at the foot of a wall it may seem to be by a hair, the wall's depth
 		// a row higher being less.

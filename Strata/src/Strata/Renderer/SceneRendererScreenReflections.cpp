@@ -83,17 +83,17 @@ namespace Strata
 			nvrhi::BindingLayoutItem::VolatileConstantBuffer(0),
 			nvrhi::BindingLayoutItem::Texture_SRV(22),
 			nvrhi::BindingLayoutItem::Sampler(10),
-			nvrhi::BindingLayoutItem::Texture_UAV(0),
-			nvrhi::BindingLayoutItem::Texture_UAV(1)
+			nvrhi::BindingLayoutItem::Texture_UAV(0)
 		};
+		m_ReflectionNearestLayout = Renderer::GetPipelines().GetBindingLayout(layout);
+		AddComputePipeline(pipelines, "Effects/ReflectionNearestDepth.comp", m_ReflectionNearestLayout, m_ReflectionNearestPipeline);
+		layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_UAV(1));
 		m_ReflectionDepthLayout = Renderer::GetPipelines().GetBindingLayout(layout);
 		AddComputePipeline(pipelines, "Effects/ReflectionDepth.comp", m_ReflectionDepthLayout, m_ReflectionDepthPipeline);
 	}
 
-	bool SceneRenderer::EnsureReflectionDepths()
+	bool SceneRenderer::EnsureReflectionDepths(bool closed)
 	{
-		if (m_ReflectionDepthSet)
-			return true;
 		const auto makeDepth = [&](const char* name, glm::uvec2 size)
 		{
 			nvrhi::TextureDesc desc;
@@ -106,34 +106,51 @@ namespace Strata
 			desc.keepInitialState = true;
 			return m_Device->createTexture(desc);
 		};
-		nvrhi::TextureHandle depth = makeDepth(".ReflectionDepth", m_ViewportSize);
-		nvrhi::TextureHandle nearest = makeDepth(".ReflectionNearestDepth", RenderData::GetReflectionNearestDepthSize(m_ViewportSize));
-		if (!depth || !nearest)
-			return false;
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
 			nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
 			nvrhi::BindingSetItem::Texture_SRV(22, m_DepthTexture),
-			nvrhi::BindingSetItem::Sampler(10, m_PointClampSampler),
-			nvrhi::BindingSetItem::Texture_UAV(0, depth),
-			nvrhi::BindingSetItem::Texture_UAV(1, nearest)
+			nvrhi::BindingSetItem::Sampler(10, m_PointClampSampler)
 		};
-		m_ReflectionDepthSet = m_Device->createBindingSet(desc, m_ReflectionDepthLayout);
-		if (!m_ReflectionDepthSet)
-			return false;
-		m_ReflectionDepthTexture = std::move(depth);
-		m_ReflectionNearestTexture = std::move(nearest);
+		if (!m_ReflectionNearestSet)
+		{
+			nvrhi::TextureHandle nearest = makeDepth(".ReflectionNearestDepth", RenderData::GetReflectionNearestDepthSize(m_ViewportSize));
+			if (!nearest)
+				return false;
+			nvrhi::BindingSetDesc nearestDesc = desc;
+			nearestDesc.bindings.push_back(nvrhi::BindingSetItem::Texture_UAV(0, nearest));
+			m_ReflectionNearestSet = m_Device->createBindingSet(nearestDesc, m_ReflectionNearestLayout);
+			if (!m_ReflectionNearestSet)
+				return false;
+			m_ReflectionNearestTexture = std::move(nearest);
+		}
+		if (closed && !m_ReflectionDepthSet)
+		{
+			nvrhi::TextureHandle depth = makeDepth(".ReflectionDepth", m_ViewportSize);
+			if (!depth)
+				return false;
+			desc.bindings.push_back(nvrhi::BindingSetItem::Texture_UAV(0, depth));
+			desc.bindings.push_back(nvrhi::BindingSetItem::Texture_UAV(1, m_ReflectionNearestTexture));
+			m_ReflectionDepthSet = m_Device->createBindingSet(desc, m_ReflectionDepthLayout);
+			if (!m_ReflectionDepthSet)
+				return false;
+			m_ReflectionDepthTexture = std::move(depth);
+		}
 		return true;
 	}
 
-	void SceneRenderer::MakeReflectionDepths(nvrhi::ICommandList* commandList)
+	void SceneRenderer::MakeReflectionDepths(nvrhi::ICommandList* commandList, bool closed)
 	{
+		constexpr uint32_t c_CellsOfGroup = 8;
 		nvrhi::ComputeState state;
-		state.pipeline = m_ReflectionDepthPipeline;
-		state.bindings = { m_ReflectionDepthSet };
+		state.pipeline = closed ? m_ReflectionDepthPipeline : m_ReflectionNearestPipeline;
+		state.bindings = { closed ? m_ReflectionDepthSet : m_ReflectionNearestSet };
 		commandList->setComputeState(state);
-		const nvrhi::TextureDesc& cells = m_ReflectionNearestTexture->getDesc(); // A group each
-		commandList->dispatch(cells.width, cells.height, 1);
+		const nvrhi::TextureDesc& cells = m_ReflectionNearestTexture->getDesc();
+		if (closed)
+			commandList->dispatch(cells.width, cells.height, 1); // A group each
+		else
+			commandList->dispatch((cells.width + c_CellsOfGroup - 1) / c_CellsOfGroup, (cells.height + c_CellsOfGroup - 1) / c_CellsOfGroup, 1);
 	}
 
 	void SceneRenderer::AddScreenReflectionPipelines(PipelineRequests& pipelines)
@@ -190,7 +207,7 @@ namespace Strata
 		m_ScreenReflectionTexture = m_Device->createTexture(reflectionDesc);
 		reflectionDesc.debugName = m_Specification.DebugName + ".TracedReflections";
 		m_TracedReflectionTexture = m_Device->createTexture(reflectionDesc);
-		if (!EnsureSurfaceTarget(true) || !EnsurePlanarSurfaceBuffer() || !EnsureReflectionDepths() || !m_ScreenReflectionTexture || !m_TracedReflectionTexture || !CreateScreenReflectionSets())
+		if (!EnsureSurfaceTarget(true) || !EnsurePlanarSurfaceBuffer() || !EnsureReflectionDepths(true) || !m_ScreenReflectionTexture || !m_TracedReflectionTexture || !CreateScreenReflectionSets())
 		{
 			// No command list used what was made yet: the next frame that wants them tries again.
 			m_ScreenReflectionTexture = nullptr;
@@ -303,7 +320,7 @@ namespace Strata
 		ST_PROFILE_FUNCTION();
 		// The trace reads the history's newest image, the previous frame's, at its own pre-exposure.
 		RenderData::ScreenReflectionParameters parameters = GetScreenReflectionParameters(settings, m_PreExposure / m_HistoryPreExposure);
-		MakeReflectionDepths(commandList);
+		MakeReflectionDepths(commandList, true);
 		nvrhi::ComputeState state;
 		state.pipeline = m_AreaLightsFrame ? m_ScreenReflectionLightSurfacePipeline : m_ScreenReflectionPipeline;
 		state.bindings = { m_ScreenReflectionSets[m_HistoryIndex] };
@@ -380,7 +397,7 @@ namespace Strata
 		nvrhi::TextureHandle traced = makeTarget(".TracedReflections");
 		nvrhi::TextureHandle resolved = makeTarget(".ScreenReflections");
 		nvrhi::BindingSetHandle resolveSet;
-		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && EnsureReflectionDepths() && traced && resolved)
+		if (EnsureSurfaceTarget(true) && EnsurePlanarSurfaceBuffer() && EnsureReflectionDepths(false) && traced && resolved)
 			resolveSet = CreateReflectionResolveSet(traced, resolved);
 		if (!resolveSet)
 		{
@@ -399,9 +416,18 @@ namespace Strata
 
 	bool SceneRenderer::EnsureReflectionColorSource()
 	{
+		// What the frames before this one read, once the last of them kept its picture as this one does.
+		const bool historyRead = m_ReflectionSource != c_ReflectionColorCopy;
+		if (historyRead == m_TemporalFrame && (historyRead ? m_ReflectionColorTexture : m_ReflectionDepthTexture))
+		{
+			std::vector<nvrhi::ResourceHandle> released;
+			ReleaseReflectionSource(historyRead ? c_ReflectionColorCopy : c_ReflectionHistory, released);
+			Renderer::ReleaseDeferred(std::move(released));
+		}
 		bool made = true;
 		if (m_TemporalFrame)
 		{
+			made = EnsureReflectionDepths(true);
 			for (uint32_t index = 0; index < 2 && made; index++)
 			{
 				nvrhi::BindingSetHandle& levels = m_ReflectionLevelSets[index];
@@ -414,7 +440,7 @@ namespace Strata
 				}
 				nvrhi::BindingSetHandle& trace = m_SpatialReflectionSets[c_ReflectionHistory + index];
 				if (!trace)
-					trace = CreateSpatialReflectionSet(m_HistoryTextures[index]);
+					trace = CreateSpatialReflectionSet(m_HistoryTextures[index], m_ReflectionDepthTexture);
 				made = levels && trace;
 			}
 		}
@@ -437,7 +463,7 @@ namespace Strata
 				copySet = m_Device->createBindingSet(nvrhi::BindingSetDesc()
 					.addItem(nvrhi::BindingSetItem::Texture_SRV(0, m_HDRTexture))
 					.addItem(nvrhi::BindingSetItem::Texture_UAV(0, color)), m_SceneColorLayout);
-				traceSet = CreateSpatialReflectionSet(color);
+				traceSet = CreateSpatialReflectionSet(color, m_DepthTexture); // None of whose gaps are closed
 			}
 			made = copySet && traceSet;
 			if (made)
@@ -473,7 +499,7 @@ namespace Strata
 		m_ReflectionColorPreExposure = m_PreExposure;
 	}
 
-	nvrhi::BindingSetHandle SceneRenderer::CreateSpatialReflectionSet(nvrhi::ITexture* color)
+	nvrhi::BindingSetHandle SceneRenderer::CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* depth)
 	{
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
@@ -486,7 +512,7 @@ namespace Strata
 			nvrhi::BindingSetItem::Texture_SRV(27, m_SceneColorTexture),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(28, m_PlanarSurfaceBuffer),
 			nvrhi::BindingSetItem::Texture_SRV(29, m_ReflectionNearestTexture),
-			nvrhi::BindingSetItem::Texture_SRV(30, m_ReflectionDepthTexture),
+			nvrhi::BindingSetItem::Texture_SRV(30, depth),
 			nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
 			nvrhi::BindingSetItem::Texture_UAV(0, m_TracedReflectionTexture),
 			nvrhi::BindingSetItem::PushConstants(1, sizeof(RenderData::ScreenReflectionParameters))
@@ -500,7 +526,7 @@ namespace Strata
 		constexpr uint32_t c_GroupSize = 8;
 		// The picture is the previous frame's, at its own pre-exposure.
 		RenderData::ScreenReflectionParameters parameters = GetScreenReflectionParameters(settings, m_PreExposure / m_ReflectionColorPreExposure);
-		MakeReflectionDepths(commandList);
+		MakeReflectionDepths(commandList, m_ReflectionSource != c_ReflectionColorCopy);
 		nvrhi::ComputeState state;
 		state.pipeline = m_AreaLightsFrame ? m_SpatialReflectionLightSurfacePipeline : m_SpatialReflectionPipeline;
 		state.bindings = { m_SpatialReflectionSets[m_ReflectionSource] };
@@ -963,6 +989,30 @@ namespace Strata
 		return true;
 	}
 
+	void SceneRenderer::ReleaseReflectionSource(uint32_t source, std::vector<nvrhi::ResourceHandle>& released)
+	{
+		const auto release = [&released](auto& handle)
+		{
+			if (handle)
+				released.emplace_back(handle.Get());
+			handle = nullptr;
+		};
+		if (source == c_ReflectionColorCopy)
+		{
+			release(m_SpatialReflectionSets[c_ReflectionColorCopy]);
+			release(m_ReflectionColorCopySet);
+			release(m_ReflectionColorTexture);
+			return;
+		}
+		for (uint32_t index = 0; index < 2; index++)
+		{
+			release(m_SpatialReflectionSets[c_ReflectionHistory + index]);
+			release(m_ReflectionLevelSets[index]);
+		}
+		release(m_ReflectionDepthSet);
+		release(m_ReflectionDepthTexture);
+	}
+
 	void SceneRenderer::ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released)
 	{
 		auto release = [&released](auto& handle)
@@ -985,15 +1035,10 @@ namespace Strata
 		for (nvrhi::BindingSetHandle& set : m_ScreenReflectionSets)
 			release(set);
 		release(m_TracedReflectionTexture);
-		release(m_ReflectionColorTexture);
-		release(m_ReflectionDepthTexture);
-		release(m_ReflectionColorCopySet);
+		ReleaseReflectionSource(c_ReflectionColorCopy, released);
+		ReleaseReflectionSource(c_ReflectionHistory, released);
+		release(m_ReflectionNearestSet);
 		release(m_ReflectionNearestTexture);
-		release(m_ReflectionDepthSet);
-		for (nvrhi::BindingSetHandle& set : m_SpatialReflectionSets)
-			release(set);
-		for (nvrhi::BindingSetHandle& set : m_ReflectionLevelSets)
-			release(set);
 		release(m_ReflectionResolveSet);
 		m_SpatialReflectionResources = false;
 		m_ReflectionColorRender = 0;

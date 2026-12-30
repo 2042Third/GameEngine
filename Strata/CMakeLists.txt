@@ -127,6 +127,7 @@ strata_add_shaders(Strata_Renderer
 		Effects/AODepthMips.comp
 		Effects/GTAO.comp
 		Effects/AODenoise.comp
+		Effects/ReflectionNearestDepth.comp
 		Effects/ReflectionDepth.comp
 		Effects/ScreenSpaceReflectionsSpatial.comp
 		Effects/ReflectionResolve.comp

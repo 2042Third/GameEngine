@@ -127,11 +127,11 @@ namespace Strata
 
 		uint64_t ReflectionsBytes(const RendererQualitySettings& settings, glm::uvec2 output)
 		{
-			// For a scene whose Post Process asks for screen-space reflections (SceneRendererScreenReflections.cpp), drawn with TAA: the
-			// RGBA16F surface target, the depth the march looks at and the nearest depths it asks first (R32F, for every 8x8 pixels), and the
+			// For a scene whose Post Process asks for screen-space reflections (SceneRendererScreenReflections.cpp): the RGBA16F surface
+			// target, the depth the march looks at and the nearest depths it asks first (R32F, for every 8x8 pixels), and the
 			// traced and resolved reflections (RGBA16F), at half resolution with Checkerboard, viewport-sized with the spatial modes. These also
 			// read the blurred levels of the half-resolution color copy, which glass reads too (SceneRendererGlass.cpp; R11G11B10F where the
-			// device stores it). Without TAA they keep a full-resolution color copy (R11G11B10F) beside it, not counted.
+			// device stores it). Without TAA they have a full-resolution color copy (R11G11B10F) in place of the depth, as large.
 			const uint64_t pixels = static_cast<uint64_t>(output.x) * output.y;
 			const glm::uvec2 cells = RenderData::GetReflectionNearestDepthSize(output);
 			const uint64_t depths = (pixels + static_cast<uint64_t>(cells.x) * cells.y) * 4;
@@ -1012,7 +1012,7 @@ namespace Strata
 				reflectionModes.emplace_back(entry.Name);
 			section.Fields.push_back(EnumField("Reflections", "Reflections", "How the reflections of scenes whose Post Process has Screen Space "
 				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
-				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
+				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 105 MiB more GPU memory per view "
 				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
 				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all, for about 100 MiB more than Spatial at 3840x2160 and the "
 				"scene's ray tracing structures. Rough floors in rooms can come out darker with them. They need a graphics card that traces rays "

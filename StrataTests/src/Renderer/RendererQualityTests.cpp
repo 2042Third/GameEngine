@@ -487,7 +487,7 @@ TEST_SUITE("Renderer.Quality")
 
 	TEST_CASE("The reflections' modes: their names, marches, whether they are spatial or traced, and what stands in for rays")
 	{
-		// Checkerboard is Strata 0.6.0's trace (24 + 6 steps); the spatial modes march farther per ray on the depth pyramid.
+		// Checkerboard marches as the spatial modes do, a ray for four pixels in Strata 0.6.0's 24 + 6 steps.
 		const ReflectionsQuality modes[] = { ReflectionsQuality::Off, ReflectionsQuality::Checkerboard, ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh,
 			ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh };
 		const char* const names[] = { "Off", "Checkerboard", "Spatial", "SpatialHigh", "Traced", "TracedHigh" };

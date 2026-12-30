@@ -697,7 +697,8 @@ namespace Strata
 			return texels * 4;
 		}
 
-		// Pixels a side of a texel of the nearest depths the screen-space march asks before a pixel's own (Effects/ReflectionDepth.comp;
+		// Pixels a side of a texel of the nearest depths the screen-space march asks before a pixel's own (Effects/ReflectionDepth.comp with TAA,
+		// Effects/ReflectionNearestDepth.comp without;
 		// c_NearestDepthCell in Include/ScreenReflectionDepth.slang).
 		constexpr uint32_t c_ReflectionNearestDepthCell = 8;
 		// The size of their texture: every pixel of the viewport has a cell, and its edges may cut the last ones.

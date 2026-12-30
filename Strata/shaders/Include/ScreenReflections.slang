@@ -113,7 +113,8 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 	float3 middle = middlePoint.xyz / middlePoint.w;
 	float3 incident = orthographic ? float3(0.0, 0.0, -1.0) : normalize(middle);
 	float facing = dot(geometricNormal, incident);
-	if (facing < -1.0e-3 && ContinuesToMiddle(pixel, position, geometricNormal, orthographic))
+	bool offset = any(u_Frame.JitterParams.xy != float2(0.0));
+	if (offset && facing < -1.0e-3 && ContinuesToMiddle(pixel, position, geometricNormal, orthographic))
 		position = middle + incident * (dot(geometricNormal, position - middle) / facing);
 	else
 		incident = orthographic ? incident : normalize(position);
