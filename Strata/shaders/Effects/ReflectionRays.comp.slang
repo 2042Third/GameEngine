@@ -77,12 +77,42 @@ bool GoesOnAt(float2 place, float3 position, float3 normal)
 	return abs(dot(between, normal)) <= 0.02 * length(between);
 }
 
+// Whether something stands before a plane at a place.
+bool IsHiddenAt(float2 place, float3 position, float3 normal)
+{
+	int2 other = int2(round(place));
+	if (any(other < 0) || any(other >= int2(u_Frame.ViewportSize.xy)))
+		return false;
+	float depth = u_Depth.Load(int3(other, 0)).r;
+	if (depth <= 0.0)
+		return false;
+	float3 between = GetViewPosition(other, depth) - position;
+	return dot(between, normal) > 0.002 * length(between); // Little at the foot of what stands there
+}
+
+// Whether a plane goes on at a place and well past it. A post before a street is as narrow as a look: the strips of ground on whose way one
+// fell were taken for narrow boards, others in every frame. What lies behind has to be wide, though, or a crate's boards between the ribs
+// before them would be one wide face.
+bool GoesOnPast(float2 place, float2 step, float3 position, float3 normal)
+{
+	if (GoesOnAt(place, position, normal))
+		return true;
+	if (!IsHiddenAt(place, position, normal))
+		return false;
+	for (uint behind = 0u; behind < 3u; behind++)
+	{
+		if (!GoesOnAt(place + step * float(c_WidthStride / 2u * ((2u << behind) - 1u)), position, normal)) // Half a stride on, then three and seven
+			return false;
+	}
+	return true;
+}
+
 // How far a plane goes on from a place on it, in steps of the most that is asked for (0 to c_WidthSteps).
 uint GetReach(float2 place, float2 most, float3 position, float3 normal)
 {
 	float2 step = most / float(c_WidthSteps);
 	uint reach = 0u;
-	while (reach < c_WidthSteps && GoesOnAt(place + step * float(reach + c_WidthStride), position, normal))
+	while (reach < c_WidthSteps && GoesOnPast(place + step * float(reach + c_WidthStride), step, position, normal))
 		reach += c_WidthStride;
 	for (uint finer = c_WidthStride >> 1; finer > 0u && reach < c_WidthSteps; finer >>= 1)
 		reach += GoesOnAt(place + step * float(reach + finer), position, normal) ? finer : 0u;

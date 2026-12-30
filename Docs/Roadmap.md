@@ -1318,8 +1318,6 @@ pages named):
   - Calm is bought with light on narrow faces: up to 50 pixels wide (at 1080 rows) they send rays as curved surfaces do, and what mirrors
     a window there is a fifth to a third dimmer than the path tracer's. In motion patches of crates' boards still jump three times as far as
     without rays, by up to 5 codes, and patches of a polished plate just wider (to 64 pixels) change by up to 16 codes standing still.
-  - The far ends of lamps' streaks on wet ground change by a few codes with every offset of temporal anti-aliasing, where a texel of the
-    mirror's picture spans many meters.
   - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.22 ms with the structures and its air (limit 1.8) and 0.86 at
     1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.61 (limit 2.2);
     `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.29 (limit 2). The

@@ -590,6 +590,10 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 				REQUIRE(traced[ground].Pixels > 100'000);
 				CHECK(traced[ground].P99BlockJump <= 1.25 * spatial[ground].P99BlockJump + 0.25);
 				CHECK(traced[ground].MeanSecondDifference <= 1.25 * spatial[ground].MeanSecondDifference + 0.02);
+				// Standing still, no patch changes with temporal anti-aliasing's offset: at the far posts' feet the ends of the lamps' streaks did,
+				// by 15 codes, where what was near was looked up in the picture, now the post and now the lamp.
+				if (step == glm::vec3(0.0f))
+					CHECK(traced[ground].LargestBlock <= 2.0);
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);

@@ -52,6 +52,12 @@ static const float c_LobeReach = 3.4;    // Tangents of the lobe's alpha up to w
 static const float c_BlockWidth = 18.0; // From how many pixels' width of the lobe on ReflectionSpread.comp's neighbors lie four pixels apart
 static const float c_PlaceOverlap = 2.5; // How many texels' areas a place stands for, of those that sixteen pixels take together
 static const float c_LeastPictureShare = 0.5; // Of the texels around a pixel that must show its surface, or finer ones are asked
+static const float c_NarrowLobe = 12.0; // Pixels that the lobe of something far is wide: up to here its looks ask how near things are, from twice it on none
+// How many times nearer than the viewer the thing is that a wide lobe's places are laid for, from the first alpha down and from the second on
+// (roughness 0.22 and 0.3), evenly in between. Dense right around the pixel they show best what stands on the ground; but the more of them
+// lie there the fewer lie far out, where a rougher ground's streaks get cloudy and a thin tube's falls into two.
+static const float2 c_WideLobeAlphas = float2(0.05, 0.09);
+static const float2 c_WideLobeDensities = float2(8.0, 0.5);
 static const float c_NormalRounding = 0.002; // Stored normals are half floats: smaller turns are no curvature
 
 float3 GetViewPosition(int2 pixel, float depth)
@@ -294,10 +300,14 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 	plane.Normal = geometricNormal;
 	plane.Offset = dot(geometricNormal, position);
 	// How far away what the lobe meets is, the near and the bright first: over as many pixels as the lobe of something far is wide, then of
-	// what is there.
+	// what is there. Only a narrow lobe needs to know. For a wide one the answer jumped, at the foot of a far post between the post's
+	// centimeters and the lamp's meters, with every offset of temporal anti-aliasing, and the density of the places, their levels and the
+	// spread's steps with it: the end of the lamp's streak flickered. It takes everything to be as far away as the viewer.
+	float usual = orthographic ? pixelSize * u_Frame.ViewportSize.y : viewDistance;
+	float wide = rough ? saturate(alpha / (pixelSize * (orthographic ? usual : 1.0)) / c_NarrowLobe - 1.0) : 0.0;
 	float nearness = 1.0e-3;
 	float nearest = 1.0e-3;
-	for (uint round = 0u; round < 2u; round++)
+	for (uint round = 0u; round < 2u && wide < 1.0; round++)
 	{
 		float across = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
 		uint level = uint(clamp(log2(max(across, 2.0)) + (float(pattern) + 0.5) / 16.0, 1.0, float(levels)));
@@ -314,6 +324,10 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 			nearest = max(nearest, nearness);
 		}
 	}
+	nearness = exp2(lerp(log2(nearness), -log2(usual), wide));
+	float2 densities = log2(c_WideLobeDensities / usual);
+	float sparse = saturate((alpha - c_WideLobeAlphas.x) / (c_WideLobeAlphas.y - c_WideLobeAlphas.x));
+	nearest = exp2(lerp(log2(nearest), lerp(densities.x, densities.y, sparse), wide));
 	float width = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
 	// The lobe lies around the pixel, beside it where a normal map turns it; it is narrower across the plane of the view than along it.
 	float3 center = reflect(-view, normal);
@@ -394,9 +408,16 @@ void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
 	float roughness = max(surface.z, c_MinReflectionRoughness);
 	float3 position = GetViewPosition(pixel);
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
-	float3 view = orthographic ? float3(0.0, 0.0, 1.0) : -normalize(position);
 	float3 normal = OctahedralDecode(surface.xy);
 	float3 geometricNormal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
+	if (picture && HasLobeRays(roughness)) // As the picture's rays, from the pixel's middle whatever temporal anti-aliasing's offset is
+	{
+		PicturePlane plane;
+		plane.Normal = geometricNormal;
+		plane.Offset = dot(geometricNormal, position);
+		position = GetPicturePosition((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw + float2(0.5, -0.5) * u_Frame.JitterParams.xy, plane);
+	}
+	float3 view = orthographic ? float3(0.0, 0.0, 1.0) : -normalize(position);
 	float alpha = roughness * roughness;
 	bool lobeRays = HasLobeRays(roughness);
 	float viewDistance = max(-position.z, 1.0e-4);

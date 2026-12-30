@@ -11669,7 +11669,10 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     the flat face must also be wide in the picture (`GetFlatWidth`, measured both ways through the pixel, level and
     upright along the face, so that all of a box's side gets one answer, and from a little inside the face for a pixel
     at its edge, whose way along that edge would leave the face by rounding, `GetInside`; not beside a thing in front of
-    the face, along whose outline the measure would change with TAA's offset): of a narrow one's light all but nothing
+    the face, along whose outline the measure would change with TAA's offset; and past a thin thing that stands before a
+    face which goes on wide behind it, `GoesOnPast`: the few looks of a way met a far lamp post in some frames, and the ground
+    beside it was a narrow board in those. Without "wide behind it" a crate's boards between their ribs join, and jump by half a code
+    more as the view strafes): of a narrow one's light all but nothing
     comes from the few fill rays, and patches of it jump. Up to 50 pixels (at 1080 rows) a face sends rays as curved
     surfaces do, from 64 on the picture's. Between them it sends both, the lobe's from a chessboard's pixels and the
     picture's from the others, and the wider it is the more of its pixels show the picture's light (`MarkFromPicture`; the
@@ -11748,7 +11751,15 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     the number of patterns alone leaves a weave or squares.
   - **What decides the picture's look**, each found by a picture that went wrong: nothing may switch between neighboring
     texels. How near things are around the pixel (`PictureLook::Nearest`) is read evenly between texels, never by their
-    brightness, or a rectangle stands in every glow at 3840x2160. Texels stay small over the lobe's middle (`finest`), or a
+    brightness, or a rectangle stands in every glow at 3840x2160. **Only narrow lobes ask it**, those that are less than 12 to 24 pixels
+    wide for something far (`c_NarrowLobe`). For a wide one the answer jumped with every offset of TAA: at a far post's foot a
+    texel of a coarse level shows the ground in one frame and the post in the next, and what is near was centimeters or the
+    lamp's meters away; the places' density, their levels and the spread's steps all follow from it, and the end of the lamp's
+    streak changed by 15 codes. A wide lobe takes everything to be as far away as the viewer is (without perspective, as the view is high)
+    and lays its places for something eight times nearer up to roughness 0.22, twice as far from 0.3 on (`c_WideLobeDensities`):
+    dense places show best what stands on the ground, but on rougher ground they make the lamps' streaks a third cloudier and split
+    a thin tube's at 0.45. Each place still brings its own distance, so what stands on the ground stays sharp at its foot. The gather also works
+    from the pixel's middle without TAA's offset, as the rays do. Texels stay small over the lobe's middle (`finest`), or a
     tube's streak is twice as wide, but not too small, or the sixty-four patterns show as arcs. What a place holds counts by
     how far away all of it is, its light by how far away the bright of it is. A place outside the view counts nothing, and the
     fill stands for it, not the picture's edge. At a crease the wide texels may be the other surface's, so the first look asks
@@ -11780,8 +11791,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     and 1.1 to 1.2 times as wide, bulbs keep 85% to 105% of their light at roughness 0.1 to 0.45. **Known limits:** at
     roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view or behind a
     post, which only the fill's rays find, is dimmer the fewer of them meet it: at the edge of the view 0.27 of its light at roughness
-    0.5 and next to none below 0.4, for what one or two rays met is held back rather than shown as a spot; the far ends of lamps' streaks
-    on wet ground change by a few codes with TAA's offset; the dark reflection of a thin post before a lamp is missing; the floor before
+    0.5 and next to none below 0.4, for what one or two rays met is held back rather than shown as a spot; the dark reflection of a thin post before a lamp is missing; the floor before
     a ramp's edge is a third too dark. A small face that mirrors a window is dimmer than it should be: the boards of First
     Person's crates seen from across the room show 98/64/39 (red, green, blue, codes of 255) where the path tracer shows
     118/85/61, polished metal up to 50 pixels wide loses a quarter of its codes. Just wider, up to 64 pixels, patches of it still
@@ -11814,7 +11824,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     reflections: a lived-in room of bumpy concrete, varnished crates, a painted barrel, a window and a bulb, and First
     Person's own crates (`Editor/GPUSampleReflectionTests.cpp`), which flickered where the made-up ones never did; a
     smoothly painted barrel and plain faces of six widths have limits of their own, the known ones above; a wet street of lamps, standing,
-    strafing and walking, and rippling water in a mirror are held to the same frames with screen-space reflections and to the water itself. The planes'
+    strafing and walking, and rippling water in a mirror are held to the same frames with screen-space reflections and to the water itself;
+    standing, no 8x8 pixels of the street change by more than 2 codes (0.6; 15.1 while wide lobes asked how near things are). The planes'
     composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.27 ms, target
     1.8), `...Air4KAddedGPU` (what haze, fog and 32 rooms add to it: 0.12 ms), `...Grass4KAddedGPU` (what 5,000 cards of grass add over
     screen-space: 2.29 ms, target 2) and
