@@ -131,7 +131,8 @@ TEST_SUITE("GPU.FeatureTest")
 		CHECK(stats.RoomLights == 1); // The Room Lit By Place's RoomLight
 		CHECK(stats.Rooms == 2); // It and the Room Without Haze, a probe without a capture (so none of the probes above)
 		CHECK(stats.ScreenSpaceReflections); // The TAA Post Process's, traced from the history's second frame on
-		CHECK(stats.SceneColorCopies == 1);  // For the Glass Pane (FeatureGlass.stmat's transmission)
+		// For the Glass Pane (FeatureGlass.stmat's transmission), and of the resolved picture for the next frame's Spatial reflections.
+		CHECK(stats.SceneColorCopies == 2);
 		CHECK(GetLightCounts(renderer).Lights >= 2); // The sun, plus the point and spot lights in view (the GPU's count on its path)
 		// The Feature Rect Light: drawn and in view (the GPU's count on its path). AreaLightShading alone holds for any rect light
 		// in the scene, lit or not, drawn or not.

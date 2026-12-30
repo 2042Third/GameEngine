@@ -825,7 +825,7 @@ that what works on that card alone shows early.
   the hardware prefetchers follow heap blocks only when they recognize the pattern by the reading instruction's address:
   a perf difference between builds of identical sources points at such a layout effect; compare the builds' profiles
   before blaming noise.
-- Perf tests measure Medium, 0.6.0's costs, unless their metric names a preset (`...High4K`):
+- Perf tests measure Medium, 0.6.0's costs (but for scenes with reflections: "Quality settings"), unless their metric names a preset (`...High4K`):
   `SceneRendererSpecification`'s default is Medium, the projects the editor's perf tests write store `Renderer.Quality`
   Medium, and the exported games they start run with `--quality medium` ("Quality settings").
 - **The perf lock and the build semaphore** (`Tools/PerfLock.py`, standard library only) keep agents that share a
@@ -7491,10 +7491,10 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   when asked or for TAA: "Motion vectors and TAA"), the sun's screen-space shadow mask (the cascades' filter at every
   opaque pixel of the prepass, contact shadows and an edge-aware blur; the forward pass's opaque surfaces read it) and
   the reduction of the prepass depth the cascades' fit reads back ("Sun shadows"), ground-truth ambient occlusion and
-  its denoiser, the reflection probes' conversions and the screen-space reflections ("Reflections": the Checkerboard
-  trace, or for the Spatial modes the full-resolution trace and its resolve, which read the previous frame's color
-  copy), forward PBR (opaque surfaces with an EQUAL depth test and forced early depth testing), sky, a copy of the image
-  so far (for glass, and with a full-resolution one beside it for the Spatial reflections of the next frame),
+  its denoiser, the reflection probes' conversions and the screen-space reflections ("Reflections": the trace at half or
+  full resolution and its resolve, which read the previous frame's picture), forward PBR (opaque surfaces with an EQUAL
+  depth test and forced early depth testing), sky, a copy of the image so far (for glass, and without TAA, with a
+  full-resolution one beside it, for the Spatial reflections of the next frame),
   transparent surfaces: glass first, then the blended ones back to front ("Clear coat and glass"), every surface hazed
   by aerial perspective and then fogged by the scene's height fog ("Fog and atmosphere"), the temporal anti-aliasing
   resolve when the scene chooses it, then post-processing from the scene's `PostProcessComponent` ("Post-processing":
@@ -7610,13 +7610,14 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
 | Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
-| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 84 MiB, 335 MiB at 2160 rows, without the scene's structures) | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
+| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 84 MiB, 335 MiB at 2160 rows, without the scene's structures) | none | 31 MiB, 127 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Planar reflections per view (scenes with as many planes; estimate) | 70 MiB, 197 MiB at 2160 rows | 122 MiB, 249 MiB at 2160 rows | 253 MiB, 435 MiB at 2160 rows | 363 MiB, 878 MiB at 2160 rows |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
-- **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
+- **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning
+  (but for scenes with reflections, which take 0.15 to 0.35 ms more at 3840x2160 since they stand still: "Reflections");
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
@@ -8076,12 +8077,12 @@ lights, Post Process and the sky), and never a resolution below the output's.
   the exported game does; entering Play keeps both). It is counted in frames, never in time: slow frames never reset it. Tests
   may render many frames back to back without device frames: the renderer waits for its own oldest frames before its
   frame constants' versions run out (`SceneRenderer::ReserveFrameConstantVersions`; Architecture rules, NVRHI pitfalls).
-- With TAA, the Checkerboard screen-space reflections turn their per-pixel noise by the golden ratio's fraction of a turn
-  per frame of the history (`TemporalParams.z`, counted from the reset so captures are deterministic), and the history
-  averages it; without TAA the turn is 0 and the images are unchanged. The shadow filters turn nothing: the sun's a fixed
-  blue-noise tile, whose grain the shadow mask's blur takes in the frame ("Sun shadows"), the local lights' a fixed
-  interleaved gradient noise per pixel ("Local light shadows"; `GPU.SceneRenderer.TAA` checks it holds still).
-  Ambient occlusion never turns either: it resolves its pattern within the frame ("Ambient occlusion").
+- No pass turns its samples by the frame for the history to average: what clamps the history to a pixel's neighbors lets
+  a bright find through, and it flickers (Checkerboard's reflections did so until wave 11). The shadow filters turn
+  nothing: the sun's a fixed blue-noise tile, whose grain the shadow mask's blur takes in the frame ("Sun shadows"), the
+  local lights' a fixed interleaved gradient noise per pixel ("Local light shadows"; `GPU.SceneRenderer.TAA` checks it
+  holds still). Ambient occlusion and the reflections resolve their patterns within the frame ("Ambient occlusion",
+  "Reflections").
 - Renderers of single images settle or turn TAA off: `viewport.capture` and the project's picture render their still view
   again until the history holds `c_TemporalSettleFrames` (8) complete frames (a frame still incomplete for another reason
   starts it again while its own bounded wait lasts, so a view that stays incomplete still settles once that wait ended),
@@ -8132,7 +8133,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   the transparent pass it is their transmittance; glass, drawn without blending with its own depth and velocity, writes
   1. A new writer keeps this or the reactive mask goes wrong (the HDR-alpha case of `GPU.SceneRenderer.TAA`
   fails). Only the TAA reads it. The history's alpha holds the signed view distance (above); screen-space reflections
-  fetch only the history's color ("Reflections").
+  read the history's color ("Reflections"), and so show in a reflection what the transparent surfaces did there.
 - **Sharpening** lives in the tone mapping (`Tonemap.frag`, `TonemapParameters::Sharpening`, written only on frames the
   TAA resolved): four `Load` neighbors, in compressed luminance the center moves from their mean by
   `Sharpening * (1 - R)^8` (R the five taps' range), bounded to the range widened by that amount times R and below
@@ -11385,22 +11386,20 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   trace in the mode of the `Reflections` quality row (`ReflectionsQuality`, "Quality settings"): none at Low (Off),
   Checkerboard at Medium (Strata 0.6.0's, with TAA only), Spatial at High and SpatialHigh at Ultra (with or without TAA).
   The scene asks for them and the row scales or turns off what it asks, so the setting has no inactive reason for TAA.
-  **Checkerboard** fetches the previous frame's resolved image, the TAA's history, and leaves its noise to the TAA. From
-  the history's second frame on (`SceneRendererStats::ScreenSpaceReflections`), the prepass's surface variant (`ST_PREPASS_SURFACE`, `Scene/DepthPrepassSurface.frag`,
-  pipelines with `PipelineKey::Surface`, after the velocity target) also writes the surface target: RGBA16F at full
+  All three are one march and one resolve (below); Checkerboard's reads the TAA's history, which it cannot do without.
+  From the history's second frame on (`SceneRendererStats::ScreenSpaceReflections`), the prepass's surface variant
+  (`ST_PREPASS_SURFACE`, `Scene/DepthPrepassSurface.frag`, pipelines with `PipelineKey::Surface`, after the velocity
+  target) also writes the surface target: RGBA16F at full
   resolution, the normal-mapped view-space normal (octahedral; `GetShadingNormal` of `Include/MaterialTextures.slang`, as
   the forward pass shades it), the roughness and the metallic factor, the maps sampled before any discard; unlit surfaces
   write roughness 1. It is cleared to 0 first: passes read a pixel's neighbors past an object's outline too, and what the memory held there
-  made single pixels of identical renders differ. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the probes' conversions) then
-  traces at half resolution, each texel from one pixel of its 2x2 block (another each frame): the view reflected about
-  that normal, cut where it leaves the screen, passes the far plane or (toward the camera) nears the near plane, is
-  marched in screen space, where UV and depth change linearly along it, in 24 steps closer together near its start
-  (offset by interleaved gradient noise that turns each frame, `TemporalParams.z`), then refined by six bisections. It
-  hits the first surface it passes behind by less than its step's change of depth plus the larger of 5 cm and 2% of the
-  distance (the surface's own depth changes between the step's pixels: without that margin rays miss faces they cross,
-  `GPU.SceneRenderer.SSR`'s "whole" case), and
-  fetches the history (bilinear) where that surface was, along the velocity at the hit pixel, scaled to the frame's
-  pre-exposure: alpha the confidence, `ScreenSpaceReflectionsIntensity` times fades over the last quarter below
+  made single pixels of identical renders differ. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the
+  probes' conversions), the half-resolution form of the Spatial modes' trace (`ST_HALF_TRACE`), then traces a pixel of
+  every 2x2 block: the view reflected about that normal, cut where it leaves the screen, passes the far plane or (toward
+  the camera) nears the near plane, is
+  marched in screen space, where UV and depth change linearly along it, in 24 steps with up to two rejected crossings,
+  and its hit fetches the history (bilinear) where that surface was, along the velocity at the hit pixel, scaled to the
+  frame's pre-exposure: alpha the confidence, `ScreenSpaceReflectionsIntensity` times fades over the last quarter below
   `ScreenSpaceReflectionsMaxRoughness`, hits on surfaces the ray meets from behind (the depth buffer holds front faces)
   and, only for a ray whose end is where it leaves the screen (`ScreenRay::LeavesScreen`, not the far or the near plane),
   a fade over the last tenth of the screen's smaller side the ray has left to its exit (`GetHitConfidence`: what it would
@@ -11418,8 +11417,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   found (`IndirectInputs::ScreenReflectionOcclusion`, Lagarde's formula on it alone: exactly 1 without a map), since no
   screen-space ray sees crevices below a pixel. Pixels without a screen reflection keep the expression bit for bit
   (`GPU.SceneRenderer.SSR`: "Ambient occlusion leaves a mirror's reflection alone"; Strata 0.7.0 darkened the
-  reflections beside objects on wet ground). Transparent surfaces get none (deferred). Memory: the surface target's 8 and the result's 2 bytes per pixel (about 20 MiB at 1920x1080), made by
-  the first frame that traces, released with the targets. Pixels that find nothing render bit for bit as without
+  reflections beside objects on wet ground). Transparent surfaces get none (deferred). Memory per pixel: the surface target's 8 bytes, 2 each for the trace and the resolve and 4 for the
+  depth without narrow things (about 31 MiB at 1920x1080), made by the first frame that traces, released with the targets. Pixels that find nothing render bit for bit as without
   reflections (`GPU.SceneRenderer.SSR`: a rough floor and a cube above the view; its other cases are the mirror floor
   against the CPU's prediction on both paths, a moving cube's reflection that keeps up only when fetched along the hit's
   motion, and that Checkerboard traces nothing without TAA). `PerfGPU.Renderer.SSR` and `...GPU` (provisional) measure
@@ -11429,8 +11428,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   picture render one more frame for it, keeping the history: `c_MaxCaptureReflectionFrames`,
   `ProjectThumbnail::c_MaxReflectionFrames`), the prepass writes the same surface target and
   `Effects/ScreenSpaceReflectionsSpatial.comp` traces every pixel at full resolution: the same reflected ray
-  (`Include/ScreenReflections.slang`, shared with Checkerboard's trace), marched against the full-resolution depth over its
-  whole length in 32 steps closer together near its start (SpatialHigh 48, `RendererQuality::GetScreenReflectionSteps`),
+  (`Include/ScreenReflections.slang`), marched against the full-resolution depth (without what is too narrow, below)
+  over its whole length in 32 steps closer together near its start (SpatialHigh 48, Checkerboard 24,
+  `RendererQuality::GetScreenReflectionSteps`),
   its steps offset by ambient occlusion's fixed 4x4 order, never by the frame. (A hierarchical march over a nearest-depth
   pyramid ran out of iterations on rays grazing a floor, whose nearer pixels below the ray fill every coarse cell: at
   3840x2160 a polished floor reflected a wall as broken stripes, which `GPU.SceneRenderer.SSR`'s wall case and the
@@ -11448,7 +11448,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   the segment (a post between two points on the wall behind it) bisects what lies beyond the occluder once more; while the
   low end is behind an occluder, a surface nearer than the ray already was there counts as in front and the low end's own
   depth is not compared (it hides the surface the ray met). A false candidate does not end the march: up to
-  `MaxCandidates` of them (Spatial 2, SpatialHigh 3; the push constants' `SpatialReflectionParameters::MaxCandidates`),
+  `MaxCandidates` of them (Checkerboard and Spatial 2, SpatialHigh 3; the push constants'
+  `ScreenReflectionParameters::MaxCandidates`),
   after which the ray finds nothing and the probes or the sky fill in, which bounds the cost in clutter. After its steps
   the march takes one more point, half a pixel before the ray's end: the offset steps stop up to a step short of it, and
   toward the far plane that step spans everything beyond some tens of meters (on `lookdev.sheet` rays toward the far
@@ -11462,14 +11463,16 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   belongs. Wave 8 tried keeping validated back-facing hits at half confidence ("option F"): a ray toward an object's back
   passes behind its front by more than the tolerance and validates nothing, so no silhouette filled, and only front-lit
   rims appeared at silhouettes and box edges (`lookdev.sheet.angle` and `lookdev.wet` at 4K High, no AA and FXAA);
-  `GPU.SceneRenderer.SSR`'s ball case holds the crescent. Checkerboard's march is
-  unchanged (Medium's 0.6.0 costs; TAA averages its noise). What a ray sees is the previous frame's color before its transparent surfaces: in these modes every frame copies
-  its HDR image after the sky into the scene-color copy glass reads (half resolution, blurred levels) and, beside it, into
-  a full-resolution copy (`Effects/SceneColorCopy.comp` with a destination of the source's size, in `GPU.Transparent`),
-  and the next frame fetches where the hit surface was along its motion vector (these modes draw motion vectors), scaled
-  to its own pre-exposure: the full-resolution copy up to roughness 0.05, the blurred levels at roughness x (levels - 1)
-  from 0.15, blended between. That is last frame's light moved to where it is now, not an accumulation: each frame's
-  reflections are complete in themselves, and a still view gives the same image frame after frame once the reflections
+  `GPU.SceneRenderer.SSR`'s ball case holds the crescent.
+  **What a ray sees** is the previous frame's picture (`SceneRenderer::KeepReflectionColor`), and the next frame fetches
+  it where the hit surface was along its motion vector (these modes draw motion vectors), scaled to its own
+  pre-exposure. In a frame that TAA resolves it is the TAA's history, whose first half-resolution levels are made after
+  the resolve (`Effects/SceneColorCopy.comp`, the texture glass reads, in `GPU.Transparent`); otherwise the frame's
+  color before its transparent surfaces, copied into those levels after the sky and, beside them, into a full-resolution
+  copy (the same shader with a destination of the source's size), which frames with TAA neither make nor hold. The
+  full-resolution picture serves up to roughness 0.05, the blurred levels at roughness x (levels - 1) from 0.15, blended
+  between. That is last frame's light moved to where it is now; the reflections keep no history of their own: each
+  frame's are complete in themselves, and a still view gives the same image frame after frame once the reflections
   of reflections settled (a bounce a frame). `Effects/ReflectionResolve.comp` then resolves each pixel from its 5x5
   neighborhood as a ratio estimator under the separable kernel (0.5, 1, 1, 1, 0.5): a neighbor's result weighs the
   kernel's weight times the center's GGX lobe toward the neighbor's mirror direction over the density the neighbor's ray
@@ -11490,20 +11493,22 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   Showcase's pictures stay the same to the byte, and at 4K High it takes 0.12 to 0.4 ms off the stage where the screen shows few reflections
   (0.58 to 0.29 ms, 0.57 to 0.17; the Third-Person sample 0.41 to 0.15) and 0.02 to 0.2 where it is full of them. Tried beside it and not
   kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing).
-  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` first makes, for every 8x8
-  pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare (`GetClearDepth` in
-  `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front of its own cell's and the previous
+  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` (with TAA `Effects/ReflectionDepth.comp`, below) first makes,
+  for every 8x8 pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare
+  (`GetClearDepth` in `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front
+  of its own cell's and the previous
   step's could pass neither candidate test, whatever its pixel's depth, and leaves that depth unread. Every step is still taken (the
   hierarchical march above skipped steps, and lost surfaces), so what a ray finds is the same to the bit:
   `SceneRendererSpecification::SpatialReflectionSkips` off reads every depth, and `GPU.SceneRenderer.SSR` compares the two. At 4K High
   it takes 0.07 to 0.21 ms off the Showcase's wet views (0.95 to 0.78 ms, 1.28 to 1.22) and adds 0.03 ms where little reflects; cells of 16
-  pixels gain the same there and cost 0.07. The perf case's cubes gain nothing (0.52 to 0.55 ms; the resolve's early end had taken it from 0.59),
+  pixels gain the same there and cost 0.07. The perf case's cubes gained nothing (0.52 to 0.55 ms, 0.59 today; the resolve's early end had taken it from 0.59),
   SpatialHigh 0.58 (0.70 before both), so another case guards both savings: `PerfGPU.Renderer.SSRSkippingToReading4K` is the stage's time
   over wet ground by that of the march that reads every depth (0.72), `SSRDryGround4KStageGPU` its time over dry ground with a puddle.
   A change of a candidate test must keep what `GetClearDepth` promises. The resolve writes the full-resolution target the
   forward pass reads at SRV 18 (the same premultiplied lookup). Memory at 3840x2160: the surface target 63 MiB (as
-  Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), the full-resolution copy 32 MiB (B10G11R11; 63 MiB in
-  the RGBA16F fallback), beside the scene-color copy (11 MiB): about 150 MiB more than Checkerboard,
+  Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), beside the scene-color copy (11 MiB), and 32 MiB more: with TAA the
+  depth without narrow things, without it the full-resolution copy (B10G11R11; 63 MiB in the RGBA16F fallback); the one lets go when the other
+  takes over (`SceneRenderer::EnsureReflectionColorSource`). Together 232 MiB, about 105 more than Checkerboard,
   made by the first frame that asks, released with the targets and when the row's mode changes. `GPU.SceneRenderer.SSR`
   runs the mirror floor's edge, rough-floor, off-screen and moving-cube cases in both modes (Spatial with FXAA), checks
   that Spatial traces without TAA where the CPU predicts, alike on both paths, with the same image in every later frame,
@@ -11513,7 +11518,57 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   what the reflections add to the flicker meter's `Blocks` and `Mean` ("GPU tests").
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
-  where rejected candidates cost.
+  where rejected candidates cost. `SSRCheckerboard4KStageGPU` and `SSRSpatialTAA4KStageGPU`
+  (provisional) are the stage over wet ground in frames with TAA, which close narrow gaps first. They depend on what the
+  process did before, as ambient occlusion's stage does: after `PerfGPU.Editor`'s cases, as in `StrataTests.PerfGPU`,
+  0.56 and 0.60 to 0.74 ms, alone or after any other suite 0.22 and 0.59. Compare runs of the same cases only.
+  **Still in every frame:** these modes keep no history, and TAA moves the picture by another part of a pixel in each
+  frame of its cycle: a pixel whose ray finds a thing in some of the eight and misses it in others flickers, and no
+  settled picture shows it (the Showcase's puddle at shot 4 jumped by 24 codes at High and 33 at Ultra with a still
+  camera). Nothing averages that away afterwards, so each choice below makes a ray find the same thing every time, or
+  too little of it every time. Frames without TAA have no offset: they march the depth as it is
+  (in a strafe past the Showcase's shot 4 closing took the puddle's jumps from 25 codes to 24 there, for 0.2 ms), with a
+  form of the trace that leaves this out (`ST_NO_OFFSET`, `...SpatialNoOffset.comp`: a branch on the frame constants saved
+  0.01 ms, the form 0.05 to 0.1). Only lone finds are held back there too, for movement brings them as the offset does: in
+  a strafe without TAA the largest jump on shot 4's steel fell from 80 codes to 26, on shot 2's mud from 43 to 29.
+  - *What the depth holds.* `Effects/ReflectionDepth.comp` copies the depth without what is a pixel or two wide: a slit
+    with one surface on both sides closes, and a thin thing close before one surface lies on it (at most four thickness
+    tolerances; the picture still has it there). Whether such a slit or slat is drawn at all is up to the frame's
+    offset. The march reads that copy, which only the 8x8 cells that hold something narrow have (their clear depth is
+    negative): a whole one cost 0.2 ms at 3840x2160. Normals, motion and the ray's own ground come from the pixel that
+    really shows the surface (`GetShownPixel`). What stands free, a post or a wire, keeps its depth. The limit: where bars
+    and the gaps between them are both a pixel or two wide, a far fence, the gaps close and it is mirrored as if solid.
+  - *Where a ray starts:* where the middle of the pixel shows the surface (`BeginScreenRay` takes the frame's offset
+    off), unless the neighbors on that side show another one (`ContinuesToMiddle`: a floor's plane goes on behind the
+    wall that stands on it), and in frames that trace the screen the prepass reads rough materials' maps there too
+    ("Steady under TAA" below).
+  - *What a ray sees:* the TAA's resolved history and levels made from it, not the frame's raw color, which holds a thin
+    bright thing in some frames only.
+  - *Slits wider than two pixels* mislead the bisection, which takes them for a place before the surface: when it fails,
+    Checkerboard refines the crossing of the plane of the surface behind the step instead. The other two show no
+    difference, and leave it out.
+  - *Lone finds:* the resolve holds back what is brighter than the fourth brightest find of the 25 rays around
+    (`GetKneeAround`): up to three rays that met a glint give a dim spot, and what four found, a lamp or a flame a few
+    pixels wide, keeps its light (a knee over the finds' mean took most of a lamp's). How far a find is believed has no
+    say, so a component's intensity never changes what is held back. Light below the knee stays as it is, to the bit.
+  - *Checkerboard* turned its steps' offsets and its choice of a pixel in each 2x2 block by the frame and left the rest
+    to TAA, whose clip to the neighborhood let every other find through; now both are fixed, and a block whose first
+    pixel shows something much rougher than another traces that one (`GetHalfTracePixel`): at the foot of a wall the
+    first pixel is the wall's in some frames. The first stays a block's own although a floor's topmost row can then have
+    no ray (under the Showcase's barrel at shot 4 it is a light line one pixel high): with the last, whose rays start
+    right at the foot, blocks there jumped by 42 codes, not 12.
+
+  `GPU.SceneRenderer.SSR`'s cases hold each of these at the modes that have it (level and upright slits, bumpy ground,
+  a thin post that must stay, sparks, a small lamp's light), but for the check of the neighbors where a ray starts: no
+  scene measured shows a difference; it keeps a start at a silhouette from sliding far along the surface's plane. An
+  edge of a reflection still moves as much as the edges of what it shows do, and what hides behind another thing's
+  outline is not on the screen: the bus's image in the Showcase's farther puddle at shot 4 keeps a hole there. It
+  costs, at 3840x2160 in the Showcase and the First Person sample on an RTX 5090 (2026-12-29, two runs of each engine
+  by turns), 0.08 to 0.43 ms of `GPU.Reflections` at High (shot 6: 1.24 to 1.67), 0.09 to 0.56 at Ultra and 0.15 to
+  0.34 at Medium, whose trace before took 0.04 to 0.23, and 0.01 to 0.05 of `GPU.Prepass`; `GPU.Transparent`, without
+  the full-resolution copy, gives 0.03 to 0.11 back. Of Medium's part 0.1 ms is there with every one of its shaders
+  ending at once (the threads and the barriers of three passes) and 0.06 the resolve's; groups of a quarter of the
+  threads made the depths no faster. Without TAA it costs 0.02 to 0.04 ms (the perf cases' cubes).
 - **Traced reflections** (the row's `Traced` and `TracedHigh`; `SceneRenderer::TraceReflections` in
   `SceneRendererScreenReflections.cpp`, in `GPU.Reflections`): rays through the frame's ray tracing scene
   ("Ray tracing") from the prepass's depth and surface target, so floors, water and metal also show what the screen does
@@ -11521,7 +11576,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   sharpness, and the line between them would show. No history and no random number that changes with the frame: a still
   view's frames are the same to the bit, and TAA is not needed.
   - **Steady under TAA:** without a history nothing evens out what a pixel's rays do from frame to frame, so they hang on
-    the surface, never on the frame's offset. In frames with traced reflections the prepass reads the maps of materials
+    the surface, never on the frame's offset. In frames with traced or screen-space reflections the prepass reads the
+    maps of materials
     with a roughness factor above 0.2 where the pixel's middle lies without the offset (`TemporalParams.w`,
     `DepthPrepass.frag`; smooth ones keep it, which smooths a sharp reflection's edges; the factor decides, for the map is
     not read yet). Read with it, a bump sent a pixel's ray to a window in some frames and past it in others: varnished
@@ -12013,8 +12069,9 @@ samples}` and `viewport.comparePathTraced` are its only users.
   frame draws glass, the HDR image after the sky is box-filtered into a texture of half the viewport's size with 6
   levels (B10G11R11, or RGBA16F without `SupportsExtendedStorageFormats`, as half-resolution AO falls back;
   `SceneRendererSpecification::ExtendedStorageFormats` false forces the fallback for tests), made by the first such
-  frame and released with the targets (about 2.7 MB at 1920x1080). `SceneRendererStats::SceneColorCopies` is 1 in frames
-  that made it. Glass reads it at SRV 19 where the ray refracted by its normal and `IOR` leaves its volume after
+  frame and released with the targets (about 2.7 MB at 1920x1080). `SceneRendererStats::SceneColorCopies` counts them: a
+  frame resolved by TAA makes it again after the resolve for the next frame's Spatial reflections. Glass reads it at SRV
+  19 where the ray refracted by its normal and `IOR` leaves its volume after
   `Thickness` (in the mesh's units along its normal: times `|M^T n|` for the world matrix M and the world normal n, so
   a cube scaled into a thin wall with `Thickness` 1 is as thick as the wall; 0 is a thin wall, read behind the pixel
   itself), projected with the frame's jittered matrices, at the level `roughness * (levels - 1)`; Beer's law absorbs

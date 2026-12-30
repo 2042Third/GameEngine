@@ -270,17 +270,17 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		// Cascades plus the local lights' atlas of one view (with the rect lights' depth ranges over it, a twelfth more, and their
 		// back faces' atlas of its size), the sky's prefiltered cube (4 MiB at 256 per face, 16 at 512), and the
 		// screen-space reflections' and the motion blur's targets but at Low, which turns both off (RowTraits::MemoryBytes; the
-		// reflections': Checkerboard 19.8 MiB at 1920 x 1080 and 79.1 MiB at 3840 x 2160, Spatial 58.1 and 232.5 MiB; the motion
+		// reflections': Checkerboard 31.8 MiB at 1920 x 1080 and 127.1 MiB at 3840 x 2160, Spatial 58.1 and 232.5 MiB; the motion
 		// blur's: 24.2 and 96.9 MiB), the reflection probes' cubes (17.0 MiB at 128 per face, 68.0 at 256) and, at High and Ultra,
 		// global illumination's layout (233.3 MiB at every size with the sub-voxel cells a renderer keeps by default; the Ultra
 		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB). Planar reflections add their planes' views and
 		// the targets on the surfaces: 70.1, 122.3, 252.7 and 363.4 MiB at 1920 x 1080 from Low to Ultra, 196.7, 248.7, 434.6 and
 		// 877.6 at 3840 x 2160. Whole MiB, rounded down.
 		CHECK(TextOf(PageKey("Memory1080.Low")) == "136 MiB");
-		CHECK(TextOf(PageKey("Memory1080.Medium")) == "384 MiB");
+		CHECK(TextOf(PageKey("Memory1080.Medium")) == "396 MiB");
 		CHECK(TextOf(PageKey("Memory1080.High")) == "1.09 GiB");
 		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.53 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Medium")) == "643 MiB");
+		CHECK(TextOf(PageKey("Memory2160.Medium")) == "691 MiB");
 		CHECK(TextOf(PageKey("Memory2160.High")) == "2.48 GiB");
 		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "3.3 GiB");
 		// Custom's column under High shows where a switch to Custom starts: High's values.

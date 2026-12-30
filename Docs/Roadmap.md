@@ -959,9 +959,9 @@ Open items and deferrals later waves own:
   for transparent surfaces; volumetric fog and light shafts, the atmosphere from altitude (wave 7 added aerial
   perspective); thickness maps, sheen, specular, iridescence and anisotropy, EXR import and area lights; shadows of a
   second directional light (the moon).
-- Medium's Checkerboard screen-space reflections are the one effect that needs TAA to look right (they leave their noise
-  to its history, as Strata 0.6.0's did): the named exception to the owner's direction in "Later", kept for Medium's
-  costs.
+- Medium's Checkerboard screen-space reflections are the one effect that needs TAA (its history is the picture they read;
+  since wave 11 they no longer leave it their noise): the named exception to the owner's direction in "Later", kept for
+  Medium's costs.
 - Spatial screen-space reflections (High and Ultra) still add a crawl in motion. Wave 8's R1 halved what they add to the
   per-pixel flicker of a strafe past the specular lab's rough sheet at Spatial without TAA (1.36% to 0.57%), not
   elsewhere: at SpatialHigh 0.92% to 0.57%, on wet ground 0.49% to 0.28%, with TAA 0.94% to 0.60% on the sheet and

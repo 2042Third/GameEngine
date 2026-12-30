@@ -102,9 +102,9 @@ namespace Strata
 			// left out, SceneRenderOptions::ProbeCapture), else 0
 			glm::vec4 MaterialParams;
 			// x: 1 when the motion history holds the renderer's previous frame; y: the pre-exposure, the power of two every writer of
-			// the HDR target multiplies its luminance by (SceneRendererStats::PreExposure); z: the frame's rotation of per-pixel noise
-			// (local shadows' PCF, the checkerboard screen-space reflections) in turns, 0 without temporal anti-aliasing; w: 1 where the
-			// prepass reads rough surfaces (normal, roughness) without that offset (frames with traced reflections: Scene/DepthPrepass.frag)
+			// the HDR target multiplies its luminance by (SceneRendererStats::PreExposure); z: unused; w: 1 where the
+			// prepass reads rough surfaces (normal, roughness) without that offset (frames with screen-space or traced reflections:
+			// Scene/DepthPrepass.frag)
 			glm::vec4 TemporalParams;
 			// Temporal anti-aliasing's offset of the frame's samples in clip units (added to Projection, ViewProjection and their
 			// inverses; 0 without it): xy this frame's, zw the renderer's previous frame's
@@ -697,17 +697,8 @@ namespace Strata
 			return texels * 4;
 		}
 
-		// Effects/ScreenSpaceReflections.comp: the trace of a frame's screen-space reflections.
-		struct ScreenReflectionParameters
-		{
-			float Intensity;    // PostProcessComponent::ScreenSpaceReflectionsIntensity: the confidence's scale
-			float MaxRoughness; // PostProcessComponent::ScreenSpaceReflectionsMaxRoughness: rougher surfaces reflect nothing
-			float HistoryScale; // The frame's pre-exposure over the TAA history's (what the trace fetches is the previous frame)
-			uint32_t Frame;     // The TAA history's frame count: which pixel of each 2x2 block traces, and the steps' offset
-		};
-		static_assert(sizeof(ScreenReflectionParameters) == 16);
-
-		// Pixels a side of a texel of the nearest depths the spatial march asks before a pixel's own (Effects/ReflectionNearestDepth.comp;
+		// Pixels a side of a texel of the nearest depths the screen-space march asks before a pixel's own (Effects/ReflectionDepth.comp with TAA,
+		// Effects/ReflectionNearestDepth.comp without;
 		// c_NearestDepthCell in Include/ScreenReflectionDepth.slang).
 		constexpr uint32_t c_ReflectionNearestDepthCell = 8;
 		// The size of their texture: every pixel of the viewport has a cell, and its edges may cut the last ones.
@@ -716,19 +707,20 @@ namespace Strata
 			return (viewport + (c_ReflectionNearestDepthCell - 1)) / c_ReflectionNearestDepthCell;
 		}
 
-		// Effects/ScreenSpaceReflectionsSpatial.comp's push constants (RendererQualitySettings::Reflections Spatial, SpatialHigh).
-		struct SpatialReflectionParameters
+		// The push constants of Effects/ScreenSpaceReflectionsSpatial.comp and its half-resolution form (RendererQualitySettings::Reflections Spatial,
+		// SpatialHigh and Checkerboard).
+		struct ScreenReflectionParameters
 		{
-			float Intensity;        // As ScreenReflectionParameters'
-			float MaxRoughness;
-			float HistoryScale;     // The frame's pre-exposure over the previous frame's color copy's
+			float Intensity;        // PostProcessComponent::ScreenSpaceReflectionsIntensity: the confidence's scale
+			float MaxRoughness;     // PostProcessComponent::ScreenSpaceReflectionsMaxRoughness: rougher surfaces reflect nothing
+			float HistoryScale;     // The frame's pre-exposure over that of the previous frame's color
 			uint32_t Steps;         // Steps of the march along the ray (RendererQuality::GetScreenReflectionSteps)
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
 			uint32_t FetchAll = 0;      // 1: every step's depth is fetched, whatever the nearest depth around it says
 		};
-		static_assert(sizeof(SpatialReflectionParameters) == 32);
+		static_assert(sizeof(ScreenReflectionParameters) == 32);
 
 		// Effects/TracedReflections.comp's and ReflectionGather.comp's push constants (Include/TracedReflections.slang mirrors it).
 		struct TracedReflectionParameters

@@ -17,9 +17,9 @@
 #include <utility>
 #include <vector>
 
-// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections; RendererQualitySettings::Reflections Checkerboard:
-// Effects/ScreenSpaceReflections.comp, Spatial: ScreenSpaceReflectionsSpatial.comp and ReflectionResolve.comp): a mirror floor
-// under a red cube, against what the CPU predicts its reflection to be.
+// Screen-space reflections (PostProcessComponent::ScreenSpaceReflections; RendererQualitySettings::Reflections Spatial:
+// Effects/ScreenSpaceReflectionsSpatial.comp and ReflectionResolve.comp, Checkerboard: their half-resolution forms): a mirror
+// floor under a red cube, against what the CPU predicts its reflection to be.
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -825,10 +825,11 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 
 	TEST_CASE("A march that skips what lies clear of the nearest depths around it finds what one that looks at every pixel finds")
 	{
-		// The march asks Effects/ReflectionNearestDepth.comp's cells first and fetches a step's own depth only where something could be
+		// The march asks Effects/ReflectionDepth.comp's cells first and fetches a step's own depth only where something could be
 		// crossed. A cell that missed a pixel would lose thin things and edges: rows of posts and cubes stand near and far, some a pixel wide,
-		// over a mirror floor, in a viewport whose last cells are cut. Seen three ways: standing still, with a post so close to the camera that
-		// nothing lies clear in front of it; moving with TAA, whose jitter takes thin things in and out of the cells every frame, each
+		// over a mirror floor, in a viewport whose last cells are cut, and beside them a fence whose slits the depth that rays meet is without
+		// under TAA: its cells are marked, and read from another texture. Seen three ways: standing still, with a post so close to the camera
+		// that nothing lies clear in front of it; moving with TAA, whose jitter takes thin things in and out of the cells every frame, each
 		// frame compared; and by an orthographic camera.
 		constexpr uint32_t c_Width = 317;
 		constexpr uint32_t c_Height = 203;
@@ -851,6 +852,16 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 					glm::vec3((0.55f + 0.35f * static_cast<float>(row)) * (static_cast<float>(column) + 0.3f), 0.5f * height, depth), "Thing");
 				thing.GetComponent<TransformComponent>().Scale = post ? glm::vec3(0.02f, height, 0.02f) : glm::vec3(height);
 				thing.GetComponent<TransformComponent>().Rotation = glm::angleAxis(0.7f * static_cast<float>(column + row), glm::vec3(0.0f, 1.0f, 0.0f));
+			}
+		}
+		// Slits a pixel and a half wide, a few meters away.
+		const AssetHandle dark = assets.AddMaterial(UnlitColor({ 0.05f, 0.05f, 0.05f, 1.0f }));
+		for (int32_t board = 0; board < 10; board++)
+		{
+			for (const float side : { -1.0f, 1.0f })
+			{
+				Entity plank = AddMesh(scene.Contents, BuiltinAssets::CubeMesh, dark, glm::vec3(side * 2.6f, 0.09f + 0.17f * static_cast<float>(board), -0.5f), "Plank");
+				plank.GetComponent<TransformComponent>().Scale = glm::vec3(1.6f, 0.13f, 0.03f);
 			}
 		}
 		// The still view's camera sees from a centimeter on: the post before it, 3 cm away, is nearer than the 5 cm a surface is thick.
@@ -878,9 +889,12 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		{
 			CAPTURE(view.Name);
 			GetPostProcess(scene.Contents).AntiAliasing = view.Temporal;
-			for (const ReflectionsQuality quality : { ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh })
+			for (const ReflectionsQuality quality : { ReflectionsQuality::Checkerboard, ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh })
 			{
 				CAPTURE(static_cast<int>(quality));
+				const bool half = quality == ReflectionsQuality::Checkerboard;
+				if (half && !view.Temporal)
+					continue; // It needs TAA
 				const auto render = [&](const char* name, bool skips)
 				{
 					SceneRendererSpecification specification;
@@ -912,11 +926,13 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 				for (uint32_t frame = 0; frame < view.Frames; frame++)
 				{
 					CAPTURE(frame);
+					REQUIRE(every[frame].Width == (half ? (c_Width + 1) / 2 : c_Width));
+					REQUIRE(every[frame].Height == (half ? (c_Height + 1) / 2 : c_Height));
 					uint32_t finds = 0;
 					uint32_t different = 0;
-					for (uint32_t y = 0; y < c_Height; y++)
+					for (uint32_t y = 0; y < every[frame].Height; y++)
 					{
-						for (uint32_t x = 0; x < c_Width; x++)
+						for (uint32_t x = 0; x < every[frame].Width; x++)
 						{
 							const glm::vec4 expected = ReadHalfTexel(every[frame], x, y);
 							finds += expected.a > 0.0f ? 1 : 0;
@@ -924,7 +940,7 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 						}
 					}
 					MESSAGE(fmt::format("{}, frame {}: {} finds, {} pixels differ", view.Name, frame, finds, different));
-					CHECK(finds > 2000u);
+					CHECK(finds > (half ? 500u : 2000u));
 					CHECK(different == 0u);
 				}
 			}
@@ -938,7 +954,8 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		// pixel must hold follows from the traces alone, which a renderer without the resolve shows: a pixel keeps a share of its own
 		// find, and one without any find in its 5x5 neighborhood holds exactly nothing. On the flat floor every pixel with a find on the
 		// floor in that neighborhood takes a share of it, also at its corners and where the find belongs to another group and its own found
-		// nothing. A viewport that is no multiple of the groups has them cut at its edges.
+		// nothing. A viewport that is no multiple of the groups has them cut at its edges. Checkerboard's texel stands for a block of 2x2 pixels,
+		// and for the floor where one of the four shows it: nothing here is as smooth.
 		constexpr uint32_t c_Width = 203;
 		constexpr uint32_t c_Height = 157;
 		constexpr int32_t c_GroupSize = 8;
@@ -956,81 +973,243 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 			const glm::vec3 position(-2.8f + 0.37f * static_cast<float>(index % 16), 0.35f + 0.013f * static_cast<float>(index % 7), 2.6f - 0.53f * static_cast<float>(index / 16));
 			AddMesh(scene.Contents, BuiltinAssets::CubeMesh, white, position, "Dot").GetComponent<TransformComponent>().Scale = glm::vec3(0.03f);
 		}
-		std::vector<uint32_t> entities;
-		const auto render = [&](const char* name, bool resolve)
+		for (const ReflectionsQuality quality : { ReflectionsQuality::Spatial, ReflectionsQuality::Checkerboard })
 		{
-			SceneRendererSpecification specification;
-			specification.TextureStreaming = false;
-			specification.DebugName = name;
-			specification.Quality.Reflections = ReflectionsQuality::Spatial;
-			specification.SpatialReflectionResolve = resolve;
-			SceneRenderer renderer(specification);
-			renderer.SetViewportSize(c_Width, c_Height);
-			WarmUp(gpu, renderer, scene.Contents, scene.Camera);
-			RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
-			REQUIRE(renderer.GetStats().ScreenSpaceReflections);
-			ReadbackImage image;
-			REQUIRE(Renderer::ReadTexture(renderer.GetScreenReflectionTexture(), image));
-			REQUIRE(image.Width == c_Width);
-			REQUIRE(image.Height == c_Height);
-			entities = ReadIDs(renderer);
-			return image;
-		};
-		const ReadbackImage traced = render("Traced", false);
-		const ReadbackImage resolved = render("Resolved", true);
-		const auto isFound = [&traced](int32_t x, int32_t y) { return ReadHalfTexel(traced, static_cast<uint32_t>(x), static_cast<uint32_t>(y)).a > 0.0f; };
-		const auto isFloor = [&](int32_t x, int32_t y) { return entities[static_cast<size_t>(y) * c_Width + static_cast<size_t>(x)] == GetID(scene.Floor); };
-		uint32_t finds = 0;
-		uint32_t lost = 0;         // Finds the resolve dropped
-		uint32_t unshared = 0;     // Pixels of the floor that hold nothing beside a find on it
-		uint32_t made = 0;         // Reflections without a find in reach
-		uint32_t emptyGroups = 0;
-		uint32_t acrossGroups = 0; // Reflections in groups without a find of their own
-		for (int32_t groupY = 0; groupY < static_cast<int32_t>(c_Height); groupY += c_GroupSize)
-		{
-			for (int32_t groupX = 0; groupX < static_cast<int32_t>(c_Width); groupX += c_GroupSize)
+			CAPTURE(static_cast<int>(quality));
+			const bool half = quality == ReflectionsQuality::Checkerboard;
+			const int32_t pixelsOfTexel = half ? 2 : 1;
+			const int32_t width = (static_cast<int32_t>(c_Width) + pixelsOfTexel - 1) / pixelsOfTexel;
+			const int32_t height = (static_cast<int32_t>(c_Height) + pixelsOfTexel - 1) / pixelsOfTexel;
+			GetPostProcess(scene.Contents).AntiAliasing = half; // It needs TAA
+			std::vector<uint32_t> entities;
+			const auto render = [&](const char* name, bool resolve)
 			{
-				const int32_t endX = std::min(groupX + c_GroupSize, static_cast<int32_t>(c_Width));
-				const int32_t endY = std::min(groupY + c_GroupSize, static_cast<int32_t>(c_Height));
-				bool groupFinds = false;
-				for (int32_t y = groupY; y < endY; y++)
+				SceneRendererSpecification specification;
+				specification.TextureStreaming = false;
+				specification.DebugName = name;
+				specification.Quality.Reflections = quality;
+				specification.SpatialReflectionResolve = resolve;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_Width, c_Height);
+				WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+				RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
+				REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(renderer.GetScreenReflectionTexture(), image));
+				REQUIRE(image.Width == static_cast<uint32_t>(width));
+				REQUIRE(image.Height == static_cast<uint32_t>(height));
+				entities = ReadIDs(renderer);
+				return image;
+			};
+			const ReadbackImage traced = render("Traced", false);
+			const ReadbackImage resolved = render("Resolved", true);
+			const auto isFound = [&traced](int32_t x, int32_t y) { return ReadHalfTexel(traced, static_cast<uint32_t>(x), static_cast<uint32_t>(y)).a > 0.0f; };
+			const auto isFloor = [&](int32_t x, int32_t y)
+			{
+				for (int32_t index = 0; index < pixelsOfTexel * pixelsOfTexel; index++)
 				{
-					for (int32_t x = groupX; x < endX; x++)
-						groupFinds = groupFinds || isFound(x, y);
+					const int32_t column = std::min(x * pixelsOfTexel + index % pixelsOfTexel, static_cast<int32_t>(c_Width) - 1);
+					const int32_t row = std::min(y * pixelsOfTexel + index / pixelsOfTexel, static_cast<int32_t>(c_Height) - 1);
+					if (entities[static_cast<size_t>(row) * c_Width + static_cast<size_t>(column)] == GetID(scene.Floor))
+						return true;
 				}
-				emptyGroups += groupFinds ? 0 : 1;
-				for (int32_t y = groupY; y < endY; y++)
+				return false;
+			};
+			uint32_t finds = 0;
+			uint32_t lost = 0;         // Finds the resolve dropped
+			uint32_t unshared = 0;     // Pixels of the floor that hold nothing beside a find on it
+			uint32_t made = 0;         // Reflections without a find in reach
+			uint32_t emptyGroups = 0;
+			uint32_t acrossGroups = 0; // Reflections in groups without a find of their own
+			for (int32_t groupY = 0; groupY < height; groupY += c_GroupSize)
+			{
+				for (int32_t groupX = 0; groupX < width; groupX += c_GroupSize)
 				{
-					for (int32_t x = groupX; x < endX; x++)
+					const int32_t endX = std::min(groupX + c_GroupSize, width);
+					const int32_t endY = std::min(groupY + c_GroupSize, height);
+					bool groupFinds = false;
+					for (int32_t y = groupY; y < endY; y++)
 					{
-						bool beside = false;
-						bool besideOnFloor = false;
-						for (int32_t v = std::max(y - 2, 0); v <= std::min(y + 2, static_cast<int32_t>(c_Height) - 1); v++)
+						for (int32_t x = groupX; x < endX; x++)
+							groupFinds = groupFinds || isFound(x, y);
+					}
+					emptyGroups += groupFinds ? 0 : 1;
+					for (int32_t y = groupY; y < endY; y++)
+					{
+						for (int32_t x = groupX; x < endX; x++)
 						{
-							for (int32_t u = std::max(x - 2, 0); u <= std::min(x + 2, static_cast<int32_t>(c_Width) - 1); u++)
+							bool beside = false;
+							bool besideOnFloor = false;
+							for (int32_t v = std::max(y - 2, 0); v <= std::min(y + 2, height - 1); v++)
 							{
-								beside = beside || isFound(u, v);
-								besideOnFloor = besideOnFloor || (isFound(u, v) && isFloor(u, v));
+								for (int32_t u = std::max(x - 2, 0); u <= std::min(x + 2, width - 1); u++)
+								{
+									beside = beside || isFound(u, v);
+									besideOnFloor = besideOnFloor || (isFound(u, v) && isFloor(u, v));
+								}
 							}
+							const glm::vec4 texel = ReadHalfTexel(resolved, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
+							const bool holds = texel != glm::vec4(0.0f);
+							finds += isFound(x, y) ? 1 : 0;
+							lost += isFound(x, y) && !holds ? 1 : 0;
+							made += holds && !beside ? 1 : 0;
+							unshared += isFloor(x, y) && besideOnFloor && !holds ? 1 : 0;
+							acrossGroups += holds && !groupFinds ? 1 : 0;
 						}
-						const glm::vec4 texel = ReadHalfTexel(resolved, static_cast<uint32_t>(x), static_cast<uint32_t>(y));
-						const bool holds = texel != glm::vec4(0.0f);
-						finds += isFound(x, y) ? 1 : 0;
-						lost += isFound(x, y) && !holds ? 1 : 0;
-						made += holds && !beside ? 1 : 0;
-						unshared += isFloor(x, y) && besideOnFloor && !holds ? 1 : 0;
-						acrossGroups += holds && !groupFinds ? 1 : 0;
 					}
 				}
 			}
+			MESSAGE(fmt::format("{}: {} finds, {} groups without one, {} pixels lit across a group's edge", half ? "Checkerboard" : "Spatial", finds, emptyGroups, acrossGroups));
+			CHECK(finds > (half ? 125u : 500u));
+			CHECK(lost == 0u);
+			CHECK(made == 0u);
+			CHECK(unshared == 0u);
+			CHECK(emptyGroups > (half ? 25u : 100u));
+			CHECK(acrossGroups > (half ? 5u : 20u));
 		}
-		MESSAGE(fmt::format("{} finds, {} groups without one, {} pixels lit across a group's edge", finds, emptyGroups, acrossGroups));
-		CHECK(finds > 500u);
-		CHECK(lost == 0u);
-		CHECK(made == 0u);
-		CHECK(unshared == 0u);
-		CHECK(emptyGroups > 100u);
-		CHECK(acrossGroups > 20u);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("The resolve spreads the light of a small lamp and keeps all of it, whatever the reflections' intensity")
+	{
+		// What is bright and a few pixels wide in a dark floor is a lamp's streak as often as a stray find: the resolve may spread it over its
+		// neighbors, never darken it. The confidence scales what is found and nothing else.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.2f);
+		scene.Contents.DestroyEntity(scene.Cube);
+		// Before a dark wall, so that the rays around the lamp's find something too.
+		AddMesh(scene.Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor({ 0.02f, 0.02f, 0.02f, 1.0f })), glm::vec3(0.0f, 2.0f, -1.0f), "Wall").GetComponent<TransformComponent>().Scale =
+			glm::vec3(8.0f, 4.0f, 0.2f);
+		MaterialProperties glow = UnlitColor({ 20.0f, 16.0f, 10.0f, 1.0f });
+		AddMesh(scene.Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(glow), glm::vec3(0.0f, 1.0f, -0.5f), "Lamp").GetComponent<TransformComponent>().Scale = glm::vec3(0.35f);
+		struct LampMode
+		{
+			ReflectionsQuality Quality;
+			AntiAliasingMode AntiAliasing;
+			const char* Name;
+		};
+		for (const LampMode& mode : { LampMode{ ReflectionsQuality::Checkerboard, AntiAliasingMode::TAA, "Checkerboard with TAA" }, LampMode{ ReflectionsQuality::Spatial, AntiAliasingMode::TAA, "Spatial with TAA" },
+				 LampMode{ ReflectionsQuality::Spatial, AntiAliasingMode::FXAA, "Spatial with FXAA" } })
+		{
+			CAPTURE(mode.Name);
+			GetPostProcess(scene.Contents).AntiAliasingMethod = mode.AntiAliasing;
+			const auto render = [&](bool resolve, float intensity)
+			{
+				GetPostProcess(scene.Contents).ScreenSpaceReflectionsIntensity = intensity;
+				SceneRendererSpecification specification;
+				specification.TextureStreaming = false;
+				specification.DebugName = "Lamp";
+				specification.Quality.Reflections = mode.Quality;
+				specification.SpatialReflectionResolve = resolve;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+				RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
+				REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+				return ReadHalfImage(renderer.GetScreenReflectionTexture());
+			};
+			const auto sum = [](const ReadbackImage& image)
+			{
+				double light = 0.0;
+				for (uint32_t y = 0; y < image.Height; y++)
+				{
+					for (uint32_t x = 0; x < image.Width; x++)
+						light += ReadHalfTexel(image, x, y).g;
+				}
+				return light;
+			};
+			const ReadbackImage resolved = render(true, 1.0f);
+			const double found = sum(render(false, 1.0f));
+			const double kept = sum(resolved);
+			MESSAGE(fmt::format("{}: the rays found {:.1f}, the resolve keeps {:.1f}", mode.Name, found, kept));
+			CHECK(found > 100.0);
+			CHECK(kept == doctest::Approx(found).epsilon(0.15));
+			// At a third of the intensity every texel holds a third (dim ones aside: the picture's blurred levels mix some of the floor itself in).
+			const ReadbackImage faint = render(true, 0.3f);
+			double largest = 0.0;
+			uint32_t compared = 0;
+			for (uint32_t y = 0; y < resolved.Height; y++)
+			{
+				for (uint32_t x = 0; x < resolved.Width; x++)
+				{
+					const glm::vec4 whole = ReadHalfTexel(resolved, x, y);
+					if (whole.g < 2.0f)
+						continue;
+					largest = std::max(largest, std::abs(static_cast<double>(ReadHalfTexel(faint, x, y).g / (0.3f * whole.g)) - 1.0));
+					compared++;
+				}
+			}
+			CHECK(compared >= 4u);
+			CHECK(largest < 0.02);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Turning temporal anti-aliasing on and off keeps the spatial reflections in every frame")
+	{
+		// They read the history with it and a copy of the color without: the frame of a change still reads what the one before it left, and
+		// makes what the next will read.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.0f);
+		PostProcessComponent& post = GetPostProcess(scene.Contents);
+		SceneRenderer renderer = CreateReflectionRenderer("Switched", ReflectionsQuality::Spatial);
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+		RenderFrames(gpu, renderer, scene.Contents, scene.Camera, c_SettleFrames);
+		const uint32_t settled = FindRedTexels(renderer).Count;
+		REQUIRE(settled > 100u);
+		uint32_t frame = 0;
+		for (const AntiAliasingMode method : { AntiAliasingMode::FXAA, AntiAliasingMode::TAA, AntiAliasingMode::FXAA, AntiAliasingMode::TAA })
+		{
+			post.AntiAliasingMethod = method;
+			for (const uint32_t last = frame + (frame < 4 ? 4 : 1); frame < last; frame++) // Four frames without it, then a change every frame
+			{
+				CAPTURE(frame);
+				RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 1);
+				CHECK(renderer.GetStats().ScreenSpaceReflections);
+				CHECK(renderer.GetStats().TemporalAntiAliasing == (method == AntiAliasingMode::TAA));
+				CHECK(FindRedTexels(renderer).Count == doctest::Approx(settled).epsilon(0.05));
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("With temporal anti-aliasing a reflection shows what a transparent surface does before the thing, without it the thing alone")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.0f);
+		MaterialProperties pane = UnlitColor({ 0.0f, 1.0f, 0.0f, 0.5f });
+		pane.AlphaMode = MaterialAlphaMode::Blend;
+		AddMesh(scene.Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(pane), glm::vec3(0.0f, 1.0f, 0.7f), "Pane").GetComponent<TransformComponent>().Scale = glm::vec3(1.4f, 1.4f, 0.01f);
+		for (const ReflectionMode& mode : { ReflectionMode{ ReflectionsQuality::Spatial, "Spatial with FXAA" }, ReflectionMode{ ReflectionsQuality::SpatialHigh, "SpatialHigh with TAA" },
+			ReflectionMode{ ReflectionsQuality::Checkerboard, "Checkerboard with TAA" } })
+		{
+			CAPTURE(mode.Name);
+			const bool temporal = mode.Quality != ReflectionsQuality::Spatial;
+			GetPostProcess(scene.Contents).AntiAliasingMethod = temporal ? AntiAliasingMode::TAA : AntiAliasingMode::FXAA;
+			SceneRenderer renderer = CreateReflectionRenderer("Pane", mode.Quality);
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+			RenderFrames(gpu, renderer, scene.Contents, scene.Camera, c_SettleFrames);
+			const ReadbackImage image = ReadHalfImage(renderer.GetScreenReflectionTexture());
+			const glm::uvec2 pixel = MirrorPixel(scene.Camera, glm::vec3(0.0f, 1.0f, 0.5f)) * image.Width / c_ViewSize;
+			const glm::vec4 found = ReadHalfTexel(image, pixel.x, pixel.y);
+			MESSAGE(fmt::format("{}: {:.3f} {:.3f} {:.3f}, confidence {:.2f}", mode.Name, found.r, found.g, found.b, found.a));
+			REQUIRE(found.a > 0.5f);
+			if (temporal)
+				CHECK(found.g > 0.3f * found.r);
+			else
+				CHECK(found.g < 0.01f * found.r);
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
@@ -1210,6 +1389,8 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 			CHECK(renderer.GetStats().ScreenSpaceReflections);
 			REQUIRE(renderer.GetScreenReflectionTexture());
 			CHECK(renderer.GetScreenReflectionTexture()->getDesc().width == c_ViewSize);
+			// The next frame's reflections read the history and levels made of it, once a frame.
+			CHECK(renderer.GetStats().SceneColorCopies == 1u);
 			// The same mode again changes nothing.
 			CHECK_FALSE(setReflections(ReflectionsQuality::SpatialHigh));
 			CHECK(renderer.GetScreenReflectionTexture());

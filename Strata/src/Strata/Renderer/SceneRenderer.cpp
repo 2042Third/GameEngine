@@ -3681,8 +3681,8 @@ namespace Strata
 		m_Stats.TemporalFrames = m_TemporalFrame ? m_TemporalFrames : 0u;
 		m_Stats.HistoryResets = m_HistoryResets;
 		// Screen-space reflections. Checkerboard fetches the previous frame's resolved image: with TAA, once its history holds
-		// that frame. Spatial reads the color copy the renderer's previous frame made of this render scene (or the one it is a
-		// clone of), without a camera cut or a reset since; every frame makes the copy for the next.
+		// that frame. Spatial reads the picture the renderer's previous frame kept of this render scene (or the one it is a
+		// clone of), without a camera cut or a reset since; every frame keeps its own for the next.
 		bool reflectionsWanted = false;
 		m_ReflectionCopyFrame = false;
 		m_TracedReflectionFrame = false;
@@ -3697,7 +3697,7 @@ namespace Strata
 		else if (spatialReflectionsWanted)
 		{
 			reflectionsWanted = true;
-			m_ReflectionCopyFrame = m_MotionFrame && EnsureSpatialReflectionResources();
+			m_ReflectionCopyFrame = m_MotionFrame && EnsureSpatialReflectionResources() && EnsureReflectionColorSource();
 			m_ReflectionFrame = m_ReflectionCopyFrame && m_ReflectionColorRender != 0 && m_ReflectionColorRender == m_RenderCount && !cameraCut
 				&& !historyReset && (m_ReflectionColorSceneId == renderScene.GetId() || renderScene.GetCloneSource() == m_ReflectionColorSceneId);
 			if (!m_TemporalFrame)
@@ -3713,11 +3713,7 @@ namespace Strata
 		m_Stats.TracedReflectionsPending = m_TracedReflectionsWanted && !traceReflections && m_RayTracingPause == 0;
 		m_Stats.ScreenSpaceReflectionsPending = m_ReflectionCopyFrame && !m_ReflectionFrame;
 
-		// Per-pixel noise turns by the golden ratio's fraction of a turn each frame of the history (from its reset on, so captures
-		// are deterministic): the frames the history averages sample the turn evenly.
-		m_NoiseTurn = m_TemporalFrame ? static_cast<float>(std::fmod(static_cast<double>(m_TemporalFrames - 1) * 0.6180339887498949, 1.0)) : 0.0f;
-
-		// The scene's mirrors, drawn before this frame with the exposure it has, its jitter and noise, and the sky and the field its
+		// The scene's mirrors, drawn before this frame with the exposure it has, its jitter, and the sky and the field its
 		// previous frame lit surfaces with.
 		RenderPlanarReflections(scene, renderScene, camera, options, cameraCut);
 		if (m_Lent.Temporal)
@@ -3725,7 +3721,6 @@ namespace Strata
 			// A mirrored view of a frame temporal anti-aliasing resolves takes that frame's place in the sequence.
 			m_Stats.Jitter = m_Lent.Jitter;
 			jitterClip = GetJitterClip(m_Lent.Jitter);
-			m_NoiseTurn = m_Lent.NoiseTurn;
 		}
 
 		// Global illumination (experimental) runs where the scene's Post Process asks for it at a quality row other than Off, and
@@ -3788,7 +3783,7 @@ namespace Strata
 			if (m_Lent.Temporal)
 				frame.PreviousViewProjection = glm::translate(glm::mat4(1.0f), glm::vec3(jitterClip, 0.0f)) * frame.PreviousViewProjection;
 		}
-		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, m_NoiseTurn, m_TracedReflectionFrame && m_TemporalFrame ? 1.0f : 0.0f);
+		frame.TemporalParams = glm::vec4(m_Stats.MotionHistory ? 1.0f : 0.0f, m_PreExposure, 0.0f, m_ReflectionFrame && m_TemporalFrame ? 1.0f : 0.0f);
 		frame.ReflectionParams = glm::vec4(m_PlanarFrame ? 2.0f : m_ReflectionFrame ? 1.0f : 0.0f, 0.0f, 0.0f, 0.0f);
 		frame.CameraPosition = glm::vec4(camera.Position, camera.Near);
 		const glm::vec3 forward = -glm::vec3(frame.InverseView[2]);
@@ -4404,18 +4399,15 @@ namespace Strata
 			commandList->endMarker();
 		}
 		gpuTimer.Next(gpuStages.Transparent);
-		if ((m_GlassBatchCount > 0 && m_SceneColorTexture) || m_ReflectionCopyFrame)
+		const bool keepColorCopy = m_ReflectionCopyFrame && !m_TemporalFrame;
+		if ((m_GlassBatchCount > 0 && m_SceneColorTexture) || keepColorCopy)
 		{
 			commandList->beginMarker("SceneColorCopy");
-			CopySceneColor(commandList);
+			CopySceneColor(commandList, m_SceneColorSets.front());
+			if (keepColorCopy)
+				KeepReflectionColor(commandList, renderScene.GetId());
 			commandList->endMarker();
 			m_Stats.SceneColorCopies = 1;
-			if (m_ReflectionCopyFrame)
-			{
-				m_ReflectionColorRender = m_RenderCount + 1;
-				m_ReflectionColorSceneId = renderScene.GetId();
-				m_ReflectionColorPreExposure = m_PreExposure;
-			}
 		}
 		commandList->beginMarker("Transparent");
 		DrawBatches(commandList, Pass::Transparent, true);
@@ -4479,6 +4471,15 @@ namespace Strata
 				ResolveTemporal(commandList, temporalSettings, temporalPreviousForward, temporalPreviousDepthOffset);
 				commandList->endMarker();
 				m_TemporalResolved = true;
+				if (m_ReflectionCopyFrame)
+				{
+					gpuTimer.Next(gpuStages.Transparent); // Where the copy of a frame without temporal anti-aliasing counts
+					commandList->beginMarker("SceneColorCopy");
+					CopySceneColor(commandList, m_ReflectionLevelSets[m_HistoryIndex]);
+					KeepReflectionColor(commandList, renderScene.GetId());
+					commandList->endMarker();
+					m_Stats.SceneColorCopies++;
+				}
 			}
 		}
 		const bool pathTraced = RenderPathTracing(commandList, renderScene, camera, options, frame, postProcess, gpuTimer);
