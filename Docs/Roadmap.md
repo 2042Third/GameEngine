@@ -1292,7 +1292,7 @@ pages named):
   metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
   its budget in it, the cubes' frames at 3840x2160 stay within theirs.
 
-**Wave 11 landed (2026-12-29); release 0.11.0 holds it.** It began on 2026-12-22 on 809086a1 from the owner's requests
+**Wave 11 landed; release 0.11.0 holds it.** It began on 2026-12-22 on 809086a1 from the owner's requests
 of 2026-12-17: hardware ray tracing with a way without it everywhere, global illumination on rays, planar reflections,
 a frame rate the owner's games can live with, and animations made in Blender and edited in the project. Studies and a
 plan came first; the streams then ran in up to five build lanes and landed in trains, each after a whole Debug ctest
@@ -1378,9 +1378,9 @@ people, the Manual pages named):
   built: even an ideal scroll saves less than 0.7 ms at 4K and 0.3 at 1920x1080. Low takes 0.03 to 0.07 ms more than
   0.10.0 in a few Showcase views. Traced and planar reflections' own pipelines, and a pipeline state no surface had
   before, are still made in the frame that first needs them.
-- Open in rooms: round things beside a window are 1.6 to 3.2 times brighter than the path tracer's on their dark side,
-  the wall that holds the window 1.44 times, and bumpy ground at about 30 degrees 9 to 13%.
-- Open: rays, planes and Nav Doors have not been run on a Mac or on an AMD or Intel GPU.
+- Open in rooms: round things beside a window are 1.6 to 3.2 times brighter than the path tracer's on their dark
+  side (in places 5), the wall that holds the window 1.44 times, and bumpy ground at about 30 degrees 9 to 13%.
+- Open: rays, planes and water have not been run on a Mac or on an AMD or Intel GPU.
 
 ## Waves
 
