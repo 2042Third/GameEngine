@@ -62,7 +62,7 @@ void st_Main()
 	float3 relativePosition = v_RelativePosition;
 	float2 texCoord = v_TexCoord;
 #ifdef ST_PREPASS_SURFACE
-	// Traced reflections' rays leave along this normal, spread as wide as this roughness. Read under temporal anti-aliasing's offset, a bump
+	// Reflections' rays, on the screen or traced, leave along this normal, spread as wide as this roughness. Read under temporal anti-aliasing's offset, a bump
 	// would send a pixel's ray another way in each frame, to a bright window in some and past it in others, and the surface would flicker. So
 	// materials whose roughness factor is above the mirror rays' are read where the pixel's middle lies without the offset. Smoother ones keep
 	// it: it smooths a sharp reflection's edges. (The factor alone decides: a map that is smooth in places is read at the middle there too.)

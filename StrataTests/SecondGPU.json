@@ -51,7 +51,12 @@
 			"Cases": [
 				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker",
 				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground",
-				"GPU.SceneRenderer.TracedReflections / A small plain face shows an even share of the light that the same place of a large one shows"
+				"GPU.SceneRenderer.TracedReflections / A small plain face shows an even share of the light that the same place of a large one shows",
+				"GPU.SceneRenderer.TracedReflections / On a wet street the light of lamps beside the view does not come and go as the view moves",
+				"GPU.SceneRenderer.TracedReflections / The ends of lamps' streaks in a wet street stand still on smoother ground, without perspective and in a high view",
+				"GPU.SceneRenderer.TracedReflections / The edge of the First Person sample's roof does not flash against the evening sky",
+				"GPU.SceneRenderer.SSR / Slits between dark boards and thin bright slats stand still in wet ground",
+				"GPU.SceneRenderer.SSR / Sparks a pixel wide light no squares in wet ground"
 			]
 		},
 		{

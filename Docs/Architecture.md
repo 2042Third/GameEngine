@@ -310,9 +310,9 @@ and `SceneRenderer` extracts each frame's draws from it (`SceneRendererExtractio
 aerial perspective volume, shadow cascades and
 point and spot lights' shadow views, depth/normal/entity-ID prepass (with motion vectors and, for screen-space reflections, the
 surface target), the sun's screen-space shadow mask (the cascades' filter at every opaque pixel, contact shadows when a Custom quality draws them, an
-edge-aware blur), GTAO (from a depth pyramid from Medium on) and its denoiser, reflection probes' conversions and the screen-space reflections (the Checkerboard
-trace, or the Spatial modes' full-resolution trace and resolve), forward PBR (hazed by aerial perspective, then
-fogged), sky, a copy of the image so far for glass (and a full-resolution one for the next frame's Spatial reflections),
+edge-aware blur), GTAO (from a depth pyramid from Medium on) and its denoiser, reflection probes' conversions and the screen-space reflections (a trace
+at half or full resolution and its resolve), forward PBR (hazed by aerial perspective, then
+fogged), sky, a copy of the image so far for glass (and, without TAA, a full-resolution one for the next frame's Spatial reflections),
 transparents (glass first, hazed and fogged as well),
 the TAA resolve, depth of field, motion blur, exposure, bloom, lens flares, tone mapping, FXAA or the morphological
 anti-aliasing, then overlays (a lighting debug view and its statistics first)

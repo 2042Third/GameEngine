@@ -959,9 +959,9 @@ Open items and deferrals later waves own:
   for transparent surfaces; volumetric fog and light shafts, the atmosphere from altitude (wave 7 added aerial
   perspective); thickness maps, sheen, specular, iridescence and anisotropy, EXR import and area lights; shadows of a
   second directional light (the moon).
-- Medium's Checkerboard screen-space reflections are the one effect that needs TAA to look right (they leave their noise
-  to its history, as Strata 0.6.0's did): the named exception to the owner's direction in "Later", kept for Medium's
-  costs.
+- Medium's Checkerboard screen-space reflections are the one effect that needs TAA (its history is the picture they read;
+  since wave 11 they no longer leave it their noise): the named exception to the owner's direction in "Later", kept for
+  Medium's costs.
 - Spatial screen-space reflections (High and Ultra) still add a crawl in motion. Wave 8's R1 halved what they add to the
   per-pixel flicker of a strafe past the specular lab's rough sheet at Spatial without TAA (1.36% to 0.57%), not
   elsewhere: at SpatialHigh 0.92% to 0.57%, on wet ground 0.49% to 0.28%, with TAA 0.94% to 0.60% on the sheet and
@@ -1318,11 +1318,15 @@ pages named):
   - Calm is bought with light on narrow faces: up to 50 pixels wide (at 1080 rows) they send rays as curved surfaces do, and what mirrors
     a window there is a fifth to a third dimmer than the path tracer's. In motion patches of crates' boards still jump three times as far as
     without rays, by up to 5 codes, and patches of a polished plate just wider (to 64 pixels) change by up to 16 codes standing still.
-  - The far ends of lamps' streaks on wet ground change by a few codes with every offset of temporal anti-aliasing, where a texel of the
-    mirror's picture spans many meters.
+  - Smooth wet ground is not quite still: the image of the bus in the Outpost's puddle (shot 4) shimmers by 16 codes standing, where its
+    rays pass the bus's windows, and the far posts' feet in a street of lamps by up to 9 codes at roughness 0.1 to 0.2. A window's sheen
+    on a floor runs on to the far wall's foot, where the path tracer's floor is dark.
+- Open from screen-space reflections: behind a post that a lamp hangs on, wet ground of roughness 0.3 shows a bright hollow outline of the
+  lamp, which changes by up to 25 codes at High and 40 at Medium standing still (Third Person made wet, with the lantern; rays show the
+  lamp whole). A hit whose neighbors pass behind the lamp could be faded instead of keeping its rim.
   - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.22 ms with the structures and its air (limit 1.8) and 0.86 at
     1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.61 (limit 2.2);
-    `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.29 (limit 2). The
+    `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.35 (limit 2). The
     structures' stage reads 0.13 or 0.33 ms for one still view while the frame's sum stays the same: a wait that is booked there, not work.
   - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
     and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,

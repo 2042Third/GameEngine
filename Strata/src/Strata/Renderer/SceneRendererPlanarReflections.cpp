@@ -283,7 +283,6 @@ namespace Strata
 			lent.Environment = m_Environment;
 		lent.Temporal = m_TemporalFrame;
 		lent.Jitter = m_TemporalFrame ? glm::vec2(-m_Stats.Jitter.x, m_Stats.Jitter.y) : glm::vec2(0.0f); // The picture is turned left to right
-		lent.NoiseTurn = m_NoiseTurn;
 		lent.MaterialForms = m_MaterialForms;
 		lent.Motion = m_MotionFrame;
 		if (m_MotionFrame && m_Stats.MotionHistory && !m_GrownPreviousInstances && !m_GrownPreviousPalette)

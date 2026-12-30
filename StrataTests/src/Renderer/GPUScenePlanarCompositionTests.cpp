@@ -624,7 +624,7 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Composition")
 			const ReadbackImage expected = settle(fresh);
 			const ImageDifference difference = Compare(settle(living), expected);
 			CHECK(difference.Brightest > 200);
-			CHECK(difference.Codes <= (step.Temporal ? 6 : 0)); // A history holds another turn of the frames' patterns
+			CHECK(difference.Codes <= (step.Temporal ? 6 : 0)); // Its history began at another of TAA's offsets
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

@@ -122,7 +122,7 @@ namespace Strata
 		return true;
 	}
 
-	void SceneRenderer::CopySceneColor(nvrhi::ICommandList* commandList)
+	void SceneRenderer::CopySceneColor(nvrhi::ICommandList* commandList, nvrhi::IBindingSet* firstLevel)
 	{
 		ST_PROFILE_FUNCTION();
 		const nvrhi::TextureDesc& desc = m_SceneColorTexture->getDesc();
@@ -130,19 +130,11 @@ namespace Strata
 		state.pipeline = m_SceneColorPipeline;
 		for (uint32_t level = 0; level < static_cast<uint32_t>(m_SceneColorSets.size()); level++)
 		{
-			state.bindings = { m_SceneColorSets[level] };
+			state.bindings = { level == 0 ? firstLevel : m_SceneColorSets[level].Get() };
 			commandList->setComputeState(state);
 			const uint32_t width = std::max(1u, desc.width >> level);
 			const uint32_t height = std::max(1u, desc.height >> level);
 			commandList->dispatch((width + c_SceneColorGroupSize - 1) / c_SceneColorGroupSize, (height + c_SceneColorGroupSize - 1) / c_SceneColorGroupSize, 1);
-		}
-		// Spatial screen-space reflections read the next frame's mirror-like reflections from a full-resolution copy beside it.
-		if (m_ReflectionCopyFrame)
-		{
-			state.bindings = { m_ReflectionColorCopySet };
-			commandList->setComputeState(state);
-			commandList->dispatch((m_ViewportSize.x + c_SceneColorGroupSize - 1) / c_SceneColorGroupSize,
-				(m_ViewportSize.y + c_SceneColorGroupSize - 1) / c_SceneColorGroupSize, 1);
 		}
 	}
 

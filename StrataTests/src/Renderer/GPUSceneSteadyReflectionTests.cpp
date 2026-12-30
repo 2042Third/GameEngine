@@ -5,6 +5,7 @@
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TAATestUtils.h"
 
+#include "Strata/Math/Math.h"
 #include "Strata/Renderer/MeshFactory.h"
 
 #include <spdlog/fmt/fmt.h>
@@ -15,12 +16,13 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <string>
 #include <utility>
 #include <vector>
 
-// Traced reflections in motion, as they are presented: frames in a row with temporal anti-aliasing running, never a settled picture, which
-// is the mean of a cycle of its offsets and so shows nothing of what jumps between them.
+// Reflections in motion, on rays and on the screen's own picture, as they are presented: frames in a row with temporal anti-aliasing running,
+// never a settled picture, which is the mean of a cycle of its offsets and so shows nothing of what jumps between them.
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -216,7 +218,7 @@ namespace
 		std::vector<uint32_t> Beside; // The ground before the nearest lamps
 		std::vector<uint32_t> Ahead;  // And the rest, with the lamps' streaks
 
-		explicit StreetOfLamps(SceneTestAssets& assets)
+		explicit StreetOfLamps(SceneTestAssets& assets, float roughness = 0.3f)
 		{
 			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::SphereMesh, BuiltinAssets::DefaultMaterial })
 				REQUIRE(assets.Manager->LoadAssetSync(builtin));
@@ -228,7 +230,7 @@ namespace
 
 			MaterialProperties wet;
 			wet.BaseColor = glm::vec4(0.08f, 0.08f, 0.09f, 1.0f);
-			wet.Roughness = 0.3f;
+			wet.Roughness = roughness;
 			const AssetHandle ground = assets.AddMaterial(wet);
 			Beside.push_back(AddBox(ground, glm::vec3(0.0f, -0.05f, 22.0f), glm::vec3(80.0f, 0.1f, 30.0f)));
 			Ahead.push_back(AddBox(ground, glm::vec3(0.0f, -0.05f, -23.0f), glm::vec3(80.0f, 0.1f, 60.0f)));
@@ -269,6 +271,98 @@ namespace
 			Entity box = AddMesh(Contents, BuiltinAssets::CubeMesh, material, center, "Box");
 			box.GetComponent<TransformComponent>().Scale = size;
 			return static_cast<uint32_t>(box.GetHandle()) + 1;
+		}
+	};
+
+	// How a yard's boards and slats lie, and what its ground is.
+	struct YardKind
+	{
+		const char* Name;
+		bool Upright;    // The slits and slats stand, else they lie level
+		bool Bumpy;      // The ground's bumps and roughness (0.3 to 0.45) come from maps, else it is even
+		float Roughness; // An even ground's
+	};
+
+	// Wet ground before what screen-space rays find in some frames and miss in others: a fence of dark boards with the bright sky in the slits
+	// between them, and thin bright slats before a dark wall, each no wider than a pixel or two.
+	struct WetYard
+	{
+		Scene Contents;
+		std::vector<uint32_t> Ground;
+
+		WetYard(SceneTestAssets& assets, const YardKind& kind)
+		{
+			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::DefaultMaterial })
+				REQUIRE(assets.Manager->LoadAssetSync(builtin));
+			PostProcessComponent& post = AddTemporalPostProcess(Contents, TemporalAntiAliasingPreset::Sharp);
+			post.Tonemapper = TonemapOperator::Filmic;
+			Contents.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap =
+				assets.Add(CreateEnvironmentTexture(glm::vec3(2.5f, 2.6f, 2.8f), glm::vec3(0.3f)), "Sky");
+
+			MaterialProperties water;
+			water.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
+			water.Roughness = kind.Roughness;
+			if (kind.Bumpy)
+			{
+				AddRelief(assets, water, Relief(3.0f, 40.0f, 24), 0.25f, 0.3f, 0.45f, 0.0f);
+				water.UVTiling = glm::vec2(0.5f);
+				water.UVProjection = MaterialUVProjection::BoxObject;
+			}
+			Ground.push_back(static_cast<uint32_t>(AddBox("Ground", assets.AddMaterial(water), glm::vec3(0.0f, -0.5f, -20.0f), glm::vec3(60.0f, 1.0f, 60.0f)).GetHandle()) + 1);
+
+			const AssetHandle board = assets.AddMaterial(UnlitColor({ 0.03f, 0.025f, 0.02f, 1.0f }));
+			const AssetHandle slat = assets.AddMaterial(UnlitColor({ 3.0f, 2.7f, 2.2f, 1.0f }));
+			AddBox("Wall", assets.AddMaterial(UnlitColor({ 0.02f, 0.02f, 0.02f, 1.0f })), glm::vec3(3.0f, 1.3f, -8.3f), glm::vec3(5.6f, 2.6f, 0.1f));
+			if (kind.Upright)
+			{
+				for (int column = 0; column < 28; column++)
+					AddBox("Board", board, glm::vec3(-0.3f - 0.2f * static_cast<float>(column), 1.2f, -8.0f), glm::vec3(0.185f, 2.4f, 0.04f));
+				for (int column = 0; column < 16; column++)
+					AddBox("Slat", slat, glm::vec3(0.7f + 0.3f * static_cast<float>(column), 1.2f, -8.0f), glm::vec3(0.015f, 2.2f, 0.03f));
+				return;
+			}
+			for (int row = 0; row < 12; row++)
+				AddBox("Board", board, glm::vec3(-3.0f, 0.13f + 0.2f * static_cast<float>(row), -8.0f), glm::vec3(5.6f, 0.185f, 0.04f));
+			for (int row = 0; row < 8; row++)
+				AddBox("Slat", slat, glm::vec3(3.0f, 0.25f + 0.3f * static_cast<float>(row), -8.0f), glm::vec3(5.0f, 0.015f, 0.03f));
+		}
+
+	private:
+		Entity AddBox(const char* name, AssetHandle material, const glm::vec3& center, const glm::vec3& size)
+		{
+			Entity box = AddMesh(Contents, BuiltinAssets::CubeMesh, material, center, name);
+			box.GetComponent<TransformComponent>().Scale = size;
+			return box;
+		}
+	};
+
+	// Wet, polished metal ground before a dark wall, for what a case puts there.
+	struct DarkYard
+	{
+		Scene Contents;
+		std::vector<uint32_t> Ground;
+
+		DarkYard(SceneTestAssets& assets, float roughness, float wall)
+		{
+			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::DefaultMaterial })
+				REQUIRE(assets.Manager->LoadAssetSync(builtin));
+			PostProcessComponent& post = AddTemporalPostProcess(Contents, TemporalAntiAliasingPreset::Sharp);
+			post.Tonemapper = TonemapOperator::Filmic;
+			post.ScreenSpaceReflections = true;
+			Contents.CreateEntity("Sky").AddComponent<SkyLightComponent>().EnvironmentMap = assets.Add(CreateEnvironmentTexture(glm::vec3(0.1f), glm::vec3(0.1f)), "Sky");
+			MaterialProperties metal;
+			metal.BaseColor = glm::vec4(0.9f, 0.9f, 0.9f, 1.0f);
+			metal.Metallic = 1.0f;
+			metal.Roughness = roughness;
+			Ground.push_back(static_cast<uint32_t>(AddBox("Ground", assets.AddMaterial(metal), glm::vec3(0.0f, -0.5f, -20.0f), glm::vec3(60.0f, 1.0f, 60.0f)).GetHandle()) + 1);
+			AddBox("Wall", assets.AddMaterial(UnlitColor({ 0.02f, 0.02f, 0.02f, 1.0f })), glm::vec3(0.0f, 3.0f, wall), glm::vec3(30.0f, 6.0f, 0.1f));
+		}
+
+		Entity AddBox(const char* name, AssetHandle material, const glm::vec3& center, const glm::vec3& size)
+		{
+			Entity box = AddMesh(Contents, BuiltinAssets::CubeMesh, material, center, name);
+			box.GetComponent<TransformComponent>().Scale = size;
+			return box;
 		}
 	};
 
@@ -334,6 +428,27 @@ namespace
 				steady.Pixels, steady.MeanRange, steady.P99Range, steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
 		}
 		return materials;
+	}
+
+	// The wet ground's frames in a row, the camera `step` meters farther to its side each frame.
+	template<typename Yard>
+	SurfaceSteadiness MeasureYard(GPUContext& gpu, Yard& yard, const char* kind, const SteadyMode& mode, float step)
+	{
+		GetPostProcess(yard.Contents).ScreenSpaceReflections = mode.Reflections != ReflectionsQuality::Off;
+		SceneRenderer renderer(SteadySpecification(mode));
+		renderer.SetViewportSize(c_Size.x, c_Size.y);
+		const auto lookFrom = [&](int frame)
+		{
+			const glm::vec3 moved(step * static_cast<float>(frame), 0.0f, 0.0f);
+			return LookInto(glm::vec3(0.0f, 1.0f, 0.0f) + moved, glm::vec3(0.0f, 0.1f, -5.0f) + moved);
+		};
+		WaitUntilReady(gpu, renderer, yard.Contents, lookFrom(-32));
+		REQUIRE(renderer.Render(yard.Contents, lookFrom(-32))); // Checkerboard traces from the second frame on
+		REQUIRE(renderer.GetStats().ScreenSpaceReflections == (mode.Reflections != ReflectionsQuality::Off));
+		const SurfaceSteadiness steady = RecordPresentedFrames(renderer, yard.Contents, lookFrom).Measure(yard.Ground);
+		MESSAGE(fmt::format("{}, {} {}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.1f}, second difference {:.2f}, block jump {:.2f}", kind, mode.Name, step > 0.0f ? "strafing" : "still",
+			steady.Pixels, steady.MeanRange, steady.P99Range, steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
+		return steady;
 	}
 
 	constexpr float c_StepAside = 0.025f; // 1.5 m/s at 60 frames a second
@@ -476,7 +591,62 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 				REQUIRE(traced[ground].Pixels > 100'000);
 				CHECK(traced[ground].P99BlockJump <= 1.25 * spatial[ground].P99BlockJump + 0.25);
 				CHECK(traced[ground].MeanSecondDifference <= 1.25 * spatial[ground].MeanSecondDifference + 0.02);
+				// Standing still, no patch changes with temporal anti-aliasing's offset: at the far posts' feet the ends of the lamps' streaks did,
+				// by 15 codes, where what was near was looked up in the picture, now the post and now the lamp.
+				if (step == glm::vec3(0.0f))
+					CHECK(traced[ground].LargestBlock <= 2.0);
 			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// The same street where the reflections go other ways: on wetter ground, whose rays are the mirror's, in a view without perspective, and in one
+	// of so many rows that the picture has a ray in two pixels and the lobes' places are fewer.
+	TEST_CASE("The ends of lamps' streaks in a wet street stand still on smoother ground, without perspective and in a high view")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		struct Look
+		{
+			const char* Name;
+			glm::uvec2 Size;
+			float Roughness;
+			float Height; // In meters, without perspective
+			double LargestBlock;
+		};
+		const std::vector<Look> looks = {
+			{ "smoother ground", glm::uvec2(1920, 1080), 0.2f, 0.0f, 5.5 }, // On its narrower streaks a little is left: before, 23
+			{ "without perspective", glm::uvec2(1280, 720), 0.3f, 12.0f, 4.0 },
+			{ "a high view", glm::uvec2(960, 1600), 0.3f, 0.0f, 4.5 }
+		};
+		for (const Look& look : looks)
+		{
+			const std::string what = look.Name;
+			CAPTURE(what);
+			SceneTestAssets assets;
+			StreetOfLamps street(assets, look.Roughness);
+			const SteadyMode mode { "Traced", ReflectionsQuality::Traced, GlobalIlluminationLevel::Off };
+			GetPostProcess(street.Contents).ScreenSpaceReflections = true;
+			SceneRenderer renderer(SteadySpecification(mode));
+			renderer.SetViewportSize(look.Size.x, look.Size.y);
+			const float aspect = static_cast<float>(look.Size.x) / static_cast<float>(look.Size.y);
+			const glm::vec3 eye = look.Height > 0.0f ? glm::vec3(0.6f, 8.0f, 6.0f) : glm::vec3(0.6f, 1.65f, 12.0f);
+			SceneCamera camera = LookAt(eye, eye + glm::vec3(-1.0f, look.Height > 0.0f ? -7.0f : -0.45f, -18.0f), aspect, 60.0f);
+			if (look.Height > 0.0f)
+			{
+				camera.Projection = Math::OrthographicReverseZ(-0.5f * look.Height * aspect, 0.5f * look.Height * aspect, -0.5f * look.Height, 0.5f * look.Height, 0.1f, 100.0f);
+				camera.Orthographic = true;
+				camera.VerticalFOV = look.Height;
+			}
+			WaitUntilReady(gpu, renderer, street.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const SurfaceSteadiness steady = RecordPresentedFrames(renderer, street.Contents, [&camera](int) { return camera; }).Measure(street.Ahead);
+			MESSAGE(fmt::format("{}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.2f}, second difference {:.3f}, block jump {:.2f}", look.Name, steady.Pixels, steady.MeanRange, steady.P99Range,
+				steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
+			REQUIRE(steady.Pixels > 100'000);
+			CHECK(steady.LargestBlock <= look.LargestBlock);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
@@ -677,6 +847,116 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			return false;
 		}));
 		CHECK(compared > 0);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+}
+
+TEST_SUITE("GPU.SceneRenderer.SSR")
+{
+	TEST_CASE("Slits between dark boards and thin bright slats stand still in wet ground")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		// How far each kind of ground may be above the same without reflections, per mode.
+		struct Limits
+		{
+			double Block[3]; // Standing still: the worst block
+			double SecondDifference[2]; // Still, strafing
+			double Jump[2];
+		};
+		const std::pair<YardKind, Limits> yards[] = {
+			{ { "level, roughness 0.04", false, false, 0.04f }, { { 11.0, 8.0, 8.0 }, { 0.5, 0.85 }, { 6.0, 4.3 } } },
+			{ { "level, roughness 0.2", false, false, 0.2f }, { { 15.0, 11.5, 13.0 }, { 0.8, 0.8 }, { 7.0, 5.0 } } },
+			{ { "upright, roughness 0.04", true, false, 0.04f }, { { 25.0, 8.0, 8.0 }, { 0.3, 1.7 }, { 5.2, 4.8 } } },
+			{ { "level, bumpy", false, true, 1.0f }, { { 6.0, 3.3, 3.0 }, { 0.1, 0.25 }, { 0.5, 2.3 } } }
+		};
+		for (const auto& [kind, limits] : yards)
+		{
+			CAPTURE(kind.Name);
+			WetYard yard(assets, kind);
+			for (const float step : { 0.0f, c_StepAside })
+			{
+				const size_t moving = step > 0.0f ? 1 : 0;
+				const SurfaceSteadiness without = MeasureYard(gpu, yard, kind.Name, { "no reflections", ReflectionsQuality::Off, GlobalIlluminationLevel::Off }, step);
+				const SteadyMode modes[] = { { "Checkerboard", ReflectionsQuality::Checkerboard, GlobalIlluminationLevel::Off }, { "Spatial", ReflectionsQuality::Spatial, GlobalIlluminationLevel::Off },
+					{ "SpatialHigh", ReflectionsQuality::SpatialHigh, GlobalIlluminationLevel::Off } };
+				for (size_t index = 0; index < std::size(modes); index++)
+				{
+					const std::string what = fmt::format("{}, {}", modes[index].Name, step > 0.0f ? "strafing" : "still");
+					CAPTURE(what);
+					const SurfaceSteadiness with = MeasureYard(gpu, yard, kind.Name, modes[index], step);
+					REQUIRE(with.Pixels > 10000);
+					// A reflection has edges as what it shows does, and they move with the frame's offset too: a quarter or so above what they do
+					// now. Rays that meet the depth as it is drawn put the blocks 33 to 79 codes above over the even level ground, 13 to 34 over
+					// the upright slits and 9 to 11 over the bumps.
+					if (step == 0.0f)
+						CHECK(with.LargestBlock <= without.LargestBlock + limits.Block[index]);
+					CHECK(with.MeanSecondDifference <= without.MeanSecondDifference + limits.SecondDifference[moving]);
+					CHECK(with.P99BlockJump <= without.P99BlockJump + limits.Jump[moving]);
+				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A thin post far before the wall behind it stays in wet ground")
+	{
+		// The depth that rays meet is without slats that lie before one surface. A post that stands free is as narrow, but its image lies elsewhere
+		// than what is behind it.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		DarkYard yard(assets, 0.04f, -14.0f);
+		yard.AddBox("Post", assets.AddMaterial(UnlitColor({ 0.8f, 0.8f, 0.8f, 1.0f })), glm::vec3(0.0f, 0.8f, -5.0f), glm::vec3(0.02f, 1.6f, 0.02f)); // A pixel and a fifth
+		const SceneCamera camera = LookInto(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.1f, -5.0f));
+		for (const SteadyMode& mode : { SteadyMode{ "Checkerboard", ReflectionsQuality::Checkerboard, GlobalIlluminationLevel::Off }, SteadyMode{ "Spatial", ReflectionsQuality::Spatial, GlobalIlluminationLevel::Off } })
+		{
+			CAPTURE(mode.Name);
+			SceneRenderer renderer(SteadySpecification(mode));
+			renderer.SetViewportSize(c_Size.x, c_Size.y);
+			WaitUntilReady(gpu, renderer, yard.Contents, camera);
+			for (int frame = 0; frame < 32; frame++)
+				REQUIRE(renderer.Render(yard.Contents, camera));
+			REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+			const FlickerFrame picture = ReadPresentedFrame(renderer, camera);
+			// The light across the post, at the height where the wall is behind it, or across its image: what a row's luma there is beyond that beside it.
+			const auto lightAcross = [&](float height)
+			{
+				const glm::vec4 clip = camera.Projection * camera.View * glm::vec4(0.0f, height, -5.0f, 1.0f);
+				const size_t row = static_cast<size_t>((0.5f - 0.5f * clip.y / clip.w) * static_cast<float>(c_Size.y)) * c_Size.x;
+				const double beside = 0.5 * (picture.Value[row + c_Size.x / 2 - 8] + picture.Value[row + c_Size.x / 2 + 8]);
+				double light = 0.0;
+				for (size_t x = c_Size.x / 2 - 5; x <= c_Size.x / 2 + 5; x++)
+					light += picture.Value[row + x] - beside;
+				return light;
+			};
+			const double shown = lightAcross(1.1f);
+			const double reflected = lightAcross(-1.1f);
+			MESSAGE(fmt::format("{}: the post {:.0f} codes, its reflection {:.0f}", mode.Name, shown, reflected));
+			REQUIRE(shown > 50.0);
+			CHECK(reflected > 0.35 * shown); // Nothing is left of it where whatever is narrow lies on what is behind it
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Sparks a pixel wide light no squares in wet ground")
+	{
+		// A ray meets such a spark in some of the offsets' frames only, and the resolve would spread its light over its neighborhood.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		DarkYard yard(assets, 0.2f, -14.0f);
+		const AssetHandle spark = assets.AddMaterial(UnlitColor({ 20.0f, 19.0f, 17.0f, 1.0f }));
+		for (int index = 0; index < 48; index++)
+			yard.AddBox("Spark", spark, glm::vec3(-4.8f + 0.21f * static_cast<float>(index), 0.37f + 0.083f * static_cast<float>(index * 7 % 24), -8.2f), glm::vec3(0.03f));
+		const SurfaceSteadiness without = MeasureYard(gpu, yard, "sparks", { "no reflections", ReflectionsQuality::Off, GlobalIlluminationLevel::Off }, 0.0f);
+		for (const SteadyMode& mode : { SteadyMode{ "Checkerboard", ReflectionsQuality::Checkerboard, GlobalIlluminationLevel::Off }, SteadyMode{ "Spatial", ReflectionsQuality::Spatial, GlobalIlluminationLevel::Off } })
+		{
+			CAPTURE(mode.Name);
+			const SurfaceSteadiness with = MeasureYard(gpu, yard, "sparks", mode, 0.0f);
+			CHECK(with.LargestBlock <= without.LargestBlock + 10.0); // 44 at Checkerboard with nothing held back
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 }

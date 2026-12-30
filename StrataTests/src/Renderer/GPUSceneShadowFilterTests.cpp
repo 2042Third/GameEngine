@@ -165,7 +165,7 @@ TEST_SUITE("GPU.SceneRenderer.ShadowFilter")
 
 		SceneRenderer renderer(OneCascade(1, ShadowMapResolution::Size4096));
 		renderer.SetViewportSize(256, 256);
-		// Frames 1 and 9 of the history share the jitter's phase (c_TemporalJitterPhases) and differ in the frame's noise turn.
+		// Frames 1 and 9 of the history share the jitter's phase (c_TemporalJitterPhases).
 		std::vector<uint8_t> first;
 		for (uint32_t frame = 1; frame <= SceneRenderer::c_TemporalJitterPhases + 1; frame++)
 		{

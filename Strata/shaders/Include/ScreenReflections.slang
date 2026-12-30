@@ -1,7 +1,7 @@
 #ifndef ST_SCREEN_REFLECTIONS_SLANG
 #define ST_SCREEN_REFLECTIONS_SLANG
 
-// What both screen-space reflection traces share (Effects/ScreenSpaceReflections.comp and ScreenSpaceReflectionsSpatial.comp):
+// What the screen-space reflection trace (Effects/ScreenSpaceReflectionsSpatial.comp, in both of its forms) is made of:
 // a reflected ray as a straight line in screen space, the depth's view distance, how thick a surface is taken to be, and the
 // confidence of a hit. The includer declares u_Depth (the prepass's depth), u_Normals (its geometric view-space normals,
 // octahedral), u_Surface (its surface target) and Include/Scene.slang's frame constants and samplers first.
@@ -66,6 +66,34 @@ struct ScreenRay
 	bool LeavesScreen;
 };
 
+// Whether the surface a pixel shows where the frame's offset put it goes on to the pixel's middle, judged by the neighbors on that side: they lie
+// on its plane. Along the foot of a wall the offset may show the ground in a pixel whose middle is the wall's: the ground's plane goes on behind
+// the wall there.
+bool ContinuesToMiddle(int2 pixel, float3 position, float3 geometricNormal, bool orthographic)
+{
+	int2 size = int2(u_Frame.ViewportSize.xy);
+	int2 toward = int2(sign(float2(1.0, -1.0) * u_Frame.JitterParams.xy));
+	for (int axis = 0; axis < 2; axis++)
+	{
+		int2 beside = clamp(pixel + (axis == 0 ? int2(toward.x, 0) : int2(0, toward.y)), int2(0), size - 1);
+		float depth = u_Depth.Load(int3(beside, 0)).r;
+		if (depth <= 0.0)
+			return false;
+		float4 viewPoint = mul(u_Frame.InverseProjection, float4(UVToNDC((float2(beside) + 0.5) * u_Frame.ViewportSize.zw), depth, 1.0));
+		float3 shown = viewPoint.xyz / viewPoint.w;
+		float3 sight = orthographic ? float3(0.0, 0.0, -1.0) : normalize(shown);
+		float facing = dot(geometricNormal, sight);
+		if (facing > -1.0e-3)
+			return false;
+		// How far along its line of sight the plane is from what the neighbor shows, against how much the plane's distance changes in a pixel.
+		float apart = dot(geometricNormal, position - shown) / facing;
+		float change = abs(shown.z + sight.z * apart - position.z);
+		if (abs(apart) > 0.5 * change + 0.001 * abs(position.z))
+			return false;
+	}
+	return true;
+}
+
 // The ray reflected at a pixel (its depth, above 0) about a view-space normal: false when it goes into the geometric surface
 // (a normal map turned it so), reaches nowhere, or spans less than a pixel.
 bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
@@ -78,11 +106,25 @@ bool BeginScreenRay(int2 pixel, float depth, float3 normal, out ScreenRay ray)
 	float4 viewPoint = mul(u_Frame.InverseProjection, float4(UVToNDC(uv), depth, 1.0));
 	float3 position = viewPoint.xyz / viewPoint.w;
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
+	float3 geometricNormal = OctahedralDecode(TexelFetch(u_Normals, pixel, 0).rg);
+#ifdef ST_NO_OFFSET
 	float3 incident = orthographic ? float3(0.0, 0.0, -1.0) : normalize(position);
+#else
+	// The ray starts where the middle of the pixel shows the surface, not where the frame's offset (temporal anti-aliasing's) puts it: the same place
+	// in every frame. A ray that wanders over its pixel meets a thing in some frames and passes it in others.
+	float4 middlePoint = mul(u_Frame.InverseProjection, float4(UVToNDC(uv) + u_Frame.JitterParams.xy, depth, 1.0));
+	float3 middle = middlePoint.xyz / middlePoint.w;
+	float3 incident = orthographic ? float3(0.0, 0.0, -1.0) : normalize(middle);
+	float facing = dot(geometricNormal, incident);
+	bool offset = any(u_Frame.JitterParams.xy != float2(0.0));
+	if (offset && facing < -1.0e-3 && ContinuesToMiddle(pixel, position, geometricNormal, orthographic))
+		position = middle + incident * (dot(geometricNormal, position - middle) / facing);
+	else
+		incident = orthographic ? incident : normalize(position);
+#endif
 	float3 direction = reflect(incident, normal);
 	// Bumps at flat angles reflect along the face (PBR.slang's GetReflectingNormal), give or take the targets' rounding: such a ray is lifted off its surface, as
 	// traced and mirrored ones are (TracedReflections.slang, PlanarSurfaces.slang). One that points into the surface has nothing in front of it to reflect.
-	float3 geometricNormal = OctahedralDecode(TexelFetch(u_Normals, pixel, 0).rg);
 	ray.Ground = geometricNormal;
 	float rise = dot(direction, geometricNormal);
 	if (rise < -c_LowestScreenRise)
@@ -139,6 +181,17 @@ bool IsRayGround(ScreenRay ray, int2 hitPixel)
 {
 	float3 normal = OctahedralDecode(TexelFetch(u_Normals, hitPixel, 0).rg);
 	return dot(normal, ray.Direction) >= 0.0 && dot(normal, ray.Ground) > 0.9;
+}
+
+// The 4x4 ordered-dither order (GTAO.comp's): every 4x4 block of pixels holds each of the 16 offsets once.
+static const uint c_PatternOrder[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
+
+// How far a pixel's march is into its steps, as a part of one: neighbors sample between each other's steps, the same way in every frame, and
+// Effects/ReflectionResolve.comp's kernel gives the sixteen the same weight.
+float GetStepOffset(int2 pixel)
+{
+	uint2 phase = uint2(pixel) & 3u;
+	return (float(c_PatternOrder[phase.y * 4u + phase.x]) + 0.5) / 16.0;
 }
 
 // How much a hit at `hitUV` (pixel `hitPixel`) of a ray is believed: the depth buffer holds front faces only, so a surface the
