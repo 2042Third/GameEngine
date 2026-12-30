@@ -396,7 +396,10 @@ reaches the application only through `EditorHost`. Details:
 - Nothing compiles in a frame: a new pass or form of a scene pipeline is asked for through `PipelineRequests` in an
   `Add*Pipelines` function and joins `SceneRenderer::PreparePipelines` (modules: `AddPipelines` hooks); only
   `JobSystem::SubmitCompilation` calls the driver's compiler
-  ([Scene renderer](Docs/DeveloperGuide.md#scene-renderer-and-lighting)).
+  ([Scene renderer](Docs/DeveloperGuide.md#scene-renderer-and-lighting)). Views somebody watches never wait for a pipeline a
+  running scene comes to need, single pictures always do (`SceneRendererSpecification::WaitForPipelines`).
+- Forward code only some materials or tools need is a material form (`PipelineKey::MaterialForms`), whose pipelines a
+  running scene has compiled on workers ([Material forms](Docs/DeveloperGuide.md#material-forms)).
 - Every pass draws skinned (`ST_SKINNED`), mirrored (`c_InstanceMirrored`) and fading (`IsLODFadeDrawn`) instances
   ([Skinned meshes](Docs/DeveloperGuide.md#skinned-meshes)); shaders derive normals with `TransformNormal`.
 - Costly knobs are rows of `RendererQualitySettings` and fields of the `Renderer.Quality` section
@@ -413,8 +416,8 @@ reaches the application only through `EditorHost`. Details:
 - Global illumination (experimental) traces world data only, never the screen; a frame without it keeps the indirect
   light's old expression, bit for bit; its rays turn by the renderer's frame count, never the clock
   ([GI](Docs/DeveloperGuide.md#global-illumination)).
-- Ambient occlusion's far samples read depth levels at High and Ultra: change a sample's mathematics in both of
-  `GTAO.comp`'s loops.
+- Ambient occlusion's far samples read depth levels from Medium on (Medium: from 2160 rows, one pixel's depth a texel);
+  every sample goes through `GTAO.comp`'s `UpdateHorizon`.
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
   comes from the IOR ([Reflections](Docs/DeveloperGuide.md#reflections)); a light's size never changes its diffuse light.
 - Planes own their pixels: a trace skips what `IsOwnedByPlane` says ([Planar
