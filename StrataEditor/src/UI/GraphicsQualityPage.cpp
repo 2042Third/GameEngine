@@ -553,11 +553,11 @@ namespace Strata
 			const bool full = data.Effective.Reflections != ReflectionsQuality::Off && data.Effective.Reflections != ReflectionsQuality::Checkerboard;
 			data.RaysTooltip = fmt::format("Sets Reflections to Traced, and Global illumination to its traced level where it is on, as Custom values. Every player "
 				"then starts with these values, also on slow graphics cards. The reflections take {} ms more of a fast graphics card's time at 3840 x 2160",
-				all ? "0.6 to 1.1" : full ? "0.9 to 1.3" : "1.6 to 2.1");
+				all ? "0.7 to 1.2" : full ? "1.0 to 1.4" : "1.8 to 2.2");
 			if (data.Effective.GlobalIllumination != GlobalIlluminationLevel::Off)
 			{
 				data.RaysTooltip += fmt::format(", up to {} ms more in rooms with global illumination, whose own rays save most of that again",
-					all ? "1.6" : full ? "1.7" : "2.4");
+					all ? "1.8" : full ? "1.9" : "2.6");
 			}
 			data.RaysTooltip += ". Decals and particles are not in them";
 			if (all || !full)
