@@ -203,7 +203,7 @@ still, walking and turning. A whole frame also draws the scene itself, which cos
 | --- | --- | --- | --- | --- |
 | The whole frame, without global illumination | 1.5 to 2.7 | 2.1 to 3.7 | 2.6 to 6.0 | 3.0 to 6.9 |
 | Ambient occlusion samples (`GPU.AO`) | 0.3 to 0.5 | 0.3 to 1.1 | 0.4 to 1.3 | 0.7 to 2.0 |
-| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.2 to 0.5 | 0.4 to 1.6 | 0.4 to 1.9 |
+| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.2 to 0.5 | 0.4 to 1.7 | 0.4 to 2.1 |
 | Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.05 to 0.4 | 0.05 to 0.5 | 0.5 to 1.1 | 0.7 to 1.2 |
 | Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.7 | 0.2 to 0.8 |
 
@@ -213,7 +213,7 @@ tenth of the time.
 1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
    HighTraced takes about 3 ms less than High.
-2. **Reflections**, in scenes that use them: 0.4 to 1.6 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
+2. **Reflections**, in scenes that use them: 0.4 to 1.7 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
    traced ones 0.4 to 2.5, up to 5.5 with TracedHigh and global illumination in a room, on a card with ray tracing.
 3. **Ambient occlusion samples**: up to 1.1 ms at Medium, 1.3 at High (which reads smaller copies of the depth and so costs only a little
    more) and 2.0 at Ultra at 3840 x 2160, less on smaller displays.
