@@ -189,9 +189,7 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 							continue;
 						}
 						CHECK(with.P99Range <= 1.25 * without.P99Range + 1.0);
-						// A known limit: a glint a few pixels wide in a groove of the close crate comes and goes with TracedHigh.
-						const bool glint = view.Size.y > 1000 && reflections == ReflectionsQuality::TracedHigh;
-						CHECK(with.LargestBlock <= (glint ? 17.0 : 1.25 * without.LargestBlock + 1.0));
+						CHECK(with.LargestBlock <= 1.25 * without.LargestBlock + 1.0);
 						CHECK(with.MeanSecondDifference <= 1.25 * without.MeanSecondDifference + 0.1);
 					}
 				}

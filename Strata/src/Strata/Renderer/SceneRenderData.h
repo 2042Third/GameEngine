@@ -532,7 +532,7 @@ namespace Strata
 		// The room buffer (scene set SRV 86), written and read only in frames whose scene has a room (FrameConstants::SkyParams.z).
 		struct RoomBuffer
 		{
-			glm::uvec4 Counts; // x: rooms in the list
+			glm::uvec4 Counts; // x: the rooms the view's rays may cross, first in the list; y: all in the list
 			glm::vec4 ScreenBounds; // UVs of the image the rooms lie in (RoomList::GetScreenBounds): rays through the rest cross none
 			RoomData Rooms[c_MaxRooms];
 		};

@@ -89,18 +89,20 @@ what each one costs:
   bright windows leave soft pools of light on rough flat floors. Traced reflects surfaces up to roughness 0.5, TracedHigh
   every surface. They need a graphics card with ray tracing; on others the same choice draws as Every pixel (TracedHigh: with
   longer rays).
-  - **What they cost**, on a current high-end card: Traced takes 0.4 to 2.5 ms at 3840 x 2160, the most where dry ground
-    close by fills the view; over wet ground it takes 1.8 there, 1.0 at 2560 x 1440 and 0.6 at 1920 x 1080, against 0.2 to
+  - **What they cost**, on a current high-end card: Traced takes 0.4 to 2.6 ms at 3840 x 2160, the most in a room with
+    global illumination; over wet ground it takes 2.2 there, 1.4 at 2560 x 1440 and 0.8 at 1920 x 1080, against 0.2 to
     1.2, up to 0.5 and up to 0.3 for Every pixel, which costs least where little on screen reflects, and about 0.1 ms more
-    for keeping the scene ready for rays. In a room with global illumination it takes 2.5 ms at 3840 x 2160. TracedHigh takes
-    about 2 ms outdoors, 3.3 in a room and 5.5 in a room with global illumination. Memory is 84 MiB at 1920 x 1080 and 335 MiB
+    for keeping the scene ready for rays. TracedHigh takes 2.4 to 2.7 ms outdoors, 3.6 in a room and 5.6 in a room with
+    global illumination. Memory is 84 MiB at 1920 x 1080 and 335 MiB
     at 3840 x 2160, about 100 MiB more than Every pixel's there, and the scene's ray tracing structures on top.
-  - **What they do not show:** haze and fog between a surface and what it reflects, particles, decals, the ripples of water,
-    what lies behind glass, and reflections in reflections (a mirror in a mirror shows the reflection probes and the sky). On
+  - **What they do not show:** particles, decals (a stain that a decal paints on a wall is missing from the puddle below it:
+    [Lighting.md](Lighting.md#screen-space-reflections) says what to do), what lies behind glass, and
+    reflections in reflections (a mirror in a mirror shows the reflection probes and the sky). On
     ground that is not flat (terrain, a sagging road) and on round things lamps hardly show, so that they leave no dots; a
     thin post before a lamp leaves no dark line in its light, and on rather smooth floors (roughness 0.15) a pool of light
-    ends where a wide post hides the lamp. Small flat things, such as the boards of a crate across the room, show a window's
-    light dimmer than it should be, so that it does not flicker.
+    ends where a wide post hides the lamp. A lamp beside the view leaves little or no light on the ground before
+    you. Small flat things, such as the boards of a crate across the room, show a window's
+    light dimmer than it should be. Both are so that nothing flickers.
   - **A room looks darker than before?** Rays show the walls as dark as the engine lights them; without rays a floor shows the
     room's reflection probe instead, which is often brighter. Set Reflections to Every pixel (Spatial) and back to compare,
     and press **F9** in the Scene view for the path-traced picture, which shows how the light should lie. A lamp in the dark
@@ -216,7 +218,8 @@ tenth of the time.
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
    HighTraced takes about 3 ms less than High.
 2. **Reflections**, in scenes that use them: 0.2 to 1.2 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
-   traced ones 0.4 to 2.5, up to 5.5 with TracedHigh and global illumination in a room, on a card with ray tracing.
+   traced ones 0.4 to 2.6, on a card with ray tracing. TracedHigh, which only you choose, costs up to 5.6 in a room with global
+   illumination and shows little more.
 3. **Ambient occlusion samples**: up to 1.1 ms at Medium, 1.3 at High (which reads smaller copies of the depth and so costs only a little
    more) and 2.0 at Ultra at 3840 x 2160, less on smaller displays.
 4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.1 ms at High at 3840 x 2160 while the camera moves, next to
@@ -228,7 +231,8 @@ When your graphics card can trace rays, the **Graphics Quality** page says so, w
 **Reflections** to Traced, and **Global illumination**, where it is on, to the traced form of its level. They become Custom
 values, one undo step; every other row keeps what it had. If the Custom column still holds values you chose earlier, it asks
 before replacing them. **Stop Using Ray Tracing** goes back: to the preset you came from when nothing else was changed, or
-else to the same rows without rays (its tooltip says which).
+else to the same rows without rays (its tooltip says which; a longer-rayed Every pixel, SpatialHigh, that you had chosen by hand
+comes back with Undo only).
 
 **Nothing changes?** A scene decides itself whether it has reflections and global illumination: turn on **Reflections** in its
 **Post Process**. While the open scene asks for none, the page says so and offers **Turn On in This Scene**. Then look at something

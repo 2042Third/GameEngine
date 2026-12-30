@@ -504,12 +504,12 @@ namespace Strata
 		using RaysScene = Data::RaysScene;
 		Data& data = *m_Data;
 		const bool traced = RendererQuality::IsTracedReflections(data.Effective.Reflections);
-		const auto describe = [](const RendererQualitySettings& settings, bool both)
+		const auto describeTraced = [](const RendererQualitySettings& settings)
 		{
 			std::string rows;
-			if (both || RendererQuality::IsTracedReflections(settings.Reflections))
+			if (RendererQuality::IsTracedReflections(settings.Reflections))
 				rows = fmt::format("Reflections {}", RendererQuality::ReflectionsQualityToString(settings.Reflections));
-			if (both || RendererQuality::IsTracedGlobalIllumination(settings.GlobalIllumination))
+			if (RendererQuality::IsTracedGlobalIllumination(settings.GlobalIllumination))
 			{
 				rows += fmt::format("{}Global illumination {}", rows.empty() ? "" : ", ",
 					RendererQuality::GlobalIlluminationLevelToString(settings.GlobalIllumination));
@@ -519,7 +519,7 @@ namespace Strata
 		if (!data.TracesRays.value_or(false))
 		{
 			data.RaysText = data.UsesRays ? fmt::format("This project uses ray tracing ({}), which this editor draws without. {}. Players without ray "
-				"tracing see the same.", describe(data.Effective, false), data.RaysMissing) : data.RaysMissing + ".";
+				"tracing see the same.", describeTraced(data.Effective), data.RaysMissing) : data.RaysMissing + ".";
 		}
 		else if (!data.UsesRays)
 		{
@@ -529,7 +529,7 @@ namespace Strata
 		}
 		else
 		{
-			data.RaysText = fmt::format("Ray tracing is on: {}", describe(data.Effective, false));
+			data.RaysText = fmt::format("Ray tracing is on: {}", describeTraced(data.Effective));
 			if (data.Scene == RaysScene::Asks)
 				data.RaysText += ". Players whose graphics card cannot trace rays draw these rows without rays, and all else as the Custom column says.";
 			else if (data.Scene == RaysScene::NoPostProcess)
@@ -541,7 +541,9 @@ namespace Strata
 		if (data.UsesRays)
 		{
 			const RendererQualitySettings back = RendererQuality::FromEffectiveValue(RendererQuality::WithoutRays(data.Value, data.Model));
-			data.RaysTooltip = back.Preset == RendererQualityPreset::Custom ? fmt::format("Back to {}; the other Custom values stay", describe(back, true))
+			// What a person had chosen by hand before is not remembered: only Undo knows it.
+			data.RaysTooltip = back.Preset == RendererQualityPreset::Custom ? fmt::format("Sets Reflections to {} and Global illumination to {}; the other Custom values stay",
+				RendererQuality::ReflectionsQualityToString(back.Reflections), RendererQuality::GlobalIlluminationLevelToString(back.GlobalIllumination))
 				: fmt::format("Back to the preset {}, whose values these are but for the rays", RendererQuality::PresetToString(back.Preset));
 		}
 		else
@@ -549,12 +551,17 @@ namespace Strata
 			// What the button is about to set decides what it costs (Docs/DeveloperGuide.md, "Traced reflections").
 			const bool all = data.Effective.Reflections == ReflectionsQuality::SpatialHigh;
 			const bool full = data.Effective.Reflections != ReflectionsQuality::Off && data.Effective.Reflections != ReflectionsQuality::Checkerboard;
-			data.RaysTooltip = fmt::format("Sets Reflections to {}, and Global illumination to its traced level where it is on, as Custom values. Every player "
-				"then starts with these values, also on slow graphics cards. The reflections take {} ms more of a fast graphics card's time at 3840 x 2160, up "
-				"to {} ms more in rooms with global illumination. Rough floors in rooms can come out darker than without rays: compare the two",
-				all ? "TracedHigh" : "Traced", all ? "0.9 to 2.7" : full ? "0.7 to 0.8" : "1.5 to 1.9", all ? "4.4" : full ? "1.7" : "2.4");
-			if (!full)
-				data.RaysTooltip += ". Players without ray tracing then draw High's screen-space reflections, which cost more than these";
+			data.RaysTooltip = fmt::format("Sets Reflections to Traced, and Global illumination to its traced level where it is on, as Custom values. Every player "
+				"then starts with these values, also on slow graphics cards. The reflections take {} ms more of a fast graphics card's time at 3840 x 2160",
+				all ? "0.7 to 1.2" : full ? "1.0 to 1.4" : "1.8 to 2.2");
+			if (data.Effective.GlobalIllumination != GlobalIlluminationLevel::Off)
+			{
+				data.RaysTooltip += fmt::format(", up to {} ms more in rooms with global illumination, whose own rays save most of that again",
+					all ? "1.8" : full ? "1.9" : "2.6");
+			}
+			data.RaysTooltip += ". Decals and particles are not in them";
+			if (all || !full)
+				data.RaysTooltip += fmt::format(". Players without ray tracing then draw High's screen-space reflections{}", all ? "" : ", which cost more than these");
 		}
 	}
 
@@ -583,6 +590,13 @@ namespace Strata
 			FormatRays();
 		}
 
+		const auto explain = [&data]()
+		{
+			if (!UI::IsTooltipDue())
+				return;
+			UI::Tooltip(data.RaysTooltip);
+			UI::ItemProbe::Record(data.Prefix + "Rays.Tooltip", true, 0, data.RaysTooltip);
+		};
 		const UI::ThemeColors& colors = UI::GetThemeColors();
 		const bool traces = data.TracesRays.value_or(false);
 		ImGui::Spacing();
@@ -608,7 +622,7 @@ namespace Strata
 		if (!data.UsesRays)
 		{
 			const bool use = UI::DialogButton((data.Prefix + "Rays.Use").c_str(), "Use Ray Tracing");
-			UI::ItemTooltip(data.RaysTooltip);
+			explain();
 			if (use && data.RaysReplaceCustom)
 				data.ConfirmsRays = true;
 			else if (use)
@@ -626,7 +640,7 @@ namespace Strata
 			ImGui::SameLine();
 		}
 		const bool stop = UI::DialogButton((data.Prefix + "Rays.Stop").c_str(), "Stop Using Ray Tracing");
-		UI::ItemTooltip(data.RaysTooltip);
+		explain();
 		if (stop)
 			Apply(context, { { "section", data.Model.Section->Id }, { "value", RendererQuality::WithoutRays(data.Value, data.Model) } });
 	}

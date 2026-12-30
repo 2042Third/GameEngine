@@ -436,6 +436,17 @@ namespace Strata
 				nvrhi::BindingLayoutItem::PushConstants(5, sizeof(RenderData::TracedReflectionParameters))
 			};
 			m_TraceReflectionLayout = pipelines.GetBindingLayout(traceLayout);
+			nvrhi::BindingLayoutDesc airLayout;
+			airLayout.visibility = nvrhi::ShaderType::Compute;
+			airLayout.bindings = {
+				nvrhi::BindingLayoutItem::Texture_SRV(91),
+				nvrhi::BindingLayoutItem::Texture_SRV(92),
+				nvrhi::BindingLayoutItem::Texture_SRV(93),
+				nvrhi::BindingLayoutItem::Texture_SRV(94),
+				nvrhi::BindingLayoutItem::ConstantBuffer(6),
+				nvrhi::BindingLayoutItem::Texture_UAV(0)
+			};
+			m_ReflectionAirLayout = pipelines.GetBindingLayout(airLayout);
 			nvrhi::BindingLayoutDesc gatherLayout;
 			gatherLayout.visibility = nvrhi::ShaderType::Compute;
 			gatherLayout.bindings = {
@@ -503,7 +514,8 @@ namespace Strata
 			};
 			m_ReflectionPictureLayouts[3] = pipelines.GetBindingLayout(pictureLayout);
 			const bool pictures = m_ReflectionPictureLayouts[0] && m_ReflectionPictureLayouts[1] && m_ReflectionPictureLayouts[2] && m_ReflectionPictureLayouts[3];
-			ST_CORE_VERIFY(pictures && m_ReflectionRaysLayout && m_TraceReflectionLayout && m_ReflectionGatherLayout && m_ReflectionFilterLayout,
+			ST_CORE_VERIFY(pictures && m_ReflectionRaysLayout && m_TraceReflectionLayout && m_ReflectionAirLayout && m_ReflectionGatherLayout
+				&& m_ReflectionFilterLayout,
 				"SceneRenderer: failed to create the traced reflections' binding layouts");
 		}
 		if (m_TraceReflectionPipelines[0] && m_ReflectionFilterPipelines.back())
@@ -522,6 +534,10 @@ namespace Strata
 		ST_CORE_VERIFY(raysShader, "SceneRenderer: shader Effects/ReflectionRays.comp is missing");
 		nvrhi::ComputePipelineDesc chooseRays;
 		chooseRays.setComputeShader(raysShader).addBindingLayout(m_ReflectionRaysLayout);
+		nvrhi::ComputePipelineDesc air;
+		air.CS = Renderer::GetShaderLibrary().Get("Effects/ReflectionAir.comp");
+		ST_CORE_VERIFY(air.CS, "SceneRenderer: shader Effects/ReflectionAir.comp is missing");
+		air.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, m_ReflectionAirLayout };
 		constexpr const char* c_Pictures[] = { "Effects/ReflectionPicture.comp", "Effects/ReflectionPictureDownsample.comp", "Effects/ReflectionFill.comp",
 			"Effects/ReflectionFillSpread.comp" };
 		std::array<nvrhi::ComputePipelineDesc, 4> pictures;
@@ -536,6 +552,7 @@ namespace Strata
 			// The form the frames so far would take with them: a frame that joins global illumination's field takes the first until then.
 			bool ready = pipelines.PrepareComputePipeline(GetTraceReflectionDesc(0));
 			ready = pipelines.PrepareComputePipeline(chooseRays) && ready;
+			ready = pipelines.PrepareComputePipeline(air) && ready;
 			for (const nvrhi::ComputePipelineDesc& filter : filters)
 				ready = pipelines.PrepareComputePipeline(filter) && ready;
 			for (const nvrhi::ComputePipelineDesc& picture : pictures)
@@ -550,7 +567,8 @@ namespace Strata
 		}
 		m_TraceReflectionPipelines[0] = pipelines.GetComputePipeline(GetTraceReflectionDesc(0));
 		m_ReflectionRaysPipeline = pipelines.GetComputePipeline(chooseRays);
-		bool made = m_TraceReflectionPipelines[0] && m_ReflectionRaysPipeline;
+		m_ReflectionAirPipeline = pipelines.GetComputePipeline(air);
+		bool made = m_TraceReflectionPipelines[0] && m_ReflectionRaysPipeline && m_ReflectionAirPipeline;
 		for (size_t index = 0; made && index < pictures.size(); index++)
 		{
 			m_ReflectionPicturePipelines[index] = pipelines.GetComputePipeline(pictures[index]);
@@ -743,7 +761,36 @@ namespace Strata
 		return true;
 	}
 
-	bool SceneRenderer::TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings)
+	bool SceneRenderer::AddReflectionAir(nvrhi::ICommandList* commandList)
+	{
+		constexpr uint32_t c_GroupPixels = 16; // Eight threads of 2x2 pixels each way
+		const AirBindings air = GetAirBindings();
+		nvrhi::BindingSetDesc desc;
+		desc.bindings = {
+			nvrhi::BindingSetItem::Texture_SRV(91, air.Transmittance),
+			nvrhi::BindingSetItem::Texture_SRV(92, air.MultipleScattering),
+			nvrhi::BindingSetItem::Texture_SRV(93, m_DepthTexture),
+			nvrhi::BindingSetItem::Texture_SRV(94, m_ReflectionRayTexture),
+			nvrhi::BindingSetItem::ConstantBuffer(6, air.Constants),
+			nvrhi::BindingSetItem::Texture_UAV(0, m_TracedReflectionTexture)
+		};
+		const bool refused = m_RayTracingRefusal == RayTracingRefusal::ReflectionAir;
+		if (refused || !m_ReflectionAirSet || *m_ReflectionAirSet->getDesc() != desc)
+			m_ReflectionAirSet = air.Constants && !refused ? m_Device->createBindingSet(desc, m_ReflectionAirLayout) : nullptr;
+		if (!m_ReflectionAirSet)
+		{
+			m_Errors.Report("failed to bind the air along the traced reflections' rays (see the previous error); what they show is without haze and fog");
+			return false;
+		}
+		nvrhi::ComputeState state;
+		state.pipeline = m_ReflectionAirPipeline;
+		state.bindings = { m_SceneBindingSet, Renderer::GetBindlessTextures().GetTable(), m_RayTracingScene->GetBindingSet(), m_ReflectionAirSet };
+		commandList->setComputeState(state);
+		commandList->dispatch((m_ViewportSize.x + c_GroupPixels - 1) / c_GroupPixels, (m_ViewportSize.y + c_GroupPixels - 1) / c_GroupPixels, 1);
+		return true;
+	}
+
+	bool SceneRenderer::TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, bool outdoorAir)
 	{
 		ST_PROFILE_FUNCTION();
 		constexpr uint32_t c_GroupSize = 8;
@@ -791,6 +838,8 @@ namespace Strata
 		commandList->setPushConstants(&parameters, sizeof(parameters));
 		commandList->dispatch((groupsX + 1) / 2, (groupsY + 1) / 2, 1);
 
+		const bool complete = !outdoorAir || AddReflectionAir(commandList);
+
 		const auto dispatchOver = [commandList](uint32_t width, uint32_t height)
 		{
 			commandList->dispatch((width + c_GroupSize - 1) / c_GroupSize, (height + c_GroupSize - 1) / c_GroupSize, 1);
@@ -827,7 +876,7 @@ namespace Strata
 			commandList->setPushConstants(&parameters, sizeof(parameters));
 			commandList->dispatch(groupsX, groupsY, 1);
 		}
-		return true;
+		return complete;
 	}
 
 	void SceneRenderer::ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released)
@@ -864,6 +913,7 @@ namespace Strata
 		release(m_GatheredReflectionTexture);
 		release(m_ReflectionRaysSet);
 		release(m_TraceReflectionSet);
+		release(m_ReflectionAirSet);
 		release(m_ReflectionPictureTexture);
 		release(m_ReflectionFillTilesTexture);
 		release(m_ReflectionMissingTexture);

@@ -52,10 +52,11 @@ bool IsBent(float4 surface, float3 normal)
 // A flat rough surface narrower than this many pixels (at 1080 rows), as a crate's board, mirrors a few pixels of the room: all but nothing of
 // its light comes from the few rays that look for the rest, and patches of it jump with every offset of temporal anti-aliasing and as the view
 // moves. It sends rays as a curved one does, whose bright light is held back: a little darker, and calm.
-// From the first width on some pixels, from the second on all make the picture, by a pattern of 4x4 pixels that the resolve levels: with a single
-// limit a face just as wide would change its light whole with every offset. What is left shows on polished metal before a window that is as wide
-// as this in a standing view: patches of it change by up to a seventh there.
-static const float c_PictureFrom = 48.0;
+// From the first width on some pixels take their light from the picture, from the second on all, by a pattern of 4x4 pixels that the resolve levels:
+// with a single limit a face just as wide would change its light whole with every offset. Between the two such a face sends both kinds of
+// rays, a chessboard's pixels the lobe's and the others the picture's, whatever they take themselves: an edge that moves by a pixel then
+// changes how much of each is shown, and not what they show.
+static const float c_PictureFrom = 50.0;
 static const float c_PictureWhole = 64.0;
 // Hairs, a gap's side or a door's edge, send none and show the probe's light: their pixels come and go with the offset, and what a single ray
 // meets through the gap would light the wall beside it in some frames.
@@ -136,7 +137,7 @@ float GetFlatWidth(int2 pixel, float depth, float3 normal, float scale)
 	return float(least) * (c_PictureWhole / float(c_WidthSteps));
 }
 
-// From how wide a face on a pixel is of the picture. The pixels that send the picture's rays come first.
+// From how wide a face on a pixel takes its light from the picture.
 float GetLeastWidth(int2 pixel)
 {
 	static const uint c_Pattern[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
@@ -271,7 +272,10 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float width = testedWidth;
 		if (!isTested)
 			form = GetForm(pixel, depth, width);
-		bool flat = form == c_FlatForm && width >= GetLeastWidth(pixel);
+		bool fromPicture = form == c_FlatForm && width >= GetLeastWidth(pixel);
+		bool lobe = HasLobeRays(roughness);
+		bool both = form == c_FlatForm && lobe && !covered && width >= c_PictureFrom && width < c_PictureWhole;
+		bool flat = both ? !SendsLobeRay(pixel) || SendsFillRay(pixel) : fromPicture; // By its ray
 		if (!tested)
 		{
 			tested = true;
@@ -285,8 +289,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			o_Traced[pixel] = float4(0.0);
 			continue;
 		}
-		bool lobe = HasLobeRays(roughness);
-		if (!SendsRay(pixel, roughness, flat, covered))
+		if (!both && !SendsRay(pixel, roughness, flat, covered))
 		{
 			o_Traced[pixel] = float4(0.0, 0.0, 0.0, flat ? c_ServedByPicture : -1.0);
 			continue;
@@ -313,9 +316,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			float3 leaving = reflect(-view, GetReflectionHalfVector(GetReflectionSample(cell), normal, view, alpha));
 			if (dot(leaving, geometricNormal) > c_LowestReflection)
 				rayAlpha = alpha;
-			else if (lobe && HasSparsePicture(roughness))
+			else if (lobe && (both || HasSparsePicture(roughness)))
 			{
-				o_Traced[pixel] = float4(0.0, 0.0, 0.0, covered ? 0.0 : c_ServedByPicture);
+				o_Traced[pixel] = float4(0.0, 0.0, 0.0, covered ? 0.0 : fromPicture ? c_ServedByPicture : -1.0);
 				continue;
 			}
 		}
@@ -330,11 +333,12 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		o_Traced[pixel] = float4(mul(toWorld, start - position), 1.0);
 		float density = 0.0;
 		if (picture)
-			density = covered ? c_CoveredDensity : 1.0;
+			density = covered ? c_CoveredDensity : !fromPicture && lobe ? c_LobePictureDensity : 1.0;
 		else if (flat)
-			density = covered ? c_CoveredFillDensity : c_FillDensity;
+			density = covered ? c_CoveredFillDensity : fromPicture ? c_FillDensity : c_LobeFillDensity;
 		else if (rayAlpha > 0.0)
 			density = min(GetLobeShare(saturate(dot(normal, halfVector)), rayAlpha), 0.97);
-		o_Rays[pixel] = PackReflectionRay(direction, density);
+		uint ray = PackReflectionRay(direction, density);
+		o_Rays[pixel] = lobe ? MarkFromPicture(ray, fromPicture) : ray;
 	}
 }

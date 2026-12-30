@@ -133,6 +133,7 @@ strata_add_shaders(Strata_Renderer
 		Effects/ReflectionResolve.comp
 		Effects/ReflectionRays.comp
 		Effects/TracedReflections.comp
+		Effects/ReflectionAir.comp
 		Effects/ReflectionGather.comp
 		Effects/ReflectionFill.comp
 		Effects/ReflectionResolveTraced.comp

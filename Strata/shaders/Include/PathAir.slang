@@ -1,9 +1,10 @@
 #ifndef STRATA_PATH_AIR_SLANG
 #define STRATA_PATH_AIR_SLANG
 
-// The outdoor air along the pieces of the path-traced view's paths (RayTracing/PathTrace.comp): the haze and the height fog the frame
-// draws before what its camera sees (Include/OutdoorAir.slang), over any ray. Rooms keep both out here as there
-// (Include/Rooms.slang decides what is outdoors); every room is listed in frames that trace (SceneRenderer::SetRooms).
+// The outdoor air along the pieces of the path-traced view's paths (RayTracing/PathTrace.comp) and along the traced reflections' rays
+// (Effects/ReflectionAir.comp): the haze and the height fog the frame draws before what its camera sees (Include/OutdoorAir.slang), over
+// any ray. Rooms keep both out here as there (Include/Rooms.slang decides what is outdoors); every room is listed in frames that trace
+// (SceneRenderer::SetRooms).
 //
 // The frame reads the haze from a volume along its camera's rays. Paths go anywhere, so they add the same light up themselves, at
 // places drawn anew with every sample. As in the frame, nothing shades the air, and the sun's and the lamps' light reaches surfaces
@@ -57,7 +58,7 @@ void PassPathAir(float3 start, float3 direction, float distance, float traveled,
 		return;
 	OutdoorRay ray = MakeOutdoorRay(start, direction, distance);
 	if (HasRooms())
-		FindRooms(ray);
+		FindEveryRoom(ray);
 	float3 scattered = float3(0.0);
 	float3 transmittance = float3(1.0);
 	float fogDepth = 0.0;

@@ -238,6 +238,8 @@ float3 GiveBrightBack(float3 color, float knee)
 static const float c_FillDensity = 0.98437;    // What PackReflectionRay makes 254 of
 static const float c_CoveredDensity = 2.4e-10; // And 1
 static const float c_CoveredFillDensity = 3.8e-9; // And 2
+static const float c_LobeFillDensity = 1.92e-8;   // And 3
+static const float c_LobePictureDensity = 6.05e-8; // And 4
 
 static const float c_SkyDistance = 1000.0; // What a ray that meets nothing reaches
 
@@ -265,7 +267,7 @@ bool IsCoveredRay(uint packed)
 // Whether a ray is one of a flat surface's mirror picture (its density is written as the most, or as that: a lobe's never is either).
 bool IsPictureRay(uint packed)
 {
-	return packed >> 24 == 255u || packed >> 24 == 1u;
+	return packed >> 24 == 255u || packed >> 24 == 1u || packed >> 24 == 4u;
 }
 
 // Whether it is the mirror's: one of the picture's, or of a smooth surface that is not flat.
@@ -277,7 +279,26 @@ bool IsMirrorRay(uint packed)
 // Or one that a flat surface sent where its lobe leaves that picture.
 bool IsFillRay(uint packed)
 {
-	return packed >> 24 == 254u || packed >> 24 == 2u;
+	return packed >> 24 == 254u || packed >> 24 == 2u || packed >> 24 == 3u;
+}
+
+// Of a rough surface's pixel: which way the gather finds its light, from the mirror's picture or from the lobe's rays around, whatever ray it
+// sent itself. A picture or fill ray, which a floor's sharp or faint light hangs on, says it with its density; one of the lobe's with the last bit of
+// its direction, which no lobe shows.
+static const uint c_FromPicture = 1u << 12;
+
+uint MarkFromPicture(uint packed, bool fromPicture)
+{
+	if (IsPictureRay(packed) || IsFillRay(packed))
+		return packed;
+	return fromPicture ? packed | c_FromPicture : packed & ~c_FromPicture;
+}
+
+bool IsFromPicture(uint packed, float roughness)
+{
+	if (IsPictureRay(packed) || IsFillRay(packed))
+		return packed >> 24 != 3u && packed >> 24 != 4u;
+	return HasLobeRays(roughness) && (packed & c_FromPicture) != 0u;
 }
 
 float3 UnpackReflectionRay(uint packed, out float density)

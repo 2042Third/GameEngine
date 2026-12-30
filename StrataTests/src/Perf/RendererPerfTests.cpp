@@ -2535,6 +2535,39 @@ TEST_SUITE("PerfGPU.Renderer")
 			{
 				return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflections4KStageGPU", measure(renderer, scene, GridView(c_Count), true, "Traced reflections 4K") } };
 			});
+
+			// What the haze and the fog along those rays cost where they cost the most: every room is listed, and all lie about the view.
+			Entity sky = scene.CreateEntity("Sky");
+			SkyLightComponent& atmosphere = sky.AddComponent<SkyLightComponent>();
+			atmosphere.Source = SkyLightSource::Atmosphere;
+			atmosphere.AerialPerspective = true;
+			Entity fog = scene.CreateEntity("Fog");
+			fog.AddComponent<HeightFogComponent>().Density = 0.001f;
+			for (uint32_t index = 0; index < RenderData::c_MaxRooms; index++)
+			{
+				Entity room = scene.CreateEntity("Room");
+				room.GetComponent<TransformComponent>().Translation =
+					glm::vec3(static_cast<float>(index % 8) - 3.5f, 0.0f, static_cast<float>(index / 8) - 1.5f) * glm::vec3(0.25f * halfExtent, 0.0f, 0.5f * halfExtent);
+				room.MarkModified<TransformComponent>();
+				ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+				probe.Extents = glm::vec3(0.1f * halfExtent, 0.05f * halfExtent, 0.2f * halfExtent);
+				probe.Room = true;
+			}
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.TracedReflectionsAir4KAddedGPU" }, [&]
+			{
+				double stages[2] = {};
+				for (const bool air : { true, false })
+				{
+					sky.GetComponent<SkyLightComponent>().AerialPerspective = air;
+					sky.MarkModified<SkyLightComponent>();
+					if (!air)
+						fog.RemoveComponent<HeightFogComponent>();
+					stages[air ? 1 : 0] = measure(renderer, scene, GridView(c_Count), true, air ? "Traced reflections 4K through haze, fog and rooms" : "Traced reflections 4K without air");
+					CHECK((renderer.GetStats().Rooms > 0) == air);
+				}
+				MESSAGE("Haze, fog and ", RenderData::c_MaxRooms, " rooms along the traced reflections' rays at 3840x2160: GPU.Reflections ", stages[0], " ms without, ", stages[1], " ms with");
+				return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflectionsAir4KAddedGPU", stages[1] - stages[0] } };
+			});
 		}
 		{
 			// Cards whose alpha the rays test, where they cost the most: 5,000 on 20 m of wet ground, seen by a person, whose rays

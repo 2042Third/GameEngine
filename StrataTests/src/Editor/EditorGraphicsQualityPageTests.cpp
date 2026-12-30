@@ -449,6 +449,69 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		CHECK(IsDrawn(PageKey("Rays.Stop")));
 	}
 
+	TEST_CASE("On Ultra Use Ray Tracing sets Traced, its tooltip says what that means, and the way back is Ultra")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityRaysUltra");
+		GraphicsQualityPage page(*editor.Context().GetSettingsRegistry().Find(RendererQuality::c_SectionId));
+		EditorPanelContext panelContext { editor.Context(), editor.Layer->GetCommands(), editor.Layer->GetCommandRunner() };
+		PageLayer layer(page, panelContext);
+		page.SetTracesRays(true);
+		const auto choose = [&](const nlohmann::json& value)
+		{
+			editor.Run("project.setSettings", { { "section", RendererQuality::c_SectionId }, { "value", value } });
+			editor.Harness.Frame(layer);
+			editor.Harness.Frame(layer);
+		};
+		const auto hover = [&](const char* button)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(PageKey(button));
+			REQUIRE(item.has_value());
+			editor.Harness.MoveMouse(item->GetCenter());
+			for (int frame = 0; frame < 8; frame++)
+				editor.Harness.Frame(layer, 0.1f);
+			return TextOf(PageKey("Rays.Tooltip"));
+		};
+		const auto says = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
+
+		choose({ { "Preset", "Ultra" } });
+		std::string tooltip = hover("Rays.Use");
+		CAPTURE(tooltip);
+		CHECK(says(tooltip, "Sets Reflections to Traced, and"));
+		CHECK(says(tooltip, "in rooms with global illumination"));
+		CHECK(says(tooltip, "Decals and particles are not in them"));
+		CHECK(says(tooltip, "Players without ray tracing then draw High's screen-space reflections"));
+		CHECK_FALSE(says(tooltip, "which cost more than these")); // Ultra's own cost more
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Use"), layer));
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		CHECK((*StoredQuality(editor))["Preset"] == "Custom");
+		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
+		CHECK(hover("Rays.Stop") == "Back to the preset Ultra, whose values these are but for the rays");
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Stop"), layer));
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		CHECK((*StoredQuality(editor))["Preset"] == "Ultra");
+		CHECK((*StoredQuality(editor))["Reflections"] == "SpatialHigh");
+
+		// High's players without rays keep what they had: nothing to say.
+		choose({ { "Preset", "High" } });
+		CHECK_FALSE(says(hover("Rays.Use"), "Players without ray tracing"));
+		// Low draws neither reflections nor global illumination.
+		choose({ { "Preset", "Low" } });
+		tooltip = hover("Rays.Use");
+		CHECK(says(tooltip, "which cost more than these"));
+		CHECK_FALSE(says(tooltip, "in rooms with global illumination"));
+
+		// Values of someone's: what stands there now, not what stood there before, which only Undo knows.
+		choose({ { "Preset", "Custom" }, { "Reflections", "SpatialHigh" }, { "ShadowCascades", 2 } });
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Use"), layer));
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		CHECK(hover("Rays.Stop") == "Sets Reflections to Spatial and Global illumination to High; the other Custom values stay");
+	}
+
 	TEST_CASE("Use Ray Tracing asks before it writes over Custom values chosen earlier")
 	{
 		HarnessEditor editor;

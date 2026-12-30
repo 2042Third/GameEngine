@@ -1485,7 +1485,8 @@ namespace Strata
 			None,
 			Structures,
 			Scene,
-			GlobalIllumination
+			GlobalIllumination,
+			ReflectionAir // What lays haze and fog along the reflections' rays
 		};
 		void SetRayTracingRefusal(RayTracingRefusal refusal) { m_RayTracingRefusal = refusal; }
 		// The latest frame's SceneRenderOptions::RayTracing::Queries: a RenderData::RayQueryResult each (null without queries).
@@ -2002,6 +2003,15 @@ namespace Strata
 		nvrhi::ITexture* GetBoundSkyView() const;
 		// What they bind as aerial perspective's volume (SRV 29): the atmosphere's in frames that draw it, else a black 3D texture.
 		nvrhi::ITexture* GetBoundAerialVolume() const;
+		// What passes whose rays do not start at the camera add the haze up from (Include/PathAir.slang): the atmosphere's tables in frames
+		// with aerial perspective, else stand-ins. Constants is null when those could not be made.
+		struct AirBindings
+		{
+			nvrhi::ITexture* Transmittance = nullptr;
+			nvrhi::ITexture* MultipleScattering = nullptr;
+			nvrhi::IBuffer* Constants = nullptr;
+		};
+		AirBindings GetAirBindings();
 		// Whether the frame draws aerial perspective (m_AerialScale under the atmosphere, a perspective camera, its resources
 		// made), and FogParams.z and w for it (0 without): after SetHeightFog, which writes FogParams.x and y. False when its
 		// resources could not be made (reported; the frame draws without the haze and counts as degraded, so the report is not
@@ -2029,7 +2039,8 @@ namespace Strata
 		// Writes the frame's probe list into the probe buffer (when it has probes, or the previous upload had some).
 		void UploadReflectionProbes(nvrhi::ICommandList* commandList);
 		// Lists the scene's rooms in view for a frame with haze or fog (m_Rooms, FrameConstants::SkyParams); every room, in view or
-		// not, with `everyRay` (rays that do not start at the camera, or a bake). UploadRooms writes the list into the room buffer.
+		// not, with `everyRay` (rays that do not start at the camera, or a bake), and after the view's in frames that trace reflections.
+		// UploadRooms writes the list into the room buffer.
 		void SetRooms(Scene& scene, const SceneCamera& camera, bool everyRay, RenderData::FrameConstants& frame);
 		void UploadRooms(nvrhi::ICommandList* commandList, const RenderData::FrameConstants& frame);
 		// Converts the frame's captures into their slots (GPU.Reflections) of the cubes being filled (m_ReflectionProbesNext, else
@@ -2070,7 +2081,9 @@ namespace Strata
 		bool PrepareTracedReflectionPipelines();
 		bool EnsureTracedReflectionResources();
 		nvrhi::ComputePipelineDesc GetTraceReflectionDesc(size_t form) const;
-		bool TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		bool TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, bool outdoorAir);
+		// The outdoor air along the rays that TraceReflections sent, once they brought their light. False, reported, when it could not be bound.
+		bool AddReflectionAir(nvrhi::ICommandList* commandList);
 		// Hands every screen-space reflection resource of the viewport's size (both modes', with the color copy's history) to
 		// `released`: with the render targets, and when the quality's Reflections mode changes.
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
@@ -3038,6 +3051,7 @@ namespace Strata
 		float m_AerialScale = 0.0f;    // The sky's AerialPerspectiveScale in atmosphere frames (UpdateEnvironment), 0 when off
 		bool m_AerialFrame = false;    // The frame draws aerial perspective (SetAerialPerspective)
 		float m_AerialDistance = 0.0f; // Its volume's far distance in meters
+		nvrhi::BufferHandle m_NoAtmosphereConstants; // GetAirBindings' in frames without the haze
 		nvrhi::ITexture* m_BoundAerialVolume = nullptr; // Aerial perspective's volume (or the black one) referenced by m_SceneBindingSet
 		nvrhi::ITexture* m_BoundReflectionProbes = nullptr; // The probes' cube array (or the black one) referenced by m_SceneBindingSet
 		nvrhi::BindingLayoutHandle m_IBLBindingLayout;
@@ -3985,6 +3999,10 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_TraceReflectionLayout;
 		std::array<nvrhi::ComputePipelineHandle, 3> m_TraceReflectionPipelines; // Hits without the field, with it, with its near probes too
 		nvrhi::BindingSetHandle m_TraceReflectionSet;
+		// The outdoor air along the rays (Effects/ReflectionAir.comp), in frames with haze or height fog.
+		nvrhi::BindingLayoutHandle m_ReflectionAirLayout;
+		nvrhi::ComputePipelineHandle m_ReflectionAirPipeline;
+		nvrhi::BindingSetHandle m_ReflectionAirSet;
 		// The passes that make a surface's lobe of its rays: the gather, the resolve and the spread.
 		nvrhi::BindingLayoutHandle m_ReflectionGatherLayout;
 		nvrhi::BindingLayoutHandle m_ReflectionFilterLayout; // The latter two's
@@ -4133,7 +4151,6 @@ namespace Strata
 		{
 			nvrhi::TextureHandle Accumulation;
 			nvrhi::BindingSetHandle TraceSet; // Set 3 of the pipeline that traces
-			nvrhi::BufferHandle NoAtmosphere; // Stands for the atmosphere's constants in frames without haze
 			// The lights paths meet (Include/PathLights.slang's u_PathLamps): the drawn ones but for effects' own, then the light
 			// surfaces that show one.
 			nvrhi::BufferHandle Lamps;

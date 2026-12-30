@@ -437,10 +437,11 @@ void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
 	// The center's own ray always serves it: around it on a strongly curved surface no other may.
 	HeldLight held;
 	held.Red = held.Green = held.Blue = float4(0.0);
-	float weights = center.a > 0.0 ? 1.0 : 0.0;
+	// But not one of the picture's, which a face between both forms sends beside the lobe's (Effects/ReflectionRays.comp).
+	float weights = center.a > 0.0 && !(lobeRays && IsPictureRay(u_Rays.Load(int3(pixel, 0)))) ? 1.0 : 0.0;
 	AddLight(held, center.rgb, weights);
 	float inverseLuminance = weights / (GetReflectedLuminance(center.rgb) + 0.001);
-	float inverseDistance = center.a > 0.0 ? 1.0 / center.a : 0.0;
+	float inverseDistance = weights > 0.0 ? 1.0 / center.a : 0.0;
 	for (uint tap = 0u; tap < c_Taps; tap++)
 	{
 		int2 other;
@@ -471,6 +472,8 @@ void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
 		float3 ray = UnpackReflectionRay(packed, density);
 		if (IsMirrorRay(packed)) // Drawn from no lobe: a smooth neighbor's
 			density = 1.0;
+		else if (IsFillRay(packed)) // One of the lobe's all the same, about the triangle's normal
+			density = GetLobeShare(saturate(dot(geometricNormal, normalize(view + ray))), alpha);
 		float3 fromCenter = GetViewPosition(other) - position;
 		float3 toEnd = normalize(fromCenter + ray * traced.a);
 		if (dot(toEnd, normal) <= 0.0)
@@ -522,5 +525,6 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		o_Gathered[pixel] = uint4(0u);
 		return;
 	}
-	Gather(pixel, size, center, u_Surface.Load(int3(pixel, 0)), center.a == c_ServedByPicture || (center.a > 0.0 && (IsPictureRay(ray) || IsFillRay(ray))));
+	float4 surface = u_Surface.Load(int3(pixel, 0));
+	Gather(pixel, size, center, surface, center.a == c_ServedByPicture || (center.a > 0.0 && IsFromPicture(ray, max(surface.z, c_MinReflectionRoughness))));
 }
