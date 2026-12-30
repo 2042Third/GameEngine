@@ -1311,16 +1311,19 @@ pages named):
   - What decals paint, particles and what lies behind glass is not in what the rays show: a stained wall is clean in the puddle below it.
   - On curved surfaces, rolling ground among them, what is far brighter than its surroundings is still held back, so that
     sixteen rays leave no dots: lamps hardly show there. On flat ones the dark reflection of a thin post before a lamp is
-    missing, at roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view is too dim
-    below roughness 0.35. `TracedHigh` shows soft bands on very rough walls beside a floor.
-  - Calm is bought with light on narrow faces: up to 48 pixels wide (at 1080 rows) they send rays as curved surfaces do, and what mirrors
-    a window there is a fifth to a third dimmer than the path tracer's. In motion patches of crates' boards still jump twice as far as without
-    rays, and a polished plate as wide as the change from one kind of rays to the other (48 to 64 pixels) flickers standing still. Both ways
-    finding the same light, or a gather that mixes them evenly, would end it.
-  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.07 ms with the structures and its air (limit 1.8) and 0.79 at
-    1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.41 (limit 2.2);
-    `TracedHigh` in that room 3.2 and with global illumination 5.5, which only a Custom choice picks; grass 2.05 (limit 2). The structures' stage reads 0.13 or
-    0.33 ms for one still view while the frame's sum stays the same: a wait that is booked there, not work.
+    missing, at roughness 0.15 a glow breaks off behind a post wider than the lamp, and what only a few of the fill's rays meet, a
+    lamp beside the view or behind a post, is too dim at every roughness and missing below 0.4: held back, because on a wet street the spots
+    that one or two rays left came whole in one frame and went in another. More such rays, or some
+    aimed at the lamps, would bring the light back. `TracedHigh` shows soft bands on very rough walls beside a floor.
+  - Calm is bought with light on narrow faces: up to 50 pixels wide (at 1080 rows) they send rays as curved surfaces do, and what mirrors
+    a window there is a fifth to a third dimmer than the path tracer's. In motion patches of crates' boards still jump three times as far as
+    without rays, by up to 5 codes, and patches of a polished plate just wider (to 64 pixels) change by up to 16 codes standing still.
+  - The far ends of lamps' streaks on wet ground change by a few codes with every offset of temporal anti-aliasing, where a texel of the
+    mirror's picture spans many meters.
+  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.22 ms with the structures and its air (limit 1.8) and 0.86 at
+    1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.61 (limit 2.2);
+    `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.29 (limit 2). The
+    structures' stage reads 0.13 or 0.33 ms for one still view while the frame's sum stays the same: a wait that is booked there, not work.
   - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
     and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,
     with the preset's own mode as the way without, would end both.

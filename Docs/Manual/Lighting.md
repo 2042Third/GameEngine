@@ -453,7 +453,8 @@ Intensity applies. What they show lies behind the haze and the fog on its way, a
 behind glass are not in them: a stain that a decal paints on a wall is missing from the puddle below it (give the wall a material of its own
 where that matters, or lay a Planar Reflection on the puddle, which shows both). A mirror in a mirror shows the probes and the sky. A glowing bulb leaves its pool of light on a rough floor that is flat; on ground that rolls and on round things it hardly shows: there, give the
 lamp a point or spot light too, whose highlight every surface shows. Where a Planar Reflection covers a surface whole, it alone shows;
-where it fades out, rays fill in, so no line shows between them.
+where it fades out, rays fill in, so no line shows between them. What a lamp beside or behind the view leaves on wet ground is faint, or
+missing where the ground is rather smooth: its own point or spot light shows there as well.
 
 ## Planar reflections
 
