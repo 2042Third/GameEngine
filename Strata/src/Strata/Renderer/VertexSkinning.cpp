@@ -3,6 +3,7 @@
 
 #include "Strata/Core/Log.h"
 #include "Strata/Renderer/GeometryPool.h"
+#include "Strata/Renderer/PipelineCache.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 
@@ -32,10 +33,19 @@ namespace Strata
 		return part;
 	}
 
-	Ref<const VertexSkinning> VertexSkinning::Create(nvrhi::IDevice* device)
+	Ref<const VertexSkinning> VertexSkinning::Create()
+	{
+		const Ref<VertexSkinning> skinning = CreateRef<VertexSkinning>();
+		PipelineRequests pipelines;
+		skinning->AddPipelines(pipelines);
+		if (!pipelines.Create(Renderer::GetPipelines()) || !skinning->IsComplete())
+			return nullptr;
+		return skinning;
+	}
+
+	void VertexSkinning::AddPipelines(PipelineRequests& pipelines)
 	{
 		using Item = nvrhi::BindingLayoutItem;
-		const Ref<VertexSkinning> skinning = CreateRef<VertexSkinning>();
 		nvrhi::BindingLayoutDesc layout;
 		layout.visibility = nvrhi::ShaderType::Compute;
 		layout.bindings = {
@@ -47,15 +57,15 @@ namespace Strata
 			Item::RawBuffer_UAV(1),        // Posed attributes
 			Item::PushConstants(0, sizeof(VertexSkinJob))
 		};
-		skinning->m_Layout = device->createBindingLayout(layout);
+		m_Layout = Renderer::GetPipelines().GetBindingLayout(layout);
 		nvrhi::ComputePipelineDesc pipeline;
 		pipeline.CS = Renderer::GetShaderLibrary().Get("RayTracing/SkinVertices.comp");
 		ST_CORE_VERIFY(pipeline.CS, "VertexSkinning: shader RayTracing/SkinVertices.comp is missing");
-		pipeline.bindingLayouts = { skinning->m_Layout };
-		skinning->m_Pipeline = device->createComputePipeline(pipeline);
-		if (!skinning->m_Layout || !skinning->m_Pipeline)
-			return nullptr;
-		return skinning;
+		pipeline.bindingLayouts = { m_Layout };
+		if (m_Layout)
+			pipelines.Add(pipeline, m_Pipeline);
+		else
+			pipelines.AddMissing();
 	}
 
 	nvrhi::BindingSetDesc VertexSkinning::DescribeBindings(const GeometryPool& pool, nvrhi::IBuffer* palettes)

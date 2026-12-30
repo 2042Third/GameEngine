@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Asset/AssetTestUtils.h"
 #include "Audio/AudioTestUtils.h"
 #include "Editor/CommandJournal.h"
 #include "Editor/EditorCamera.h"
@@ -30,6 +31,7 @@
 #include <Strata/Reflection/PropertyJson.h>
 #include <Strata/Renderer/GPUProfiler.h>
 #include <Strata/Renderer/GraphicsDevice.h>
+#include <Strata/Renderer/PipelineCache.h>
 #include <Strata/Renderer/Renderer.h>
 #include <Strata/Renderer/RenderScene.h>
 #include <Strata/Renderer/RendererQuality.h>
@@ -133,9 +135,9 @@ namespace
 		}
 
 		// By the clock (picks read the entity-ID buffer back frames later, assets load in the background).
-		bool FramesUntil(const std::function<bool()>& condition)
+		bool FramesUntil(const std::function<bool()>& condition, std::chrono::milliseconds timeout = std::chrono::seconds(30))
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			const auto deadline = std::chrono::steady_clock::now() + timeout;
 			while (std::chrono::steady_clock::now() < deadline)
 			{
 				if (condition())
@@ -330,7 +332,8 @@ TEST_SUITE("GPU.Editor.Views")
 		};
 		const auto framesUntil = [&](const std::function<bool()>& condition)
 		{
-			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			// Global illumination comes once its pipelines are compiled, which takes a driver that has none of them stored a while.
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
 			while (std::chrono::steady_clock::now() < deadline)
 			{
 				if (condition())
@@ -392,6 +395,67 @@ TEST_SUITE("GPU.Editor.Views")
 		// Shown again, it renders at its size again.
 		editor.Layer->GetPanels().Focus(EditorPanels::c_Viewport);
 		REQUIRE(framesUntil([&]() { return renderer->GetSize() == size; }));
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Global illumination switched on in a Scene view holds up no frame, and the view says that it is getting ready")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		ScopedJobSystem jobs(3, 1);
+		ViewsEditor views(gpu, "LightGetsReady");
+		EditorViewport& viewport = views.Editor.Context().GetViewport();
+		SceneView::Clock::time_point now = SceneView::Clock::now();
+		viewport.SetClock([&now]() { return now; });
+		views.Editor.Run("viewport.setSettings", { { "quality", "high" } });
+		ViewportRenderer* renderer = viewport.GetView(1).GetRenderer();
+		REQUIRE(renderer);
+		const auto statsOf = [renderer]() -> const SceneRendererStats& { return renderer->GetSceneRenderer().GetStats(); };
+		const auto perf = [&views]() { return views.Editor.Run("editor.perf")["renderStats"]["globalIllumination"]; };
+		// As a program that just started: nothing an earlier case compiled is there but what the view draws with now.
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		pipelines.Clear();
+		REQUIRE(views.FramesUntil([&]() { return statsOf().ShadowMapSize > 0; }));
+		views.Frames(10);
+		REQUIRE_FALSE(statsOf().GlobalIllumination);
+		CHECK(perf().is_null());
+		const size_t waits = pipelines.GetWaits().size();
+		const UUID postProcess = views.Editor.Context().GetEditScene()->FindEntityByName("Post Process").GetUUID();
+		const auto setLight = [&](bool enabled)
+		{
+			views.Editor.Run("component.set", { { "entity", UUIDToJson(postProcess) }, { "component", "PostProcess" }, { "values", { { "GlobalIllumination", enabled } } } });
+		};
+		{
+			CompilerGate compiling(3);
+			setLight(true);
+			views.Frames(3);
+			CHECK_FALSE(statsOf().GlobalIllumination);
+			REQUIRE(statsOf().GlobalIlluminationWaitsForPipelines);
+			const nlohmann::json waiting = perf();
+			REQUIRE(waiting.is_object());
+			CHECK(waiting["ran"] == false);
+			CHECK(waiting["pending"] == true);
+			CHECK(waiting["settled"] == false);
+			// A moment says nothing; longer than that the view does.
+			now += std::chrono::milliseconds(400);
+			views.Frames(2);
+			CHECK_FALSE(UI::ItemProbe::Find("Viewport.LightNotice"));
+			now += std::chrono::milliseconds(200);
+			views.Frames(2);
+			REQUIRE(UI::ItemProbe::Find("Viewport.LightNotice"));
+			CHECK(UI::ItemProbe::Find("Viewport.LightNotice")->Text == "Global illumination is getting ready: it shows in a moment");
+			// Switched off again, there is nothing to wait for.
+			setLight(false);
+			views.Frames(2);
+			CHECK_FALSE(UI::ItemProbe::Find("Viewport.LightNotice"));
+			CHECK(perf().is_null());
+			setLight(true);
+			views.Frames(2);
+		}
+		REQUIRE(views.FramesUntil([&]() { return statsOf().GlobalIllumination; }, std::chrono::minutes(2)));
+		CHECK_FALSE(UI::ItemProbe::Find("Viewport.LightNotice"));
+		CHECK(perf()["ran"] == true);
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

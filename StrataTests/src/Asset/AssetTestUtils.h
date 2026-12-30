@@ -9,7 +9,9 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstring>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -125,6 +127,26 @@ namespace Strata::Tests
 
 		ScopedJobSystem(const ScopedJobSystem&) = delete;
 		ScopedJobSystem& operator=(const ScopedJobSystem&) = delete;
+	};
+
+	// Holds up every compiler thread of a job system (ScopedJobSystem has as many as workers) until it is released or goes: what is
+	// asked of JobSystem::SubmitCompilation meanwhile is still being compiled, however fast the driver is.
+	class CompilerGate
+	{
+	public:
+		explicit CompilerGate(uint32_t compilerThreads)
+		{
+			const std::shared_future<void> released = m_Released.get_future().share();
+			for (uint32_t thread = 0; thread < compilerThreads; thread++)
+				JobSystem::SubmitCompilation([released]() { released.wait(); }, JobPriority::High);
+		}
+
+		~CompilerGate() { m_Released.set_value(); }
+
+		CompilerGate(const CompilerGate&) = delete;
+		CompilerGate& operator=(const CompilerGate&) = delete;
+	private:
+		std::promise<void> m_Released;
 	};
 
 	// An asset manager over in-memory assets: fake ones (Add) or real ones in their stored form (AddStored). Records the

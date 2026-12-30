@@ -2307,8 +2307,9 @@ namespace Strata
 		// The depth's levels ambient occlusion reads at High and Ultra: likewise.
 		if (!RendererQuality::GetAmbientOcclusionSamples(quality.AmbientOcclusionQuality).DepthLevels)
 			ReleaseAmbientOcclusionDepth(released);
-		// Global illumination: released at once on a new layout (or Off); the next frame that wants it starts the clipmap over.
-		if (quality.GlobalIllumination != current.GlobalIllumination && m_GI)
+		// Global illumination: released at once on a new layout (or Off); the next frame that wants it starts the clipmap over. A view
+		// that does not wait for the new layout's pipelines keeps drawing with the old one until they are there (WaitForPipelines).
+		if (quality.GlobalIllumination != current.GlobalIllumination && m_GI && (m_Specification.WaitForPipelines || quality.GlobalIllumination == GlobalIlluminationLevel::Off))
 			ReleaseGlobalIllumination(released);
 		Renderer::ReleaseDeferred(std::move(released));
 
@@ -3731,23 +3732,24 @@ namespace Strata
 		// Global illumination (experimental) runs where the scene's Post Process asks for it at a quality row other than Off, and
 		// for its views (at the row's layout; a view at Off shows what High gives); a frame that wants none releases it, so
 		// nothing is kept.
-		const GlobalIlluminationLevel giLevel = m_Specification.Quality.GlobalIllumination;
 		const bool giAsked = features.GlobalIllumination;
 		const bool giWanted = giAsked || IsGlobalIlluminationView(options.LightingView);
 		bool giFailed = false;
+		bool giWaits = false; // For its pipelines
 		m_GIFrame = false;
 		m_GIFieldConstants = {};
 		if (giWanted)
 		{
-			// A graphics card that traces no rays marches the traced levels' layouts.
-			const GlobalIlluminationLevel drawnLevel = Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery ? giLevel
-				: RendererQuality::GetMarchedGlobalIllumination(giLevel);
-			std::optional<GlobalIlluminationLayout> giLayout = GlobalIllumination::ComputeLayout(drawnLevel != GlobalIlluminationLevel::Off ? drawnLevel
-				: GlobalIlluminationLevel::High);
-			if (giLayout)
-				giLayout->Cells = giLayout->Cells && m_Specification.GlobalIllumination.SubVoxelCells;
+			std::optional<GlobalIlluminationLayout> giLayout = MakeGlobalIlluminationLayout();
+			// A view of a running program goes on as it is until every pipeline the light needs is there.
+			if (giAsked && !m_Specification.WaitForPipelines && giLayout && !HasGlobalIlluminationResources(*giLayout)
+				&& !PreparePipelines(scene, options, target ? &target->getFramebufferInfo() : nullptr))
+			{
+				giWaits = true;
+				giLayout = m_GI ? std::optional<GlobalIlluminationLayout>(m_GI->Layout) : std::nullopt;
+			}
 			m_GIFrame = giLayout && EnsureGlobalIlluminationResources(*giLayout);
-			giFailed = !m_GIFrame;
+			giFailed = !m_GIFrame && !giWaits;
 		}
 		else if (m_GI)
 		{
@@ -4106,6 +4108,13 @@ namespace Strata
 		// [0, 4]. Otherwise the indirect light is Strata 0.7.0's, bit for bit (the views read the field without the join).
 		if (m_GIFrame)
 			SettleGlobalIllumination(frame);
+		if (giWaits)
+		{
+			// Whatever the light of the level before says of itself.
+			m_Stats.GlobalIlluminationWaitsForPipelines = true;
+			m_Stats.GlobalIlluminationPending = true;
+			m_Stats.GlobalIlluminationSettled = false;
+		}
 		if (giAsked && m_GIFrame && m_GIFieldConstants.FieldSize.w > 0.0f)
 		{
 			frame.ReflectionParams.y = 1.0f;

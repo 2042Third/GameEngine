@@ -737,6 +737,29 @@ namespace Strata
 
 		constexpr const char* c_ExternalImportCancelled = "The import was cancelled before it finished copying";
 
+		// The folder `name` of `parent`, which exists, as its entry spells it.
+		std::filesystem::path FindEntryName(const std::filesystem::path& parent, const std::filesystem::path& name)
+		{
+			std::vector<std::filesystem::path> others;
+			std::error_code error;
+			for (std::filesystem::directory_iterator it(parent, error), end; !error && it != end; it.increment(error))
+			{
+				std::filesystem::path entry = it->path().filename();
+				if (entry == name)
+					return name;
+				std::error_code unreadable;
+				if (it->is_directory(unreadable))
+					others.push_back(std::move(entry));
+			}
+			// Only where no entry has the name: comparing opens every folder.
+			for (const std::filesystem::path& other : others)
+			{
+				if (std::filesystem::equivalent(parent / other, parent / name, error))
+					return other;
+			}
+			return name;
+		}
+
 	}
 
 	bool ExternalImport::HasFailures() const
@@ -4414,9 +4437,10 @@ namespace Strata
 			return UUID::Null();
 		};
 
-		const std::filesystem::path path = ToAbsolute(relativePath);
-		if (ToRelative(path).empty())
+		const std::string relative = ToRelative(ToAbsolute(relativePath));
+		if (relative.empty())
 			return fail(fmt::format("'{}' is outside the asset directory", relativePath));
+		const std::filesystem::path path = ToAbsolute(SpellFoldersOf(relative));
 		const AssetImporter* importer = AssetImporterRegistry::FindByExtension(GetExtension(path));
 		if (!importer || !importer->StoresSourceDirectly() || GetNativeAssetExtension(importer->GetType()).empty())
 			return fail(fmt::format("'{}' is not an engine asset file (.stscene, .stprefab, .stmat)", relativePath));
@@ -4502,6 +4526,30 @@ namespace Strata
 		return true;
 	}
 
+	std::string EditorAssetManager::FindFolderSpelling(std::string_view relativePath) const
+	{
+		std::filesystem::path folder = m_Specification.AssetDirectory;
+		std::string spelled;
+		bool exists = true;
+		for (std::filesystem::path name : FileSystem::FromUTF8(relativePath))
+		{
+			if (name.empty())
+				continue;
+			exists = exists && FileSystem::IsDirectory(folder / name);
+			if (exists)
+				name = FindEntryName(folder, name);
+			folder /= name;
+			spelled += (spelled.empty() ? "" : "/") + FileSystem::ToUTF8(name);
+		}
+		return spelled;
+	}
+
+	std::string EditorAssetManager::SpellFoldersOf(const std::string& relativeFile) const
+	{
+		const size_t slash = relativeFile.rfind('/');
+		return slash == std::string::npos ? relativeFile : FindFolderSpelling(std::string_view(relativeFile).substr(0, slash)) + relativeFile.substr(slash);
+	}
+
 	AssetHandle EditorAssetManager::ReserveNativeAsset(const std::string& relativePath, AssetHandle handle, std::string* outError)
 	{
 		auto fail = [outError](std::string message)
@@ -4512,9 +4560,10 @@ namespace Strata
 		};
 
 		const std::filesystem::path path = ToAbsolute(relativePath);
-		const std::string relative = ToRelative(path);
+		std::string relative = ToRelative(path);
 		if (relative.empty())
 			return fail(fmt::format("'{}' is outside the asset directory", relativePath));
+		relative = SpellFoldersOf(relative);
 		if (IsHiddenRelativePath(FileSystem::FromUTF8(relative)))
 			return fail(fmt::format("'{}' is in a hidden folder", relative));
 		// On every system alike: the project may be opened on Windows, which has no file of these names.

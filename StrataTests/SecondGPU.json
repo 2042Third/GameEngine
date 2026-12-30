@@ -36,7 +36,11 @@
 				"GPU.Editor.Viewport / viewport.capture shows the lighting views with their statistics",
 				"GPU.Editor.Viewport / The first capture after play.start shows the scene's materials",
 				"GPU.Editor.Thumbnails / A project picture waits for GI to settle",
-				"GPU.Editor.Views / A Scene view hidden behind the Game tab lets its targets and GI go once it was hidden for a while"
+				"GPU.Editor.Views / A Scene view hidden behind the Game tab lets its targets and GI go once it was hidden for a while",
+				"GPU.Editor.Views / Global illumination switched on in a Scene view holds up no frame, and the view says that it is getting ready",
+				"GPU.Runtime.GameRenderer / Global illumination switched on in a game somebody plays holds up no frame, and in a run that ends by itself its first frame has it",
+				"GPU.SceneRenderer.Pipelines / The first frames of a prepared scene with global illumination compile nothing, whether its rays march or are traced",
+				"GPU.SceneRenderer.Pipelines / Global illumination switched on in a running view comes once its pipelines are compiled, and no frame waits for them"
 			]
 		},
 		{

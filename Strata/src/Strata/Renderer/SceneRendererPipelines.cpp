@@ -305,6 +305,8 @@ namespace Strata
 			AddSkyboxPipeline(pipelines, true);
 		if (HasComponent<ReflectionProbeComponent>(scene) && m_Specification.MaxReflectionProbes > 0)
 			static_cast<void>(AddReflectionProbePipelines(pipelines));
+		if (features.GlobalIllumination)
+			AddGlobalIlluminationPipelines(pipelines);
 		if (features.SpatialReflections || features.TracedReflections)
 			AddSpatialReflectionPipelines(pipelines);
 		if (features.CheckerboardReflections && features.TemporalAntiAliasing)

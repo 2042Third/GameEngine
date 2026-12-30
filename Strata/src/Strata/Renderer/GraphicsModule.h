@@ -55,6 +55,9 @@ namespace Strata
 		EngineModuleStartFailure GetStartFailure() const override { return m_StartFailure; }
 		EngineFrameAction OnBeginFrame(EngineFrame& frame) override;
 		void OnEndFrame(EngineFrame& frame) override;
+		// The program changed the window within the frame, before anything drew into the back buffer: this frame shows the window
+		// as it is now (GraphicsDevice::RenewBackBuffer), not the next. The wait is the Present stage's, no work of the frame.
+		void FollowWindow();
 		void OnStop() override;
 		void OnShutdown() override;
 
