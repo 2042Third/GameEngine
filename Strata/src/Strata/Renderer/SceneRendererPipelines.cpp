@@ -152,6 +152,8 @@ namespace Strata
 		PipelineForms forms;
 		forms.AreaLights = renderScene.GetLights().GetTypeCount(RenderData::c_LightRect) > 0;
 		forms.MaterialForms = GetSceneMaterialForms(mirror) | (features.ToolForms ? RenderData::c_MaterialFormTools : 0u);
+		if (GoesOnWithMaterialForms(renderScene))
+			forms.MaterialForms |= m_MaterialForms & ~RenderData::c_MaterialFormTools; // Those of materials that left stay (ChooseMaterialForms)
 		forms.WholeMaterialForms = m_Specification.WholeMaterialForms;
 		// Skinned meshes are drawn with their pose or, until they have one, as they were made. Characters come after the scene did
 		// more often than not, spawned or with a world's cells: they are expected wherever the project has any.
@@ -241,7 +243,8 @@ namespace Strata
 		PipelineRequests pipelines(PipelineRequests::Purpose::Prepare);
 		PostProcessComponent postProcess = GetPostProcessSettings(scene);
 		ApplyQualityOverrides(postProcess, m_Specification.Quality);
-		const FrameFeatures features = GetFrameFeatures(postProcess, options);
+		FrameFeatures features = GetFrameFeatures(postProcess, options);
+		features.GlobalIllumination = features.GlobalIllumination || IsGlobalIlluminationView(options.LightingView); // It runs for its views
 		const bool motion = options.MotionVectors || options.ShowMotionVectors || features.TemporalAntiAliasing || features.SpatialReflections || features.TracedReflections
 			|| features.MotionBlur;
 		const bool preview = UsesPreviewLighting(scene, options);

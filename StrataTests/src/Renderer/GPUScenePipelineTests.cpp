@@ -329,6 +329,88 @@ namespace
 		CHECK(fixture.GPU.GetNewErrorCount() == 0);
 	}
 
+	// Each has pipelines of its own compiled beside the frames; together they are others again: a coat's with the light's field, a mirror's.
+	void CheckLightWithForms(GPUDrivenMode path, bool mirror)
+	{
+		CAPTURE(static_cast<int>(path));
+		CAPTURE(mirror);
+		PipelineFixture fixture;
+		Scene& scene = fixture.Level;
+		fixture.PostProcess->GlobalIllumination = true;
+		AddSun(scene, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		AddMesh(scene, BuiltinAssets::PlaneMesh, UUID::Null(), glm::vec3(0.0f, -0.6f, 0.0f), "Floor").GetComponent<TransformComponent>().Scale = glm::vec3(8.0f);
+		AddMesh(scene, BuiltinAssets::CubeMesh, UUID::Null(), glm::vec3(-2.0f, 0.0f, 0.0f), "Plain");
+		if (mirror)
+		{
+			AddMirrorSurface(fixture.Assets, scene, glm::vec3(0.0f, -0.55f, 1.5f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec2(4.0f, 2.0f));
+			AddMirror(scene, glm::vec3(0.0f, -0.55f, 1.5f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec2(4.0f, 2.0f));
+		}
+		PipelineCache& pipelines = Renderer::GetPipelines();
+		pipelines.Clear();
+		SceneRendererSpecification specification = ExactSpecification();
+		specification.GPUDriven = path;
+		specification.MaxPlanarReflections = mirror ? 1 : 0;
+		specification.WaitForPipelines = false;
+		SceneRenderer renderer(specification);
+		renderer.SetViewportSize(c_Size, c_Size);
+		RendererQualitySettings quality = HighQuality();
+		quality.GlobalIllumination = GlobalIlluminationLevel::Off;
+		renderer.SetQuality(quality);
+		PrepareLoadedScene(scene, [&] { return renderer.PreparePipelines(scene, {}, nullptr); });
+		const SceneCamera camera = LookAt(glm::vec3(0.4f, 1.6f, 6.0f), glm::vec3(0.0f, -0.2f, 0.0f));
+		const auto draw = [&]
+		{
+			REQUIRE(renderer.Render(scene, camera));
+			fixture.GPU.GetDevice().WaitForIdle();
+			RunEmptyFrame(fixture.GPU);
+		};
+		const auto drawUntil = [&](const std::function<bool()>& isThere)
+		{
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+			do
+			{
+				draw();
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			} while (!isThere() && std::chrono::steady_clock::now() < deadline);
+			REQUIRE(isThere());
+			// The mirror shows what the frame before had.
+			for (uint32_t frame = 0; frame < 3; frame++)
+				draw();
+		};
+		const auto addCube = [&](float x, auto&& set) { return AddMesh(scene, BuiltinAssets::CubeMesh, AddMaterial(fixture.Assets, set), glm::vec3(x, 0.0f, 0.0f), "Special"); };
+		const auto shades = [&] { return renderer.GetStats().GlobalIlluminationShaded && !renderer.GetStats().MaterialFormsPending; };
+		draw();
+		drawUntil([&] { return renderer.ArePlanarReflectionsReady(); });
+		CHECK(renderer.GetStats().PlanarReflections == (mirror ? 1 : 0));
+
+		// A coat that left before the light comes is still in the pipelines.
+		Entity coated = addCube(0.7f, [](MaterialProperties& material) { material.Clearcoat = 1.0f; });
+		size_t waits = pipelines.GetWaits().size();
+		drawUntil([&] { return !renderer.GetStats().MaterialFormsPending; });
+		scene.DestroyEntity(coated);
+		quality.GlobalIllumination = GlobalIlluminationLevel::High;
+		renderer.SetQuality(quality);
+		// The first rippling material comes after the light's passes began, whether its field is read already or not.
+		draw();
+		CHECK(renderer.GetStats().GlobalIlluminationWaitsForPipelines);
+		drawUntil([&] { return renderer.GetGlobalIlluminationLayout() != nullptr; });
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+		waits = pipelines.GetWaits().size();
+		addCube(0.7f, [](MaterialProperties& material) { material.Ripples = 0.5f; });
+		drawUntil(shades);
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+
+		// Both in one frame: a projection, and Ultra's near probes.
+		waits = pipelines.GetWaits().size();
+		addCube(2.0f, [](MaterialProperties& material) { material.UVProjection = MaterialUVProjection::BoxWorld; });
+		quality.GlobalIllumination = GlobalIlluminationLevel::Ultra;
+		renderer.SetQuality(quality);
+		drawUntil([&] { return shades() && renderer.GetStats().GINearProbesShaded; });
+		CHECK_MESSAGE(pipelines.GetWaits().size() == waits, "a frame waited for ", DescribeWaitsSince(waits));
+		CHECK(renderer.GetStats().PlanarReflections == (mirror ? 1 : 0));
+		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+	}
+
 }
 
 TEST_SUITE("GPU.SceneRenderer.Pipelines")
@@ -590,6 +672,82 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 		REQUIRE(pictures.Render(fixture.Level, camera));
 		CHECK(pictures.GetStats().GlobalIllumination);
 		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Global illumination and the first materials of a kind that come to a running view together stop no frame, on the CPU and the GPU path")
+	{
+		CheckLightWithForms(GPUDrivenMode::Off, false);
+		CheckLightWithForms(GPUDrivenMode::Auto, false);
+	}
+
+	TEST_CASE("Global illumination and the first materials of a kind that come while a mirror shows the scene stop no frame")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		CheckLightWithForms(GPUDrivenMode::Auto, true);
+	}
+
+	TEST_CASE("A view of global illumination in a scene without it shows the lit picture until its passes are compiled, and no frame waits for them")
+	{
+		for (const SceneLightingView view : { SceneLightingView::GlobalIllumination, SceneLightingView::Voxels })
+		{
+			CAPTURE(static_cast<int>(view));
+			PipelineFixture fixture;
+			fixture.PostProcess->AntiAliasing = false;
+			fixture.PostProcess->AutoExposure = false;
+			AddSurfaces(fixture.Assets, fixture.Level);
+			AddSun(fixture.Level, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+			PipelineCache& pipelines = Renderer::GetPipelines();
+			pipelines.Clear();
+			SceneRendererSpecification specification = ExactSpecification();
+			specification.Quality = HighQuality();
+			specification.WaitForPipelines = false;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			PrepareLoadedScene(fixture.Level, [&] { return renderer.PreparePipelines(fixture.Level, {}, nullptr); });
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.0f, 6.0f), glm::vec3(0.0f));
+			const auto draw = [&](SceneRenderer& drawing, const SceneRenderOptions& options)
+			{
+				REQUIRE(drawing.Render(fixture.Level, camera, nullptr, options));
+				ReadbackImage image;
+				REQUIRE(Renderer::ReadTexture(drawing.GetHDRTexture(), image));
+				RunEmptyFrame(fixture.GPU);
+				return image;
+			};
+			const ReadbackImage lit = draw(renderer, {});
+			SceneRenderOptions options;
+			options.LightingView = view;
+			const size_t waits = pipelines.GetWaits().size();
+			CHECK(FindLargestStep(draw(renderer, options), lit) == 0);
+			CHECK(renderer.GetStats().LightingViewPending);
+			CHECK_FALSE(renderer.GetStats().GlobalIllumination);
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(2);
+			while (!renderer.GetStats().GlobalIllumination && std::chrono::steady_clock::now() < deadline)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				static_cast<void>(draw(renderer, options));
+			}
+			CHECK(renderer.GetStats().GlobalIllumination);
+			static_cast<void>(draw(renderer, options));
+			// What finishes a view's picture is made when one is first shown.
+			for (size_t index = waits; index < pipelines.GetWaits().size(); index++)
+			{
+				const std::string& name = pipelines.GetWaits()[index];
+				CHECK_MESSAGE((IsLightingViewPass(name) || name.ends_with("GI/VoxelView.frag")), "a frame waited for ", name);
+			}
+
+			// A renderer of single pictures has it in its first frame.
+			pipelines.Clear();
+			SceneRendererSpecification single = ExactSpecification();
+			single.Quality = HighQuality();
+			SceneRenderer pictures(single);
+			pictures.SetViewportSize(c_Size, c_Size);
+			static_cast<void>(draw(pictures, options));
+			CHECK(pictures.GetStats().GlobalIllumination);
+			CHECK(fixture.GPU.GetNewErrorCount() == 0);
+		}
 	}
 
 	TEST_CASE("A renderer of a game compiles what only tools draw with when a frame asks for it, never before")

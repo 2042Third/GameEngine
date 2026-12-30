@@ -7579,7 +7579,9 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
     `AddPipelines` and `AddRayPipelines`, which the frame and the preparation share) have dozens of pipelines. With
     `SceneRendererSpecification::WaitForPipelines` off, as in games and the editor's views, a frame that comes to need them,
     or another level's, is drawn as before while they compile (`SceneRendererStats::GlobalIlluminationWaitsForPipelines`: pending
-    and not settled, whatever the light drawn meanwhile says of itself); a Scene view says so once that took half a second. Tests,
+    and not settled, whatever the light drawn meanwhile says of itself); a Scene view says so once that took half a second. A lighting view of
+    it in a scene without it shows the lit picture until then. The frames also need their draws' pipelines once more, with the light's field, in the mirrored
+    views and with every material form (`SceneRenderer::PrepareRunningPipelines`), so the light and a new kind of material wait for each other. Tests,
     captures and runs of `--frames` or `--seconds` wait instead: which frame shows what must not depend on what the driver has stored.
   - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
     pipelines are read from before the device is made and written to once nothing new came for five seconds, and at the

@@ -177,9 +177,11 @@ namespace Strata
 			{
 				if (!IsMirroredPass(key.PassType))
 					continue;
-				PipelineKey drawn = key; // As this frame draws it: the forms may have changed since
-				drawn.MaterialForms = GetMaterialForms(key, GetFramePipelineForms());
-				ready = PrepareMirroredPipeline(drawn) && ready;
+				for (PipelineKey drawn : GetFieldForms(key, GetGlobalIlluminationLayout()))
+				{
+					drawn.MaterialForms = GetMaterialForms(key, GetFramePipelineForms()); // As this frame draws it: they may have changed since
+					ready = PrepareMirroredPipeline(drawn) && ready;
+				}
 			}
 			pipelinesReady = pipelinesReady || ready; // The first decal of a scene does not take its mirrors away
 		}

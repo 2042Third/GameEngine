@@ -2915,12 +2915,18 @@ namespace Strata
 			|| m_MaterialFormsCloneSource == renderScene.GetId());
 	}
 
-	bool SceneRenderer::WaitsForLightingView(const RenderScene& renderScene, const SceneRenderOptions& options)
+	bool SceneRenderer::WaitsForLightingView(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target)
 	{
-		if (m_Specification.WaitForPipelines || !m_TargetsValid || GetForwardLightingView(options) == SceneLightingView::None
-			|| (m_MaterialForms & RenderData::c_MaterialFormTools) != 0 || !GoesOnWithMaterialForms(renderScene))
+		if (m_Specification.WaitForPipelines || !m_TargetsValid)
 			return false;
-		return !PrepareMaterialForms(m_MaterialForms | RenderData::c_MaterialFormTools);
+		bool ready = true;
+		if (GetForwardLightingView(options) != SceneLightingView::None && (m_MaterialForms & RenderData::c_MaterialFormTools) == 0
+			&& GoesOnWithMaterialForms(RenderScene::Get(scene)))
+			ready = PrepareMaterialForms(m_MaterialForms | RenderData::c_MaterialFormTools);
+		// With a light of another level there the frame goes on with that one (RenderFrame).
+		if (IsGlobalIlluminationView(options.LightingView) && !m_GI)
+			ready = PreparePipelines(scene, options, target) && ready;
+		return !ready;
 	}
 
 	void SceneRenderer::ChooseMaterialForms(const RenderScene& renderScene, const SceneRenderOptions& options)
@@ -2946,8 +2952,28 @@ namespace Strata
 
 	bool SceneRenderer::PrepareMaterialForms(uint32_t materialForms)
 	{
-		if (materialForms == m_MaterialForms)
-			return true;
+		return materialForms == m_MaterialForms || PrepareRunningPipelines(materialForms, GetGlobalIlluminationLayout());
+	}
+
+	std::vector<SceneRenderer::PipelineKey> SceneRenderer::GetFieldForms(const PipelineKey& key, const GlobalIlluminationLayout* light)
+	{
+		std::vector<PipelineKey> forms { key };
+		if (!light || (key.PassType != Pass::Opaque && key.PassType != Pass::Transparent && key.PassType != Pass::Glass))
+			return forms;
+		PipelineKey lit = key;
+		lit.Field = true;
+		lit.NearProbes = false;
+		forms.push_back(lit);
+		if (!light->NearProbes.Cascades.empty())
+		{
+			lit.NearProbes = true;
+			forms.push_back(lit);
+		}
+		return forms;
+	}
+
+	bool SceneRenderer::PrepareRunningPipelines(uint32_t materialForms, const GlobalIlluminationLayout* light)
+	{
 		const PipelineForms wanted { .MaterialForms = materialForms, .WholeMaterialForms = m_Specification.WholeMaterialForms };
 		bool ready = true;
 		for (const auto& [key, pipeline] : m_ScenePipelines)
@@ -2957,16 +2983,18 @@ namespace Strata
 			// A state that only plain draws had may be the first specialized one's.
 			for (const bool specialized : { false, true })
 			{
-				if (specialized && !ReadsMaterials(key.PassType))
-					continue;
-				PipelineKey changed = key;
-				changed.BoxProjected = specialized;
-				changed.MaterialForms = GetMaterialForms(changed, wanted);
-				ready = PrepareScenePipeline(changed) && ready;
-				if (!m_PlanarViews.empty() && IsMirroredPass(key.PassType))
-					ready = PrepareMirroredPipeline(changed) && ready;
-				if (m_PlanarSurfaceForms != SurfaceForms::None)
-					ready = PrepareSurfaceTwin(changed, wanted) && ready;
+				if (specialized && (!ReadsMaterials(key.PassType) || (materialForms & ~RenderData::c_MaterialFormTools) == 0))
+					continue; // Without a material of such a kind nothing draws with it
+				for (PipelineKey changed : GetFieldForms(key, light))
+				{
+					changed.BoxProjected = specialized;
+					changed.MaterialForms = GetMaterialForms(changed, wanted);
+					ready = PrepareScenePipeline(changed) && ready;
+					if (!m_PlanarViews.empty() && IsMirroredPass(key.PassType))
+						ready = PrepareMirroredPipeline(changed) && ready;
+					if (m_PlanarSurfaceForms != SurfaceForms::None)
+						ready = PrepareSurfaceTwin(changed, wanted) && ready;
+				}
 			}
 		}
 		return ready;
@@ -3477,7 +3505,7 @@ namespace Strata
 		m_LODCriteria = GetLODCriteria();
 		// A lighting view whose pipelines are still being compiled shows the lit picture until they are there.
 		std::optional<SceneRenderOptions> lit;
-		if (WaitsForLightingView(RenderScene::Get(scene), options))
+		if (WaitsForLightingView(scene, options, target ? &target->getFramebufferInfo() : nullptr))
 		{
 			lit = options;
 			lit->LightingView = SceneLightingView::None;
@@ -3838,12 +3866,18 @@ namespace Strata
 		if (giWanted)
 		{
 			std::optional<GlobalIlluminationLayout> giLayout = MakeGlobalIlluminationLayout();
-			// A view of a running program goes on as it is until every pipeline the light needs is there.
-			if (giAsked && !m_Specification.WaitForPipelines && giLayout && !HasGlobalIlluminationResources(*giLayout)
-				&& !PreparePipelines(scene, options, target ? &target->getFramebufferInfo() : nullptr))
+			// A view of a running program goes on as it is until every pipeline the light needs is there: its own passes, and what this
+			// view and its mirrors draw with, in the forms of the scene's materials, those that are still being compiled too.
+			if (!m_Specification.WaitForPipelines && giLayout && !HasGlobalIlluminationResources(*giLayout))
 			{
-				giWaits = true;
-				giLayout = m_GI ? std::optional<GlobalIlluminationLayout>(m_GI->Layout) : std::nullopt;
+				const bool passesReady = PreparePipelines(scene, options, target ? &target->getFramebufferInfo() : nullptr);
+				// A scene that just came drew nothing yet: what it needs was prepared with it, and the pipelines of the one before say nothing.
+				const bool drawsReady = !m_SceneGoesOn || PrepareRunningPipelines(m_MaterialForms, &*giLayout);
+				if (!passesReady || !drawsReady || m_Stats.MaterialFormsPending)
+				{
+					giWaits = true;
+					giLayout = m_GI ? std::optional<GlobalIlluminationLayout>(m_GI->Layout) : std::nullopt;
+				}
 			}
 			m_GIFrame = giLayout && EnsureGlobalIlluminationResources(*giLayout);
 			giFailed = !m_GIFrame && !giWaits;

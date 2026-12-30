@@ -2336,8 +2336,14 @@ namespace Strata
 		bool GoesOnWithMaterialForms(const RenderScene& renderScene) const;
 		void ChooseMaterialForms(const RenderScene& renderScene, const SceneRenderOptions& options);
 		bool PrepareMaterialForms(uint32_t materialForms);
-		// Whether the frame shows the lit picture because its lighting view's pipelines are not there yet.
-		bool WaitsForLightingView(const RenderScene& renderScene, const SceneRenderOptions& options);
+		// The pipelines the earlier frames drew with, in `materialForms`: their mirrored and surface twins too, and those with the field of
+		// a light of `light`'s layout, which frames begin to read some time after its passes began (null: without). True once all are there.
+		bool PrepareRunningPipelines(uint32_t materialForms, const GlobalIlluminationLayout* light);
+		// `key`, and for a forward pass its forms with the field and the near probes that `light` has.
+		static std::vector<PipelineKey> GetFieldForms(const PipelineKey& key, const GlobalIlluminationLayout* light);
+		// Whether the frame shows the lit picture because its lighting view's pipelines are not there yet: of a view of global
+		// illumination that light's too, which the scene need not have.
+		bool WaitsForLightingView(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target);
 		PipelineForms GetFramePipelineForms() const; // What the frame gives GetScenePipeline's keys
 		// The key a frame with `forms` draws `key`'s submeshes with: only the forms its pass has.
 		static PipelineKey CompletePipelineKey(PipelineKey key, const PipelineForms& forms);
