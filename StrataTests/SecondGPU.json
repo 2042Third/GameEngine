@@ -43,7 +43,9 @@
 			"Reason": "They render hundreds of frames, which outlasts the time a case has on a CPU. The second one, run once without a limit, also fails one of its six comparisons: without anti-aliasing a sun glint of no size pumps by exactly 0 there and a sized one by 0.0003.",
 			"Cases": [
 				"GPU.SceneRenderer.SSR / A strafe past a rough metal sheet and over a wet floor: the reflections do not flicker",
-				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground"
+				"GPU.SceneRenderer.SSR / Sized highlights shimmer no more than points in a strafe over wet ground",
+				"GPU.SceneRenderer.SSR / Slits between dark boards and thin bright slats stand still in wet ground",
+				"GPU.SceneRenderer.SSR / Sparks a pixel wide light no squares in wet ground"
 			]
 		},
 		{

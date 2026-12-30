@@ -1070,6 +1070,77 @@ TEST_SUITE("GPU.SceneRenderer.SSR")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The resolve spreads the light of a small lamp and keeps all of it, whatever the reflections' intensity")
+	{
+		// What is bright and a few pixels wide in a dark floor is a lamp's streak as often as a stray find: the resolve may spread it over its
+		// neighbors, never darken it. The confidence scales what is found and nothing else.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		LoadAssets(assets);
+		MirrorScene scene(assets, 0.2f);
+		scene.Contents.DestroyEntity(scene.Cube);
+		// Before a dark wall, so that the rays around the lamp's find something too.
+		AddMesh(scene.Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor({ 0.02f, 0.02f, 0.02f, 1.0f })), glm::vec3(0.0f, 2.0f, -1.0f), "Wall").GetComponent<TransformComponent>().Scale =
+			glm::vec3(8.0f, 4.0f, 0.2f);
+		MaterialProperties glow = UnlitColor({ 20.0f, 16.0f, 10.0f, 1.0f });
+		AddMesh(scene.Contents, BuiltinAssets::CubeMesh, assets.AddMaterial(glow), glm::vec3(0.0f, 1.0f, -0.5f), "Lamp").GetComponent<TransformComponent>().Scale = glm::vec3(0.35f);
+		for (const ReflectionMode& mode : c_ReflectionModes)
+		{
+			CAPTURE(mode.Name);
+			SetAntiAliasingFor(scene.Contents, mode.Quality);
+			const auto render = [&](bool resolve, float intensity)
+			{
+				GetPostProcess(scene.Contents).ScreenSpaceReflectionsIntensity = intensity;
+				SceneRendererSpecification specification;
+				specification.TextureStreaming = false;
+				specification.DebugName = "Lamp";
+				specification.Quality.Reflections = mode.Quality;
+				specification.SpatialReflectionResolve = resolve;
+				SceneRenderer renderer(specification);
+				renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+				WarmUp(gpu, renderer, scene.Contents, scene.Camera);
+				RenderFrames(gpu, renderer, scene.Contents, scene.Camera, 3);
+				REQUIRE(renderer.GetStats().ScreenSpaceReflections);
+				return ReadHalfImage(renderer.GetScreenReflectionTexture());
+			};
+			const auto sum = [](const ReadbackImage& image)
+			{
+				double light = 0.0;
+				for (uint32_t y = 0; y < image.Height; y++)
+				{
+					for (uint32_t x = 0; x < image.Width; x++)
+						light += ReadHalfTexel(image, x, y).g;
+				}
+				return light;
+			};
+			const ReadbackImage resolved = render(true, 1.0f);
+			const double found = sum(render(false, 1.0f));
+			const double kept = sum(resolved);
+			MESSAGE(fmt::format("{}: the rays found {:.1f}, the resolve keeps {:.1f}", mode.Name, found, kept));
+			CHECK(found > 100.0);
+			CHECK(kept == doctest::Approx(found).epsilon(0.15));
+			// At a third of the intensity every texel holds a third (dim ones aside: the picture's blurred levels mix some of the floor itself in).
+			const ReadbackImage faint = render(true, 0.3f);
+			double largest = 0.0;
+			uint32_t compared = 0;
+			for (uint32_t y = 0; y < resolved.Height; y++)
+			{
+				for (uint32_t x = 0; x < resolved.Width; x++)
+				{
+					const glm::vec4 whole = ReadHalfTexel(resolved, x, y);
+					if (whole.g < 2.0f)
+						continue;
+					largest = std::max(largest, std::abs(static_cast<double>(ReadHalfTexel(faint, x, y).g / (0.3f * whole.g)) - 1.0));
+					compared++;
+				}
+			}
+			CHECK(compared >= 4u);
+			CHECK(largest < 0.02);
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("Turning temporal anti-aliasing on and off keeps the spatial reflections in every frame")
 	{
 		// They read the history with it and a copy of the color without: the frame of a change still reads what the one before it left, and

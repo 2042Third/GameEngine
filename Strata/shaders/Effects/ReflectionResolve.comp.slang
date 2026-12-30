@@ -24,9 +24,9 @@
 // background pixels write 0. With ST_HALF_TRACE (registered as Effects/ReflectionResolveHalf.comp) it is Checkerboard's, whose trace holds
 // a ray for a pixel of every 2x2 block (GetHalfTracePixel): the same over those pixels.
 //
-// What is many times as bright as the rays around it is held back while they are averaged and given back afterwards, as traced reflections do
-// (Include/TracedReflections.slang; here nothing below the knee changes): the one ray in twenty-five that met a glint of the sun makes a dim spot, not a square that lights up in
-// the frames whose offset lets it.
+// Up to three finds far brighter than all else around them are held back: the rays that met a glint of the sun, in the frames whose offset lets
+// them, make a dim spot, not a square that lights up. What four rays of the twenty-five found is there: a lamp or a flame a few pixels wide keeps its
+// light.
 //
 // Effects/ReflectionResolveTraced.comp resolves traced reflections with the same kernel and weights.
 
@@ -43,9 +43,7 @@ static const float c_PlaneSharpness = 50.0; // exp(-50 x the distance from the c
 static const float c_NormalPower = 8.0;
 static const float c_MinRoughness = 0.045;  // PBR.slang's lower bound of the perceptual roughness
 
-// The knee of the light held back lies this many times over what most rays found (their harmonic mean) and lower the more of them found nothing,
-// but not below a floor.
-static const float c_KneeOverSurroundings = 4.0;
+// The knee of the light held back is not below this (of a displayed white of about 1): dim finds are left alone, however few they are.
 static const float c_LowestKnee = 0.125;
 
 groupshared float4 s_Traced[c_Tile * c_Tile];
@@ -55,12 +53,10 @@ groupshared float4 s_DirectionDepth[c_Tile * c_Tile]; // xyz: the view-space mir
 groupshared float4 s_Position[c_Tile * c_Tile]; // xyz: the view-space position
 groupshared float4 s_Geometric[c_Tile * c_Tile]; // xyz: the view-space geometric normal
 
-// The knee for the rays around a pixel that found something: high where most of them met bright light, low where they met dark things, or where
-// they met nothing but for one: a lone find is as often a chance of the frame as a small thing.
+// The knee for the rays around a pixel: the light of the fourth brightest find. How far a find is believed, its confidence, has no say.
 float GetKneeAround(int2 center)
 {
-	float inverse = 0.0;
-	float weights = 0.0;
+	float4 brightest = float4(0.0); // The first is the largest
 	for (int y = -2; y <= 2; y++)
 	{
 		for (int x = -2; x <= 2; x++)
@@ -68,12 +64,18 @@ float GetKneeAround(int2 center)
 			float4 traced = s_Traced[(center.y + y) * c_Tile + center.x + x];
 			if (traced.a <= 0.0)
 				continue;
-			inverse += traced.a / (GetReflectedLuminance(traced.rgb) / traced.a + 0.001);
-			weights += traced.a;
+			float luminance = GetReflectedLuminance(traced.rgb) / traced.a;
+			if (luminance > brightest.x)
+				brightest = float4(luminance, brightest.xyz);
+			else if (luminance > brightest.y)
+				brightest = float4(brightest.x, luminance, brightest.yz);
+			else if (luminance > brightest.z)
+				brightest = float4(brightest.xy, luminance, brightest.z);
+			else
+				brightest.w = max(brightest.w, luminance);
 		}
 	}
-	float share = weights / 25.0;
-	return max(c_KneeOverSurroundings * share * weights / max(inverse, 1.0e-6), c_LowestKnee);
+	return max(brightest.w, c_LowestKnee);
 }
 
 // Light above the knee held back, smoothly toward twice the knee; what is below stays as it is, to the bit, so that rays that found much the
