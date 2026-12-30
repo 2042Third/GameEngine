@@ -43,7 +43,7 @@ Details: [Repository layout](Docs/DeveloperGuide.md#repository-layout).
 | `StrataTests/` | doctest unit tests, test helpers, the feature test project, and the layer table (`Architecture/Layers.json`, `LayeringAllowlist.txt`). |
 | `Samples/` | Sample games made through the editor; open one in place only to change it. |
 | `Blender/` | Scripts the editor runs in the person's Blender, under GPL-3.0-or-later: never copy code between them and the rest of Strata ([Blender](Docs/DeveloperGuide.md#blender)). |
-| `CMake/` | CMake modules (configurations, compiler options, shader compilation, manifest, the build's git commit). |
+| `CMake/` | CMake modules. |
 | `Tools/` | Standard-library Python tools: generators whose outputs are committed, perf, lint and CI helpers. |
 | `Docs/` | `README.md` (index), `DeveloperGuide.md` (this file's details), `Architecture.md`, `Roadmap.md` (update its Status when a wave lands), `Manual/`, `Releases/`. |
 | `.claude/skills/` | Skills for agents. |
@@ -83,8 +83,8 @@ through `Application::ReportFatalError` ([Windows subsystem](Docs/DeveloperGuide
 
 **Packages and releases:** a file releases ship gets an install rule and an entry in `StrataEditor.Install`'s layout; a
 release (at every wave's end) first runs the Dist tests and an `-rc1` dry run
-([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)). Guides' links must
-resolve in the repository and in a release: the build and `StrataEditor.Install` check them.
+([Packages](Docs/DeveloperGuide.md#packages), [Releases](Docs/DeveloperGuide.md#releases)). Guides' links must resolve
+in both ([The Manual](Docs/DeveloperGuide.md#the-manual)).
 
 ## Testing
 
@@ -102,21 +102,19 @@ Details: [Testing](Docs/DeveloperGuide.md#testing).
   ([Shards, sweeps and locks](Docs/DeveloperGuide.md#shards-sweeps-and-locks)).
 - `GPU*` suites (label `gpu`) share one device through `Tests::GPUContext` (never create devices in tests) and end with
   `CHECK(gpu.GetNewErrorCount() == 0)`; exact-pixel tests render with `Tests::ExactSpecification()` and
-  `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests)). A renamed GPU
-  case is renamed in `StrataTests/SecondGPU.json` too, and a case the device cannot run says `skipped: <what it lacks>`
-  ([Second GPU driver](Docs/DeveloperGuide.md#the-second-gpu-driver)).
-- **Perf tests** (`Perf.*`, `PerfGPU.*`, label `perf`, Release and Dist; CI skips them): limits live only in
+  `AddNeutralPostProcess` ([GPU tests](Docs/DeveloperGuide.md#gpu-tests)). Renamed GPU cases, and those a device cannot
+  run: [Second GPU driver](Docs/DeveloperGuide.md#the-second-gpu-driver).
+- **Perf tests** (label `perf`, Release and Dist; CI skips them): limits live only in
   `StrataTests/Perf/Budgets.json`, measured on the reference machine (else `Provisional`); **budgets only go down**;
   on that machine, run `-L perf` before merging what can change performance ([Perf
   tests](Docs/DeveloperGuide.md#perf-tests)).
-- `EndToEnd*` suites start the built executables (no GPU) with private session directories, free ports and timeouts,
-  and terminate what they started when they fail.
-- Tests follow the transform contract, keep files in `Tests::CreateTemporaryDirectory()`, copy samples
-  (`Tests::CopySampleProject`), never set their environment for a child, depend on no program outside the build and wait
-  by the clock or a condition, never frames ([Test rules](Docs/DeveloperGuide.md#test-rules-and-helper-processes)).
+- `EndToEnd*` suites start the built executables (no GPU) with private session directories and end them.
+- Tests follow the transform contract, keep files in `Tests::CreateTemporaryDirectory()`, copy samples, never set their
+  environment for a child, need no program outside the build and wait by the clock or a condition, never frames ([Test
+  rules](Docs/DeveloperGuide.md#test-rules-and-helper-processes)).
   Check that a new regression test fails without its fix.
 - Expectations that differ in Dist say so with `#if defined(ST_DIST)`.
-- The **feature test** (golden rule 6, `StrataTests/FeatureTest/`) fails when something registered goes unexercised, a
+- The **feature test** (golden rule 6) fails when something registered goes unexercised, a
   feature script fails, or the run logs a warning or error it does not expect ([Feature
   test](Docs/DeveloperGuide.md#feature-test): what counts, how to extend it).
 - A change to a sample must keep its `Editor/<Sample>Commands.json.in` passing.
@@ -150,7 +148,7 @@ Formatting (enforced by `.clang-format` and `.editorconfig`):
 Conventions ([details](Docs/DeveloperGuide.md#code-style)):
 
 - `Ref<T>` / `CreateRef<T>()` (shared ownership) and `Scope<T>` / `CreateScope<T>()` (unique ownership).
-- Log with `ST_CORE_*` in engine code and `ST_*` in applications (`ST_CORE_INFO("Loaded {}", path)`).
+- Log with `ST_CORE_*` in engine code and `ST_*` in applications.
 - `ST_CORE_ASSERT(condition, "message {}", args)` for programmer errors (compiled out of Dist),
   `ST_CORE_VERIFY` for checks that must stay in shipping builds. Recoverable failures (I/O, bad data,
   user input) return errors (`bool`, `std::optional`, result structs) and log; they never assert.
@@ -219,16 +217,15 @@ These rules in full: [Architecture rules](Docs/DeveloperGuide.md#architecture-ru
 Details: [Asset pipeline](Docs/DeveloperGuide.md#asset-pipeline).
 
 - Sample assets are CC0 or CC-BY, credited in the sample's `CREDITS.md` and `ThirdPartyNotices.md` (`Samples.Content`).
-- The showcase (`Samples/Showcase`) is the presets' reference scene: its terrain, props and stations change only through
-  `Tools/GenerateShowcase*.py`; a change to its look retakes its shots ([Samples](Docs/DeveloperGuide.md#samples)).
+- The showcase (`Samples/Showcase`) is the presets' reference scene: it changes only through `Tools/GenerateShowcase*.py`, its
+  shots with it ([Samples](Docs/DeveloperGuide.md#samples)).
 - Every asset file has a committed `<file>.meta` (its handle): move or rename through
   `EditorAssetManager::MoveAsset`/`MoveFolder`, delete through `MoveToTrash`, and read folders and referencers from the
   manager's indexes, never from the disk per frame.
 - **Bump an importer's `GetVersion()` whenever its output changes** (cooked textures: `TextureImporter` and
-  `GltfImporter`); importers read files only through `ReadImportSource` and `ReadImportDependency`, and make
-  keys from places in a file through `PartNumbers` (`GltfImporter`: `m_Parts->Get`), never the file's index; `.meta` files
-  are written only through `WriteAssetMeta` and `WriteAssetMetaPartNumbers`
-  ([Importers](Docs/DeveloperGuide.md#importers): what else they must do).
+  `GltfImporter`); importers read files only through `ReadImportSource` and `ReadImportDependency`, never make
+  a key from an index in a file, and `.meta` files are written only through `WriteAssetMeta`
+  ([Importers](Docs/DeveloperGuide.md#importers): how, and what else they must do).
 - Nothing in the editor waits for a background import: imports are cancelled instead, and editor code re-imports in
   the background. Registering and applying touch no file on the main
   thread.
@@ -266,9 +263,8 @@ Game logic is C++ script classes in a module built against `StrataScriptCore` on
   rebindable controls as input actions
   ([Gameplay API](Docs/DeveloperGuide.md#gameplay-api)).
 - Players' graphics options go through `IGameGraphics`, only `GameGraphicsService` touches `GraphicsOptions.json`, and
-  every quality row has a traits line. What an exported game recommends for the player's card, a new costly row too, is
-  decided in `RecommendedQuality`: read values in effect with `FromEffectiveValue`
-  ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
+  every quality row has a traits line. What a game recommends for the player's card, a new costly row too:
+  `RecommendedQuality` ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
 
 ## Audio
 
@@ -293,21 +289,20 @@ Skeletons, clips, clip setups, controllers (graphs, and version 1 tables) and th
 - Evaluation is parallel and deterministic: jobs write only their animator's record; what changes the scene happens on
   the main thread afterwards.
 - Root motion moves entities only in `AnimationSystem::ApplyRootMotion`.
-- Graph node types register in `AnimationNodeRegistry` (a line in `RegisterAnimationGraphNodes`); nodes record pose tasks
+- Graph node types register in `AnimationNodeRegistry`; nodes record pose tasks
   into fixed lists and never allocate per update; documents are validated, never asserted on
   ([Animation graphs](Docs/DeveloperGuide.md#animation-graphs)).
 - A graph's Clip node poses as a version 1 state does: change both
   players together.
 - Clips are matched to the ground with `MatchGroundSpeed`, never by a hand-set Speed, and parameters that fill themselves
   keep what the game set ([Clips, parameters and blends](Docs/DeveloperGuide.md#clips-parameters-and-blends)).
-- New clip-name words go into `LocomotionStart`'s table with a case, names from files enter a graph through
-  `AnimationGraphEdit::MakeName`, and a released sample player that changes gets its hash in `PlayerStrafe`
+- Clip-name words, names from files in a graph, a change of a released sample player: each has its one place
   ([Animation commands](Docs/DeveloperGuide.md#animation-commands)).
 - Clips made outside a model's file live beside it in `<model file>.stkeys`: change them through `ModelClipEdit::Run`,
   their rules only in `ModelClipFile` ([Importers](Docs/DeveloperGuide.md#importers)). Drafted clips are made only by
-  `ClipDerivation`, from settings kept there; a measured track follows its clip until its events are edited.
-- A file a project names (a model's `.blend`) becomes a path only through `ModelClipFile::IsLink` and `ResolveLink` and is
-  shown only with `Platform::ShowInFileManager`, never opened: a project never chooses what runs.
+  `ClipDerivation`.
+- A file a project names (a model's `.blend`) becomes a path only through `ModelClipFile::ResolveLink` and is never opened:
+  a project never chooses what runs ([Blender](Docs/DeveloperGuide.md#blender)).
 
 ## Worlds
 
@@ -329,8 +324,7 @@ the module ([Navigation](Docs/DeveloperGuide.md#navigation)).
   editor only (`navigation.bake`, serialized on its job); games load the `NavMesh` asset.
 - Code reaches meshes through `INavigationQueries` and agents through `INavAgentControl`, asks again every frame while a
   mesh loads (`NotReady`), and holds a mesh as `Ref<const NavMeshQuery>`.
-- A door agents know is a `NavDoorComponent`: the bake marks its ground, its `Open` alone lets agents through, and its
-  states are said in one place (`Editor/EditorNavDoors`).
+- A door agents know is a `NavDoorComponent`: its `Open` alone lets agents through; `Editor/EditorNavDoors` names its states.
 
 ## Game UI
 
@@ -381,7 +375,6 @@ reaches the application only through `EditorHost`. Details:
 - UI code takes colors only from theme tokens, sizes relative to the font, panels through `EditorPanelRegistry`, the
   editor's fonts and the widget kit ([Editor UI rules](Docs/DeveloperGuide.md#editor-ui-rules)); keys and drags only as
   keymap actions (`EditorKeymapActions.cpp`, read via `UI/KeymapInput`; [Shortcuts](Docs/DeveloperGuide.md#shortcuts-and-editor-status)).
-  A number field drawn with ImGui itself calls `UI::FieldDrag::TrackLastItem`.
 - Never walk the scene or the asset directory per frame in UI code: draw cached views (`HierarchyView`,
   `AssetBrowserView`) rebuilt when versions change, and long lists through `ImGuiListClipper`.
 - Only `Editor/SceneRecovery` writes recovery files, scenes load through `SceneLoader` (never `LoadAssetSync`) and are
@@ -406,8 +399,8 @@ reaches the application only through `EditorHost`. Details:
   ([Scene renderer](Docs/DeveloperGuide.md#scene-renderer-and-lighting)).
 - Every pass draws skinned (`ST_SKINNED`), mirrored (`c_InstanceMirrored`) and fading (`IsLODFadeDrawn`) instances
   ([Skinned meshes](Docs/DeveloperGuide.md#skinned-meshes)); shaders derive normals with `TransformNormal`.
-- Costly knobs are rows of `RendererQualitySettings` and fields of the `Renderer.Quality` section (a row per line, its four
-  presets on it) ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
+- Costly knobs are rows of `RendererQualitySettings` and fields of the `Renderer.Quality` section
+  ([Quality settings](Docs/DeveloperGuide.md#quality-settings)).
 - Shaders writing HDR targets clamp with `SanitizeHDR`; normal maps are read as X and Y with Z reconstructed.
 - Post effects run in `Renderer/SceneRendererPost.cpp` between the TAA resolve and the tone mapping, add no
   `FrameConstants` fields and are off in `AddNeutralPostProcess`
@@ -424,17 +417,15 @@ reaches the application only through `EditorHost`. Details:
   `GTAO.comp`'s loops.
 - Screen-space reflections march fixed steps, keep only validated crossings, fade only where rays leave the screen; F0
   comes from the IOR ([Reflections](Docs/DeveloperGuide.md#reflections)); a light's size never changes its diffuse light.
-- Planes own their pixels (`GetPlaneWeight`): a trace skips what `IsOwnedByPlane` says, and the planes' passes run after
-  the traces ([Planar reflections](Docs/DeveloperGuide.md#planar-reflections)).
-- Traced reflections keep no history: change the rays' strata, the gather, the resolve and the spread together. Flat
-  floors read the picture of their mirror's rays, holding nothing back (curved surfaces do): judge a change with things
-  standing between floor and lamp, at the view's edges and at 720 to 2160 rows, and its steadiness on frames in a row
-  (`Tests::PresentedFrames`), still and moving, never on settled pictures; a face sends one kind of rays (`GetFlatWidth`)
+- Planes own their pixels: a trace skips what `IsOwnedByPlane` says ([Planar
+  reflections](Docs/DeveloperGuide.md#planar-reflections)).
+- Traced reflections keep no history: change the rays' strata, the gather, the resolve and the spread together, and judge a
+  change as the guide says, its steadiness on frames in a row, still and moving, never on settled pictures
   ([Reflections](Docs/DeveloperGuide.md#reflections)).
-- The surface target's w is read only through `GetSurfaceMetallic` and `GetMaterialRoughness` (rippling pixels hold a mark
-  there; below 0: a light's face or an unlit surface) ([Ripples](Docs/DeveloperGuide.md#ripples)).
-- Mirrors are laid and judged through `PlanarReflectionFit`; many points on one surface are looked up with
-  `SceneQuery::FindFronts` ([Planar reflections in the editor](Docs/DeveloperGuide.md#planar-reflections-in-the-editor)).
+- The surface target's w holds marks too: read it only through `GetSurfaceMetallic` and `GetMaterialRoughness`
+  ([Ripples](Docs/DeveloperGuide.md#ripples)).
+- Mirrors are laid and judged through `PlanarReflectionFit` ([Planar reflections in the
+  editor](Docs/DeveloperGuide.md#planar-reflections-in-the-editor)).
 - Rays: shaders trace with ray queries where `GraphicsDeviceInfo::SupportsRayQuery`, and what traces has a way without;
   structures are requested every frame and their addresses hold for one ([Ray
   tracing](Docs/DeveloperGuide.md#ray-tracing)).
@@ -445,15 +436,13 @@ reaches the application only through `EditorHost`. Details:
 - Read GPU data back with `TextureReadback`, polled per frame; `Renderer::ReadTexture` blocks (tests and tools only).
 - Wrap every new pass in a GPU stage (`GPUPassTimer`) registered with its module
   ([GPU timing](Docs/DeveloperGuide.md#gpu-timing)).
-- Read mesh geometry only through the geometry pool, every frame (`Mesh::GetGeometry`: compaction moves it)
-  ([Batching](Docs/DeveloperGuide.md#batching)).
+- Ask for a mesh's geometry every frame (`Mesh::GetGeometry`: compaction moves it) ([Batching](Docs/DeveloperGuide.md#batching)).
 - Per-instance additions go to parallel buffers (`InstanceData` stays 64 bytes), and render-scene changes are logged
   (`RecordInstanceChanges`, `RecordProxyChange`) so its GPU copy follows ([Render scene](Docs/DeveloperGuide.md#render-scene)).
 - Scene shaders work in camera-relative space (`TransformPositionRelative`; rotation-only view matrices): upload anything
   positioned relative to the camera, subtracting in double ([Camera-relative space](Docs/DeveloperGuide.md#camera-relative-space)).
 - The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
-  `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows)).
-  Every large depth target stays below 1 GiB.
+  `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows), also the size limit of depth targets).
 - Outdoor air (haze, height fog) reaches a shader only through `ApplyOutdoorAir` or `GetOutdoorAir`,
   which stop it at rooms; a pass whose rays do not start at the camera gathers every room
   ([Rooms](Docs/DeveloperGuide.md#rooms)).

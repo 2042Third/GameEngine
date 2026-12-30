@@ -11671,7 +11671,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     finer levels until half of what it finds is the pixel's own (`c_LeastPictureShare`). Lobes are the visible-normal ones,
     `GetRayDensity` with its factor of the view's angle: without it the fill's light at roughness 0.45 was an eighth short.
     Judge a change with posts and boxes standing *between* the floor and the lamp, at the view's edges, and at 720, 900, 1080
-    and 2160 rows, not on an empty floor at one size.
+    and 2160 rows, not on an empty floor at one size; and its steadiness on frames in a row, still and moving, never on settled
+    pictures ([GPU tests](#gpu-tests), "Frames in a row").
   - **On curved surfaces bright things are held back** (`c_KneeOverSurroundings`): the gather and the resolve average a
     color c as c / (1 + luminance / knee) and undo it afterwards, the gather's knee 9 times what most of the sixteen rays
     bring (at least 0.25, for mirror rays 4, of the white that is displayed), the resolve's 8 times what most of its
@@ -12442,6 +12443,7 @@ constant before the material's flag or the frame:
     again. The traces skip pixels whose whole reach a plane claims (`IsOwnedByPlane`).
   - Rays that blur by the roughness themselves may take all that is left, `target + (1 - target.a) * traced`: the traced
     reflections do (`PlanarSurfacesMergeTraced.comp`), and send no ray only where the planes' weight is 1 (`GetPlanesLeave`).
+  - The planes' passes run after the traces, whose result they lie over.
 - **Lamps:** a mirror's picture holds the lamp's bulb, over which the point or spot light's highlight would lie as a second, blown-out one: the
   forward pass takes the highlight out by the planes' weight on a mirror (`GetMirroredHighlight`) and gives it back up to roughness 0.15, where
   a blurred picture of a small bulb cannot replace it. A bare light without a bulb so leaves no dot in a perfect mirror, as it shows none to a
