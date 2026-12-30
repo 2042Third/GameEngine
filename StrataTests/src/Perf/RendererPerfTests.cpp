@@ -2437,6 +2437,23 @@ TEST_SUITE("PerfGPU.Renderer")
 				MESSAGE("Wet ground at 3840x2160: GPU.Reflections ", skippingMs, " ms, ", readingMs, " ms reading every depth");
 				return Perf::MetricValues { { "PerfGPU.Renderer.SSRSkippingToReading4K", skippingMs / readingMs } };
 			});
+			// Under temporal anti-aliasing the depth that rays meet is made without narrow things, and Checkerboard traces at all.
+			GetPostProcess(scene).AntiAliasingMethod = AntiAliasingMode::TAA;
+			SceneRendererSpecification halfSpecification = makeSpecification(true);
+			halfSpecification.Quality.Reflections = ReflectionsQuality::Checkerboard;
+			SceneRenderer half(halfSpecification);
+			SceneRenderer temporal(makeSpecification(true));
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.SSRCheckerboard4KStageGPU", "PerfGPU.Renderer.SSRSpatialTAA4KStageGPU" }, [&]
+			{
+				double halfMs = std::numeric_limits<double>::max();
+				double temporalMs = std::numeric_limits<double>::max();
+				for (uint32_t round = 0; round < c_Rounds; round++)
+				{
+					halfMs = std::min(halfMs, measure(half, scene, "Wet ground, Checkerboard"));
+					temporalMs = std::min(temporalMs, measure(temporal, scene, "Wet ground, Spatial with TAA"));
+				}
+				return Perf::MetricValues { { "PerfGPU.Renderer.SSRCheckerboard4KStageGPU", halfMs }, { "PerfGPU.Renderer.SSRSpatialTAA4KStageGPU", temporalMs } };
+			});
 		}
 		{
 			Scene scene("DryGround4K");
