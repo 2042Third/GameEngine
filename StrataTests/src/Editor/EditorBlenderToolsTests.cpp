@@ -686,7 +686,8 @@ TEST_SUITE("Editor.BlenderTools")
 	TEST_CASE("A job runs Blender with its own settings folder and hands over what the script wrote")
 	{
 		FakeJobs fake;
-		BlenderJob job = fake.MakeJob("succeed");
+		// One that has nothing to wait for may have ended by the time the first Update looks at it.
+		BlenderJob job = fake.MakeJob("wait");
 		job.Parameters["source"] = "R\xC3\xB6" "boter \"1\".blend";
 		job.Parameters["export"] = nlohmann::json::object();
 		const uint64_t id = fake.Jobs.Submit(job);
@@ -694,8 +695,9 @@ TEST_SUITE("Editor.BlenderTools")
 		CHECK(fake.Jobs.GetWaitingCount() == 1);
 		fake.Jobs.Update();
 		CHECK(fake.Jobs.GetRunningID() == id);
-		CHECK(fake.Jobs.GetRunningName() == "Job succeed");
+		CHECK(fake.Jobs.GetRunningName() == "Job wait");
 		CHECK(fake.Jobs.GetWaitingCount() == 0);
+		REQUIRE(FileSystem::WriteText(fake.Directory / "go", ""));
 		fake.Finish(1);
 
 		const BlenderJobResult& result = fake.Finished[0];
