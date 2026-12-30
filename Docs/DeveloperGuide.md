@@ -11172,7 +11172,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   leave out the rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) and the path-traced view list every room, and so must
   whatever else has only rays that go elsewhere (`Gather` without the view's matrix). A frame of both kinds, one with traced reflections,
   lists the view's rooms and after them the others, as far as they fit (`others`; `RoomCounts` x and y): no room out of view takes the place
-  of one in it, and the camera's rays neither test nor pay for them. Particles are
+  of one in it, and the camera's rays neither test nor pay for them. Such a pass binds the haze's tables through
+  `SceneRenderer::GetAirBindings`, which stand in for them in frames without haze, and walks the air with `Include/PathAir.slang`. Particles are
   lit at their centers with the view's list, so one whose center lies outside the view keeps the haze of a room that does
   too.
 - **Cost:** a pixel tests every listed room when its ray passes the part of the image they cover

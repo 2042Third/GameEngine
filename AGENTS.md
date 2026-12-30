@@ -423,8 +423,8 @@ reaches the application only through `EditorHost`. Details:
 - Planes own their pixels: a trace skips what `IsOwnedByPlane` says ([Planar
   reflections](Docs/DeveloperGuide.md#planar-reflections)).
 - Traced reflections keep no history: change the rays' strata, the gather, the resolve and the spread together, and judge a
-  change as the guide says, its steadiness on frames in a row, still and moving, never on settled pictures
-  ([Reflections](Docs/DeveloperGuide.md#reflections)).
+  change as the guide says, its steadiness on frames in a row, still and moving, never on settled pictures; light that only
+  one fill ray met shows nothing, or it would come and go ([Reflections](Docs/DeveloperGuide.md#reflections)).
 - The surface target's w holds marks too: read it only through `GetSurfaceMetallic` and `GetMaterialRoughness`
   ([Ripples](Docs/DeveloperGuide.md#ripples)).
 - Mirrors are laid and judged through `PlanarReflectionFit` ([Planar reflections in the
@@ -447,8 +447,8 @@ reaches the application only through `EditorHost`. Details:
 - The sun's shadow reaches opaque surfaces through the screen-space mask and transparent ones through
   `SampleDirectionalShadow`: change both ([Sun shadows](Docs/DeveloperGuide.md#sun-shadows), also the size limit of depth targets).
 - Outdoor air (haze, height fog) reaches a shader only through `ApplyOutdoorAir` or `GetOutdoorAir`,
-  which stop it at rooms; a pass whose rays do not start at the camera gathers every room
-  ([Rooms](Docs/DeveloperGuide.md#rooms)).
+  which stop it at rooms; a pass whose rays do not start at the camera walks `FindEveryRoom` and takes the
+  air from `GetAirBindings` ([Rooms](Docs/DeveloperGuide.md#rooms)).
 - A room probe (`Room`, `BoxProjection`) lights each place from its baked `RoomLight`: change
   `ProbeBake::ComputeRoomLight` with `IBL/RoomLight.comp` and `GetRoomLight`.
 - Point and spot shadows never blink ([Local light shadows](Docs/DeveloperGuide.md#local-light-shadows)).
