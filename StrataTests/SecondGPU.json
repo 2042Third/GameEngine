@@ -43,7 +43,8 @@
 				"GPU.SceneRenderer.Pipelines / Global illumination switched on in a running view comes once its pipelines are compiled, and no frame waits for them",
 				"GPU.SceneRenderer.Pipelines / Global illumination and the first materials of a kind that come to a running view together stop no frame, on the CPU and the GPU path",
 				"GPU.SceneRenderer.Pipelines / Global illumination and the first materials of a kind that come while a mirror shows the scene stop no frame",
-				"GPU.SceneRenderer.Pipelines / A view of global illumination in a scene without it shows the lit picture until its passes are compiled, and no frame waits for them"
+				"GPU.SceneRenderer.Pipelines / A view of global illumination in a scene without it shows the lit picture until its passes are compiled, and no frame waits for them",
+				"GPU.SceneRenderer.Pipelines / The pipelines' forms draw what the whole shader draws with global illumination too, to the bit"
 			]
 		},
 		{
@@ -120,12 +121,6 @@
 			"Reason": "The strafe's 99th percentile of flicker is 0.0087 where the sun's shadows and the unshadowed light, the case's bound, are at 0.0083 on this driver.",
 			"Cases": [
 				"GPU.SceneRenderer.AreaShadows / Rect light shadows are still in a still view, follow a turn at once and do not shimmer in a slow strafe"
-			]
-		},
-		{
-			"Reason": "One of the case's comparisons passes its limit by 7 percent: strafing past the crates with TracedHigh, the 99th percentile of a pixel's range is 5.55 codes for at most 5.18, a quarter more than without reflections and one code. The reference machine has 5.0 for at most 5.25. Where the difference comes from is not settled.",
-			"Cases": [
-				"GPU.SceneRenderer.TracedReflections / In a lived-in room every material is as steady from frame to frame as without reflections, standing still and strafing"
 			]
 		},
 		{

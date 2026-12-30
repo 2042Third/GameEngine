@@ -411,6 +411,99 @@ namespace
 		CHECK(fixture.GPU.GetNewErrorCount() == 0);
 	}
 
+	// The forms of the scene's pipelines against the shader with every form, in every lighting view, on the CPU and the GPU path.
+	void CheckFormsDrawTheWhole(bool globalIllumination)
+	{
+		PipelineFixture fixture;
+		// Nothing that follows the clock between two pictures: neither the exposure nor a lamp's shadow, which fades in.
+		fixture.PostProcess->AntiAliasing = false;
+		fixture.PostProcess->AutoExposure = false;
+		AddSurfaces(fixture.Assets, fixture.Level);
+		const AssetHandle coats[] = {
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.UVProjection = MaterialUVProjection::BoxWorld; }),
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 0.7f; material.Ripples = 0.5f; }),
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.Transmission = 0.8f; }),
+			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.AlphaMode = MaterialAlphaMode::Blend; material.BaseColor.a = 0.5f; }),
+		};
+		float x = -1.5f;
+		for (const AssetHandle coat : coats)
+		{
+			AddMesh(fixture.Level, BuiltinAssets::CubeMesh, coat, glm::vec3(x, -1.2f, 0.0f), "Coated");
+			x += 1.0f;
+		}
+		AddSun(fixture.Level, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
+		AddPointLight(fixture.Level, glm::vec3(0.0f, 2.0f, 2.0f), glm::vec3(1.0f), 500.0f, 10.0f);
+		SkyLightComponent& sky = fixture.Level.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+		sky.Source = SkyLightSource::Procedural;
+		constexpr SceneLightingView c_Views[] = { SceneLightingView::None, SceneLightingView::Lighting, SceneLightingView::AmbientOcclusion, SceneLightingView::Indirect,
+			SceneLightingView::Albedo, SceneLightingView::Specular, SceneLightingView::Diffuse, SceneLightingView::Clusters };
+		constexpr uint32_t c_PictureSize = 256;
+		const SceneCamera camera = LookAt(glm::vec3(0.4f, 0.8f, 5.0f), glm::vec3(0.0f));
+		const auto draw = [&](SceneRenderer& renderer, const SceneRenderOptions& options)
+		{
+			REQUIRE(renderer.Render(fixture.Level, camera, nullptr, options));
+			ReadbackImage image;
+			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
+			return image;
+		};
+		// What a game shows is the same to the bit. What only tools draw is compiled with other code around it, and the driver may round
+		// it otherwise: up to 7 steps under a rect light, 1 without (NVIDIA 621.01).
+		constexpr int c_Rounding = 16;
+		TestSkinningPoses poses;
+		REQUIRE(fixture.Level.RegisterService<ISkinningPoses>(poses));
+		// Each adds what the forward draws of the ones before have other shaders without.
+		enum class Content { Surfaces, RectLight, DecalAndCharacter, GlobalIllumination };
+		for (const Content content : { Content::Surfaces, Content::RectLight, Content::DecalAndCharacter, Content::GlobalIllumination })
+		{
+			if (content == Content::RectLight)
+				AddBoxLight(fixture.Level, glm::vec3(1.0f, 2.0f, 1.0f));
+			if (content == Content::DecalAndCharacter)
+			{
+				Entity decal = fixture.Level.CreateEntity("Decal");
+				decal.GetComponent<TransformComponent>().Translation = glm::vec3(-0.5f, -0.7f, 0.5f);
+				DecalComponent& paint = decal.AddComponent<DecalComponent>();
+				paint.Material = AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.BaseColor = glm::vec4(0.1f, 0.2f, 0.9f, 1.0f); });
+				paint.Size = glm::vec3(3.0f, 3.0f, 1.0f);
+				const AssetHandle tube = fixture.Assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 4, .Sides = 12, .JointLength = 0.5f, .Radius = 0.15f }), "Tube");
+				Entity arm = AddMesh(fixture.Level, tube, coats[0], glm::vec3(0.0f, -0.6f, 1.5f), "Arm");
+				arm.AddComponent<SkinComponent>().Animator = arm.GetComponent<IDComponent>().ID;
+				poses.Poses[arm.GetHandle()] = BentChain(3, 1, 0.5f);
+			}
+			if (content == Content::GlobalIllumination)
+				fixture.PostProcess->GlobalIllumination = true;
+			// Without it the content before it is drawn, each addition in turn; with it, all of the content once more.
+			if ((content == Content::GlobalIllumination) != globalIllumination)
+				continue;
+			for (const GPUDrivenMode path : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
+			{
+				CAPTURE(static_cast<int>(content));
+				CAPTURE(static_cast<int>(path));
+				SceneRendererSpecification specification = ExactSpecification();
+				specification.GPUDriven = path;
+				if (content == Content::GlobalIllumination)
+					specification.Quality = HighQuality();
+				SceneRenderer renderer(specification);
+				specification.WholeMaterialForms = true;
+				SceneRenderer whole(specification);
+				renderer.SetViewportSize(c_PictureSize, c_PictureSize);
+				whole.SetViewportSize(c_PictureSize, c_PictureSize);
+				for (const SceneLightingView view : c_Views)
+				{
+					CAPTURE(static_cast<int>(view));
+					SceneRenderOptions options;
+					options.LightingView = view;
+					CHECK(FindLargestStep(draw(renderer, options), draw(whole, options)) <= (view == SceneLightingView::None ? 0 : c_Rounding));
+				}
+				CHECK(renderer.GetStats().DecalShading == (content >= Content::DecalAndCharacter));
+				CHECK(renderer.GetStats().GlobalIllumination == (content == Content::GlobalIllumination));
+				SceneRenderOptions capture;
+				capture.ProbeCapture = true;
+				CHECK(FindLargestStep(draw(renderer, capture), draw(whole, capture)) <= c_Rounding);
+				CHECK(FindLargestStep(draw(renderer, {}), draw(whole, capture)) > 100); // A capture leaves the lights' highlights out
+			}
+		}
+		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+	}
 }
 
 TEST_SUITE("GPU.SceneRenderer.Pipelines")
@@ -840,92 +933,12 @@ TEST_SUITE("GPU.SceneRenderer.Pipelines")
 
 	TEST_CASE("The pipelines' forms draw what the whole shader draws, to the bit")
 	{
-		PipelineFixture fixture;
-		// Nothing that follows the clock between two pictures: neither the exposure nor a lamp's shadow, which fades in.
-		fixture.PostProcess->AntiAliasing = false;
-		fixture.PostProcess->AutoExposure = false;
-		AddSurfaces(fixture.Assets, fixture.Level);
-		const AssetHandle coats[] = {
-			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.UVProjection = MaterialUVProjection::BoxWorld; }),
-			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 0.7f; material.Ripples = 0.5f; }),
-			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.Transmission = 0.8f; }),
-			AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.Clearcoat = 1.0f; material.AlphaMode = MaterialAlphaMode::Blend; material.BaseColor.a = 0.5f; }),
-		};
-		float x = -1.5f;
-		for (const AssetHandle coat : coats)
-		{
-			AddMesh(fixture.Level, BuiltinAssets::CubeMesh, coat, glm::vec3(x, -1.2f, 0.0f), "Coated");
-			x += 1.0f;
-		}
-		AddSun(fixture.Level, glm::vec3(-0.3f, -1.0f, -0.4f), 5.0f);
-		AddPointLight(fixture.Level, glm::vec3(0.0f, 2.0f, 2.0f), glm::vec3(1.0f), 500.0f, 10.0f);
-		SkyLightComponent& sky = fixture.Level.CreateEntity("Sky").AddComponent<SkyLightComponent>();
-		sky.Source = SkyLightSource::Procedural;
-		constexpr SceneLightingView c_Views[] = { SceneLightingView::None, SceneLightingView::Lighting, SceneLightingView::AmbientOcclusion, SceneLightingView::Indirect,
-			SceneLightingView::Albedo, SceneLightingView::Specular, SceneLightingView::Diffuse, SceneLightingView::Clusters };
-		constexpr uint32_t c_PictureSize = 256;
-		const SceneCamera camera = LookAt(glm::vec3(0.4f, 0.8f, 5.0f), glm::vec3(0.0f));
-		const auto draw = [&](SceneRenderer& renderer, const SceneRenderOptions& options)
-		{
-			REQUIRE(renderer.Render(fixture.Level, camera, nullptr, options));
-			ReadbackImage image;
-			REQUIRE(Renderer::ReadTexture(renderer.GetHDRTexture(), image));
-			return image;
-		};
-		// What a game shows is the same to the bit. What only tools draw is compiled with other code around it, and the driver may round
-		// it otherwise: up to 7 steps under a rect light, 1 without (NVIDIA 621.01).
-		constexpr int c_Rounding = 16;
-		TestSkinningPoses poses;
-		REQUIRE(fixture.Level.RegisterService<ISkinningPoses>(poses));
-		// Each adds what the forward draws of the ones before have other shaders without.
-		enum class Content { Surfaces, RectLight, DecalAndCharacter, GlobalIllumination };
-		for (const Content content : { Content::Surfaces, Content::RectLight, Content::DecalAndCharacter, Content::GlobalIllumination })
-		{
-			if (content == Content::RectLight)
-				AddBoxLight(fixture.Level, glm::vec3(1.0f, 2.0f, 1.0f));
-			if (content == Content::DecalAndCharacter)
-			{
-				Entity decal = fixture.Level.CreateEntity("Decal");
-				decal.GetComponent<TransformComponent>().Translation = glm::vec3(-0.5f, -0.7f, 0.5f);
-				DecalComponent& paint = decal.AddComponent<DecalComponent>();
-				paint.Material = AddMaterial(fixture.Assets, [](MaterialProperties& material) { material.BaseColor = glm::vec4(0.1f, 0.2f, 0.9f, 1.0f); });
-				paint.Size = glm::vec3(3.0f, 3.0f, 1.0f);
-				const AssetHandle tube = fixture.Assets.Add(CreateSkinnedTube({ .Joints = 3, .RingsPerJoint = 4, .Sides = 12, .JointLength = 0.5f, .Radius = 0.15f }), "Tube");
-				Entity arm = AddMesh(fixture.Level, tube, coats[0], glm::vec3(0.0f, -0.6f, 1.5f), "Arm");
-				arm.AddComponent<SkinComponent>().Animator = arm.GetComponent<IDComponent>().ID;
-				poses.Poses[arm.GetHandle()] = BentChain(3, 1, 0.5f);
-			}
-			if (content == Content::GlobalIllumination)
-				fixture.PostProcess->GlobalIllumination = true;
-			for (const GPUDrivenMode path : { GPUDrivenMode::Off, GPUDrivenMode::Auto })
-			{
-				CAPTURE(static_cast<int>(content));
-				CAPTURE(static_cast<int>(path));
-				SceneRendererSpecification specification = ExactSpecification();
-				specification.GPUDriven = path;
-				if (content == Content::GlobalIllumination)
-					specification.Quality = HighQuality();
-				SceneRenderer renderer(specification);
-				specification.WholeMaterialForms = true;
-				SceneRenderer whole(specification);
-				renderer.SetViewportSize(c_PictureSize, c_PictureSize);
-				whole.SetViewportSize(c_PictureSize, c_PictureSize);
-				for (const SceneLightingView view : c_Views)
-				{
-					CAPTURE(static_cast<int>(view));
-					SceneRenderOptions options;
-					options.LightingView = view;
-					CHECK(FindLargestStep(draw(renderer, options), draw(whole, options)) <= (view == SceneLightingView::None ? 0 : c_Rounding));
-				}
-				CHECK(renderer.GetStats().DecalShading == (content >= Content::DecalAndCharacter));
-				CHECK(renderer.GetStats().GlobalIllumination == (content == Content::GlobalIllumination));
-				SceneRenderOptions capture;
-				capture.ProbeCapture = true;
-				CHECK(FindLargestStep(draw(renderer, capture), draw(whole, capture)) <= c_Rounding);
-				CHECK(FindLargestStep(draw(renderer, {}), draw(whole, capture)) > 100); // A capture leaves the lights' highlights out
-			}
-		}
-		CHECK(fixture.GPU.GetNewErrorCount() == 0);
+		CheckFormsDrawTheWhole(false);
+	}
+
+	TEST_CASE("The pipelines' forms draw what the whole shader draws with global illumination too, to the bit")
+	{
+		CheckFormsDrawTheWhole(true);
 	}
 
 	TEST_CASE("The first character that comes into a prepared scene compiles nothing")
