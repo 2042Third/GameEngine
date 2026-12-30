@@ -208,6 +208,70 @@ namespace
 		}
 	};
 
+	// A wet street by night between two rows of posts with bulbs of 30 cm, and walls behind them. The nearest bulbs' mirror images lie below the
+	// view: their light reaches the ground before the eye only by the lobe's own rays (Effects/ReflectionFill.comp).
+	struct StreetOfLamps
+	{
+		Scene Contents;
+		std::vector<uint32_t> Beside; // The ground before the nearest lamps
+		std::vector<uint32_t> Ahead;  // And the rest, with the lamps' streaks
+
+		explicit StreetOfLamps(SceneTestAssets& assets)
+		{
+			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::SphereMesh, BuiltinAssets::DefaultMaterial })
+				REQUIRE(assets.Manager->LoadAssetSync(builtin));
+			PostProcessComponent& post = AddTemporalPostProcess(Contents, TemporalAntiAliasingPreset::Sharp);
+			post.Tonemapper = TonemapOperator::Filmic;
+			post.Exposure = -2.5f;
+			SkyLightComponent& sky = Contents.CreateEntity("Sky").AddComponent<SkyLightComponent>();
+			sky.EnvironmentMap = assets.Add(CreateEnvironmentTexture(glm::vec3(0.02f, 0.025f, 0.04f), glm::vec3(0.01f)), "Night");
+
+			MaterialProperties wet;
+			wet.BaseColor = glm::vec4(0.08f, 0.08f, 0.09f, 1.0f);
+			wet.Roughness = 0.3f;
+			const AssetHandle ground = assets.AddMaterial(wet);
+			Beside.push_back(AddBox(ground, glm::vec3(0.0f, -0.05f, 22.0f), glm::vec3(80.0f, 0.1f, 30.0f)));
+			Ahead.push_back(AddBox(ground, glm::vec3(0.0f, -0.05f, -23.0f), glm::vec3(80.0f, 0.1f, 60.0f)));
+			MaterialProperties brick;
+			brick.BaseColor = glm::vec4(0.35f, 0.22f, 0.16f, 1.0f);
+			brick.Roughness = 0.8f;
+			MaterialProperties paint;
+			paint.BaseColor = glm::vec4(0.05f, 0.05f, 0.05f, 1.0f);
+			paint.Roughness = 0.6f;
+			MaterialProperties glow;
+			glow.BaseColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+			glow.EmissiveColor = glm::vec3(1.0f, 0.75f, 0.45f);
+			glow.EmissiveIntensity = 2500.0f;
+			const AssetHandle wall = assets.AddMaterial(brick);
+			const AssetHandle post0 = assets.AddMaterial(paint);
+			const AssetHandle bulb = assets.AddMaterial(glow);
+			for (const float side : { -1.0f, 1.0f })
+			{
+				AddBox(wall, glm::vec3(9.0f * side, 4.0f, -10.0f), glm::vec3(1.0f, 8.0f, 50.0f));
+				for (int row = 0; row < 6; row++)
+				{
+					const glm::vec3 foot(4.5f * side, 0.0f, 6.0f - 7.0f * static_cast<float>(row));
+					AddBox(post0, foot + glm::vec3(0.0f, 1.9f, 0.0f), glm::vec3(0.12f, 3.8f, 0.12f));
+					AddMesh(Contents, BuiltinAssets::SphereMesh, bulb, foot + glm::vec3(0.0f, 4.0f, 0.0f), "Bulb").GetComponent<TransformComponent>().Scale = glm::vec3(0.3f);
+					Entity lamp = Contents.CreateEntity("Lamp");
+					lamp.GetComponent<TransformComponent>().Translation = foot + glm::vec3(0.0f, 3.75f, 0.0f);
+					PointLightComponent& light = lamp.AddComponent<PointLightComponent>();
+					light.Intensity = 180.0f;
+					light.Range = 18.0f;
+					light.Color = glm::vec3(1.0f, 0.75f, 0.45f);
+				}
+			}
+		}
+
+	private:
+		uint32_t AddBox(AssetHandle material, const glm::vec3& center, const glm::vec3& size)
+		{
+			Entity box = AddMesh(Contents, BuiltinAssets::CubeMesh, material, center, "Box");
+			box.GetComponent<TransformComponent>().Scale = size;
+			return static_cast<uint32_t>(box.GetHandle()) + 1;
+		}
+	};
+
 	struct SteadyMode
 	{
 		const char* Name;
@@ -369,6 +433,54 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	// A lamp whose mirror image lies beside the view is met by a few of the lobe's rays, now by one and now by none: what each brought stood on the
+	// ground as a round glow of its own, that came whole in one frame and went in another.
+	TEST_CASE("On a wet street the light of lamps beside the view does not come and go as the view moves")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		SceneTestAssets assets;
+		StreetOfLamps street(assets);
+		const glm::uvec2 size(1280, 720);
+		const auto measure = [&](const SteadyMode& mode, const glm::vec3& step)
+		{
+			GetPostProcess(street.Contents).ScreenSpaceReflections = mode.Reflections != ReflectionsQuality::Off;
+			SceneRenderer renderer(SteadySpecification(mode));
+			renderer.SetViewportSize(size.x, size.y);
+			const auto lookFrom = [&](int frame)
+			{
+				const glm::vec3 eye = glm::vec3(0.6f, 1.65f, 12.0f) + step * static_cast<float>(frame);
+				return LookAt(eye, eye + glm::vec3(-1.0f, -0.45f, -18.0f), static_cast<float>(size.x) / static_cast<float>(size.y), 60.0f);
+			};
+			WaitUntilReady(gpu, renderer, street.Contents, lookFrom(-32));
+			REQUIRE(renderer.GetStats().TracedReflections == (mode.Reflections >= ReflectionsQuality::Traced));
+			const PresentedFrames frames = RecordPresentedFrames(renderer, street.Contents, lookFrom);
+			const std::vector<SurfaceSteadiness> grounds = { frames.Measure(street.Beside), frames.Measure(street.Ahead) };
+			for (const SurfaceSteadiness& steady : grounds)
+				MESSAGE(fmt::format("{} {} {}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.1f}, second difference {:.2f}, block jump {:.2f}", mode.Name,
+					step == glm::vec3(0.0f) ? "still" : step.x != 0.0f ? "strafing" : "walking", &steady == grounds.data() ? "beside" : "ahead", steady.Pixels, steady.MeanRange, steady.P99Range, steady.LargestBlock,
+					steady.MeanSecondDifference, steady.P99BlockJump));
+			return grounds;
+		};
+		for (const glm::vec3& step : { glm::vec3(0.0f), glm::vec3(c_StepAside, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, -c_StepAside) })
+		{
+			CAPTURE(step.x);
+			CAPTURE(step.z);
+			const std::vector<SurfaceSteadiness> spatial = measure({ "SpatialHigh", ReflectionsQuality::SpatialHigh, GlobalIlluminationLevel::Off }, step);
+			const std::vector<SurfaceSteadiness> traced = measure({ "Traced", ReflectionsQuality::Traced, GlobalIlluminationLevel::Off }, step);
+			for (size_t ground = 0; ground < traced.size(); ground++)
+			{
+				CAPTURE(ground);
+				REQUIRE(traced[ground].Pixels > 100'000);
+				CHECK(traced[ground].P99BlockJump <= 1.25 * spatial[ground].P99BlockJump + 0.25);
+				CHECK(traced[ground].MeanSecondDifference <= 1.25 * spatial[ground].MeanSecondDifference + 0.02);
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	// Waves turn what a mirror shows of them at every pixel: a ray that met a slope finer than its pixel would sparkle as the view moves.
 	TEST_CASE("Rippling water in a mirror is as steady as the water itself, near and far")
 	{
@@ -478,15 +590,16 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 			double Step;
 			double Block;
 		};
-		// As wide as makes a picture of the room, as is between, and as sends rays as a curved one does (Effects/ReflectionRays.comp). A bright
-		// face loses a quarter of its codes there, and in between patches of it change: known limits, as low as they were measured.
+		// As wide as makes a picture of the room, as sends both kinds of rays, and as sends rays as a curved one does (Effects/ReflectionRays.comp).
+		// A bright face loses a quarter of its codes there, and where most of its pixels still show the lobe's light patches of it change: known
+		// limits, a little above what was measured.
 		const std::vector<Face> faces = {
 			{ 0.3f, 3.0, 8.0, 2.0 },
-			{ 0.1f, 72.0, 28.0, 19.0 },
-			{ 0.095f, 72.0, 28.0, 18.0 },
-			{ 0.09f, 72.0, 28.0, 18.0 },
-			{ 0.085f, 72.0, 28.0, 18.0 },
-			{ 0.05f, 55.0, 16.0, 3.0 }
+			{ 0.1f, 4.0, 5.0, 5.0 },
+			{ 0.095f, 6.0, 5.0, 6.0 },
+			{ 0.09f, 20.0, 7.0, 8.5 },
+			{ 0.085f, 36.0, 8.0, 18.0 },
+			{ 0.05f, 53.0, 16.0, 3.0 }
 		};
 		for (const Face& face : faces)
 		{
