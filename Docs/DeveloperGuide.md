@@ -11758,8 +11758,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     streak changed by 15 codes. A wide lobe takes everything to be as far away as the viewer is (without perspective, as the view is high)
     and lays its places for something eight times nearer up to roughness 0.22, twice as far from 0.3 on (`c_WideLobeDensities`):
     dense places show best what stands on the ground, but on rougher ground they make the lamps' streaks a third cloudier and split
-    a thin tube's at 0.45. Each place still brings its own distance, so what stands on the ground stays sharp at its foot. The gather also works
-    from the pixel's middle without TAA's offset, as the rays do. Texels stay small over the lobe's middle (`finest`), or a
+    a thin tube's at 0.45. Each place still brings its own distance, so what stands on the ground keeps its foot, if a
+    little softer there. The gather also works from the pixel's middle without TAA's offset, as the rays do. Texels stay small over the lobe's middle (`finest`), or a
     tube's streak is twice as wide, but not too small, or the sixty-four patterns show as arcs. What a place holds counts by
     how far away all of it is, its light by how far away the bright of it is. A place outside the view counts nothing, and the
     fill stands for it, not the picture's edge. At a crease the wide texels may be the other surface's, so the first look asks
@@ -11791,7 +11791,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     and 1.1 to 1.2 times as wide, bulbs keep 85% to 105% of their light at roughness 0.1 to 0.45. **Known limits:** at
     roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view or behind a
     post, which only the fill's rays find, is dimmer the fewer of them meet it: at the edge of the view 0.27 of its light at roughness
-    0.5 and next to none below 0.4, for what one or two rays met is held back rather than shown as a spot; the dark reflection of a thin post before a lamp is missing; the floor before
+    0.5 and next to none below 0.4, for what one or two rays met is held back rather than shown as a spot; beside the foot of a glowing
+    post on ground of roughness 0.3 seven pixels show 1.1 to 1.7 times the light they should; the dark reflection of a thin post before a lamp is missing; the floor before
     a ramp's edge is a third too dark. A small face that mirrors a window is dimmer than it should be: the boards of First
     Person's crates seen from across the room show 98/64/39 (red, green, blue, codes of 255) where the path tracer shows
     118/85/61, polished metal up to 50 pixels wide loses a quarter of its codes. Just wider, up to 64 pixels, patches of it still
