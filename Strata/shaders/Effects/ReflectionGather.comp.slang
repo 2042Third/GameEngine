@@ -52,7 +52,9 @@ static const float c_LobeReach = 3.4;    // Tangents of the lobe's alpha up to w
 static const float c_BlockWidth = 18.0; // From how many pixels' width of the lobe on ReflectionSpread.comp's neighbors lie four pixels apart
 static const float c_PlaceOverlap = 2.5; // How many texels' areas a place stands for, of those that sixteen pixels take together
 static const float c_LeastPictureShare = 0.5; // Of the texels around a pixel that must show its surface, or finer ones are asked
-static const float c_NarrowLobe = 12.0; // Pixels that the lobe of something far is wide: up to here its looks ask how near things are, from twice it on none
+// Where a wide lobe looks for what stands around it: pixels to both sides, at 1080 rows.
+static const float4 c_Flanks = float4(-28.0, -12.0, 12.0, 28.0);
+static const float c_NothingNear = -10.0; // The logarithm of 1 / meters: a kilometer
 // How many times nearer than the viewer the thing is that a wide lobe's places are laid for, from the first alpha down and from the second on
 // (roughness 0.22 and 0.3), evenly in between. Dense right around the pixel they show best what stands on the ground; but the more of them
 // lie there the fewer lie far out, where a rougher ground's streaks get cloudy and a thin tube's falls into two.
@@ -236,6 +238,32 @@ PictureLook LookAtPicture(float2 place, uint level, PicturePlane plane, float3 a
 	return look;
 }
 
+// How near things are all around a pixel, as the logarithm of 1 / meters: what the farthest-off of four places beside it says. A place that shows
+// another surface says nothing.
+float FindStanding(float2 place, float2 across, PicturePlane plane, float scale)
+{
+	int2 last = GetLastPictureTexel(3u);
+	float4 octaves;
+	float4 shares;
+	[unroll]
+	for (uint side = 0u; side < 4u; side++)
+	{
+		int2 texel = int2(clamp(place + c_Flanks[side] * across, float2(0.5), u_Frame.ViewportSize.xy - 0.5)) >> 3;
+		uint4 packed = u_Picture.Load(int3(min(texel, last), 2));
+		float part;
+		float3 turned = UnpackPictureNormal(packed.y, part) - plane.Normal;
+		float off = abs(plane.Offset - asfloat(packed.z)) / scale;
+		octaves[side] = float(max(packed.w >> 20, (packed.w >> 8) & 4095u));
+		shares[side] = min(float(packed.w & 255u) * (2.0 / 255.0), 1.0) * exp(-c_PicturePlaneSharpness * off - 62.0 * dot(turned, turned)); // GetPlaneAgreement's
+	}
+	bool4 known = shares > 0.01;
+	octaves = select(known, GetNearnessOctaves(octaves), float4(c_NothingNear));
+	shares = select(known, shares, float4(0.0));
+	float top = max(max(octaves.x, octaves.y), max(octaves.z, octaves.w));
+	octaves = lerp(float4(top), octaves, shares);
+	return min(min(octaves.x, octaves.y), min(octaves.z, octaves.w));
+}
+
 // The light that the lobe takes from what the picture does not hold (Effects/ReflectionFill.comp), and in w how much of the lobe that is
 // (below 0: no ray knows).
 float4 GetFill(int2 pixel, float3 position, float3 geometricNormal, float viewDistance)
@@ -302,15 +330,23 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 	// How far away what the lobe meets is, the near and the bright first: over as many pixels as the lobe of something far is wide, then of
 	// what is there. Only a narrow lobe needs to know. For a wide one the answer jumped, at the foot of a far post between the post's
 	// centimeters and the lamp's meters, with every offset of temporal anti-aliasing, and the density of the places, their levels and the
-	// spread's steps with it: the end of the lamp's streak flickered. It takes everything to be as far away as the viewer.
+	// spread's steps with it: the end of the lamp's streak flickered. It takes everything to be as far away as the viewer, or as near as what
+	// stands on both sides of the way that its streaks run: a wall whose foot the floor meets, but not a post.
 	float usual = orthographic ? pixelSize * u_Frame.ViewportSize.y : viewDistance;
-	float wide = rough ? saturate(alpha / (pixelSize * (orthographic ? usual : 1.0)) / c_NarrowLobe - 1.0) : 0.0;
+	// The order of what follows, and even how this line is written, decides what the driver makes of the shader: with the flanks looked at after
+	// the loop below it takes 0.35 ms longer at 3840x2160 for the same picture. Measure a change (GPU.Reflections, the street of lamps).
+	float wide = saturate(alpha / (pixelSize * (orthographic ? 1.0 / usual : 1.0)) / (rough ? c_NarrowLobe : c_NarrowMirrorLobe) - 1.0);
+	// Which way streaks run in the picture.
+	float2 along = float2(geometricNormal.x, -geometricNormal.y) - (orthographic ? 0.0 : geometricNormal.z) * float2(position.x, -position.y) / position.z;
+	along = dot(along, along) > 1.0e-8 ? normalize(along) : float2(0.0, 1.0);
+	float2 across = max(u_Frame.ViewportSize.y / 1080.0, 0.25) * float2(-along.y, along.x);
+	float standing = wide > 0.0 ? FindStanding(float2(pixel) + 0.5, across, plane, viewDistance) : c_NothingNear;
 	float nearness = 1.0e-3;
 	float nearest = 1.0e-3;
 	for (uint round = 0u; round < 2u && wide < 1.0; round++)
 	{
-		float across = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
-		uint level = uint(clamp(log2(max(across, 2.0)) + (float(pattern) + 0.5) / 16.0, 1.0, float(levels)));
+		float covered = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
+		uint level = uint(clamp(log2(max(covered, 2.0)) + (float(pattern) + 0.5) / 16.0, 1.0, float(levels)));
 		PictureLook look = LookAtPicture(float2(pixel) + 0.5, level, plane, position, viewDistance);
 		// Beside another surface the wide texels are that one's, or what is left of them lies farther off: the finer ones know what is near here.
 		while (look.Share < c_LeastPictureShare * look.Inside && level > 1u)
@@ -324,10 +360,10 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 			nearest = max(nearest, nearness);
 		}
 	}
-	nearness = exp2(lerp(log2(nearness), -log2(usual), wide));
+	nearness = exp2(lerp(log2(nearness), max(-log2(usual), standing), wide));
 	float2 densities = log2(c_WideLobeDensities / usual);
 	float sparse = saturate((alpha - c_WideLobeAlphas.x) / (c_WideLobeAlphas.y - c_WideLobeAlphas.x));
-	nearest = exp2(lerp(log2(nearest), lerp(densities.x, densities.y, sparse), wide));
+	nearest = exp2(lerp(log2(nearest), max(lerp(densities.x, densities.y, sparse), standing), wide));
 	float width = alpha / (nearness * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearness));
 	// The lobe lies around the pixel, beside it where a normal map turns it; it is narrower across the plane of the view than along it.
 	float3 center = reflect(-view, normal);
@@ -335,11 +371,9 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 	float4 clip = mul(u_Frame.Projection, float4(position + center / nearness, 1.0));
 	if (clip.w <= 1.0e-4)
 		clip = mul(u_Frame.Projection, float4(position, 1.0));
-	// Rough surfaces' rays leave without temporal anti-aliasing's offset.
-	float2 middle = NDCToUV(clip.xy / clip.w - (rough ? u_Frame.JitterParams.xy : float2(0.0))) * u_Frame.ViewportSize.xy;
+	// Rays of all but the narrowest lobes leave without temporal anti-aliasing's offset.
+	float2 middle = NDCToUV(clip.xy / clip.w - (HasStillPicture(roughness) ? u_Frame.JitterParams.xy : float2(0.0))) * u_Frame.ViewportSize.xy;
 	float nDotV = saturate(dot(normal, view));
-	float2 along = float2(geometricNormal.x, -geometricNormal.y) - (orthographic ? 0.0 : geometricNormal.z) * float2(position.x, -position.y) / position.z;
-	along = dot(along, along) > 1.0e-8 ? normalize(along) : float2(0.0, 1.0);
 	float narrow = clamp(sqrt(nDotV * nDotV + alpha * alpha), 0.1, 1.0);
 	float core = max(2.0 * alpha / (nearest * pixelSize * (orthographic ? 1.0 : viewDistance + 1.0 / nearest)), 0.7);
 	float farthest = orthographic ? 1.0 / (nearness * pixelSize) : 1.0 / pixelSize;
@@ -347,11 +381,12 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 	float octaves = log(1.0 + extent * extent / (core * core));
 	float whole = 2.0 * PI * alpha * alpha * (nDotV + sqrt(alpha * alpha + (1.0 - alpha * alpha) * nDotV * nDotV)); // All that the lobe takes
 	// Where the spread's kernel takes blocks of 4x4 pixels side by side, four of them hold patterns of their own between the sixteen.
-	bool blocks = rough && width > c_BlockWidth;
+	bool blocks = (rough || wide > 0.0) && width > c_BlockWidth;
+	gathered.Width = c_PictureWidth + min(width, c_MostWidth) * (rough ? 1.0 : wide); // Not after the loop: 0.35 ms again
 	float turn = float(pattern) + (blocks ? (float((pixel.x >> 2) & 1) + 2.0 * float((pixel.y >> 2) & 1)) * 0.25 + 0.125 : 0.5);
 	// How large a texel may be over the lobe's middle: small ones keep a streak narrow, but show the places where few lie together.
 	float finest = rough ? lerp(0.6, HasFinePicture() ? 0.2 : 0.15, saturate(core / 8.0 - 1.0)) : 0.6;
-	float lowest = rough ? 1.0 : saturate(core - 1.5); // The rays themselves only where the lobe is no wider than a pixel or two
+	float lowest = rough ? 1.0 : max(saturate(core - 1.5), wide); // The rays themselves only where the lobe is no wider than a pixel or two
 	float3 ahead = position / viewDistance; // Through the pixel, as far as one meter along the view
 	float3 sum = float3(0.0);
 	float weights = 0.0;
@@ -390,7 +425,6 @@ bool GatherPicture(int2 pixel, float3 position, float3 normal, float3 geometricN
 		weights += lerp(ofAll, ofBright, look.Bright);
 	}
 	float4 fill = HasFillRays(roughness) ? GetFill(pixel, position, geometricNormal, viewDistance) : float4(0.0);
-	gathered.Width = c_PictureWidth + (rough ? min(width, c_MostWidth) : 0.0);
 	if (weights <= 1.0e-3)
 	{
 		gathered.Light = fill.rgb / max(fill.a, 1.0e-4) * 1.0e-3;
@@ -410,7 +444,7 @@ void Gather(int2 pixel, int2 size, float4 center, float4 surface, bool picture)
 	bool orthographic = u_Frame.CameraForward.w > 0.5;
 	float3 normal = OctahedralDecode(surface.xy);
 	float3 geometricNormal = OctahedralDecode(u_Normals.Load(int3(pixel, 0)).rg);
-	if (picture && HasLobeRays(roughness)) // As the picture's rays, from the pixel's middle whatever temporal anti-aliasing's offset is
+	if (picture && HasStillPicture(roughness)) // As the picture's rays, from the pixel's middle whatever temporal anti-aliasing's offset is
 	{
 		PicturePlane plane;
 		plane.Normal = geometricNormal;

@@ -11672,7 +11672,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     the face, along whose outline the measure would change with TAA's offset; and past a thin thing that stands before a
     face which goes on wide behind it, `GoesOnPast`: the few looks of a way met a far lamp post in some frames, and the ground
     beside it was a narrow board in those. Without "wide behind it" a crate's boards between their ribs join, and jump by half a code
-    more as the view strafes): of a narrow one's light all but nothing
+    more as the view strafes; and a face seen nearly from its edge, `c_EdgeOn`, also along its normal: in the picture it is
+    a sliver along which both other ways run. The underside of First Person's roof, five pixels high, counted as a wide face
+    in one of TAA's offsets, and a patch in the color of the sunlit wall flashed there): of a narrow one's light all but nothing
     comes from the few fill rays, and patches of it jump. Up to 50 pixels (at 1080 rows) a face sends rays as curved
     surfaces do, from 64 on the picture's. Between them it sends both, the lobe's from a chessboard's pixels and the
     picture's from the others, and the wider it is the more of its pixels show the picture's light (`MarkFromPicture`; the
@@ -11686,8 +11688,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     ripples and wet normal maps. Above roughness 0.1 (`c_FillRoughness`) one pixel in sixteen (one in 32 from 1,600 rows
     on) sends a ray of its lobe instead, about the triangle's normal, to find what the picture does not hold
     (`SendsFillRay`; `ReflectionFill.comp` reckons with the very start it left from, `GetFlatRayStart`). Where the lobe
-    of something far is at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of rough
-    floors leave from a lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels
+    of something far is at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of
+    floors whose lobe is wider than 8 pixels for something far (`HasStillPicture`: all above roughness 0.2, at 1080 rows those
+    above 0.09) leave from a lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels
     wide then meets as many of them wherever it lies, and does not blink as the camera moves. Curved surfaces send the
     mirror's ray up to roughness 0.2 and above it one drawn from the lobe, from every other pixel (a chessboard), at one
     of sixteen parts of the lobe by the pixel's place and one of sixteen patterns by its block's. The lobe's last 8%
@@ -11752,22 +11755,28 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   - **What decides the picture's look**, each found by a picture that went wrong: nothing may switch between neighboring
     texels. How near things are around the pixel (`PictureLook::Nearest`) is read evenly between texels, never by their
     brightness, or a rectangle stands in every glow at 3840x2160. **Only narrow lobes ask it**, those that are less than 12 to 24 pixels
-    wide for something far (`c_NarrowLobe`). For a wide one the answer jumped with every offset of TAA: at a far post's foot a
+    wide for something far (`c_NarrowLobe`; up to roughness 0.2, where the rays are the mirror's, 8 to 16,
+    `c_NarrowMirrorLobe`). For a wide one the answer jumped with every offset of TAA: at a far post's foot a
     texel of a coarse level shows the ground in one frame and the post in the next, and what is near was centimeters or the
     lamp's meters away; the places' density, their levels and the spread's steps all follow from it, and the end of the lamp's
-    streak changed by 15 codes. A wide lobe takes everything to be as far away as the viewer is (without perspective, as the view is high)
-    and lays its places for something eight times nearer up to roughness 0.22, twice as far from 0.3 on (`c_WideLobeDensities`):
-    dense places show best what stands on the ground, but on rougher ground they make the lamps' streaks a third cloudier and split
-    a thin tube's at 0.45. Each place still brings its own distance, so what stands on the ground keeps its foot, if a
-    little softer there. The gather also works from the pixel's middle without TAA's offset, as the rays do. Texels stay small over the lobe's middle (`finest`), or a
-    tube's streak is twice as wide, but not too small, or the sixty-four patterns show as arcs. What a place holds counts by
-    how far away all of it is, its light by how far away the bright of it is. A place outside the view counts nothing, and the
-    fill stands for it, not the picture's edge. At a crease the wide texels may be the other surface's, so the first look asks
-    finer levels until half of what it finds is the pixel's own (`c_LeastPictureShare`). Lobes are the visible-normal ones,
-    `GetRayDensity` with its factor of the view's angle: without it the fill's light at roughness 0.45 was an eighth short.
-    Judge a change with posts and boxes standing *between* the floor and the lamp, at the view's edges, and at 720, 900, 1080
-    and 2160 rows, not on an empty floor at one size; and its steadiness on frames in a row, still and moving, never on settled
-    pictures ([GPU tests](#gpu-tests), "Frames in a row").
+    streak changed by 15 codes. A wide lobe takes everything to be as far away as the viewer is (without perspective, as the view is high),
+    or as near as what stands on *both* sides of the way that streaks run in the picture (`FindStanding`: 12 and 28 pixels away at 1080
+    rows): so it knows the wall whose foot the floor meets, before which it would show the window's sheen at its full strength up to
+    the last row, and a post does not count. It lays its places for something eight times nearer up to roughness 0.22, twice
+    as far from 0.3 on (`c_WideLobeDensities`): dense places show best what stands on the ground, but on rougher ground they
+    make the lamps' streaks a third cloudier and split a thin tube's at 0.45. Each place still brings its own distance, so
+    what stands on the ground keeps its foot, if a little softer there. **The order of `GatherPicture`'s first lines matters
+    to its cost**: with the flanks looked at later, or the width written after the loop, the driver makes a shader of it that
+    takes 0.35 ms longer at 3840x2160 for the same picture, and next to nothing more at 1920x1080. Time the street of lamps
+    at 3840x2160 after every change there. The gather also works from the pixel's middle without TAA's offset, as the rays
+    do. Texels stay small over the lobe's middle (`finest`), or a tube's streak is twice as wide, but not too small, or the
+    sixty-four patterns show as arcs. What a place holds counts by how far away all of it is, its light by how far away the
+    bright of it is. A place outside the view counts nothing, and the fill stands for it, not the picture's edge. At a crease
+    the wide texels may be the other surface's, so the first look asks finer levels until half of what it finds is the
+    pixel's own (`c_LeastPictureShare`). Lobes are the visible-normal ones, `GetRayDensity` with its factor of the view's
+    angle: without it the fill's light at roughness 0.45 was an eighth short. Judge a change with posts and boxes standing
+    *between* the floor and the lamp, at the view's edges, and at 720, 900, 1080 and 2160 rows, not on an empty floor at one
+    size; and its steadiness on frames in a row, still and moving, never on settled pictures ([GPU tests](#gpu-tests), "Frames in a row").
   - **On curved surfaces bright things are held back** (`c_KneeOverSurroundings`): the gather and the resolve average a
     color c as c / (1 + luminance / knee) and undo it afterwards, the gather's knee 9 times what most of the sixteen rays
     bring (at least 0.25, for mirror rays 4, of the white that is displayed), the resolve's 8 times what most of its
@@ -11781,7 +11790,7 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     one of its rays met would light a patch of 10x16 pixels in two frames of eight.
   - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.040
     (screen-space 0.067), at its bus 0.051 (0.073); on the ground of Third Person's course made wet 0.041 (0.047) and of a street of
-    lamps at night 0.38 (0.55), where screen-space reflections show each bulb as three sharp blobs and the rays its long streak. In First
+    lamps at night 0.40 (0.55), where screen-space reflections show each bulb as three sharp blobs and the rays its long streak. In First
     Person's concrete room by day 0.236 (0.244), at night 0.952 (1.065). **With global illumination a room's rays are as right as its diffuse
     light**: with the field that marches voxels (`High`) they lose, 0.425 (0.412) by day and 0.150 (0.119) at night, and with the one that
     traces (`HighTraced`, which Use Ray Tracing picks) they draw level by day, 0.257 to 0.261 (0.260), and win at night, 0.103 (0.159). No light is
@@ -11792,12 +11801,17 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view or behind a
     post, which only the fill's rays find, is dimmer the fewer of them meet it: at the edge of the view 0.27 of its light at roughness
     0.5 and next to none below 0.4, for what one or two rays met is held back rather than shown as a spot; beside the foot of a glowing
-    post on ground of roughness 0.3 seven pixels show 1.1 to 1.7 times the light they should; the dark reflection of a thin post before a lamp is missing; the floor before
-    a ramp's edge is a third too dark. A small face that mirrors a window is dimmer than it should be: the boards of First
-    Person's crates seen from across the room show 98/64/39 (red, green, blue, codes of 255) where the path tracer shows
-    118/85/61, polished metal up to 50 pixels wide loses a quarter of its codes. Just wider, up to 64 pixels, patches of it still
-    change in a standing view, by up to 16 codes;
-    small glossy plates, balls and tubes before a window by up to 14 (without rays 2). First Person stands as still as
+    post on ground of roughness 0.3 seven pixels show 1.1 to 1.7 times the light they should; the dark reflection of a thin
+    post before a lamp is missing; the floor before a ramp's edge is a third too dark; the sheen of First Person's window
+    ends in blue right at the far wall, where the path tracer's floor is already dark and brown (from (3, 1.62, -7.2) toward
+    (-2.5, 0.4, -5.8): 97/90/85, the path tracer 60/46/27, no reflections 98/83/61). A small face that mirrors a window is
+    dimmer than it should be: the boards of First Person's crates seen from across the room show 98/64/39 (red, green, blue,
+    codes of 255) where the path tracer shows 118/85/61, polished metal up to 50 pixels wide loses a quarter of its codes.
+    Just wider, up to 64 pixels, patches of it still change in a standing view, by up to 16 codes;
+    small glossy plates, balls and tubes before a window by up to 14 (without rays 2). Wet ground of roughness 0.1 to 0.2 before
+    small lamps still moves a little at the far posts' feet, by up to 9 codes at 720 rows and 5 at 1080 (above 0.2 by 1 to 4), and by
+    13 in single places at 0.07 to 0.1 and 2160 rows, where the lobe is a narrow one; the dark image of the bus in the smooth
+    puddle of the Outpost's shot 4 shimmers by 16 codes where the rays pass the bus's windows. First Person stands as still as
     without rays (with thick fog outside, which brightens the window, the floor's strip at the wall's foot moves by 6 codes). In motion
     the light of windows boils a little where few rays meet them: patches of 8x8 pixels jump, at the 99th percentile over
     a strafe of 1.5 m/s, by 5.5 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
@@ -11826,19 +11840,23 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     Person's own crates (`Editor/GPUSampleReflectionTests.cpp`), which flickered where the made-up ones never did; a
     smoothly painted barrel and plain faces of six widths have limits of their own, the known ones above; a wet street of lamps, standing,
     strafing and walking, and rippling water in a mirror are held to the same frames with screen-space reflections and to the water itself;
-    standing, no 8x8 pixels of the street change by more than 2 codes (0.6; 15.1 while wide lobes asked how near things are). The planes'
-    composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.27 ms, target
+    standing at 1280x720, no 8x8 pixels of the street change by more than 2 codes (0.6; 15.1 while wide lobes asked how near things are;
+    2.9 at 1080 and 1440 rows, 2.4 at 2160). A case of its own holds the street standing at roughness 0.2 and 1080 rows (4.3, limit
+    5.5; 22.5 before), without perspective (2.9, limit 4; 17) and in a view of 960x1600 (3.6, limit 4.5; 24), and another
+    First Person's roof against the evening sky from three places in the yard (no more than 2 codes beyond the view without
+    reflections; up to 63 before). The planes'
+    composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.31 ms, target
     1.8), `...Air4KAddedGPU` (what haze, fog and 32 rooms add to it: 0.12 ms), `...Grass4KAddedGPU` (what 5,000 cards of grass add over
-    screen-space: 2.29 ms, target 2) and
+    screen-space: 2.35 ms, target 2) and
     `...Prepass4KStageGPU` (the depth prepass of a room of mapped materials under TAA, which reads their maps without its
     offset: 0.26 ms) are provisional.
   - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures
-    take 0.07 to 0.13 on top): at the Outpost's apron 2.09 / 1.2 to 1.35 / 0.73 (`TracedHigh` 0.15 more, screen-space
-    1.21 / 0.48 / 0.26), over its puddles before the bus 2.05 / 1.35 / 0.73 (`TracedHigh` 0.5 more, screen-space 0.80 / 0.33 / 0.18), in First
-    Person's room 1.70 / 0.98 / 0.63 (`TracedHigh` twice that, screen-space 0.56 / 0.26 / 0.16)
-    and with global illumination, whose field every hit reads, 2.53 / 1.45 / 0.95 (`TracedHigh` 5.5). The air along the rays is
-    0.03 to 0.04 of it at 3840x2160, in frames that have any (switched off in one program). At 1920x1080 the limit, 0.5, is missed: no pass
-    stands out, and eight places in the gather
+    take 0.07 to 0.13 on top): at the Outpost's apron 2.08 / 1.19 / 0.77 (`TracedHigh` 0.15 more, screen-space
+    1.52 / 0.64 / 0.35), over its puddles before the bus 2.1 to 2.4 / 1.4 / 0.8 to 1.5 (`TracedHigh` 2.62 / 1.45 / 0.96,
+    screen-space 0.96 / 0.41 / 0.23), in First Person's room 1.65 / 0.96 / 0.64 (`TracedHigh` twice that, screen-space 0.71 / 0.33 / 0.19)
+    and with global illumination, whose field every hit reads, 2.57 / 1.5 to 1.8 / 0.97 (`TracedHigh` 5.5). Screen-space is
+    High's, with its steady march. The air along the rays is 0.03 to 0.04 of it at 3840x2160, in frames that have any
+    (switched off in one program). At 1920x1080 the limit, 0.5, is missed: no pass stands out, and eight places in the gather
     instead of twelve would save 0.05 but show thin tubes on rough floors a sixth worse. The prepass
     takes 0.03 ms more in that room at 3840x2160 while rays are traced under TAA (`TemporalParams.w`). Under a planar
     reflection rays still go out for the surface beside it. What costs most is what a thread waits for: the fill's

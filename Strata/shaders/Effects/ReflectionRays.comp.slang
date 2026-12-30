@@ -339,7 +339,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			continue;
 		}
 		float3 start = position;
-		if (flat && lobe)
+		if (flat && HasStillPicture(roughness))
 		{
 			PicturePlane plane;
 			plane.Normal = geometricNormal;

@@ -1318,9 +1318,15 @@ pages named):
   - Calm is bought with light on narrow faces: up to 50 pixels wide (at 1080 rows) they send rays as curved surfaces do, and what mirrors
     a window there is a fifth to a third dimmer than the path tracer's. In motion patches of crates' boards still jump three times as far as
     without rays, by up to 5 codes, and patches of a polished plate just wider (to 64 pixels) change by up to 16 codes standing still.
+  - Smooth wet ground is not quite still: the image of the bus in the Outpost's puddle (shot 4) shimmers by 16 codes standing, where its
+    rays pass the bus's windows, and the far posts' feet in a street of lamps by up to 9 codes at roughness 0.1 to 0.2. A window's sheen
+    on a floor runs on to the far wall's foot, where the path tracer's floor is dark.
+- Open from screen-space reflections: behind a post that a lamp hangs on, wet ground of roughness 0.3 shows a bright hollow outline of the
+  lamp, which changes by up to 25 codes at High and 40 at Medium standing still (Third Person made wet, with the lantern; rays show the
+  lamp whole). A hit whose neighbors pass behind the lamp could be faded instead of keeping its rim.
   - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.22 ms with the structures and its air (limit 1.8) and 0.86 at
     1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.61 (limit 2.2);
-    `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.29 (limit 2). The
+    `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.35 (limit 2). The
     structures' stage reads 0.13 or 0.33 ms for one still view while the frame's sum stays the same: a wait that is booked there, not work.
   - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
     and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,

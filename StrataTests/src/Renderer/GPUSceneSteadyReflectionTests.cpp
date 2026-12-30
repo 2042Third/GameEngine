@@ -5,6 +5,7 @@
 #include "Renderer/SceneRendererTestUtils.h"
 #include "Renderer/TAATestUtils.h"
 
+#include "Strata/Math/Math.h"
 #include "Strata/Renderer/MeshFactory.h"
 
 #include <spdlog/fmt/fmt.h>
@@ -217,7 +218,7 @@ namespace
 		std::vector<uint32_t> Beside; // The ground before the nearest lamps
 		std::vector<uint32_t> Ahead;  // And the rest, with the lamps' streaks
 
-		explicit StreetOfLamps(SceneTestAssets& assets)
+		explicit StreetOfLamps(SceneTestAssets& assets, float roughness = 0.3f)
 		{
 			for (const AssetHandle builtin : { BuiltinAssets::CubeMesh, BuiltinAssets::SphereMesh, BuiltinAssets::DefaultMaterial })
 				REQUIRE(assets.Manager->LoadAssetSync(builtin));
@@ -229,7 +230,7 @@ namespace
 
 			MaterialProperties wet;
 			wet.BaseColor = glm::vec4(0.08f, 0.08f, 0.09f, 1.0f);
-			wet.Roughness = 0.3f;
+			wet.Roughness = roughness;
 			const AssetHandle ground = assets.AddMaterial(wet);
 			Beside.push_back(AddBox(ground, glm::vec3(0.0f, -0.05f, 22.0f), glm::vec3(80.0f, 0.1f, 30.0f)));
 			Ahead.push_back(AddBox(ground, glm::vec3(0.0f, -0.05f, -23.0f), glm::vec3(80.0f, 0.1f, 60.0f)));
@@ -595,6 +596,57 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 				if (step == glm::vec3(0.0f))
 					CHECK(traced[ground].LargestBlock <= 2.0);
 			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// The same street where the reflections go other ways: on wetter ground, whose rays are the mirror's, in a view without perspective, and in one
+	// of so many rows that the picture has a ray in two pixels and the lobes' places are fewer.
+	TEST_CASE("The ends of lamps' streaks in a wet street stand still on smoother ground, without perspective and in a high view")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		struct Look
+		{
+			const char* Name;
+			glm::uvec2 Size;
+			float Roughness;
+			float Height; // In meters, without perspective
+			double LargestBlock;
+		};
+		const std::vector<Look> looks = {
+			{ "smoother ground", glm::uvec2(1920, 1080), 0.2f, 0.0f, 5.5 }, // On its narrower streaks a little is left: before, 23
+			{ "without perspective", glm::uvec2(1280, 720), 0.3f, 12.0f, 4.0 },
+			{ "a high view", glm::uvec2(960, 1600), 0.3f, 0.0f, 4.5 }
+		};
+		for (const Look& look : looks)
+		{
+			const std::string what = look.Name;
+			CAPTURE(what);
+			SceneTestAssets assets;
+			StreetOfLamps street(assets, look.Roughness);
+			const SteadyMode mode { "Traced", ReflectionsQuality::Traced, GlobalIlluminationLevel::Off };
+			GetPostProcess(street.Contents).ScreenSpaceReflections = true;
+			SceneRenderer renderer(SteadySpecification(mode));
+			renderer.SetViewportSize(look.Size.x, look.Size.y);
+			const float aspect = static_cast<float>(look.Size.x) / static_cast<float>(look.Size.y);
+			const glm::vec3 eye = look.Height > 0.0f ? glm::vec3(0.6f, 8.0f, 6.0f) : glm::vec3(0.6f, 1.65f, 12.0f);
+			SceneCamera camera = LookAt(eye, eye + glm::vec3(-1.0f, look.Height > 0.0f ? -7.0f : -0.45f, -18.0f), aspect, 60.0f);
+			if (look.Height > 0.0f)
+			{
+				camera.Projection = Math::OrthographicReverseZ(-0.5f * look.Height * aspect, 0.5f * look.Height * aspect, -0.5f * look.Height, 0.5f * look.Height, 0.1f, 100.0f);
+				camera.Orthographic = true;
+				camera.VerticalFOV = look.Height;
+			}
+			WaitUntilReady(gpu, renderer, street.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const SurfaceSteadiness steady = RecordPresentedFrames(renderer, street.Contents, [&camera](int) { return camera; }).Measure(street.Ahead);
+			MESSAGE(fmt::format("{}: {} pixels, range {:.2f}, p99 {:.1f}, block {:.2f}, second difference {:.3f}, block jump {:.2f}", look.Name, steady.Pixels, steady.MeanRange, steady.P99Range,
+				steady.LargestBlock, steady.MeanSecondDifference, steady.P99BlockJump));
+			REQUIRE(steady.Pixels > 100'000);
+			CHECK(steady.LargestBlock <= look.LargestBlock);
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}

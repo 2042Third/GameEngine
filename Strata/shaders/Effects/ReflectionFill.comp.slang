@@ -259,7 +259,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		plane.Offset = dot(plane.Normal, position);
 		float4 surface = u_Surface.Load(int3(pixel, 0));
 		float roughness = max(surface.z, c_MinReflectionRoughness);
-		if (HasLobeRays(roughness))
+		if (HasStillPicture(roughness))
 			position = GetFlatRayStart(pixel, roughness, plane);
 		if (GetPlaneAgreement(center, texel.Plane.Normal, position, plane.Normal) <= c_SamePlane)
 			continue;
