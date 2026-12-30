@@ -16,10 +16,11 @@ project's releases page: https://github.com/2042Third/GameEngine/releases
 | `StrataRuntime` | Plays exported games. The editor copies it into every game it exports, renamed after the game. |
 | `StrataCLI` | Command-line client of a running editor, and an MCP server for AI agents (`StrataCLI mcp`). |
 | `Samples/` | Finished games to learn from, made by an AI agent through the editor: High Desert Outpost, Third-Person Adventure, Open World, Physics Playground, Tetris and the First Person Kit (a start for first-person games), each with a `README.md` of what it shows and a `CREDITS.md` of its assets. The editor opens copies of them (Open Sample). |
-| `Presets/` | The effect presets (fire, smoke, sparks, dust) and their flipbook textures, which the editor copies into your project when you place one (Shift+A > Effects). |
+| `Presets/` | The effect presets (fire, campfire, smoke, sparks, dust) and their flipbook textures, which the editor copies into your project when you place one (Shift+A > Effects). |
+| `Blender/` | The scripts the editor runs in your own Blender when you animate a character there. You never open them yourself. They have a license of their own, the GPL-3.0-or-later (`Blender/LICENSE`), which does not touch your games. |
 | `StrataScriptCore/` | The script SDK: the headers your scripts include and the CMake package their build uses. |
 | `Manual/` | The Manual: open `index.html`, or **Help > Manual** (F1) in the editor. It begins with your first hour and has a search. |
-| `Docs/Manual/` | The same guides as text files: `Scripting.md`, `Animation.md`, `Worlds.md`, `Navigation.md`, `Materials.md`, `Shaping.md`, `Physics.md`, `Audio.md`, `Importing.md`, `Prefabs.md`, `GameView.md`, `SceneView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md`, `Effects.md`, `Settings.md`, `Saving.md`, `Exporting.md` and `Keymap.md`. |
+| `Docs/Manual/` | The same guides as text files, `README.md` first: `Scripting.md`, `Animation.md`, `AnimateInBlender.md`, `Worlds.md`, `Navigation.md`, `Materials.md`, `Shaping.md`, `Physics.md`, `Audio.md`, `Importing.md`, `Prefabs.md`, `GameView.md`, `SceneView.md`, `GameUI.md`, `Lighting.md`, `Camera.md`, `AntiAliasing.md`, `Graphics.md`, `Effects.md`, `Settings.md`, `Saving.md`, `Exporting.md` and `Keymap.md`. |
 | `Skills/` | Guides for AI agents that make games with the editor (see "Connect an AI agent"). |
 | `StrataInstall.json` | Marks this folder as a Strata installation. Keep it next to the executables. |
 | `ThirdPartyNotices.md` | The third-party components Strata contains (box3d for physics, among others) and their licenses, and the samples' asset packs with the attributions games made from them must show. |
@@ -51,6 +52,9 @@ has: a GPU without them is refused, and the log says what it lacks.
   `brew install molten-vk vulkan-loader`. The macOS build has been run on one Mac so far, an Apple M2 Max (see the
   release notes).
 
+Ray tracing is optional: on a graphics card that has it, **Use Ray Tracing** on the Graphics Quality page of the Project
+Settings turns on traced reflections; every other card draws without them.
+
 **Building scripts** needs a C++ compiler and CMake 3.25 or later on your machine. The editor looks for them when it
 first builds scripts and says exactly what is missing:
 
@@ -60,6 +64,8 @@ first builds scripts and says exactly what is missing:
 - Linux: `sudo apt install g++ cmake ninja-build`.
 - macOS: `xcode-select --install` (the Command Line Tools), and `brew install cmake ninja` or CMake.app from
   https://cmake.org/download/.
+
+**Animating characters in Blender** needs Blender 4.5 or newer, installed or unpacked anywhere; nothing else does.
 
 ## First start
 
@@ -96,19 +102,21 @@ and get its exit code, pipe its output, e.g. `.\StrataEditor --version | Write-O
    your own scenes). Press **Play** in a sample: it builds the sample's scripts first.
 2. Build the scene with the Scene view (one to four views, `Docs/Manual/SceneView.md`), the Hierarchy and the
    Inspector; shape blocks from one side with the Resize tool (**T**, `Docs/Manual/Shaping.md`). Drop models, textures
-   and sounds onto the window to import them (`Docs/Manual/Importing.md`: units, and exporting from Blender), and give a
-   texture library's maps to a material (`Docs/Manual/Materials.md`: its slots, box projections that keep a texture's
+   and sounds onto the window to import them (`Docs/Manual/Importing.md`: units, and exporting from Blender), and give
+   a texture library's maps to a material (`Docs/Manual/Materials.md`: its slots, box projections that keep a texture's
    size on blocks, and decals). Make prefabs of what you place often and edit them alone (`Docs/Manual/Prefabs.md`).
    Give bodies colliders and connect them with joints (`Docs/Manual/Physics.md`), bake a navigation surface for
    characters that find their way (`Docs/Manual/Navigation.md`), and place fire, smoke, sparks and dust with
    **Shift+A > Effects** (`Docs/Manual/Effects.md`). A character's animation is an animation graph, built in the
-   Animation Graph panel (`Docs/Manual/Animation.md`). Menus and HUDs are UI elements (**Hierarchy > + > UI**, see
-   `Docs/Manual/GameUI.md`); a level too large to keep loaded is a world of streamed cells (**New > World** in the
+   Animation Graph panel (`Docs/Manual/Animation.md`); you can pose new clips in your own Blender, and every Ctrl+S
+   there reaches the game (`Docs/Manual/AnimateInBlender.md`). Menus and HUDs are UI elements (**Hierarchy > + > UI**,
+   see `Docs/Manual/GameUI.md`); a level too large to keep loaded is a world of streamed cells (**New > World** in the
    Content Browser, see `Docs/Manual/Worlds.md`). `Docs/Manual/Lighting.md` explains the lights and their units, the
-   sky, fog, shadows and reflections, and how a **Room Probe** (Shift+A) lights a room as a room,
-   `Docs/Manual/Camera.md` the camera's image (exposure, the tone curve, color, bloom, motion blur, depth of field),
-   `Docs/Manual/AntiAliasing.md` TAA, `Docs/Manual/Graphics.md` each row of the Graphics Quality presets and
-   `Docs/Manual/Audio.md` sound and music.
+   sky, fog, shadows and reflections, how a **Room Probe** (Shift+A) lights a room as a room, and mirrors and water
+   (**Shift+A > Mirror**, **Shift+A > Water**), `Docs/Manual/Camera.md` the camera's image (exposure, the tone curve,
+   color, bloom, motion blur, depth of field), `Docs/Manual/AntiAliasing.md` TAA, `Docs/Manual/Graphics.md` each row of
+   the Graphics Quality presets, ray tracing and what a player's computer starts with, and `Docs/Manual/Audio.md` sound
+   and music.
 3. Write scripts in the project's `Scripts` folder (**Scripts > New Script...** starts one) and build them with
    **Scripts > Build Scripts** (Ctrl+B). Build errors are listed in the Problems panel; a double click opens the line.
    Attach a script in the Inspector (**Add Component > Script**) and press **Play**: Play builds changed scripts first,
