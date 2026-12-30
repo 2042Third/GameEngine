@@ -148,11 +148,24 @@ float LoadMirrorDepth(uint index, int2 texel)
 	}
 }
 
-// The picture between its texels where some of them show what no flat mirror would (IsPictureSeen): of the others alone, else of the
-// nearest that belong to the mirror. Alpha: 0 where there is none around, which ripples may ask for; else 1.
-float4 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 uv)
+// Nearer to a texel's center than this a place is on it, and moved by less a thing stands still: a step of the fractions the texture
+// filter knows (8 bits). A flat mirror's rays end on the centers (the picture has the frame's pixels) but for the rounding of floats,
+// about a millionth of a texel. Mixed in by that much, here or in the history of temporal anti-aliasing, the neighbors would make the
+// last bits of a still picture depend on how the shaders happen to run, and the frames after them more than the last bits.
+static const float c_FilterStep = 1.0 / 256.0;
+
+// Where a UV lies in the picture, counted in texels from the center of its first.
+float2 GetPictureTexel(PlanarSurfaceData plane, float2 uv)
 {
 	float2 texel = uv * plane.Size.xy - 0.5;
+	float2 whole = round(texel);
+	return float2(abs(texel.x - whole.x) < c_FilterStep ? whole.x : texel.x, abs(texel.y - whole.y) < c_FilterStep ? whole.y : texel.y);
+}
+
+// The picture between its texels where some of them show what no flat mirror would (IsPictureSeen): of the others alone, else of the
+// nearest that belong to the mirror. `texel`: GetPictureTexel's. Alpha: 0 where there is none around, which ripples may ask for; else 1.
+float4 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 texel)
+{
 	int2 first = int2(floor(texel));
 	float2 f = texel - float2(first);
 	float4 seen = float4(0.0);
@@ -168,7 +181,7 @@ float4 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 uv)
 	}
 	static const float c_Little = 0.01; // Of a rounding's weight a place next to it would be made alone
 	for (float level = 0.0; seen.a < c_Little && level < plane.Shown.z; level += 1.0)
-		seen = SampleMirrorLight(index, uv, level);
+		seen = SampleMirrorLight(index, (texel + 0.5) * plane.Size.zw, level);
 	return seen.a >= c_Little ? float4(seen.rgb / seen.a, 1.0) : float4(0.0);
 }
 
@@ -177,11 +190,11 @@ float4 SampleMirrorSeen(uint index, PlanarSurfaceData plane, float2 uv)
 // Never outside what the samples hold, so bright edges ring no dark or brighter lines. Alpha: SampleMirrorSeen's.
 float4 SampleMirrorSharp(uint index, PlanarSurfaceData plane, float2 uv)
 {
-	if (plane.Shown.z >= 1.0 && SampleMirrorLight(index, uv, 0.0).a < c_Seen)
-		return SampleMirrorSeen(index, plane, uv);
-	float2 texel = uv * plane.Size.xy;
-	float2 center = floor(texel - 0.5) + 0.5;
-	float2 f = texel - center;
+	float2 texel = GetPictureTexel(plane, uv);
+	if (plane.Shown.z >= 1.0 && SampleMirrorLight(index, (texel + 0.5) * plane.Size.zw, 0.0).a < c_Seen)
+		return SampleMirrorSeen(index, plane, texel);
+	float2 center = floor(texel) + 0.5;
+	float2 f = texel - floor(texel);
 	float2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f));
 	float2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
 	float2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
@@ -674,6 +687,7 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 	}
 	o_Reflections[pixel] = float4(SanitizeHDR(reflection.rgb), clamp(reflection.a, 0.0, 1.0));
 #ifdef ST_PLANAR_MOTION
-	o_Motion[pixel] = PackHalf2x16(motion);
+	float2 moved = abs(motion) * u_Frame.ViewportSize.xy;
+	o_Motion[pixel] = PackHalf2x16(float2(moved.x < c_FilterStep ? 0.0 : motion.x, moved.y < c_FilterStep ? 0.0 : motion.y));
 #endif
 }

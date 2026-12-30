@@ -257,7 +257,7 @@ namespace Strata
 				const AssetHandle handle = assets.ReserveNativeAsset(candidate, UUID::Null(), &outError);
 				if (handle.IsValid())
 				{
-					outPath = candidate;
+					outPath = assets.GetReservedPath(handle);
 					return handle;
 				}
 			}

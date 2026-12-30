@@ -870,6 +870,34 @@ TEST_SUITE("GPU.Renderer.RenderSceneGPU")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("The mirror knows whether the scene has a coated material")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		SceneTestAssets assets;
+		REQUIRE(assets.Manager->LoadAssetSync(BuiltinAssets::CubeMesh));
+		MaterialProperties properties;
+		const AssetHandle plain = assets.AddMaterial(properties);
+		properties.Clearcoat = 0.5f;
+		const AssetHandle coated = assets.AddMaterial(properties);
+		properties.Unlit = true; // Nothing lights its coat
+		const AssetHandle unlit = assets.AddMaterial(properties);
+		Scene scene;
+		AddMesh(scene, BuiltinAssets::CubeMesh, plain, glm::vec3(-2.0f, 0.0f, 0.0f), "Plain");
+		AddMesh(scene, BuiltinAssets::CubeMesh, unlit, glm::vec3(0.0f), "Unlit");
+		const Ref<AssetManagerBase> manager = assets.Manager;
+		UpdateMirror(gpu, scene, manager);
+		const RenderSceneGPU& mirror = Renderer::GetRenderSceneGPUs().Get(RenderScene::Get(scene));
+		CHECK_FALSE(mirror.HasCoatedMaterials());
+		Entity entity = AddMesh(scene, BuiltinAssets::CubeMesh, coated, glm::vec3(2.0f, 0.0f, 0.0f), "Coated");
+		UpdateMirror(gpu, scene, manager);
+		CHECK(mirror.HasCoatedMaterials());
+		scene.DestroyEntity(entity);
+		UpdateMirror(gpu, scene, manager);
+		CHECK_FALSE(mirror.HasCoatedMaterials());
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A copied scene's GPU copy is cloned from its source's: the copy's first frame uploads nothing and draws the same")
 	{
 		GPUContext gpu;

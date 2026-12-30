@@ -8,8 +8,8 @@ namespace Strata
 {
 
 	// The sort key of a CPU-path draw, which SceneRenderer::BuildBatches decodes: pipeline state first (cascade, alpha mask,
-	// winding, culling, skinning, the box projection: the pixel shaders' box specialization, PipelineKey::BoxProjected), so that
-	// draws of one pipeline state sort together and DrawBuckets binds each state once; then mesh, submesh and level of detail,
+	// winding, culling, skinning, the pixel shaders' specialization: box-projected and in the view also rippling and coated
+	// materials, PipelineKey::BoxProjected), so that draws of one pipeline state sort together and DrawBuckets binds each state once; then mesh, submesh and level of detail,
 	// which together make a batch; the material in the lowest bits only when batches are split by material. The view's draws,
 	// the sun's cascades and the point and spot lights' views (cascade 0: each view keeps its own list) share the layout.
 	namespace SceneDrawKey

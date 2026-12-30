@@ -5,11 +5,12 @@
 // a material reads them on a surface (GetMaterialUV): the one projection every pass that samples materials uses (the forward
 // pass, the depth prepass with its entity ids and selection mask, the alpha-masked shadow casters; both draw paths).
 //
-// Box-projected and rippling materials draw with pipelines of their own, which set c_MaterialForms
+// Box-projected, rippling and coated materials draw with pipelines of their own, which set c_MaterialForms
 // (SceneRenderer::GetMaterialSpecialization; the draws' batches and buckets keep them apart from the others). In every other pipeline
 // GetMaterialUV returns the mesh's coordinates and GetShadingNormal the normal map's whatever the material says, so the driver drops
 // the box's and the ripples' code, their derivatives and sampling branches from the shader: with the box's in, mesh-projected draws
-// took more registers and lost up to 6% of the opaque pass.
+// took more registers and lost up to 6% of the opaque pass. The forward pass drops the clear coat (up to 10% of it) and what only
+// tools draw with (up to 5%) in the same way (Scene/Forward.frag).
 
 #include "Include/Ripples.slang"
 #include "Include/Scene.slang"
@@ -18,9 +19,13 @@
 // the longer footprint axis by.
 #define ST_MATERIAL_MAX_ANISOTROPY 16.0
 
-// What the materials a pipeline draws need (SceneRenderer::GetMaterialSpecialization sets specialization constant 0).
+// What the materials a pipeline draws and its frame need (SceneRenderer::GetMaterialSpecialization sets specialization constant 0 to
+// RenderData::c_MaterialForm* bits). A bit that is missing says that nothing drawn with the pipeline has it: code asks the constant
+// first, then the material or the frame.
 #define ST_MATERIAL_FORM_BOX     1u // Box projections
 #define ST_MATERIAL_FORM_RIPPLES 2u // Ripples: only in scenes with a rippling material
+#define ST_MATERIAL_FORM_COAT    4u // Clear coats: only in scenes with a coated material
+#define ST_MATERIAL_FORM_TOOLS   8u // The lighting debug views, reflection probes' captures and what a capture turned off
 [vk::constant_id(0)] const uint c_MaterialForms = 0u;
 
 // Where a material's textures are read at a pixel (GetMaterialUV): the tiled and offset texture coordinates; for the box

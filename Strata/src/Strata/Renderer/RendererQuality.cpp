@@ -119,10 +119,9 @@ namespace Strata
 
 		uint64_t AmbientOcclusionBytes(const RendererQualitySettings& settings, glm::uvec2 output)
 		{
-			// The levels of the depth that High's and Ultra's samples read, in a scene whose Post Process asks for the occlusion
+			// The levels of the depth that the samples read from Medium on, in a scene whose Post Process asks for the occlusion
 			// (SceneRenderer::EnsureAmbientOcclusionDepth). The two occlusion targets are the same at every quality and not counted.
-			const bool levels = RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).DepthLevels && RenderData::ReachesAODepthLevels(output.y);
-			return levels ? RenderData::GetAODepthBytes(output) : 0;
+			return RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).ReadsDepthLevels(output.y) ? RenderData::GetAODepthBytes(output) : 0;
 		}
 
 		uint64_t ReflectionsBytes(const RendererQualitySettings& settings, glm::uvec2 output)
@@ -281,8 +280,23 @@ namespace Strata
 			AmbientOcclusionSamples Samples;
 		};
 		constexpr AmbientOcclusionName c_AmbientOcclusionNames[] = { { AmbientOcclusionLevel::Low, "Low", { 1, 4 } },
-			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6 } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
+			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6, true, 2160, 1.0f / 48.0f, false } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
 			{ AmbientOcclusionLevel::Ultra, "Ultra", { 4, 12, true } } };
+
+		// Whether a view of so many rows has samples far enough from their pixel to read a coarser level: the farthest lies at the
+		// largest radius, and at most the 1.3 pixels that GTAO.comp keeps from the pixel itself beyond it.
+		constexpr bool ReachesAODepthLevels(const AmbientOcclusionSamples& samples, uint32_t rows)
+		{
+			return (RenderData::c_AOMaxRadiusFraction * static_cast<float>(rows) + 1.3f) * samples.DepthTexelFraction >= 2.0f;
+		}
+		// AmbientOcclusionSamples::DepthLevelRows: levels are never made that no sample reads, and High and Ultra leave none out.
+		static_assert(std::ranges::all_of(c_AmbientOcclusionNames, [](const AmbientOcclusionName& entry)
+		{
+			return !entry.Samples.DepthLevels || ReachesAODepthLevels(entry.Samples, entry.Samples.DepthLevelRows);
+		}));
+		static_assert(!ReachesAODepthLevels(c_AmbientOcclusionNames[2].Samples, c_AmbientOcclusionNames[2].Samples.DepthLevelRows - 1)
+			&& !ReachesAODepthLevels(c_AmbientOcclusionNames[3].Samples, c_AmbientOcclusionNames[3].Samples.DepthLevelRows - 1));
+
 		struct ReflectionsName
 		{
 			ReflectionsQuality Quality;

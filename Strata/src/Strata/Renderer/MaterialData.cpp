@@ -21,7 +21,8 @@ namespace Strata::MaterialGPU
 			| (properties.AlphaMode == MaterialAlphaMode::Blend || transmissive ? RenderData::c_CullMaterialTransparent : 0u)
 			| (transmissive ? RenderData::c_CullMaterialTransmissive : 0u)
 			| (properties.UVProjection != MaterialUVProjection::Mesh ? RenderData::c_CullMaterialBoxProjected : 0u)
-			| (MaterialRipples::HasRipples(properties) ? RenderData::c_CullMaterialRipples : 0u);
+			| (MaterialRipples::HasRipples(properties) ? RenderData::c_CullMaterialRipples : 0u)
+			| (HasClearcoat(properties) ? RenderData::c_CullMaterialCoated : 0u);
 	}
 
 	uint32_t GetProjectionFlags(MaterialUVProjection projection)

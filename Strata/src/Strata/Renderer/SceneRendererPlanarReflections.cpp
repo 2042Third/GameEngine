@@ -45,6 +45,8 @@ namespace Strata
 		specification.MaxPlanarReflections = 0;
 		// The view it belongs to prefetches around its own camera.
 		specification.PrefetchDistance = 0.0f;
+		// It draws with the view's material forms, which has them prepared for both (SceneRenderer::PrepareMaterialForms).
+		specification.WaitForPipelines = true;
 		specification.Quality = GetReflectionQuality(view.Quality, view.GetPlanarReflectionScale());
 		return specification;
 	}
@@ -98,8 +100,9 @@ namespace Strata
 			if (cachedKey == key)
 				return true;
 		}
-		nvrhi::IFramebuffer* framebuffer = GetScenePassFramebuffer(key);
-		return framebuffer && Renderer::GetPipelines().PrepareGraphicsPipeline(DescribeScenePipeline(key), framebuffer->getFramebufferInfo());
+		if (key.Velocity && !m_MeshVelocityVertexShader)
+			return false;
+		return Renderer::GetPipelines().PrepareGraphicsPipeline(DescribeScenePipeline(key), GetScenePassFormats(key));
 	}
 
 	bool SceneRenderer::PrepareMirroredPipeline(const PipelineKey& key)
@@ -107,8 +110,8 @@ namespace Strata
 		if (key.Velocity && !m_MotionFrame)
 			return true; // Of frames with motion vectors: this one's mirrored views draw without, and may have no targets for them
 		PipelineKey mirrored = GetMirroredKey(key);
-		mirrored.Ripples = NeedsRipples(mirrored); // Of the same scene
 		SceneRenderer& renderer = *m_PlanarViews.front().Renderer;
+		mirrored.MaterialForms = GetMaterialForms(mirrored, { .MaterialForms = key.MaterialForms, .WholeMaterialForms = m_Specification.WholeMaterialForms });
 		const bool ready = renderer.PrepareScenePipeline(mirrored);
 		if (!m_PlanarDecals || key.PassType != Pass::Opaque)
 			return ready;
@@ -172,8 +175,13 @@ namespace Strata
 			bool ready = m_RenderCount > *m_PlanarFormRenders[m_MotionFrame ? 1 : 0];
 			for (const auto& [key, pipeline] : m_ScenePipelines)
 			{
-				if (IsMirroredPass(key.PassType))
-					ready = PrepareMirroredPipeline(key) && ready;
+				if (!IsMirroredPass(key.PassType))
+					continue;
+				for (PipelineKey drawn : GetFieldForms(key, GetGlobalIlluminationLayout()))
+				{
+					drawn.MaterialForms = GetMaterialForms(key, GetFramePipelineForms()); // As this frame draws it: they may have changed since
+					ready = PrepareMirroredPipeline(drawn) && ready;
+				}
 			}
 			pipelinesReady = pipelinesReady || ready; // The first decal of a scene does not take its mirrors away
 		}
@@ -275,6 +283,7 @@ namespace Strata
 			lent.Environment = m_Environment;
 		lent.Temporal = m_TemporalFrame;
 		lent.Jitter = m_TemporalFrame ? glm::vec2(-m_Stats.Jitter.x, m_Stats.Jitter.y) : glm::vec2(0.0f); // The picture is turned left to right
+		lent.MaterialForms = m_MaterialForms;
 		lent.Motion = m_MotionFrame;
 		if (m_MotionFrame && m_Stats.MotionHistory && !m_GrownPreviousInstances && !m_GrownPreviousPalette)
 		{

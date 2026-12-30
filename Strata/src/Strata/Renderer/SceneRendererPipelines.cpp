@@ -79,8 +79,15 @@ namespace Strata
 			features.SpatialReflections = RendererQuality::IsSpatialReflections(RendererQuality::GetReflectionsWithoutRays(quality));
 			features.CheckerboardReflections = quality == ReflectionsQuality::Checkerboard;
 		}
+		features.ToolForms = NeedsToolForms(options);
 		features.GlobalIllumination = postProcess.GlobalIllumination && m_Specification.Quality.GlobalIllumination != GlobalIlluminationLevel::Off;
 		return features;
+	}
+
+	bool SceneRenderer::ReadsMaterials(Pass pass)
+	{
+		return pass == Pass::Opaque || pass == Pass::Transparent || pass == Pass::Glass || pass == Pass::Prepass || pass == Pass::SelectionMask
+			|| pass == Pass::ShadowMasked || pass == Pass::LocalShadowMasked || pass == Pass::LocalShadowBackMasked;
 	}
 
 	SceneRenderer::PipelineKey SceneRenderer::CompletePipelineKey(PipelineKey key, const PipelineForms& forms)
@@ -98,10 +105,8 @@ namespace Strata
 		key.Clipped = forms.Clipped && !castersPass;
 		// The box specialization only where the pixel shader reads materials (depth-only casters run none, the wireframe's reads
 		// none): the others share one pipeline.
-		key.BoxProjected = key.BoxProjected
-			&& (forward || key.PassType == Pass::Prepass || key.PassType == Pass::SelectionMask || key.PassType == Pass::ShadowMasked
-				|| key.PassType == Pass::LocalShadowMasked || key.PassType == Pass::LocalShadowBackMasked);
-		key.Ripples = forms.Ripples && ReadsRipples(key);
+		key.BoxProjected = key.BoxProjected && ReadsMaterials(key.PassType);
+		key.MaterialForms = GetMaterialForms(key, forms);
 		return key;
 	}
 
@@ -146,7 +151,10 @@ namespace Strata
 			return;
 		PipelineForms forms;
 		forms.AreaLights = renderScene.GetLights().GetTypeCount(RenderData::c_LightRect) > 0;
-		forms.Ripples = mirror.HasRipplingMaterials();
+		forms.MaterialForms = GetSceneMaterialForms(mirror) | (features.ToolForms ? RenderData::c_MaterialFormTools : 0u);
+		if (GoesOnWithMaterialForms(renderScene))
+			forms.MaterialForms |= m_MaterialForms & ~RenderData::c_MaterialFormTools; // Those of materials that left stay (ChooseMaterialForms)
+		forms.WholeMaterialForms = m_Specification.WholeMaterialForms;
 		// Skinned meshes are drawn with their pose or, until they have one, as they were made. Characters come after the scene did
 		// more often than not, spawned or with a world's cells: they are expected wherever the project has any.
 		const AssetManagerBase* assets = scene.GetAssetManager();
@@ -235,7 +243,8 @@ namespace Strata
 		PipelineRequests pipelines(PipelineRequests::Purpose::Prepare);
 		PostProcessComponent postProcess = GetPostProcessSettings(scene);
 		ApplyQualityOverrides(postProcess, m_Specification.Quality);
-		const FrameFeatures features = GetFrameFeatures(postProcess, options);
+		FrameFeatures features = GetFrameFeatures(postProcess, options);
+		features.GlobalIllumination = features.GlobalIllumination || IsGlobalIlluminationView(options.LightingView); // It runs for its views
 		const bool motion = options.MotionVectors || options.ShowMotionVectors || features.TemporalAntiAliasing || features.SpatialReflections || features.TracedReflections
 			|| features.MotionBlur;
 		const bool preview = UsesPreviewLighting(scene, options);
@@ -305,6 +314,8 @@ namespace Strata
 			AddSkyboxPipeline(pipelines, true);
 		if (HasComponent<ReflectionProbeComponent>(scene) && m_Specification.MaxReflectionProbes > 0)
 			static_cast<void>(AddReflectionProbePipelines(pipelines));
+		if (features.GlobalIllumination)
+			AddGlobalIlluminationPipelines(pipelines);
 		if (features.SpatialReflections || features.TracedReflections)
 			AddSpatialReflectionPipelines(pipelines);
 		if (features.CheckerboardReflections && features.TemporalAntiAliasing)

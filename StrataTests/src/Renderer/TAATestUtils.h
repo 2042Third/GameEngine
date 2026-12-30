@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Reference/Pictures.h"
 #include "Renderer/SceneRendererTestUtils.h"
 
 #include <algorithm>
@@ -63,14 +64,9 @@ namespace Strata::Tests::TAA
 	inline std::vector<glm::vec4> ReadHDRA(nvrhi::ITexture* texture)
 	{
 		const ReadbackImage image = ReadHalfImage(texture);
-		std::vector<glm::vec4> texels;
-		texels.reserve(static_cast<size_t>(image.Width) * image.Height);
-		for (uint32_t y = 0; y < image.Height; y++)
-		{
-			for (uint32_t x = 0; x < image.Width; x++)
-				texels.push_back(ReadHalfTexel(image, x, y));
-		}
-		return texels;
+		const size_t texels = static_cast<size_t>(image.Width) * image.Height;
+		REQUIRE(image.Pixels.size() >= texels * image.BytesPerPixel);
+		return DecodeHalfTexels(image.Pixels.data(), texels);
 	}
 
 	// An RGBA16_FLOAT image's colors, row by row.

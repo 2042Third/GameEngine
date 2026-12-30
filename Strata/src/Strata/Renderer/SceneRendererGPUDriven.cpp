@@ -589,7 +589,8 @@ namespace Strata
 		}
 		const bool doubleSided = mirror.HasDoubleSidedMaterials();
 		const bool alphaMask = mirror.HasAlphaMaskedMaterials();
-		const bool boxProjected = mirror.HasBoxProjectedMaterials() || mirror.HasRipplingMaterials();
+		const bool boxProjected = mirror.HasBoxProjectedMaterials();
+		const bool specialized = GetSceneMaterialForms(mirror) != 0;
 
 		// The buckets the frame can have get dense indices, the view's first.
 		const bool mirrored = renderScene.GetStats().MirroredProxies > 0;
@@ -610,8 +611,9 @@ namespace Strata
 					continue;
 				for (uint32_t masked = 0; masked < (shadow && alphaMask ? 2u : 1u); masked++)
 				{
-					// Box-projected draws take their own buckets where they run a pixel shader: the view's, and alpha-masked casters.
-					const uint32_t boxes = boxProjected && (!shadow || masked != 0) ? 2u : 1u;
+					// Draws of specialized pixel shaders take their own buckets: the view's box-projected, rippling and coated ones, and
+					// box-projected alpha-masked casters.
+					const uint32_t boxes = (shadow ? boxProjected && masked != 0 : specialized) ? 2u : 1u;
 					for (uint32_t box = 0; box < boxes; box++)
 					{
 						for (uint32_t sided = 0; sided < (doubleSided ? 2u : 1u); sided++)
@@ -1373,6 +1375,7 @@ namespace Strata
 		content.TablesVersion = m_SceneGPU->GetTablesVersion();
 		content.PoolContentVersion = Renderer::GetGeometryPool()->GetContentVersion();
 		content.TextureUploadVersion = m_SceneGPU->HasAlphaMaskedMaterials() ? Renderer::GetTextureTable().GetUploadVersion() : 0;
+		content.BoxProjections = m_SceneGPU->HasAlphaMaskedMaterials() && (m_MaterialForms & RenderData::c_MaterialFormBox) != 0;
 		content.Visibility = m_ProxyFilter;
 		content.ShadowMaps = { m_ShadowMaps[0].Get(), m_ShadowMaps[1].Get() };
 		for (uint32_t cascade = 0; cascade < m_CascadeCount; cascade++)

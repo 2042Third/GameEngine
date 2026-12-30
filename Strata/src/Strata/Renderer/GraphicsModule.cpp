@@ -91,6 +91,15 @@ namespace Strata
 		return EngineFrameAction::Continue;
 	}
 
+	void GraphicsModule::FollowWindow()
+	{
+		if (!m_Window || !m_Device)
+			return;
+		ST_PROFILE_STAGE("Present");
+		m_Device->SetVSync(m_Window->IsVSync());
+		m_Device->RenewBackBuffer();
+	}
+
 	void GraphicsModule::OnEndFrame(EngineFrame&)
 	{
 		// A frame that drew nothing into the back buffer still presents (and captures) a defined image: black.

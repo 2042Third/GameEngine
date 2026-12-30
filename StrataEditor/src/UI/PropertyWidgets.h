@@ -66,6 +66,8 @@ namespace Strata
 		std::string_view TextHint;
 		// Asset and entity properties: room the caller keeps after the field's clear button for buttons of its own (UI units).
 		float TrailingWidth = 0.0f;
+		// Asset and entity properties drawn disabled: what the empty tooltip says in place of how to choose one. Empty: no tooltip.
+		std::string_view DisabledHint;
 		// Rotations: the Euler angles (degrees) to show for the value, which give it (the Inspector passes the angles last typed
 		// for the entity, RotationHints). Null: the angles Math::QuatToEulerDegrees reads from the value.
 		const glm::vec3* EulerHint = nullptr;

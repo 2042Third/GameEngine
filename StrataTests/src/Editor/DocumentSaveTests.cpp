@@ -223,6 +223,29 @@ namespace
 
 TEST_SUITE("Editor.Saves")
 {
+	TEST_CASE("A new asset's folders that exist keep their spelling")
+	{
+		SaveProject project("SaverFolderSpelling");
+		const std::filesystem::path assets = project.Manager->GetAssetDirectory();
+		REQUIRE(FileSystem::CreateDirectories(assets / "Scenes" / "Levels"));
+		CHECK(project.Manager->FindFolderSpelling("Scenes/Levels") == "Scenes/Levels");
+		CHECK(project.Manager->FindFolderSpelling("Scenes/New/levels") == "Scenes/New/levels");
+		CHECK(project.Manager->FindFolderSpelling("").empty());
+		// Where the file system takes the other spelling for the folder there is one folder, and the asset is known by its name;
+		// elsewhere they are two folders.
+		const std::string expected = FileSystem::IsDirectory(assets / "SCENES" / "levels") ? "Scenes/Levels" : "SCENES/levels";
+		CHECK(project.Manager->FindFolderSpelling("SCENES/levels") == expected);
+		std::string error;
+		const AssetHandle handle = project.Manager->ReserveNativeAsset("SCENES/levels/Cave.stscene", UUID::Null(), &error);
+		REQUIRE_MESSAGE(handle.IsValid(), error);
+		CHECK(project.Manager->GetReservedPath(handle) == expected + "/Cave.stscene");
+		CHECK(project.Manager->FindReservedAsset(expected + "/Cave.stscene") == handle);
+		// So do the folders of one that is written at once.
+		const AssetHandle created = project.CreateScene("SCENES/levels/Cellar.stscene", "Cellar");
+		REQUIRE(project.Manager->GetMetadata(created));
+		CHECK(project.Manager->GetMetadata(created)->Path == expected + "/Cellar.stscene");
+	}
+
 	TEST_CASE("One request writes several documents of one snapshot, new ones with their reserved handles, with one completion")
 	{
 		SaverJobSystem jobs;

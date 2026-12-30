@@ -198,13 +198,46 @@ namespace Strata
 			ImGui::EndTable();
 		}
 
-		// Without the class: the stored overrides as text.
-		void DrawStoredOverrides(const ScriptEntry& entry)
+		// Without the class: what the entity stores for its fields, drawn as they are once the module is built (an entity and an
+		// asset by their names) but not edited: what a field may be is the class's to say.
+		void DrawStoredOverrides(Entity entity, const ScriptEntry& entry, bool moduleLoaded)
 		{
 			if (entry.Fields.empty())
+			{
 				ImGui::TextDisabled("No field overrides");
+				return;
+			}
+			if (!UI::BeginPropertyTable("StoredFields"))
+				return;
 			for (const ScriptFieldValue& field : entry.Fields)
-				ImGui::TextDisabled("%s = %s", field.Name.c_str(), JsonUtils::Dump(ScriptEdit::FieldValueToJson(field.Value, field.Type)).c_str());
+			{
+				ImGui::PushID(field.Name.c_str());
+				const std::string probe = fmt::format("Inspector.Script.{}.{}", entry.ClassName, field.Name);
+				UI::PropertyLabel(Utils::PascalCaseToDisplayName(field.Name), fmt::format("{} ({}): {}", field.Name, PropertyTypeToString(field.Type),
+					JsonUtils::Dump(ScriptEdit::FieldValueToJson(field.Value, field.Type))), probe);
+				if (field.Value.index() == GetPropertyValueIndex(field.Type))
+				{
+					PropertyInfo property;
+					property.Name = field.Name;
+					property.Type = field.Type;
+					PropertyValue value = field.Value;
+					PropertyWidgetOptions options;
+					options.ProbeKey = probe;
+					options.DisabledHint = moduleLoaded ? "The script module has no such class: nothing can say what the field may be" : "Build the scripts to change this";
+					ImGui::BeginDisabled();
+					DrawPropertyWidget(property, value, *entity.GetScene(), options);
+					ImGui::EndDisabled();
+				}
+				else
+				{
+					// A scene edited by hand: a value that is not of its field's type.
+					const std::string text = fmt::format("Not a value of its type ({})", PropertyTypeToString(field.Type));
+					ImGui::TextDisabled("%s", text.c_str());
+					UI::ItemProbe::Record(probe, true, 0, text);
+				}
+				ImGui::PopID();
+			}
+			UI::EndPropertyTable();
 		}
 
 		// A file name made of a name an entity has: letters, digits, spaces, '-' and '_' only.
@@ -1500,7 +1533,7 @@ namespace Strata
 		if (!moduleLoaded)
 		{
 			const bool building = context.GetScriptBuilder().IsRunning();
-			const char* text = building ? "The scripts are being built: their fields show with their names and values once that is done."
+			const char* text = building ? "The scripts are being built: their fields can be edited once that is done."
 				: "The scripts are not built yet: build them to edit their fields. Play builds them too.";
 			ImGui::PushStyleColor(ImGuiCol_Text, UI::GetThemeColors().TextSecondary);
 			ImGui::TextWrapped("%s", text);
@@ -1534,7 +1567,7 @@ namespace Strata
 				{
 					if (moduleLoaded)
 						ImGui::TextColored(UI::GetThemeColors().Warning, "The script module has no class '%s'", entry.ClassName.c_str());
-					DrawStoredOverrides(entry);
+					DrawStoredOverrides(entity, entry, moduleLoaded);
 				}
 				ImGui::TreePop();
 			}
