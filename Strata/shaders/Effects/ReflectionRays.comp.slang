@@ -63,6 +63,7 @@ static const float c_PictureWhole = 64.0;
 static const float c_HairWidth = 8.0;
 
 static const uint c_WidthSteps = 64u; // A pixel each at 1080 rows: an offset moves an edge by one, and coarser steps would make more of it
+static const float2 c_EdgeOn = float2(0.3, 0.5); // Cosines between the view and a face's normal up to which it is measured along the normal too, and from which not
 static const uint c_WidthStride = 16u; // Looked at one after the other: a gap wider than this ends the face, whatever lies behind it on its plane
 
 bool GoesOnAt(float2 place, float3 position, float3 normal)
@@ -148,21 +149,34 @@ float2 GetWayInPicture(float3 position, float3 direction)
 // The width is measured across the whole face through the pixel, level and upright along it, as the edges of nearly everything built run: all
 // of a box's side then gets one answer. Two answers on one face show, for one finds a little less light than the other: along slanted lines a
 // plain box had a square in its middle and patches in its corners.
+//
+// Seen from its edge, a face is a sliver in the picture, and both of those ways run along it: the underside of a roof's overhang, five pixels
+// high and hundreds wide, was as wide as its roof wherever the ways' pixels stayed on it, in one of temporal anti-aliasing's offsets, and
+// took the light of the wall behind it: a patch in the wall's color flashed there. Along its normal such a face is measured across the
+// sliver. That says only whether the picture shows enough of it, never that it is a hair, and nothing of a face that is seen from the front,
+// whose normal runs any way at all in the picture.
 float GetFlatWidth(int2 pixel, float depth, float3 normal, float scale)
 {
 	float3 position = GetViewPosition(pixel, depth);
 	float3 level = cross(mul(u_Frame.View, float4(0.0, 1.0, 0.0, 0.0)).xyz, normal);
 	if (dot(level, level) < 1.0e-4) // The top of a thing: along the world's axes
 		level = mul(u_Frame.View, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-	const float2 ways[2] = { GetWayInPicture(position, level), GetWayInPicture(position, cross(normal, level)) };
+	const float2 ways[3] = { GetWayInPicture(position, level), GetWayInPicture(position, cross(normal, level)), GetWayInPicture(position, normal) };
+	float facing = abs(u_Frame.CameraForward.w > 0.5 ? normal.z : dot(normal, normalize(position)));
 	uint least = c_WidthSteps;
-	for (uint look = 0u; look < 2u; look++)
+	for (uint look = 0u; look < 3u; look++)
 	{
+		if (look == 2u && (facing >= c_EdgeOn.y || least <= uint(c_HairWidth))) // It would change nothing
+			break;
 		float2 most = ways[look] * (c_PictureWhole * scale);
-		float2 from = GetInside(float2(pixel), ways[1u - look] * 1.5, position, normal);
+		float2 from = look < 2u ? GetInside(float2(pixel), ways[1u - look] * 1.5, position, normal) : float2(pixel);
 		uint reach = GetReach(from, most, position, normal);
-		if (reach < c_WidthSteps)
-			least = min(least, reach + GetReach(from, -most, position, normal));
+		if (reach >= c_WidthSteps)
+			continue;
+		uint both = reach + GetReach(from, -most, position, normal);
+		if (look == 2u)
+			both = max(both, uint(c_HairWidth)) + uint(float(c_WidthSteps) * saturate((facing - c_EdgeOn.x) / (c_EdgeOn.y - c_EdgeOn.x)));
+		least = min(least, both);
 	}
 	return float(least) * (c_PictureWhole / float(c_WidthSteps));
 }
