@@ -126,8 +126,8 @@ A *flipbook* is one image holding a grid of frames: a flame tongue or a smoke pu
 to its death, left to right and top to bottom. Each particle plays it over its own life, so a hundred particles show a
 hundred moments of it, and the fire never looks like a pattern.
 
-**The fastest way to a textured fire** is the Showcase sample's. Make a copy of the sample from the launcher (Samples),
-then, in your own project, choose the Content Browser's **Import > Folder...** twice, for two folders of the copy:
+**The fastest way to a textured fire** is that of the Showcase (the **High Desert Outpost** sample). Make a copy of the
+sample from the launcher (Samples), then, in your own project, choose the Content Browser's **Import > Folder...** twice, for two folders of the copy:
 `Assets/Generated/VFX` (the flipbooks) and `Assets/Effects` (the `Campfire` and `LanternFlame` effects). A folder comes
 in whole with its `.meta` files, so the images keep their import settings and the effects find their textures. Drag
 `Campfire` into the Scene view, and it burns as it does in the Showcase. Change its copy as you like; the values are

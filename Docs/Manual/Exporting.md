@@ -83,8 +83,9 @@ Options on the command line, for players and for testing (`MyGame --help` lists 
 | `--version` | prints the engine's version and build |
 
 While another window is in front, the game keeps running but reads no keyboard, mouse or gamepad, and frees a mouse it
-locked; a gamepad button still held as the player comes back presses nothing until it is let go. Scripts cannot yet ask
-whether the window is in front, so a game that must not go on meanwhile relies on the player pausing it first.
+locked; a gamepad button still held as the player comes back presses nothing until it is let go. A script asks
+with `Game::IsFocused()` whether the window is in front, and pauses the game
+([When the player switches away](Scripting.md#when-the-player-switches-away)).
 
 A run with `--headless`, `--frames` or `--seconds` prints its log into the terminal that started it; a player's run does
 not. A game whose scripts crash keeps running without them (with `--headless` it exits with code 2), and the log says

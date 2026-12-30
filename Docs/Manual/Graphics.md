@@ -179,7 +179,8 @@ default, an exported game looks at the player's computer each time it starts and
   with a new graphics card.
 - **It never changes yours**: Low, Medium, Ultra or Custom, once set for the project, is what every player starts with. High
   is the default and counts as no choice. When every player should start with High, choose Custom, which starts with High's
-  values (later versions' changes to High then no longer reach your project).
+  values, or with your earlier Custom values if you set any: look at its column (later versions' changes to High then no
+  longer reach your project).
 - **It is not saved.** The same computer gets the same answer at every start; a new graphics card or a larger display may
   get another. The game's log names it: `Recommended graphics quality: Medium, without global illumination (for a graphics
   card with 8.0 GiB and a display of 2160 rows)`.
@@ -188,7 +189,7 @@ default, an exported game looks at the player's computer each time it starts and
   where that is so.
 - **Scripts** see it as the option's source, `GraphicsOptionSource::Recommended`; the First Person kit's settings menu shows
   it as **Recommended**, above Low to Ultra (**Default** in the editor, which never recommends). `Graphics::Reset("Preset")`
-  returns to it. The Third-Person Adventure's menu has no such choice: a preset chosen there stays until another is.
+  returns to it, and the Third-Person Adventure's menu has **Recommended** for that too.
 - The editor's views, play mode and pictures, `--quality`, and runs that end by themselves (`--frames`, `--seconds`) never
   use it: they draw the project's quality on every computer.
 

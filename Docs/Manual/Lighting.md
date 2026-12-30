@@ -329,7 +329,7 @@ with the sun, fog and lights of its time and only its own probes active, and swi
 script. Keep the old probes on for a second with the
 new ones' **Priority** raised: a probe whose picture is still being prepared is left out, and its box would show the sky
 meanwhile. A script that asks `Assets::GetLoadProgress` of every probe's **Capture** when the game starts keeps them
-loaded, so a switch never waits. The showcase sample (`Samples/Showcase`) works this way.
+loaded, so a switch never waits. The High Desert Outpost sample (`Samples/Showcase`) works this way.
 
 ## Interiors
 
@@ -379,8 +379,8 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
     asks. Agents use `lighting.keepHazeOut`.
   - The probe's picture was taken with the haze in it, so bake the room again afterwards (**Bake**, also on the toast that
     follows Keep It Out).
-- **Bake rooms made before 0.11.0 again.** Until 0.11.0 every wall of a room took the light of its middle, so the wall
-  across from a window was up to three times too bright and the ceiling too dark. A bake now also works out how much light
+- **Bake rooms made before 0.11.0 again.** Until 0.11.0 every wall of a room took the light of its middle, so walls were
+  up to 4.6 times too bright and the ceiling too dark. A bake now also works out how much light
   each place of the room gets, and keeps it in the probe's **Room Light** (a small texture beside the picture, `<probe>
   light.hdr`). A room baked earlier looks as it did until then. Room Light needs **Room**, which rooms from 0.10.0 have
   off, and **Box Projection** on: **Fit to Room** turns both on and bakes. The Inspector section of such a room says
