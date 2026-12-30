@@ -131,6 +131,9 @@ target_link_libraries(StrataTests PRIVATE StrataManualToolCore)
 # Renderer.DeviceFault builds the Vulkan structs VK_EXT_device_fault reports, and GPU.Renderer reads the device's extension
 # list through the engine's Vulkan dispatcher.
 target_link_libraries(StrataTests PRIVATE Vulkan::Headers)
+# The references of the light tests, optimized in every configuration.
+add_subdirectory(Reference)
+target_link_libraries(StrataTests PRIVATE StrataTestsReference)
 # The glTF tests compress models with meshoptimizer's encoders (EXT_meshopt_compression), which the engine only decodes.
 target_link_libraries(StrataTests PRIVATE meshoptimizer)
 # The physics tests drive box3d directly too, among them box3d's own cross-platform determinism scenario (its golden hash,
@@ -335,23 +338,45 @@ if(STRATA_TESTS_HAVE_EVERY_MODULE)
 	set_tests_properties(StrataTests.FeatureTest PROPERTIES LABELS "feature")
 endif()
 
-# The GI suites trace reference images on the CPU and take as long in Debug as every other GPU suite together: they run in
-# a CTest of their own beside StrataTests.GPU, so that ctest -j keeps the GPU label within one GPU-lock hold.
 add_test(NAME StrataTests.GPU
 	COMMAND StrataTests --test-suite=GPU* --test-suite-exclude=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
 	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
 set_tests_properties(StrataTests.GPU PROPERTIES LABELS "gpu")
-add_test(NAME StrataTests.GPU.GlobalIllumination
-	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination* --no-intro=true
-	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-# The same cases with the probes' rays traced against the scene's triangles (on a device that does; elsewhere it says "skipped: no
-# ray tracing"), without those that no ray changes: the voxels' own and the count of this process's GPU time.
-add_test(NAME StrataTests.GPU.GlobalIlluminationRays
-	COMMAND StrataTests --test-suite=GPU.SceneRenderer.GlobalIllumination*
-		--test-suite-exclude=GPU.SceneRenderer.GlobalIlluminationVoxels,GPU.SceneRenderer.GlobalIlluminationFrameTime --gi-rays --no-intro=true
-	WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
-# Each takes about ten minutes in Debug beside other GPU tests, and longer where the graphics card is busy.
-set_tests_properties(StrataTests.GPU.GlobalIllumination StrataTests.GPU.GlobalIlluminationRays PROPERTIES LABELS "gpu" TIMEOUT 3000)
+# The GI suites render thousands of frames and take as long in Debug as every other GPU suite together: they run beside
+# StrataTests.GPU in the CTests CoreShards.json splits them into (OwnTests with a RaysTest), so that ctest -j keeps the GPU label within
+# one GPU-lock hold and none of them comes near its time. Each runs twice: as it is, and as its RaysTest, the same cases with the
+# probes' rays traced against the scene's triangles (on a device that does; elsewhere it says "skipped: no ray tracing"),
+# without those it would only repeat (RaysExclude: the voxels' own, the count of this process's GPU time, and the rays' own,
+# whose cases name their tracer).
+foreach(index RANGE ${STRATA_LAST_OWN_TEST})
+	string(JSON raysTest ERROR_VARIABLE raysError GET "${STRATA_CORE_SHARDS}" OwnTests ${index} RaysTest)
+	if(raysError)
+		continue()
+	endif()
+	string(JSON ownTest GET "${STRATA_CORE_SHARDS}" OwnTests ${index} Test)
+	foreach(member IN ITEMS Suites Exclude RaysExclude)
+		set(filters${member} "")
+		string(JSON filterCount ERROR_VARIABLE filterError LENGTH "${STRATA_CORE_SHARDS}" OwnTests ${index} ${member})
+		if(NOT filterError)
+			math(EXPR lastFilter "${filterCount} - 1")
+			foreach(filterIndex RANGE ${lastFilter})
+				string(JSON filter GET "${STRATA_CORE_SHARDS}" OwnTests ${index} ${member} ${filterIndex})
+				list(APPEND filters${member} "${filter}")
+			endforeach()
+		endif()
+	endforeach()
+	set(filtersRaysExclude ${filtersExclude} ${filtersRaysExclude})
+	string(REPLACE ";" "," filtersSuites "${filtersSuites}")
+	string(REPLACE ";" "," filtersExclude "${filtersExclude}")
+	string(REPLACE ";" "," filtersRaysExclude "${filtersRaysExclude}")
+	add_test(NAME ${ownTest}
+		COMMAND StrataTests "--test-suite=${filtersSuites}" "--test-suite-exclude=${filtersExclude}" --no-intro=true
+		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+	add_test(NAME ${raysTest}
+		COMMAND StrataTests "--test-suite=${filtersSuites}" "--test-suite-exclude=${filtersRaysExclude}" --gi-rays --no-intro=true
+		WORKING_DIRECTORY "$<TARGET_FILE_DIR:StrataTests>")
+	set_tests_properties(${ownTest} ${raysTest} PROPERTIES LABELS "gpu" TIMEOUT 3000)
+endforeach()
 # The device as on a graphics card without ray tracing, which no machine these tests run on may be: what the renderer, the
 # structures and the statistics do there.
 add_test(NAME StrataTests.GPU.NoRayTracing
@@ -1379,9 +1404,10 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 			"-DEXPECT=Command script finished (" -P "${CMAKE_CURRENT_SOURCE_DIR}/Editor/RunAndExpect.cmake")
 	set_tests_properties(StrataEditor.ShowcaseRender PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataShowcaseExport)
 	# The tours' frames (Release and Dist, PerfGPU.Samples): the Open World at 1920 x 1080 and the showcase at 2560 x 1440,
-	# High and Ultra, each exported game started once per attempt; and the First Person Kit's demo at High, at 3840 x 2160 with
-	# global illumination and at 2560 x 1440, whose games the tests export themselves (Perf/FirstPersonDemo.h). The timeout
-	# leaves room for that export's own 20 minutes and for every metric's three attempts, so the test reports what hung.
+	# High and Ultra, each exported game started once per attempt; and the First Person Kit's demo, at High at 3840 x 2160 with
+	# global illumination and at 2560 x 1440 without, and at Medium at 3840 x 2160, whose games the tests export themselves
+	# (Perf/FirstPersonDemo.h). The timeout leaves room for that export's own 20 minutes and for every metric's three attempts, so the
+	# test reports what hung.
 	add_test(NAME StrataTests.PerfGPU.Samples
 		COMMAND StrataTests --test-suite=PerfGPU.Samples* --no-intro=true
 		CONFIGURATIONS Release Dist
@@ -1392,7 +1418,7 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 	# The Third-Person Adventure: the main menu's Play loads the course (Game::LoadScene); the robot walks where the camera looks
 	# (its animator in Walk or Run while it moves, Idle after), with W and, back at its start, with the left stick pushed
 	# forward (its input actions; neither walk reaches the first coin, so the coin it collects later is its first), the right
-	# stick pushed up looks up, and it jumps, pushes the crate, collects a coin, pauses at time scale 0 and saves a setting
+	# stick pushed up looks up, its feet pass over the notch where four of the island's blocks meet, and it jumps, pushes the crate, collects a coin, pauses at time scale 0 and saves a setting
 	# from the pause menu, and completes the course at the goal. The exported games wait in the main menu until its attract
 	# mode loads the course from the cooked pack, behind the loading scene, and walks to a coin.
 	add_test(NAME StrataEditor.ThirdPerson
@@ -1432,6 +1458,19 @@ if(TARGET StrataEditor AND TARGET StrataRuntime)
 		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_THIRD_PERSON_DIR}/Windowed.csv" any --nonzero Scene.Animation
 			--nonzero Scene.UI --nonzero Render.UI --nonzero GPUBusyMs --nonzero GPU.TAA --nonzero GPU.Reflections)
 	set_tests_properties(StrataRuntime.ThirdPersonWindowedPerf PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataThirdPersonWindowed)
+	# The same game for a player who switched vsync off: its scripts apply that in their first update, and the frame of that
+	# update is drawn with it (GraphicsModule::FollowWindow), so its swapchain is made in the very frame the window changes.
+	file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Samples/ThirdPersonOptions/$<CONFIG>/settings.json.save"
+		CONTENT "{\n\t\"MasterVolume\": 0.0,\n\t\"Fullscreen\": false,\n\t\"VSync\": false\n}\n")
+	add_test(NAME StrataRuntime.ThirdPersonOptions
+		COMMAND "${STRATA_THIRD_PERSON_DIR}/Build/ThirdPerson${CMAKE_EXECUTABLE_SUFFIX}" --resolution 640x360 --seconds 1
+			--perf-log "${STRATA_THIRD_PERSON_DIR}/Options.csv" --save-directory "${CMAKE_CURRENT_BINARY_DIR}/Samples/ThirdPersonOptions/$<CONFIG>")
+	set_tests_properties(StrataRuntime.ThirdPersonOptions PROPERTIES LABELS "gpu" TIMEOUT 60 FIXTURES_REQUIRED StrataThirdPersonExport
+		FIXTURES_SETUP StrataThirdPersonOptions)
+	add_test(NAME StrataRuntime.ThirdPersonOptionsFrame
+		COMMAND StrataTests --strata-test-helper=check-perf-log "${STRATA_THIRD_PERSON_DIR}/Options.csv" any
+			--together Window.Changes Renderer.SwapchainCreations)
+	set_tests_properties(StrataRuntime.ThirdPersonOptionsFrame PROPERTIES LABELS "gpu" FIXTURES_REQUIRED StrataThirdPersonOptions)
 	# The First Person Kit: its main menu opens the settings (closed with Esc; a graphics preset chosen and reset) and plays
 	# the level; there the player walks with W, runs, walks with the left stick, aims at the ground and a wall (no prompt),
 	# looks with the right stick and then picks up and drops a crate with the gamepad's X (the prompts name the pad's

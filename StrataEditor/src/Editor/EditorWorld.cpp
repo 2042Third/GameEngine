@@ -627,6 +627,7 @@ namespace Strata
 					return fail(fmt::format("The new cell {} cannot be saved: {}", DescribeKey(key), error));
 				}
 				reserved.push_back(cell);
+				document.Path = assets.GetReservedPath(cell);
 				document.New = true;
 				item.NewPath = document.Path;
 				item.Write.Name = fmt::format("{}_{}", key.X, key.Z);

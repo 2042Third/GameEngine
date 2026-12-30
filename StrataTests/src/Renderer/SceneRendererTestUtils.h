@@ -558,8 +558,9 @@ namespace Strata::Tests
 
 	inline glm::vec4 ReadHalfTexel(const ReadbackImage& image, uint32_t x, uint32_t y)
 	{
-		REQUIRE(x < image.Width);
-		REQUIRE(y < image.Height);
+		// One comparison, not two assertions: cases read millions of texels, and in Debug doctest took most of that time.
+		if (x >= image.Width || y >= image.Height)
+			FAIL("texel (" << x << ", " << y << ") is outside the picture of " << image.Width << " x " << image.Height);
 		uint16_t texel[4];
 		std::memcpy(texel, image.Pixels.data() + (static_cast<size_t>(y) * image.Width + x) * image.BytesPerPixel, sizeof(texel));
 		return glm::vec4(glm::unpackHalf1x16(texel[0]), glm::unpackHalf1x16(texel[1]), glm::unpackHalf1x16(texel[2]), glm::unpackHalf1x16(texel[3]));

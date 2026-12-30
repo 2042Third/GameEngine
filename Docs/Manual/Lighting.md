@@ -599,6 +599,8 @@ averaged again from there; a sun that keeps moving trails a little behind.
 - **Global Illumination Intensity** (1): how much of the traced light shades surfaces; 1 as traced.
 - It runs at the **Graphics Quality**'s Global illumination level: High at High and Ultra, none at Low and Medium (see
   Graphics). Without it, the image is exactly what it was before.
+- **The first time you switch it on**, or choose another level, its shaders are made ready beside your work: the view goes on
+  as it was, says "Global illumination is getting ready", and the light shows a few seconds later. Later starts have them.
 - **Most players of an exported game start without it**: while the project's preset is High, the default, only graphics cards
   with 15 GiB or more get it ([What a player starts with](Graphics.md#what-a-player-starts-with)). Give every closed room a
   baked Room Probe as well, and look at your scene without it before you give the game away.

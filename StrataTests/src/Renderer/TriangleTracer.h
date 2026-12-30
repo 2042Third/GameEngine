@@ -1,7 +1,5 @@
 #pragma once
 
-#include "Strata/Scene/Scene.h"
-
 #include <glm/glm.hpp>
 
 #include <cstddef>
@@ -13,6 +11,11 @@
 
 // The reference global illumination's measures are judged against (Docs/DeveloperGuide.md, "Global illumination": Measures and
 // references): a CPU path tracer over a scene's own triangles, independent of the renderer's voxels, probes and shaders.
+namespace Strata
+{
+	class Scene;
+}
+
 namespace Strata::Tests
 {
 

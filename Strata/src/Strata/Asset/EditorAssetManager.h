@@ -400,7 +400,8 @@ namespace Strata
 		bool CancelExternalImport(ExternalImport& import);
 		// Imports of external files that have not finished (ImportExternal).
 		uint32_t GetExternalImportCount() const { return static_cast<uint32_t>(m_ExternalImports.size()); }
-		// Writes a new engine-native asset (".stmat", ".stprefab", ".stscene") at a relative path that must not exist.
+		// Writes a new engine-native asset (".stmat", ".stprefab", ".stscene") at a relative path that must not exist (the folders
+		// that do keep their spelling: FindFolderSpelling).
 		// `references`: what the document references, when the caller has it (AssetDependencies::ScanDocument of the JSON it
 		// serialized), so that saving a large document does not parse it once more; null: the data is scanned.
 		AssetHandle CreateNativeAsset(const std::string& relativePath, std::span<const uint8_t> data, std::string* outError = nullptr,
@@ -418,10 +419,16 @@ namespace Strata
 		// leaves its path alone, so a save never triggers its own reference search or reload; it keeps what background jobs
 		// share with the manager alive, so a write never depends on the manager (which may close meanwhile).
 		class DocumentWriteClaim;
+		// A folder's path (relative to the asset directory) with the folders that exist spelled as they are on the disk: where the file
+		// system takes "levels" for "Levels", both are one folder, and an asset known by the other spelling would be registered a
+		// second time once the folder is read again. Folders that do not exist keep the spelling given. Reads the disk: for a save or
+		// an answer to what a person typed, never per frame.
+		std::string FindFolderSpelling(std::string_view relativePath) const;
 		// Reserves a path (relative to the asset directory) for a new engine-native asset (".stscene", ".stprefab", ".stmat")
 		// that a background save writes, with `handle` (e.g. a world cell's derived handle) or, for the null handle, a new
 		// one, which it returns. Until the save publishes the asset (PublishWrittenDocument) or the reservation is released,
-		// nothing else may take the path or the handle. Null, with the reason, for a path outside the asset directory or in a
+		// nothing else may take the path or the handle. Folders that exist keep their spelling (FindFolderSpelling): GetReservedPath says
+		// the path that was reserved. Null, with the reason, for a path outside the asset directory or in a
 		// hidden folder, of another type, where a file or an asset is or that is reserved already, and for a handle that is
 		// built in, taken or reserved.
 		AssetHandle ReserveNativeAsset(const std::string& relativePath, AssetHandle handle = UUID::Null(), std::string* outError = nullptr);
@@ -673,6 +680,7 @@ namespace Strata
 
 		std::filesystem::path ToAbsolute(std::string_view relativePath) const;
 		std::string ToRelative(const std::filesystem::path& absolutePath) const; // Empty when outside
+		std::string SpellFoldersOf(const std::string& relativeFile) const;        // A file's path, its folders as FindFolderSpelling says
 		std::filesystem::path GetCachePath(AssetHandle handle) const;
 
 		// Reads or creates the .meta sidecar and registers the file. Returns null if the file has no importer, lies in a

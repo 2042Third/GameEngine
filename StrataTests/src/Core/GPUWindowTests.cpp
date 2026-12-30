@@ -134,7 +134,8 @@ TEST_SUITE("GPU.Window")
 		// Nothing changes until the requests apply.
 		CHECK(window->IsVSync());
 		CHECK(window->GetFramebufferSize() != glm::uvec2(400, 300));
-		service.ApplyRequests();
+		CHECK(service.ApplyRequests());
+		CHECK(service.GetChangeCount() == 1);
 		CHECK_FALSE(service.HasPendingRequests());
 		CHECK(window->GetFramebufferSize() == glm::uvec2(400, 300)); // Pixels, whatever the display's scale
 		CHECK_FALSE(window->IsVSync());
@@ -143,6 +144,11 @@ TEST_SUITE("GPU.Window")
 		CHECK(state.Height == 300);
 		CHECK_FALSE(state.VSync);
 		CHECK(state.Mode == GameWindowMode::Windowed);
+
+		// The same again changes nothing.
+		CHECK(service.SetVSync(false));
+		CHECK_FALSE(service.ApplyRequests());
+		CHECK(service.GetChangeCount() == 1);
 
 		// Zero sizes leave the window as it is.
 		window->SetResolution(0, 100);
@@ -204,6 +210,31 @@ TEST_SUITE("GPU.Window")
 		CHECK(log.find("Swapchain: ") != std::string::npos);
 		CHECK(log.find("images, vsync (FIFO; the surface offers ") != std::string::npos);
 		CHECK(log.find("[error]") == std::string::npos);
+	}
+
+	TEST_CASE("The frame that changes the window draws into a swapchain of the new size and pacing, once")
+	{
+		// What a game's scripts ask for as their scene starts (a saved resolution, vsync) is in the scene's first picture: the
+		// frame after it used to stall for the new swapchain.
+		ProcessSpecification specification;
+		specification.Executable = Tests::GetTestExecutablePath();
+		specification.Arguments = { "--strata-test-helper=window-graphics", "--window-requests" };
+		specification.Output = ProcessOutputMode::CaptureSeparate;
+		const Process::RunResult result = Process::Run(specification, std::chrono::seconds(120));
+		REQUIRE_MESSAGE(result.Started, result.Error);
+		REQUIRE_FALSE(result.TimedOut);
+		INFO(result.Output);
+		INFO(result.ErrorOutput);
+		CHECK(result.ExitCode == 0);
+		CHECK(result.Output.find("Frames: 10, can present: yes, errors: 0") != std::string::npos);
+		const auto says = [&result](const char* line) { return result.Output.find(line) != std::string::npos; };
+		CHECK(says("Frame 3: changed, drew 400 x 300, vsync off, swapchains 2"));
+		CHECK(says("Frame 4: same, drew 400 x 300, vsync off, swapchains 2"));
+		CHECK(says("Frame 5: same, drew 400 x 300, vsync off, swapchains 2"));
+		// Not into an image something was drawn into: that frame is shown as it is.
+		CHECK(says("Frame 7: changed, drew 400 x 300, vsync off, swapchains 2"));
+		CHECK(says("Frame 8: same, drew 360 x 240, vsync off, swapchains 3"));
+		CHECK((result.Output + result.ErrorOutput).find("[error]") == std::string::npos);
 	}
 
 	TEST_CASE("A program's next start has what the graphics driver compiled, unless another driver did")

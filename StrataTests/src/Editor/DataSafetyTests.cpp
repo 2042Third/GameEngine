@@ -332,7 +332,7 @@ TEST_SUITE("Editor.DataSafety")
 		REQUIRE(editor.ReplaceText("SaveScene.Name", "My/Level"));
 		editor.Frames(2);
 		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Save")->Enabled);
-		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Text.find("A name cannot hold") == 0);
+		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Text.find("The scene's name cannot hold") == 0);
 		REQUIRE(editor.ReplaceText("SaveScene.Name", "My Level"));
 		editor.Frames(2);
 		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Text == "Saves the scene as Assets/Scenes/My Level.stscene.");
@@ -489,7 +489,7 @@ TEST_SUITE("Editor.DataSafety")
 		AskForName(editor);
 		editor.Frames(3);
 		for (const auto& [name, reason] : { std::pair("Taken", "There is a 'Taken' in Assets/Scenes already"), std::pair("nul", "Windows keeps the name 'nul' for a device"),
-			std::pair("COM1.old", "Windows keeps the name 'COM1.old' for a device"), std::pair("a:b", "A name cannot hold") })
+			std::pair("COM1.old", "Windows keeps the name 'COM1.old' for a device"), std::pair("a:b", "The scene's name cannot hold") })
 		{
 			CAPTURE(std::string(name));
 			editor.Harness.TypeText(name);
@@ -510,6 +510,128 @@ TEST_SUITE("Editor.DataSafety")
 		const EditorCommandResult device = Tests::CompleteCommand(editor.Context(), editor.Layer->GetCommands().Execute(editor.Context(), "scene.saveAs", { { "path", "Scenes/aux.stscene" } }));
 		CHECK_FALSE(device.Success);
 		CHECK_MESSAGE(device.Error.find("keeps the name 'aux.stscene' for a device") != std::string::npos, device.Error);
+	}
+
+	TEST_CASE("Save Scene As saves into a new folder of the chosen one, made only by the save")
+	{
+		Tests::HarnessEditor editor({}, Tests::WithFeatureProject("DataSafetySaveNewFolder"));
+		editor.Frames(2);
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		const std::filesystem::path assets = editor.Context().GetProject()->GetAssetDirectory();
+		const auto captionOf = []()
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find("SaveScene.Caption");
+			return item ? item->Text : std::string("<not drawn>");
+		};
+		const auto press = [&editor](ImGuiKey key)
+		{
+			editor.Harness.SetKey(key, true);
+			editor.Frames(1);
+			editor.Harness.SetKey(key, false);
+			editor.Frames(3);
+		};
+		const auto openWithNewFolder = [&editor]()
+		{
+			AskForName(editor);
+			editor.Frames(3);
+			editor.Harness.TypeText("Cave");
+			editor.Frames(1);
+			CHECK_FALSE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+			REQUIRE(editor.Click("SaveScene.NewFolder"));
+			editor.Frames(3);
+			REQUIRE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+		};
+		// The field has the keyboard at once; without a name, or with one that cannot be, Enter gives it back.
+		openWithNewFolder();
+		CHECK(captionOf() == "Type a name for the folder.");
+		CHECK(UI::ItemProbe::Find("SaveScene.Caption")->Enabled); // What to do, no mistake yet
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Save")->Enabled);
+		press(ImGuiKey_Enter);
+		CHECK(captionOf() == "Type a name for the folder.");
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Caption")->Enabled);
+		for (const auto& [name, reason] : { std::pair("a:b", "The folder's name cannot hold"), std::pair("nul", "Windows keeps the name 'nul' for a device: type another name for the folder.") })
+		{
+			CAPTURE(std::string(name));
+			editor.Harness.TypeText(name);
+			editor.Frames(1);
+			press(ImGuiKey_Enter);
+			CHECK_MESSAGE(captionOf().find(reason) == 0, captionOf());
+			REQUIRE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+		}
+		editor.Harness.TypeText("Levels");
+		editor.Frames(2);
+		CHECK(captionOf() == "Saves the scene as Assets/Scenes/Levels/Cave.stscene.");
+		// Cancel makes nothing, and the next time asks for no folder.
+		REQUIRE(editor.Click("SaveScene.Cancel"));
+		editor.Frames(2);
+		CHECK_FALSE(FileSystem::Exists(assets / "Scenes" / "Levels"));
+
+		openWithNewFolder();
+		// The button again takes the folder back.
+		REQUIRE(editor.Click("SaveScene.NewFolder"));
+		editor.Frames(2);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.NewFolderName"));
+		CHECK(captionOf() == "Saves the scene as Assets/Scenes/Cave.stscene.");
+		REQUIRE(editor.Click("SaveScene.NewFolder"));
+		editor.Frames(3);
+		editor.Harness.TypeText("Levels");
+		editor.Frames(1);
+		press(ImGuiKey_Enter);
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Name"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && editor.Context().GetEditScene()->GetName() == "Cave"; }));
+		CHECK(FileSystem::IsRegularFile(assets / "Scenes" / "Levels" / "Cave.stscene"));
+
+		// A folder that is there already: its scenes' names are taken, others are saved beside them.
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		openWithNewFolder();
+		editor.Harness.TypeText("Levels");
+		editor.Frames(2);
+		CHECK(captionOf() == "There is a 'Cave' in Assets/Scenes/Levels already: type another name.");
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Save")->Enabled);
+		REQUIRE(editor.ReplaceText("SaveScene.Name", "Cellar"));
+		editor.Frames(2);
+		CHECK(captionOf() == "Saves the scene as Assets/Scenes/Levels/Cellar.stscene, in the folder that is there already.");
+		// Spelled otherwise it is the same folder where the file system says so: one asset, known by the folder's name.
+		REQUIRE(editor.ReplaceText("SaveScene.NewFolderName", "levels"));
+		editor.Frames(2);
+		const bool sameFolder = FileSystem::IsDirectory(assets / "Scenes" / "levels");
+		CHECK(captionOf() == (sameFolder ? "Saves the scene as Assets/Scenes/Levels/Cellar.stscene, in the folder that is there already." : "Saves the scene as Assets/Scenes/levels/Cellar.stscene."));
+		REQUIRE(editor.Click("SaveScene.Save"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && editor.Context().GetEditScene()->GetName() == "Cellar"; }));
+		const AssetHandle cellar = editor.Context().GetSceneHandle();
+		// Opened again, the project's folders are read from the disk.
+		const std::string projectFile = FileSystem::ToUTF8(editor.Context().GetProject()->GetProjectFile());
+		editor.RunToCompletion("project.close", { { "force", true } });
+		editor.RunToCompletion("project.open", { { "path", projectFile } });
+		size_t cellars = 0;
+		for (const AssetMetadata& asset : editor.Context().GetAssetManager()->GetAllMetadata(AssetType::Scene))
+			cellars += asset.Path.find("Cellar") != std::string::npos ? 1 : 0;
+		CHECK(cellars == 1);
+		REQUIRE(editor.Context().GetAssetManager()->GetMetadata(cellar));
+		CHECK(editor.Context().GetAssetManager()->GetMetadata(cellar)->Path == (sameFolder ? "Scenes/Levels/Cellar.stscene" : "Scenes/levels/Cellar.stscene"));
+
+		// A file has the name.
+		REQUIRE(FileSystem::WriteText(assets / "Scenes" / "Notes", "A file\n"));
+		editor.RunToCompletion("scene.new", { { "force", true } });
+		openWithNewFolder();
+		editor.Harness.TypeText("Notes");
+		editor.Frames(1);
+		press(ImGuiKey_Enter);
+		CHECK(captionOf() == "There is a file 'Notes' in Assets/Scenes: type another name for the folder.");
+		CHECK_FALSE(UI::ItemProbe::Find("SaveScene.Save")->Enabled);
+		CHECK_FALSE(editor.Context().GetSceneHandle().IsValid());
+
+		// A new folder directly in Assets.
+		REQUIRE(editor.Click("SaveScene.Folder"));
+		editor.Frames(2);
+		REQUIRE(editor.Click("SaveScene.Folder."));
+		editor.Frames(2);
+		REQUIRE(editor.ReplaceText("SaveScene.NewFolderName", "Caves"));
+		editor.Frames(2);
+		CHECK(captionOf() == "Saves the scene as Assets/Caves/Cave.stscene.");
+		REQUIRE(editor.Click("SaveScene.Save"));
+		REQUIRE(editor.FramesUntil([&editor]() { return !editor.Context().HasSavesInFlight() && editor.Context().GetSceneHandle().IsValid(); }));
+		CHECK(FileSystem::IsRegularFile(assets / "Caves" / "Cave.stscene"));
 	}
 
 	TEST_CASE("Closing the project after a failed project file write asks about it, and Retry writes it first")

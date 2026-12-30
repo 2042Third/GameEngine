@@ -4,6 +4,7 @@
 #include "Renderer/PlanarReflectionTestUtils.h"
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/packing.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <string>
@@ -256,6 +258,112 @@ TEST_SUITE("GPU.SceneRenderer.PlanarReflections.Surfaces")
 		}
 		for (const RendererQualityPreset preset : { RendererQualityPreset::Low, RendererQualityPreset::High, RendererQualityPreset::Ultra })
 			check(glm::vec3(0.0f), rotations[0], GPUDrivenMode::Auto, preset, preset != RendererQualityPreset::Low);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("A flat mirror shows its picture's texels bit for bit, and what stands still in it does not move at all")
+	{
+		// Its rays end on the texels but for a millionth of one. Neighbors mixed in by that much made the last bits of the same frame
+		// differ from one moment to the next on an RTX 5090, with the same bits in everything the pass read, and temporal
+		// anti-aliasing, which looked its history up beside the texels too, made up to 9 codes of them.
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (SkipWithoutClipDistances(gpu))
+			return;
+		SceneTestAssets assets;
+		Scene scene;
+		PostProcessComponent& postProcess = AddNeutralPostProcess(scene);
+		postProcess.AntiAliasingMethod = AntiAliasingMode::TAA;
+		scene.CreateEntity("Sky").AddComponent<SkyLightComponent>().AmbientColor = glm::vec3(0.2f);
+		for (int index = 0; index < 8; index++)
+		{
+			const glm::vec3 color(0.2f + 0.1f * static_cast<float>(index), 0.9f - 0.1f * static_cast<float>(index), 0.3f);
+			Entity box = AddMesh(scene, BuiltinAssets::CubeMesh, assets.AddMaterial(UnlitColor(glm::vec4(color, 1.0f))),
+				glm::vec3(-2.1f + 0.6f * static_cast<float>(index), 0.7f + 0.4f * static_cast<float>(index % 3), 0.2f + 0.6f * static_cast<float>(index % 2)), "Box");
+			box.GetComponent<TransformComponent>().Scale = glm::vec3(0.35f, 0.5f, 0.35f);
+			box.GetComponent<TransformComponent>().Rotation = glm::angleAxis(0.5f * static_cast<float>(index), glm::normalize(glm::vec3(0.2f, 1.0f, 0.3f)));
+		}
+		Entity mirror = AddMirror(scene, glm::vec3(0.0f, 0.0f, 0.5f), c_Flat, glm::vec2(8.0f, 6.0f));
+		mirror.GetComponent<PlanarReflectionComponent>().BlendDistance = 0.0f;
+		Entity surface = AddMirrorSurface(assets, scene, glm::vec3(0.0f, 0.0f, 0.5f), c_Flat, glm::vec2(6.0f, 4.0f));
+		SceneRenderOptions options;
+		options.PreExposure = 1.0f;
+		for (const bool temporal : { false, true })
+		{
+			CAPTURE(temporal);
+			postProcess.AntiAliasing = temporal;
+			SceneRendererSpecification specification = MirrorSpecification();
+			specification.TemporalAntiAliasing = temporal;
+			SceneRenderer renderer(specification);
+			renderer.SetViewportSize(c_Size, c_Size);
+			// Other views and, with anti-aliasing, other parts of a pixel: each rounds elsewhere.
+			for (uint32_t frame = 0; frame < 8; frame++)
+			{
+				CAPTURE(frame);
+				const SceneCamera camera = LookAt(glm::vec3(0.1f * static_cast<float>(frame), 2.0f, 5.0f), glm::vec3(0.0f, 0.0f, 0.5f));
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				const PlanarReflection reflection = FindReflection(renderer, mirror);
+				REQUIRE(reflection.State == PlanarState::Drawn);
+				// Inside the surface alone: beside its edge the picture shows, under it, what no flat mirror would (IsPictureSeen).
+				std::vector<glm::uvec2> pixels = FindPixels(renderer, surface);
+				std::vector<uint8_t> covered(static_cast<size_t>(c_Size) * c_Size, 0);
+				for (const glm::uvec2& pixel : pixels)
+					covered[static_cast<size_t>(pixel.y) * c_Size + pixel.x] = 1;
+				std::erase_if(pixels, [&](const glm::uvec2& pixel)
+				{
+					if (pixel.x == 0 || pixel.y == 0 || pixel.x + 1 >= c_Size || pixel.y + 1 >= c_Size)
+						return true;
+					size_t around = 0;
+					for (uint32_t y = pixel.y - 1; y <= pixel.y + 1; y++)
+					{
+						for (uint32_t x = pixel.x - 1; x <= pixel.x + 1; x++)
+							around += covered[static_cast<size_t>(y) * c_Size + x];
+					}
+					return around < 9;
+				});
+				CHECK(pixels.size() > 4000);
+				const ReadbackImage shown = ReadColor(renderer.GetPlanarSurfaceTexture());
+				const ReadbackImage picture = ReadColor(reflection.Color);
+				REQUIRE(glm::uvec2(picture.Width, picture.Height) == glm::uvec2(c_Size));
+				size_t others = 0;
+				size_t bright = 0;
+				glm::uvec2 worst(0);
+				for (const glm::uvec2& pixel : pixels)
+				{
+					const glm::vec4 expected(glm::vec3(ReadHalfTexel(picture, c_Size - 1 - pixel.x, pixel.y)), 1.0f);
+					bright += expected.y > 0.1f ? 1u : 0u;
+					if (ReadHalfTexel(shown, pixel.x, pixel.y) != expected)
+					{
+						others++;
+						worst = pixel;
+					}
+				}
+				CAPTURE(worst.x);
+				CAPTURE(worst.y);
+				CAPTURE(ReadHalfTexel(shown, worst.x, worst.y).x);
+				CAPTURE(ReadHalfTexel(shown, worst.x, worst.y).y);
+				CAPTURE(ReadHalfTexel(shown, worst.x, worst.y).w);
+				CAPTURE(ReadHalfTexel(picture, c_Size - 1 - worst.x, worst.y).x);
+				CAPTURE(ReadHalfTexel(picture, c_Size - 1 - worst.x, worst.y).y);
+				CHECK(bright > 500);
+				CHECK(others == 0);
+				if (!temporal)
+					continue;
+				// The same view again: the motion of the reflected image (two half floats) is none, not nearly none.
+				REQUIRE(renderer.Render(scene, camera, nullptr, options));
+				ReadbackImage motion;
+				REQUIRE(Renderer::ReadTexture(renderer.GetPlanarMotionTexture(), motion));
+				REQUIRE(motion.BytesPerPixel == sizeof(uint32_t));
+				size_t moving = 0;
+				for (const glm::uvec2& pixel : pixels)
+				{
+					uint32_t packed = 0;
+					std::memcpy(&packed, motion.Pixels.data() + (static_cast<size_t>(pixel.y) * c_Size + pixel.x) * sizeof(packed), sizeof(packed));
+					moving += glm::unpackHalf2x16(packed) != glm::vec2(0.0f) ? 1u : 0u;
+				}
+				CHECK(moving == 0);
+			}
+		}
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 

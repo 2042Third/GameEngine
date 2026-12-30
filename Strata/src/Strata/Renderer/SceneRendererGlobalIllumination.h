@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <vector>
 
@@ -18,6 +19,8 @@
 // frame that wants it and released whole by the first that does not.
 namespace Strata
 {
+
+	class PipelineRequests;
 
 	struct SceneRenderer::GlobalIlluminationResources
 	{
@@ -136,7 +139,7 @@ namespace Strata
 		std::vector<RenderData::VoxelMoverBrick> ComposedBricks;
 		std::optional<std::chrono::steady_clock::time_point> LastMoverTime; // The movers' clock (StepSeconds)
 		// The light: per cascade its probes' validity, weights (but the top) and rays; the field; the passes' pipelines (their
-		// layouts follow their binding sets) and binding sets, made again when a level's or cascade's texture, the environment
+		// layouts follow their binding sets: SceneRendererGlobalIlluminationPasses.cpp) and binding sets, made again when a level's or cascade's texture, the environment
 		// cube or the counters change (Bound*).
 		struct Cascade
 		{
@@ -252,6 +255,17 @@ namespace Strata
 		Pass TracedWeights;
 		Pass NearTracedWeights;
 		Pass NearTracedReduce;
+		// The passes' binding sets in the order of their Sets, made of the textures and buffers there are (null ones where the resources
+		// only describe a layout: DescribeOnly). `traces` as Pass::Traces.
+		using SetVisitor = std::function<void(Pass GlobalIlluminationResources::* pass, const nvrhi::BindingSetDesc& set, const char* shader, bool traces)>;
+		void VisitLightSets(nvrhi::IBuffer* frameConstants, nvrhi::ISampler* linearClamp, nvrhi::ITexture* environment, const SetVisitor& visit) const;
+		void VisitRaySets(const SetVisitor& visit) const;
+		// The voxelizer's and the light's binding layouts, made here, and their pipelines, asked for; false when a layout could not be
+		// made. The rays' own: `sceneLayouts` are the scene's, the bindless textures' and the ray tracing scene's.
+		bool AddPipelines(PipelineRequests& pipelines, nvrhi::IBuffer* frameConstants, nvrhi::ISampler* linearClamp);
+		bool AddRayPipelines(PipelineRequests& pipelines, const nvrhi::BindingLayoutVector& sceneLayouts);
+		// What the two need to know of a layout, without making a texture: for pipelines that are only prepared.
+		void DescribeOnly(const GlobalIlluminationLayout& layout);
 		std::array<Pass*, 10> GetLightPasses()
 		{
 			return { &Inject, &Downsample, &Validity, &Weights, &March, &Reduce, &NearValidity, &NearWeights, &NearMarch, &NearReduce };

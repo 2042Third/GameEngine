@@ -29,9 +29,18 @@ namespace Strata
 		// Where a scene without a file goes unless the person says otherwise.
 		static constexpr const char* c_DefaultFolder = "Scenes";
 	private:
-		// The path the fields say, relative to the asset directory; the reason they say none in `problem`.
-		std::string GetPath(const EditorContext& context, std::string& problem);
-		void DrawFolder(float width);
+		// The folder the fields say: the chosen one, or the new one in it.
+		std::string GetFolder() const;
+		struct Problem
+		{
+			std::string Text; // Why the fields say no path, or empty
+			bool Folder = false; // The new folder's name is what is wrong, else the scene's
+		};
+		// The path the fields say, relative to the asset directory, or empty.
+		std::string GetPath(const EditorContext& context, Problem& problem);
+		// Whether Enter confirmed the new folder's name.
+		bool DrawFolder(float width);
+		void DrawFolderList();
 		void Close();
 	private:
 		bool m_Open = false;
@@ -40,13 +49,22 @@ namespace Strata
 		std::string m_Name;
 		std::string m_Folder;   // Relative, empty for the asset directory itself
 		std::vector<std::string> m_Folders;
+		// A folder to make in m_Folder, named here while the field shows. The save makes it: Cancel leaves nothing behind.
+		bool m_HasNewFolder = false;
+		std::string m_NewFolder;
+		bool m_NewFolderAsked = false;  // Something was typed or confirmed: only then is a missing name a mistake
+		bool m_FocusNewFolder = false;  // As m_FocusName and m_SelectName, for its field
+		bool m_SelectNewFolder = false;
 		bool m_FocusName = false;  // The name takes the keyboard in the next frame
 		bool m_SelectName = false; // Its text is selected once it has it
 		bool m_ListOpen = false;   // The folders' list was open in the last frame
-		// Whether m_CheckedPath had a file when the assets were at m_CheckedVersion (EditorAssetManager::GetChangeVersion).
+		// What the disk said of m_CheckedPath when the assets were at m_CheckedVersion (EditorAssetManager::GetChangeVersion).
 		std::string m_CheckedPath;
 		uint64_t m_CheckedVersion = 0;
-		bool m_Taken = false;
+		std::string m_CheckedFolder; // Its folder as it is spelled there (EditorAssetManager::FindFolderSpelling)
+		bool m_FolderExists = false;
+		bool m_FolderIsFile = false; // A file has the folder's name
+		bool m_Taken = false;        // The folder has a scene of that name
 		std::function<void(bool saved)> m_Then;
 	};
 

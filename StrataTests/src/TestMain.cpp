@@ -36,7 +36,9 @@
 #include "Strata/Project/GameManifest.h"
 #include "Strata/Renderer/GraphicsDevice.h"
 #include "Strata/Renderer/GraphicsModule.h"
+#include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/SceneRenderer.h"
+#include "Strata/Runtime/GameWindowService.h"
 #include "Strata/Scene/Components.h"
 #include "Strata/Scene/Entity.h"
 #include "Strata/Scene/Scene.h"
@@ -271,6 +273,43 @@ static std::string CheckOwnModuleCopy(const Strata::ScriptEngine& engine, const 
 	return {};
 }
 
+// Changes its window as StrataRuntime does what a game's scripts ask for, and prints what each frame drew into
+// (--strata-test-helper=window-graphics --window-requests).
+class WindowRequestLayer final : public Strata::Layer
+{
+public:
+	void OnAttach() override { m_Service = Strata::CreateScope<Strata::GameWindowService>(Strata::Application::Get().GetWindow()); }
+
+	void OnUpdate(Strata::Timestep) override
+	{
+		Strata::GraphicsModule* graphics = Strata::Application::Get().GetModules().Find<Strata::GraphicsModule>();
+		if (!graphics)
+			return;
+		const uint64_t frame = Strata::Application::Get().GetFrameCount();
+		if (frame == 3 || frame == 5) // The second time the window is so already
+		{
+			m_Service->SetResolution(400, 300);
+			m_Service->SetVSync(false);
+		}
+		if (frame == 7)
+		{
+			// Something drew into the back buffer already: the frame keeps it, and the next one follows the window.
+			Strata::Renderer::PrepareBackBuffer();
+			m_Service->SetResolution(360, 240);
+		}
+		const bool changed = m_Service->ApplyRequests();
+		if (changed)
+			graphics->FollowWindow();
+		Strata::Renderer::PrepareBackBuffer();
+		const Strata::GraphicsDevice& device = *graphics->GetDevice();
+		const glm::uvec2 size = device.GetBackBuffer() ? device.GetBackBufferSize() : glm::uvec2(0);
+		std::printf("Frame %llu: %s, drew %u x %u, vsync %s, swapchains %llu\n", static_cast<unsigned long long>(frame), changed ? "changed" : "same", size.x, size.y,
+			device.IsVSync() ? "on" : "off", static_cast<unsigned long long>(device.GetCounters().SwapchainCreations));
+	}
+private:
+	Strata::Scope<Strata::GameWindowService> m_Service;
+};
+
 static bool HasArgument(int argc, char** argv, std::string_view argument)
 {
 	return std::any_of(argv + 1, argv + argc, [argument](const char* value) { return argument == value; });
@@ -403,11 +442,12 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "stub-window-graphics" || mode == "window-graphics")
 	{
-		// [--imgui] [--pipeline-cache <file>]: an application with the Graphics module (and ImGui's after it) on a stand-in window, which cannot present,
+		// [--imgui] [--window-requests] [--pipeline-cache <file>]: an application with the Graphics module (and ImGui's after it) on a stand-in window, which cannot present,
 		// or (window-graphics) on a hidden window of the platform's backend, which presents: says how many of its 10 frames
 		// ran, whether its device can present and the device's errors, and ends with the application's exit code. Its own
 		// process: an application's Graphics module initializes the process-wide renderer. With a file for the compiled pipelines it
-		// says how large the device's data of them is at the start and once a renderer compiled its own.
+		// says how large the device's data of them is at the start and once a renderer compiled its own. --window-requests changes the
+		// window as a game's scripts do, in frames of their own (WindowRequestLayer).
 		Strata::Log::SetLevel(Strata::LogLevel::Info); // The device logs at info level how it presents
 		Strata::ApplicationSpecification specification;
 		specification.Name = "StubWindowGraphics";
@@ -418,12 +458,15 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		specification.Window.Height = 200;
 		specification.Window.Visible = false;
 		bool imgui = false;
+		bool windowRequests = false;
 		std::filesystem::path pipelineCache;
 		for (int index = 2; index < argc; index++)
 		{
 			const std::string_view argument = argv[index];
 			if (argument == "--imgui")
 				imgui = true;
+			else if (argument == "--window-requests")
+				windowRequests = true;
 			else if (argument == "--pipeline-cache" && index + 1 < argc)
 				pipelineCache = Strata::FileSystem::FromUTF8(argv[++index]);
 		}
@@ -442,6 +485,8 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 			}
 			std::printf("Compiled pipelines: %zu bytes, then %zu\n", start, module->GetDevice()->GetPipelineCacheSize());
 		}
+		if (windowRequests && application.IsRunning())
+			application.PushLayer(new WindowRequestLayer());
 		application.Run();
 		const Strata::GraphicsModule* graphics = application.GetModules().Find<Strata::GraphicsModule>();
 		const Strata::GraphicsDevice* device = graphics ? graphics->GetDevice() : nullptr;
@@ -1137,12 +1182,15 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 	}
 	if (mode == "check-perf-log")
 	{
-		// <csv> <rows> [--nonzero <column>... --column <column>... --max <column> <value>... --last-max <column> <value>...]:
+		// <csv> <rows> [--nonzero <column>... --column <column>... --max <column> <value>... --last-max <column> <value>...
+		// --together <column> <other>...]:
 		// succeeds if the file is a perf log of StrataRuntime --perf-log with exactly <rows> rows ("any": however many the game
 		// ran) of consecutive frames and every built-in stage among its columns (Runtime/PerfLogReader.h), each --nonzero
 		// column is above 0 in at least one row (e.g. a stage that must have run), each --column is there (a column group's),
 		// each --max column is at most its value in every row and each --last-max column at most its value in the last row
 		// (a count that may be above it while the game starts, e.g. bodies waiting for their mesh colliders, but not after).
+		// --together: two counts, of which <other> grows in every row in which <column> does, and <column> does so at least once
+		// (e.g. a swapchain made in the very frames that changed the window).
 		if (argc < 4)
 			return 2;
 		const std::string_view rowsText(argv[3]);
@@ -1163,10 +1211,41 @@ static int RunHelperMode(std::string_view mode, int argc, char** argv)
 		for (int index = 4; index < argc; index++)
 		{
 			const std::string_view option(argv[index]);
-			if ((option != "--nonzero" && option != "--column" && option != "--max" && option != "--last-max") || index + 1 >= argc)
+			if ((option != "--nonzero" && option != "--column" && option != "--max" && option != "--last-max" && option != "--together") || index + 1 >= argc)
 				return 2;
 			const char* columnName = argv[++index];
 			const std::optional<size_t> column = table->FindColumn(columnName);
+			if (option == "--together")
+			{
+				if (index + 1 >= argc)
+					return 2;
+				const char* otherName = argv[++index];
+				const std::optional<size_t> other = table->FindColumn(otherName);
+				if (!column || !other)
+				{
+					std::fprintf(stderr, "'%s': no column '%s'\n", argv[2], column ? otherName : columnName);
+					return 1;
+				}
+				const auto growsIn = [&](size_t row, size_t of) { return table->Rows[row][of] > (row > 0 ? table->Rows[row - 1][of] : 0.0); };
+				size_t grown = 0;
+				for (size_t row = 0; row < table->Rows.size(); row++)
+				{
+					if (!growsIn(row, *column))
+						continue;
+					grown++;
+					if (!growsIn(row, *other))
+					{
+						std::fprintf(stderr, "'%s': '%s' grew in row %zu and '%s' did not\n", argv[2], columnName, row, otherName);
+						return 1;
+					}
+				}
+				if (grown == 0)
+				{
+					std::fprintf(stderr, "'%s': '%s' never grew\n", argv[2], columnName);
+					return 1;
+				}
+				continue;
+			}
 			if (option == "--max" || option == "--last-max")
 			{
 				if (index + 1 >= argc)

@@ -35,6 +35,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -226,6 +227,43 @@ namespace
 		}
 	}
 
+#if ST_WITH_PHYSICS
+	// A frame of 100 pairs of legs 2 m apart, through FootIK on the ground made for them, which rises by `rise` along X.
+	void MeasureFootIK(const char* metric, uint32_t probes, const std::function<void(Scene& scene)>& addGround, float rise)
+	{
+		Perf::ScopedApplicationJobSystem jobs;
+		PerfAnimationAssets assets;
+		Scene scene("FootIK");
+		addGround(scene);
+		for (uint32_t index = 0; index < 100; index++)
+		{
+			Entity entity = scene.CreateEntity("Legs");
+			const float x = static_cast<float>(index % 10) * 2.0f;
+			entity.GetComponent<TransformComponent>().Translation = glm::vec3(x, x * rise, static_cast<float>(index / 10) * 2.0f);
+			AnimatorComponent& animator = entity.AddComponent<AnimatorComponent>();
+			animator.Skeleton = UUID(c_LegsHandle);
+			animator.Controller = UUID(c_FootIKHandle);
+		}
+		scene.OnRuntimeStart(SceneRuntimeMode::Play);
+		AnimationSystem* system = scene.GetSystem<AnimationSystem>();
+		REQUIRE(system);
+		for (int frame = 0; frame < 40; frame++)
+			scene.OnUpdateRuntime(1.0f / 60.0f);
+		Perf::CheckBudgetConfirmed(metric, [&]
+		{
+			const Perf::Measurement frame = Perf::Measure(metric, 10, 60, [&]
+			{
+				scene.OnUpdateRuntime(1.0f / 60.0f);
+			});
+			CHECK(system->GetStats().Graphs == 100);
+			CHECK(system->GetStats().Probes == probes);
+			CHECK(system->GetStats().PostPhysics == 100);
+			return frame.MedianMs;
+		});
+		scene.OnRuntimeStop();
+	}
+#endif
+
 	void MeasureGraphs(const char* metric, uint64_t graph)
 	{
 		Perf::ScopedApplicationJobSystem jobs;
@@ -295,45 +333,38 @@ TEST_SUITE("Perf.Animation")
 #if ST_WITH_PHYSICS
 	TEST_CASE("A frame of 100 animators standing their feet on box3d steps through FootIK")
 	{
-		Perf::ScopedApplicationJobSystem jobs;
-		PerfAnimationAssets assets;
-		Scene scene("FootIK");
 		// A floor, and a 0.1 m step under every left foot: the legs stand 2 m apart, in ten columns along Z, each column's left
 		// feet (0.1 m to +X) over a step from 0.02 m to +X of its legs.
-		Entity floor = scene.CreateEntity("Floor");
-		floor.GetComponent<TransformComponent>().Translation = glm::vec3(10.0f, -0.5f, 10.0f);
-		floor.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(12.0f, 0.5f, 12.0f);
-		for (uint32_t column = 0; column < 10; column++)
+		const auto addGround = [](Scene& scene)
 		{
-			Entity step = scene.CreateEntity("Step");
-			step.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(column) * 2.0f + 0.52f, 0.05f, 10.0f);
-			step.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.5f, 0.05f, 12.0f);
-		}
-		for (uint32_t index = 0; index < 100; index++)
-		{
-			Entity entity = scene.CreateEntity("Legs");
-			entity.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(index % 10) * 2.0f, 0.0f, static_cast<float>(index / 10) * 2.0f);
-			AnimatorComponent& animator = entity.AddComponent<AnimatorComponent>();
-			animator.Skeleton = UUID(c_LegsHandle);
-			animator.Controller = UUID(c_FootIKHandle);
-		}
-		scene.OnRuntimeStart(SceneRuntimeMode::Play);
-		AnimationSystem* system = scene.GetSystem<AnimationSystem>();
-		REQUIRE(system);
-		for (int frame = 0; frame < 40; frame++)
-			scene.OnUpdateRuntime(1.0f / 60.0f);
-		Perf::CheckBudgetConfirmed("Perf.Animation.FootIK100", [&]
-		{
-			const Perf::Measurement frame = Perf::Measure("Perf.Animation.FootIK100", 10, 60, [&]
+			Entity floor = scene.CreateEntity("Floor");
+			floor.GetComponent<TransformComponent>().Translation = glm::vec3(10.0f, -0.5f, 10.0f);
+			floor.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(12.0f, 0.5f, 12.0f);
+			for (uint32_t column = 0; column < 10; column++)
 			{
-				scene.OnUpdateRuntime(1.0f / 60.0f);
-			});
-			CHECK(system->GetStats().Graphs == 100);
-			CHECK(system->GetStats().Probes == 200);
-			CHECK(system->GetStats().PostPhysics == 100);
-			return frame.MedianMs;
-		});
-		scene.OnRuntimeStop();
+				Entity step = scene.CreateEntity("Step");
+				step.GetComponent<TransformComponent>().Translation = glm::vec3(static_cast<float>(column) * 2.0f + 0.52f, 0.05f, 10.0f);
+				step.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(0.5f, 0.05f, 12.0f);
+			}
+		};
+		// A ray a foot.
+		MeasureFootIK("Perf.Animation.FootIK100", 200, addGround, 0.0f);
+	}
+
+	TEST_CASE("The same across a slope, where the rays that look for a gap are cast around every lower foot")
+	{
+		// 20 degrees up along X: each right foot is lower than its legs, and two of the three lines around it meet the slope, so their
+		// other ends are cast too.
+		constexpr float c_Rise = 0.36397f;
+		const auto addGround = [](Scene& scene)
+		{
+			Entity slope = scene.CreateEntity("Slope");
+			const glm::quat rotation = glm::angleAxis(std::atan(c_Rise), glm::vec3(0.0f, 0.0f, 1.0f));
+			slope.GetComponent<TransformComponent>().Translation = glm::vec3(10.0f, 10.0f * c_Rise, 10.0f) - rotation * glm::vec3(0.0f, 0.5f, 0.0f);
+			slope.GetComponent<TransformComponent>().Rotation = rotation;
+			slope.AddComponent<BoxColliderComponent>().HalfExtents = glm::vec3(14.0f, 0.5f, 12.0f);
+		};
+		MeasureFootIK("Perf.Animation.FootIKSlope100", 700, addGround, c_Rise);
 	}
 #endif
 
