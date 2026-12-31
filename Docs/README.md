@@ -61,14 +61,16 @@ Guides for people making games in the editor. A build turns them into the pages 
 - [Manual/GameUI.md](Manual/GameUI.md): menus and HUDs: canvases, anchors and scale modes, the look of images, texts and
   widgets, buttons and sliders in scripts, keyboard and gamepad navigation, testing UI with commands.
 - [Manual/Lighting.md](Manual/Lighting.md): lights and their units (lux, candela, nits) with reference values, exposure,
-  the sky, height fog, shadows, reflection probes and screen-space reflections.
+  the sky, height fog, shadows, reflection probes and rooms, screen-space and planar reflections, water, global
+  illumination and the path-traced view.
 - [Manual/Camera.md](Manual/Camera.md): the camera's image on the Post Process component: exposure (metering,
   adaptation, the key), the tone curves, white balance and grading, bloom, the vignette and motion blur, what each costs,
   and recipes for a sunny day, an interior and a night.
 - [Manual/AntiAliasing.md](Manual/AntiAliasing.md): FXAA and TAA, which suits which look, the players' choice, how many
   frames TAA keeps and when it trails, the Sharp and Original presets and every tunable of Custom, and TAA's limits.
 - [Manual/Graphics.md](Manual/Graphics.md): graphics quality: the presets and what each costs, where quality is chosen
-  (the project, the Scene view, pictures, a run), players' options in a game's menu, and why there is no render scale.
+  (the project, the Scene view, pictures, a run), what a player starts with, ray tracing, players' options in a game's
+  menu, and why there is no render scale.
 - [Manual/Effects.md](Manual/Effects.md): fire, smoke, sparks and dust: placing presets with Shift+A, the Scene view's
   preview (Play All, the preview bar), editing an effect in the Asset tab, how particles look (Shape: Dot or Puff) and
   effects in scripts.
@@ -86,6 +88,11 @@ Guides for people making games in the editor. A build turns them into the pages 
 
 What each release of Strata delivers, for the people who download it, and what the archives hold:
 
+- [Releases/0.11.0.md](Releases/0.11.0.md): Strata 0.11.0 (wave 11: frames that cost much less while the camera
+  moves, no freeze at a game's first start and a preset recommended for the player's graphics card; mirrors, polished
+  floors and water; ray-traced reflections as a choice and the Path Traced view; rooms lit place by place, without
+  haze; animations made in the person's own Blender; doors for agents; the First Person Kit with saving, a HUD and
+  music; the Manual in the editor; global illumination still experimental and off).
 - [Releases/0.10.0.md](Releases/0.10.0.md): Strata 0.10.0 (wave 10: rooms lit by fitted Room Probes, soft lamp shadows;
   materials with separate maps and box projections, decals; particle effects with lit fire; physics joints; navigation
   meshes and agents; the First Person Kit; prefab edit mode; selecting, hiding and snapping as in Blender; seven new

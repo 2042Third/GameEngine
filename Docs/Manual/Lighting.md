@@ -329,7 +329,7 @@ with the sun, fog and lights of its time and only its own probes active, and swi
 script. Keep the old probes on for a second with the
 new ones' **Priority** raised: a probe whose picture is still being prepared is left out, and its box would show the sky
 meanwhile. A script that asks `Assets::GetLoadProgress` of every probe's **Capture** when the game starts keeps them
-loaded, so a switch never waits. The showcase sample (`Samples/Showcase`) works this way.
+loaded, so a switch never waits. The High Desert Outpost sample (`Samples/Showcase`) works this way.
 
 ## Interiors
 
@@ -379,8 +379,8 @@ section's **Bake Reflection Probes** bakes every probe until settled (`lighting.
     asks. Agents use `lighting.keepHazeOut`.
   - The probe's picture was taken with the haze in it, so bake the room again afterwards (**Bake**, also on the toast that
     follows Keep It Out).
-- **Bake rooms made before 0.11.0 again.** Until 0.11.0 every wall of a room took the light of its middle, so the wall
-  across from a window was up to three times too bright and the ceiling too dark. A bake now also works out how much light
+- **Bake rooms made before 0.11.0 again.** Until 0.11.0 every wall of a room took the light of its middle, so walls were
+  up to 4.6 times too bright and the ceiling too dark. A bake now also works out how much light
   each place of the room gets, and keeps it in the probe's **Room Light** (a small texture beside the picture, `<probe>
   light.hdr`). A room baked earlier looks as it did until then. Room Light needs **Room**, which rooms from 0.10.0 have
   off, and **Box Projection** on: **Fit to Room** turns both on and bakes. The Inspector section of such a room says
@@ -421,7 +421,7 @@ shows: a polished floor, a pond or a metal plate reflects the characters and thi
 reflections move with them. Each frame the renderer follows the reflected rays across the image and takes the color the
 previous frame showed where a ray meets a surface. How depends on the project's Graphics Quality (its **Reflections**
 row): at **High** and **Ultra** every pixel traces at full resolution and neighboring pixels share what they found, with or
-without TAA, so reflections are sharp and need no history; at **Medium** (Strata 0.6.0's) they trace at half resolution
+without TAA, so reflections are sharp and need no history; at **Medium** they trace at half resolution
 and need TAA to smooth them; at **Low** there are none. With **Traced**, on a graphics card with ray tracing, the rays go through
 the scene itself: see the end of this section.
 
@@ -439,9 +439,9 @@ the scene itself: see the end of this section.
 - **Reflections Intensity** (1): how much they replace the probes' and the sky's reflection.
 - Transparent surfaces do not get them.
 - At Medium they need TAA (Anti Aliasing Method TAA): with FXAA or without anti-aliasing they are not drawn. Cost there:
-  about half a millisecond of GPU time at 1920x1080 on an Apple M2 Max with every surface reflecting, and about 20 MB of
-  video memory per view. At High and Ultra they work with any anti-aliasing and take about 230 MB of video memory per
-  view at 3840x2160 (about 60 MB at 1920x1080).
+  0.2 to 0.5 ms of GPU time at 3840x2160 on a current high-end card, and 127 MiB of video memory per view (31 MiB at
+  1920x1080). At High and Ultra they work with any anti-aliasing and take 232 MiB of video memory per view at 3840x2160
+  (58 MiB at 1920x1080).
 - The first frame of a view has nothing to reflect from yet: reflections appear from the second frame on (captures wait
   for it).
 
