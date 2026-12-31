@@ -1083,15 +1083,14 @@ Open items and deferrals later waves own:
     offline conversion whatever compiled them (`c_KnownFailures` of `.github/scripts/convert_shaders_to_metal.sh`:
     "Runtime sized variables must be in device storage argument buffers"); the first `ctest -L gpu` through MoltenVK is
     the release's Mac gate.
-  - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules: CI's job "Second GPU driver"
-    ([The second GPU driver](DeveloperGuide.md#the-second-gpu-driver), wave 11) runs the GPU suites on it. Most of the 24
-    failures of wave 8's try were one bug of that driver, which the engine now goes around (a draw whose count the GPU
-    writes leaves its count to the draws after it); a second one lost surfaces to rays and ended the program (instances
-    without a structure among others, [Ray tracing](DeveloperGuide.md#ray-tracing), fixed in Mesa 26.3.2). What fails or
-    does not run there is in `StrataTests/SecondGPU.json`
-    with its reasons: 125 of the 910 cases do not run there (115 of them for global illumination, 7 for windows, two
-    long reflection strafes, a bake), four fail, and four follow the machine's speed. AMD's and Intel's drivers have not
-    run the engine. Open from it:
+  - Besides NVIDIA's driver only Mesa's lavapipe has run Slang's modules: CI's job "Second GPU driver" ([The second GPU
+    driver](DeveloperGuide.md#the-second-gpu-driver), wave 11) runs the GPU suites on it. Most of the 24 failures of
+    wave 8's try were one bug of that driver, which the engine now goes around (a draw whose count the GPU writes leaves
+    its count to the draws after it); a second one lost surfaces to rays and ended the program (instances without a
+    structure among others, [Ray tracing](DeveloperGuide.md#ray-tracing), fixed in Mesa 26.3.2). What fails or does not
+    run there is in `StrataTests/SecondGPU.json` with its reasons: most cases of global illumination, windows, and cases
+    of hundreds of frames or large path-traced pictures do not run there, a few fail by the driver's own filters and
+    rounding, and a few follow the machine's speed. AMD's and Intel's drivers have not run the engine. Open from it:
     - `viewport.capture` waits at most 8 frames for its exposure (`c_MaxCaptureExposureFrames`), which a slow device's
       readbacks outlast: it then says `incomplete`. A limit by the clock would hold everywhere.
     - "Sized highlights shimmer no more than points..." compares with a pumping of exactly 0 there and fails by 0.0003.
@@ -1292,29 +1291,34 @@ pages named):
   metric over its budget in all attempts of one run and far within it in the next is this: `ShadowRedraw4KHigh` misses
   its budget in it, the cubes' frames at 3840x2160 stay within theirs.
 
-**Wave 11 landed; release 0.11.0 holds it.** It began on 2026-12-22 on 809086a1 from the owner's requests
-of 2026-12-17: hardware ray tracing with a way without it everywhere, global illumination on rays, planar reflections,
-a frame rate the owner's games can live with, and animations made in Blender and edited in the project. Studies and a
-plan came first; the streams then ran in up to five build lanes and landed in trains, each after a whole Debug ctest
-and a green CI round (the third-person strafe, the user's walkthrough, steady reflections and the cheap presets were
-added on the way). Every measurement is from one RTX 5090. What it adds (Docs/DeveloperGuide.md for each area; for
-people, the Manual pages named):
+**Wave 11 landed (2026-12-30); release 0.11.0 holds it.** It began on 2026-12-22 on 809086a1 from the owner's requests
+of 2026-12-17: hardware ray tracing with a way without it everywhere, global illumination on rays, planar reflections, a
+frame rate the owner's games can live with, and animations made in Blender and edited in the project. Studies and a plan
+came first; the streams then ran in up to five build lanes and landed in trains, each after a whole Debug ctest and a
+green CI round (the third-person strafe, the user's walkthrough, steady reflections, the cheap presets, the last faults
+before the release and the lamps' streaks were added on the way); the last landed on 2026-12-30, and the features froze
+that day with main at 6b8e3755. Every measurement is from one RTX 5090. What it adds (Docs/DeveloperGuide.md for each
+area; for people, the Manual pages named):
 
-- **Frame rate** (`Docs/Manual/Graphics.md`): the sun's cascades lie in two depth textures below 1 GiB each, which
-  draws them again in 0.53 ms instead of 4.27 while the camera moves (First Person, High at 4K); reflections read
-  depths only where something could be crossed, ambient occlusion reads depth levels at Medium too, and the forward
-  pass skips light that is covered. Exported samples at 3840x2160 and High, GPU medians against 0.10.0: First Person
-  walking 7.0 to 2.8 ms in the yard and 7.5 to 3.5 in the room, Third-Person walking 5.0 to 2.8, the Showcase's six
-  views walking 6.3-9.3 to 3.9-5.8, standing 3.5-9.3 to 3.2-5.0. Low and Medium cost what 0.10.0's did in the median.
-  The study found the samples bound by the GPU, the main thread at 0.3 to 0.9 ms.
+- **Frame rate** (`Docs/Manual/Graphics.md`): the sun's cascades lie in two depth textures below 1 GiB each, which draws
+  them again in 0.53 ms instead of 4.27 while the camera moves (First Person, High at 4K); reflections read depths only
+  where something could be crossed, ambient occlusion reads depth levels at Medium too, and the forward pass skips light
+  that is covered. Exported samples at 3840x2160 and High, GPU medians against 0.10.0: First Person walking 7.0 to 2.8
+  ms in the yard and 7.5 to 3.5 in the room, Third-Person walking 5.0 to 2.8, the Showcase's six views walking 6.3-9.3
+  to 3.9-5.8, standing 3.5-9.3 to 3.2-5.0. Low and Medium cost what 0.10.0's did in the median, before the steadier
+  reflections below, which Medium pays for in scenes that have them. Forward code only some materials need is compiled
+  into forms of its own, which a running scene makes on workers. The study found the samples bound by the GPU, the main
+  thread at 0.3 to 0.9 ms.
 - **First starts** (Docs/DeveloperGuide.md, "Scene renderer and lighting"; `Docs/Manual/Exporting.md`): pipelines are
   asked for while a level loads and compiled on workers, a game keeps the driver's cache in `Pipelines.cache`, and no
   frame after a level's first shown one stood above 50 ms; the longest frame of a first start went from 871-2,205 to
-  9-14 ms. An exported game recommends a preset for the player's card.
+  9-14 ms. Global illumination switched on in a running view comes once its pipelines are compiled. An exported game
+  recommends a preset for the player's card.
 - **Ray tracing** (Docs/DeveloperGuide.md, "Ray tracing"; `Docs/Manual/Graphics.md`): acceleration structures from the
-  geometry pool with skinned meshes, `Traced` and `TracedHigh` reflections without any history, the probes' rays of
-  global illumination traced (`LowTraced` to `UltraTraced`), Use Ray Tracing on the Graphics Quality page, and no
-  preset that uses rays.
+  geometry pool with skinned meshes, `Traced` and `TracedHigh` reflections without any history, with haze, fog and
+  ripples along the rays and held still from frame to frame (known limits below), the probes' rays of global
+  illumination traced (`LowTraced` to `UltraTraced`), Use Ray Tracing on the Graphics Quality page, and no preset that
+  uses rays.
 - **The Path Traced view** (`Docs/Manual/Lighting.md`): the editor's reference picture on the same structures, with
   `viewport.comparePathTraced` and the Light Surface tag for bulbs.
 - **Planar reflections and water** (Docs/DeveloperGuide.md, "Planar reflections"): up to four planes on every GPU with
@@ -1322,8 +1326,10 @@ people, the Manual pages named):
 - **Rooms** (Docs/DeveloperGuide.md, "Rooms"): Room keeps haze and fog out of a probe's box, and a bake stores a Room
   Light, each place's share of the room's light: walls, floors and ceilings within about 1.4 times of the path-traced
   reference (up to 4.6 times off before). Image light at flat angles no longer loses or flecks what normal maps tilt.
-- **Steady reflections:** screen-space reflections stand still in a still view (the worst spot of the Showcase's
-  puddle 5.6 to 8.2 codes from frame to frame, 13 to 33 before).
+- **Steady reflections:** the three modes of screen-space reflections share one march and one resolve, and are calm in
+  a still view (the worst spot of the Showcase's puddle 5.6 to 8.2 codes from frame to frame, 13 to 33 before; in a
+  strafe 27 to 28, 33 to 35 before). They cost more than before: 0.08 to 0.43 ms at High at 3840x2160, 0.15 to 0.34 at
+  Medium and 0.09 to 0.56 at Ultra, and Medium holds 127 MiB for them instead of 79.
 - **Animations from Blender** (Docs/DeveloperGuide.md, "Blender"; `Docs/Manual/AnimateInBlender.md`): clips beside a
   model in `.stkeys`, a session with the person's own Blender whose saves reach the running game in about a second,
   drafted and mirrored clips, Use for Movement and Use..., ground speeds matched by measured footsteps, Foot IK over
@@ -1367,16 +1373,22 @@ people, the Manual pages named):
   - Smooth wet ground is not quite still: the image of the bus in the Outpost's puddle (shot 4) shimmers by 16 codes standing, where its
     rays pass the bus's windows, and the far posts' feet in a street of lamps by up to 9 codes at roughness 0.1 to 0.2. A window's sheen
     on a floor runs on to the far wall's foot, where the path tracer's floor is dark.
-- Open from screen-space reflections: behind a post that a lamp hangs on, wet ground of roughness 0.3 shows a bright hollow outline of the
-  lamp, which changes by up to 25 codes at High and 40 at Medium standing still (Third Person made wet, with the lantern; rays show the
-  lamp whole). A hit whose neighbors pass behind the lamp could be faded instead of keeping its rim.
-  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.22 ms with the structures and its air (limit 1.8) and 0.86 at
-    1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global illumination 2.61 (limit 2.2);
-    `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom choice picks; grass 2.35 (limit 2). The
-    structures' stage reads 0.13 or 0.33 ms for one still view while the frame's sum stays the same: a wait that is booked there, not work.
+  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.21 ms with the structures and its air (limit 1.8)
+    and 0.90 at 1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global
+    illumination 2.65 (limit 2.2); `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom
+    choice picks; grass 2.35 (limit 2). The structures' stage reads 0.13 or 0.33 ms for one still view while the frame's
+    sum stays the same: a wait that is booked there, not work.
   - Use Ray Tracing makes the project Custom, so its players no longer get the preset recommended for their card, and on Low
     and Medium those without rays draw High's screen-space reflections. A row of its own that lays rays over any preset,
     with the preset's own mode as the way without, would end both.
+- Open from screen-space reflections: behind a post that a lamp hangs on, wet ground of roughness 0.3 shows a bright
+  hollow outline of the lamp, which changes by up to 25 codes at High and 40 at Medium standing still (Third Person made
+  wet, with the lantern; rays show the lamp whole). A hit whose neighbors pass behind the lamp could be faded instead of
+  keeping its rim. A still puddle is calm, not still. In shot 4 the image of the bus has a hole in the farther puddle,
+  where the screen does not hold what is behind it (new at Medium, which had shown the bus whole), and at Medium a light
+  line one pixel high shows under a barrel (30 codes; its cure made the feet of walls flicker). Fences whose bars and
+  gaps are a pixel or two wide are mirrored as if solid. The plan's measure, no dearer than before the stream, is missed
+  at every preset; 0.1 ms of Medium's are the launches and barriers of its three passes, which could be joined.
 - Open from wave 11's other work: global illumination marched through voxels is dark indoors, and Low's level more so;
   on rays a dark slab in a hut's corner (0.51 of the reference), soft bands beside openings and too much light deep
   under a low car are left, it holds 233 MiB a view (46 more with rays), and it costs 3.8 to 4.0 ms in the First
@@ -1385,8 +1397,8 @@ people, the Manual pages named):
 - Open: the sun's shadows cost a standing camera nearly the moving price wherever anything moves (0.5 instead of 0.02
   ms at 4K High), because the cascades are drawn again whole. Maps that scroll with the camera were studied and not
   built: even an ideal scroll saves less than 0.7 ms at 4K and 0.3 at 1920x1080. Low takes 0.03 to 0.07 ms more than
-  0.10.0 in a few Showcase views. Traced and planar reflections' own pipelines, and a pipeline state no surface had
-  before, are still made in the frame that first needs them.
+  0.10.0 in a few Showcase views. A pipeline state no surface had before (the first glass, blended, masked or
+  double-sided one, also one that only a mirror shows) is still made in the frame that first needs it.
 - Open in rooms: round things beside a window are 1.6 to 3.2 times brighter than the path tracer's on their dark
   side (in places 5), the wall that holds the window 1.44 times, and bumpy ground at about 30 degrees 9 to 13%.
 - Open: rays, planes and water have not been run on a Mac or on an AMD or Intel GPU.
