@@ -217,7 +217,7 @@ namespace Strata
 		// the half-precision ambient occlusion and the B10G11R11 scene-color copy transmissive surfaces read. False uses their
 		// fallbacks (R32F, RGBA16F) on every device: tests compare them.
 		bool ExtendedStorageFormats = true;
-		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (High and Ultra:
+		// Ambient occlusion's far samples read coarser levels of the depth where the quality asks for it (from Medium on:
 		// AmbientOcclusionSamples::DepthLevels). False reads the full depth at every quality, as a frame does whose levels could
 		// not be made: tests compare the two.
 		bool AmbientOcclusionDepthLevels = true;
@@ -309,7 +309,7 @@ namespace Strata
 		// surfaces; off, the specular light is the single-scattering lobe's. HorizonFade: normals a normal map turns so far that
 		// they would reflect what lies under the surface are turned back (GetReflectingNormal); off, they are not. HorizonCut: image light
 		// is read from where a lobe reaches over its surface (GetImageLobe); off, as wide round the mirror direction as the cubes are blurred. The three reach the
-		// forward pass as FrameConstants::CaptureSwitches bits (a uniform branch, nothing while 0). SpatialReflectionResolve: the
+		// forward pass as FrameConstants::CaptureSwitches bits, in the tools' form of its shaders (NeedsToolForms). SpatialReflectionResolve: the
 		// spatial screen-space reflections' 5x5 resolve (Effects/ReflectionResolve.comp); off, the forward pass reads each pixel's
 		// traced reflection as the march found it.
 		bool SpecularEnergyCompensation = true;
@@ -322,9 +322,12 @@ namespace Strata
 		static constexpr float c_DefaultFXAASubpixel = 0.25f;
 		static constexpr float c_WideFXAASubpixel = 0.75f;
 		// The spatial screen-space reflections' march looks at the depth of a step's pixel only where the nearest depth of the 8x8 pixels
-		// around says something could be crossed (Effects/ReflectionNearestDepth.comp). Off, it looks at every step's: the same picture for
+		// around says something could be crossed (Effects/ReflectionDepth.comp). Off, it looks at every step's: the same picture for
 		// more time, which the tests and a capture's renderer switches compare it with.
 		bool SpatialReflectionSkips = true;
+		// Every forward draw takes the form of its shader that holds everything a material or a tool can ask for (PipelineKey::MaterialForms):
+		// the same picture for more time, which the tests compare the others with.
+		bool WholeMaterialForms = false;
 
 		// A shadow view (a light's tile) is drawn again only when what it shows changed: the light (its position, direction,
 		// range, cone, tile or filter), a shadow caster whose bounds before or after its change reach the light's range and
@@ -342,6 +345,15 @@ namespace Strata
 		// SceneRenderer::c_ReflectionProbeConversionsPerFrame captures are converted per frame, else every one in view at once
 		// (SceneRendererStats::ReflectionProbesPending then counts only captures still loading).
 		bool SpreadLightingUpdates = true;
+		// Whether a frame waits for the pipelines a scene that is already drawn comes to need and nothing prepared, up to seconds where the
+		// graphics driver has none of them stored: single pictures must. Off, for the views of a running program, they are compiled on
+		// workers, and until all are there
+		// - global illumination that was switched on, or whose quality changed, is left out or drawn at the quality it had
+		//   (SceneRendererStats::GlobalIlluminationWaitsForPipelines),
+		// - the scene's first coated, rippling or box-projected material is drawn without that (PipelineKey::MaterialForms,
+		//   SceneRendererStats::MaterialFormsPending),
+		// - a lighting view shows the lit picture (SceneRendererStats::LightingViewPending).
+		bool WaitForPipelines = true;
 		// Reflection probes (ReflectionProbeComponent): the renderer keeps this many in view (at most
 		// RenderData::c_MaxReflectionProbes; ReflectionProbeOrder: the boxes holding the camera, then the nearest, then by
 		// priority and the smaller box), each capture converted into a slot of its cube
@@ -923,8 +935,9 @@ namespace Strata
 		// Whether the frame traced screen-space reflections (PostProcessComponent::ScreenSpaceReflections, scaled by
 		// RendererQualitySettings::Reflections): Checkerboard only with temporal anti-aliasing, from the second frame of its
 		// history on (they read the previous frame's resolved image); Spatial and SpatialHigh with or without it, from the
-		// second frame on (they read the previous frame's color copy). ScreenSpaceReflectionsPending: a Spatial frame that
-		// asked for them had no previous copy to read (the first frame, a camera cut, a reset); it made one for the next.
+		// second frame on (they read that image too, or without it the previous frame's color copy). ScreenSpaceReflectionsPending:
+		// a Spatial frame that asked for them had no previous picture to read (the first frame, a camera cut, a reset); it kept
+		// one for the next.
 		bool ScreenSpaceReflections = false;
 		bool ScreenSpaceReflectionsPending = false;
 		// Whether the frame's reflections were traced through the scene (Traced, TracedHigh); ScreenSpaceReflections is false then. While
@@ -946,6 +959,9 @@ namespace Strata
 		// Its light changes yet without a change of the scene, so it is not settled: a traced level marches until the scene's structures
 		// are built, or traces while meshes, materials or textures its rays meet are loading. False where rays cannot be traced.
 		bool GlobalIlluminationWaitsForRays = false;
+		// Asked for, or at another level, but its pipelines are not compiled yet (SceneRendererSpecification::WaitForPipelines off): the
+		// frame drew without it, or at the level before (GlobalIllumination says which), and it is pending and not settled.
+		bool GlobalIlluminationWaitsForPipelines = false;
 		// The frame's forward passes drew with the shaders that read global illumination's field (PipelineKey::Field): the field
 		// was joined into the image, or one of its views showed. False in every other frame, the pending ones too: those draw
 		// with shaders that hold nothing of the field.
@@ -980,8 +996,8 @@ namespace Strata
 		// How many times as many sub-rays per axis the frame's finest probes traced (GlobalIllumination::GetRayBoost; 1 while they march,
 		// 0 before the first light).
 		uint32_t GIRayBoost = 0;
-		// Copies of the scene's color the frame made for transmissive surfaces and spatial reflections (CopySceneColor: 1 when
-		// it made one, else 0).
+		// Copies of the scene's color the frame made for transmissive surfaces and spatial reflections (CopySceneColor): 0 or 1, and 2 in a
+		// frame that TAA resolves which has both (the glass sees what is behind it, the next frame's reflections the finished picture).
 		uint32_t SceneColorCopies = 0;
 		// Instances drawn into shadow views (summed over views) and their draw calls (the GPU-driven path's are counted on the
 		// GPU: SceneRendererGPUStats::LocalShadowInstances, LocalShadowDraws, AddGPUCounts).
@@ -1043,6 +1059,9 @@ namespace Strata
 		// A lighting view is on (SceneRenderOptions::LightingView) and no statistics of a frame drawn with it since it was chosen
 		// arrived yet (SceneRenderer::GetLightingViewStats).
 		bool LightingViewPending = false;
+		// The scene has a kind of material whose pipelines are still being compiled (SceneRendererSpecification::WaitForPipelines off): its
+		// draws lack the coat, the ripples or the box projection until then.
+		bool MaterialFormsPending = false;
 	};
 
 	// What the GPU did for a frame of a renderer, known frames later (SceneRenderer::GetGPUStats).
@@ -1110,8 +1129,8 @@ namespace Strata
 		bool Mirrored = false;  // Instances with a mirroring transform: front faces wind clockwise
 		bool Skinned = false;   // Posed skinned instances: the skinned pipelines blend their palettes
 		bool AlphaMask = false; // Shadow batches: alpha-tested casters
-		// Box-projected (MaterialUVProjection) and in the view also rippling materials (MaterialProperties::Ripples): the pixel shaders'
-		// specialization. Shadow batches: alpha-tested casters only (the others run no pixel shader).
+		// Box-projected (MaterialUVProjection) and in the view also rippling and coated materials (MaterialProperties::Ripples, Clearcoat):
+		// the pixel shaders' specialization. Shadow batches: alpha-tested casters only (the others run no pixel shader).
 		bool BoxProjected = false;
 		uint32_t Cascade = 0;   // Shadow batches
 		uint32_t FirstInstance = 0; // Into the draw list (SceneRenderer::GetDrawList, GetShadowDrawList)
@@ -1172,8 +1191,8 @@ namespace Strata
 		// once they are there: called every frame while a loaded scene waits to be shown (after RenderScene::PrepareLoadedScene, whose
 		// copy of the scene says what its materials are; without one there is nothing to go by, and it returns true), so that the
 		// frame that shows it compiles nothing. `target`: the formats of what Render will draw into, null for the output texture.
-		// Draws nothing and changes nothing of the renderer's image. Planar reflections, traced reflections and global illumination
-		// have pipelines of their own that this leaves to them.
+		// Draws nothing and changes nothing of the renderer's image. Planar reflections and traced reflections have pipelines of their
+		// own that this leaves to them.
 		bool PreparePipelines(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target);
 
 		// RGBA8 UNORM with sRGB-encoded values (display-ready), valid after Render without a target (null until a frame
@@ -1185,7 +1204,7 @@ namespace Strata
 		nvrhi::ITexture* GetNormalTexture() const { return m_NormalTexture; }
 		nvrhi::ITexture* GetEntityIDTexture() const { return m_EntityIDTexture; } // Null without one (SceneRendererSpecification::EntityIDs)
 		nvrhi::ITexture* GetAmbientOcclusionTexture() const { return m_AOTexture; } // 1 = unoccluded
-		// The depth's levels High's and Ultra's ambient occlusion reads (Effects/AODepthMips.comp: R32F, RenderData::
+		// The depth's levels ambient occlusion reads from Medium on (Effects/AODepthMips.comp: R32F, RenderData::
 		// c_AODepthLevels levels, the viewport's size rounded up to whole groups); null until a frame needs them, and again once a
 		// quality without them or a new size released them.
 		nvrhi::ITexture* GetAmbientOcclusionDepthTexture() const { return m_AODepthTexture; }
@@ -1243,6 +1262,9 @@ namespace Strata
 		// confidence). Null until a frame traces them; released with the other targets.
 		nvrhi::ITexture* GetSurfaceTexture() const { return m_SurfaceTexture; }
 		nvrhi::ITexture* GetScreenReflectionTexture() const { return m_ScreenReflectionTexture; }
+		// What the view's surfaces show of planar reflections (Effects/PlanarSurfaces.comp; RGBA16F: the reflected light, pre-exposed, and how
+		// much of the surface's reflections it is), before the frame's own reflections join it. Null until a frame shows one.
+		nvrhi::ITexture* GetPlanarSurfaceTexture() const { return m_PlanarSurfaceTexture; }
 		// How the images in planar reflections moved (Include/PlanarMotion.slang; R32_UINT): null until a frame with motion vectors shows one.
 		nvrhi::ITexture* GetPlanarMotionTexture() const { return m_PlanarMotionTexture; }
 		// Spatial and SpatialHigh's trace before the resolve (the same layout at full resolution); null in the other modes.
@@ -1427,6 +1449,8 @@ namespace Strata
 		static bool IsGlobalIlluminationView(SceneLightingView view);
 		// The GI's views drawn over the image (voxels, probes) rather than by the forward pass (gi, open).
 		static bool IsGlobalIlluminationOverlayView(SceneLightingView view);
+		// The lighting view the forward pass draws: none where the view is an overlay over the finished picture.
+		static SceneLightingView GetForwardLightingView(const SceneRenderOptions& options);
 		const GlobalIlluminationLayout* GetGlobalIlluminationLayout() const;
 		const VoxelClipmap* GetVoxelClipmap() const;
 		uint64_t GetGlobalIlluminationMemoryBytes() const;
@@ -1485,7 +1509,8 @@ namespace Strata
 			None,
 			Structures,
 			Scene,
-			GlobalIllumination
+			GlobalIllumination,
+			ReflectionAir // What lays haze and fog along the reflections' rays
 		};
 		void SetRayTracingRefusal(RayTracingRefusal refusal) { m_RayTracingRefusal = refusal; }
 		// The latest frame's SceneRenderOptions::RayTracing::Queries: a RenderData::RayQueryResult each (null without queries).
@@ -1544,8 +1569,8 @@ namespace Strata
 			// probes. GetScenePipeline sets it from the frame, so that High's frames draw with the field forms alone, as before the
 			// near probes.
 			bool NearProbes = false;
-			// Draws of box-projected and rippling materials (SceneDrawBatch::BoxProjected): the pixel shader's specialization
-			// (GetMaterialSpecialization), so the others run a shader without the box's code at all.
+			// Draws of box-projected, rippling and coated materials (SceneDrawBatch::BoxProjected): their pixel shader's specialization
+			// holds what the scene's such materials need (MaterialForms), so the others run a shader without any of it.
 			bool BoxProjected = false;
 			// The opaque pass of a frame with decals in view (m_DecalsFrame): the forms that lay them (ST_DECALS). GetScenePipeline
 			// sets it from the frame, so frames without decals draw with the shaders of before them.
@@ -1553,10 +1578,11 @@ namespace Strata
 			// Every pass that draws meshes in the view of a frame with a clip plane (m_ClipPlane): the vertex shaders that write the
 			// distance from it (ST_CLIP_PLANE). GetScenePipeline sets it from the frame.
 			bool Clipped = false;
-			// With BoxProjected, in a scene with a rippling material (RenderSceneGPU::HasRipplingMaterials): the specialization holds the
-			// ripples' code as well (NeedsRipples). GetScenePipeline sets it from the frame, so box-projected draws of other scenes keep
-			// their shaders.
-			bool Ripples = false;
+			// What the pixel shader's specialization holds (RenderData::c_MaterialForm* bits; GetMaterialForms). With BoxProjected, those of
+			// the box projections, ripples and clear coats that the scene has a material of and the pass reads; in the forward passes of a
+			// frame that draws with what only tools ask for (NeedsToolForms), its bit in every draw. GetScenePipeline sets it from
+			// m_MaterialForms, so that a game's pipelines hold none of the tools' code and most draws' none of the materials'.
+			uint32_t MaterialForms = 0;
 			bool operator==(const PipelineKey&) const = default;
 		};
 
@@ -1567,7 +1593,8 @@ namespace Strata
 			bool NearProbes = false; // The field's near probes are in use
 			bool Decals = false;     // Decals are in view
 			bool Clipped = false;    // The frame has a clip plane
-			bool Ripples = false;    // The scene has a rippling material
+			uint32_t MaterialForms = 0; // m_MaterialForms, or what they are to become
+			bool WholeMaterialForms = false; // SceneRendererSpecification::WholeMaterialForms
 		};
 
 		// What the scene's Post Process, the quality and the device ask of every frame, before what a frame can deliver.
@@ -1579,6 +1606,7 @@ namespace Strata
 			bool TracedReflections = false;
 			bool CheckerboardReflections = false;
 			bool GlobalIllumination = false;
+			bool ToolForms = false; // NeedsToolForms
 		};
 
 		// What materials a scene's proxies are drawn with (PreparePipelines).
@@ -1589,7 +1617,7 @@ namespace Strata
 			bool Blended = false;
 			bool Glass = false;
 			bool DoubleSided = false;
-			bool Specialized = false; // Box-projected or rippling (PipelineKey::BoxProjected)
+			bool Specialized = false; // Box-projected, rippling or coated (PipelineKey::BoxProjected)
 		};
 
 		struct ShadowLight
@@ -1825,6 +1853,7 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureEntryVersion = 0;  // While the scene has alpha-masked materials (0 otherwise)
+			bool BoxProjections = false;       // While it has them: whether the casters' pipelines hold them yet (m_MaterialForms)
 			uint64_t DeferredFrame = 0;        // The frame while the scene's GPU copy defers new proxies (0 otherwise)
 			float LODErrorPixels = 0.0f;       // The quality's (SetQuality): the views chose their casters' levels by it
 			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
@@ -2002,6 +2031,15 @@ namespace Strata
 		nvrhi::ITexture* GetBoundSkyView() const;
 		// What they bind as aerial perspective's volume (SRV 29): the atmosphere's in frames that draw it, else a black 3D texture.
 		nvrhi::ITexture* GetBoundAerialVolume() const;
+		// What passes whose rays do not start at the camera add the haze up from (Include/PathAir.slang): the atmosphere's tables in frames
+		// with aerial perspective, else stand-ins. Constants is null when those could not be made.
+		struct AirBindings
+		{
+			nvrhi::ITexture* Transmittance = nullptr;
+			nvrhi::ITexture* MultipleScattering = nullptr;
+			nvrhi::IBuffer* Constants = nullptr;
+		};
+		AirBindings GetAirBindings();
 		// Whether the frame draws aerial perspective (m_AerialScale under the atmosphere, a perspective camera, its resources
 		// made), and FogParams.z and w for it (0 without): after SetHeightFog, which writes FogParams.x and y. False when its
 		// resources could not be made (reported; the frame draws without the haze and counts as degraded, so the report is not
@@ -2029,7 +2067,8 @@ namespace Strata
 		// Writes the frame's probe list into the probe buffer (when it has probes, or the previous upload had some).
 		void UploadReflectionProbes(nvrhi::ICommandList* commandList);
 		// Lists the scene's rooms in view for a frame with haze or fog (m_Rooms, FrameConstants::SkyParams); every room, in view or
-		// not, with `everyRay` (rays that do not start at the camera, or a bake). UploadRooms writes the list into the room buffer.
+		// not, with `everyRay` (rays that do not start at the camera, or a bake), and after the view's in frames that trace reflections.
+		// UploadRooms writes the list into the room buffer.
 		void SetRooms(Scene& scene, const SceneCamera& camera, bool everyRay, RenderData::FrameConstants& frame);
 		void UploadRooms(nvrhi::ICommandList* commandList, const RenderData::FrameConstants& frame);
 		// Converts the frame's captures into their slots (GPU.Reflections) of the cubes being filled (m_ReflectionProbesNext, else
@@ -2050,17 +2089,27 @@ namespace Strata
 		}
 		// Screen-space reflections' targets, their prepass framebuffer, the trace's layout, pipeline and binding sets (per history
 		// texture), made by the first frame that traces them; false (reported) when they cannot be created. Checkerboard
-		// (RendererQualitySettings::Reflections): a half-resolution target the trace writes.
+		// (RendererQualitySettings::Reflections): half-resolution targets that the trace and its resolve write.
 		bool EnsureScreenReflectionResources();
 		// Traces the frame's screen-space reflections into their target (Effects/ScreenSpaceReflections.comp, GPU.Reflections).
 		void TraceScreenReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
 		// Spatial and SpatialHigh: the surface target and its prepass framebuffer, the full-resolution trace and resolve targets,
-		// the full-resolution color copy beside the scene-color copy (EnsureSceneColorResources), and the pipelines and binding
-		// sets of the trace and the resolve; false (reported) when they cannot be created.
+		// the scene-color copy (EnsureSceneColorResources), and the pipelines and the resolve's binding set; false (reported) when they
+		// cannot be created.
 		bool EnsureSpatialReflectionResources();
+		// What the frame keeps its picture in for the next (KeepReflectionColor), beside the resources above, made for the way it is drawn: frames
+		// with TAA hold the depth with its narrow gaps closed, the others a color copy, and what is no longer read is released.
+		bool EnsureReflectionColorSource();
+		// The depths every screen-space trace marches against, and their pass. `closed`: with the narrow gaps closed, for traces that read a
+		// picture TAA resolved; without its offset nothing narrow comes and goes in a still view.
+		bool EnsureReflectionDepths(bool closed);
+		void MakeReflectionDepths(nvrhi::ICommandList* commandList, bool closed);
 		// Traces every pixel against the depth with the previous frame's color copy (Effects/ScreenSpaceReflectionsSpatial.comp)
 		// and resolves the result into the target the forward pass reads (Effects/ReflectionResolve.comp), in GPU.Reflections.
 		void TraceSpatialReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		RenderData::ScreenReflectionParameters GetScreenReflectionParameters(const PostProcessComponent& settings, float historyScale) const;
+		// The last pass of both screen-space traces.
+		void ResolveScreenReflections(nvrhi::ICommandList* commandList, nvrhi::IComputePipeline* pipeline);
 		// Traced and TracedHigh (Effects/ReflectionRays.comp, TracedReflections.comp, ReflectionGather.comp): the same for at most a ray per
 		// pixel through the ray tracing scene, its light gathered over the surface's lobe, on flat ones from the picture that their mirror
 		// rays make together, then the resolve and, where the lobe is wide, a second one
@@ -2070,7 +2119,9 @@ namespace Strata
 		bool PrepareTracedReflectionPipelines();
 		bool EnsureTracedReflectionResources();
 		nvrhi::ComputePipelineDesc GetTraceReflectionDesc(size_t form) const;
-		bool TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings);
+		bool TraceReflections(nvrhi::ICommandList* commandList, const PostProcessComponent& settings, bool outdoorAir);
+		// The outdoor air along the rays that TraceReflections sent, once they brought their light. False, reported, when it could not be bound.
+		bool AddReflectionAir(nvrhi::ICommandList* commandList);
 		// Hands every screen-space reflection resource of the viewport's size (both modes', with the color copy's history) to
 		// `released`: with the render targets, and when the quality's Reflections mode changes.
 		void ReleaseScreenReflections(std::vector<nvrhi::ResourceHandle>& released);
@@ -2081,12 +2132,14 @@ namespace Strata
 		bool IsSurfaceFrame() const { return m_ReflectionFrame || m_PlanarFrame; }
 		// The traces' binding sets.
 		bool CreateScreenReflectionSets();
-		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* nearest, nvrhi::ITexture* traced);
+		nvrhi::BindingSetHandle CreateSpatialReflectionSet(nvrhi::ITexture* color, nvrhi::ITexture* depth);
+		// What only traces of that source need (c_ReflectionColorCopy, c_ReflectionHistory).
+		void ReleaseReflectionSource(uint32_t source, std::vector<nvrhi::ResourceHandle>& released);
 		// Planar reflections on surfaces (SceneRendererPlanarSurfaces.cpp). Has the targets made and, unless `atOnce`, the pipelines
 		// compiled that a frame which shows a plane needs beside those of the frames before; true once they are there.
 		bool PreparePlanarSurfaces(bool atOnce);
 		// Has the prepass's other form compiled: with the surface target for one without, and the other way around.
-		bool PrepareSurfaceTwin(const PipelineKey& key);
+		bool PrepareSurfaceTwin(const PipelineKey& key, const PipelineForms& forms);
 		nvrhi::ComputePipelineDesc GetPlanarSurfaceDesc(bool moving) const;
 		nvrhi::ComputePipelineDesc GetPlanarTemporalDesc() const;
 		nvrhi::ComputePipelineDesc GetPlanarMergeDesc(bool traced) const;
@@ -2110,9 +2163,11 @@ namespace Strata
 		nvrhi::ComputePipelineDesc GetSceneColorDesc() const;
 		bool EnsureSceneColorResources();
 		// Copies the HDR image (the opaque surfaces and the sky) into the scene-color copy's levels (Effects/SceneColorCopy.comp,
-		// in GPU.Transparent), before the glass that reads it; in frames that copy for spatial reflections
-		// (m_ReflectionCopyFrame), also into their full-resolution copy.
-		void CopySceneColor(nvrhi::ICommandList* commandList);
+		// in GPU.Transparent), before the glass that reads it. `firstLevel` makes the first level of another image.
+		void CopySceneColor(nvrhi::ICommandList* commandList, nvrhi::IBindingSet* firstLevel);
+		// Keeps the frame's picture for the next frame's spatial reflections (m_ReflectionCopyFrame): the scene-color copy's levels with, beside
+		// them, the color copy at full resolution, or in a frame TAA resolved, after it, the levels of its history.
+		void KeepReflectionColor(nvrhi::ICommandList* commandList, uint64_t sceneId);
 		// What the scene binding sets bind at SRV 19: the scene-color copy once made, else a black texture.
 		nvrhi::ITexture* GetBoundSceneColor() const;
 		// The framebuffer glass draws into: with the velocity target in a frame with motion vectors.
@@ -2172,9 +2227,9 @@ namespace Strata
 		void ExecuteFrame(nvrhi::ICommandList* commandList);
 		void ReleaseOldestFrameConstants();
 		// Ambient occlusion (SceneRendererAmbientOcclusion.cpp): its layout and pipelines (verified), its targets of the viewport's
-		// size (false when they cannot be made), the depth's levels High and Ultra read (made by the first frame that needs them;
-		// false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the levels were
-		// wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
+		// size (false when they cannot be made), the depth's levels the qualities from Medium on read (made by the first frame
+		// that needs them; false, reported, when they cannot be), and its passes (those levels, GTAO, then the blur; false when the
+		// levels were wanted and could not be made: the occlusion then reads the full depth, and the frame is degraded).
 		void CreateAmbientOcclusionResources(PipelineRequests& pipelines);
 		bool CreateAmbientOcclusionTargets(uint32_t width, uint32_t height);
 		// GTAO's and the denoiser's bindings: what slot 10 reads, and the target.
@@ -2293,10 +2348,31 @@ namespace Strata
 		static_assert(c_MaxFrameConstantWrites <= c_FrameConstantVersions);
 		static PostProcessComponent GetPostProcessSettings(Scene& scene); // FindPostProcess's, or the defaults
 		nvrhi::IGraphicsPipeline* GetScenePipeline(const PipelineKey& key);
-		// PipelineKey::Ripples of a key that is whole but for it: only where the scene has a rippling material and the pass reads normals.
-		// What makes one key from another asks again: the prepass reads them only with the surface target.
-		bool NeedsRipples(const PipelineKey& key) const;
-		static bool ReadsRipples(const PipelineKey& key);
+		// What the scene's materials ask of specialized pixel shaders (RenderData::c_MaterialForm* bits).
+		static uint32_t GetSceneMaterialForms(const RenderSceneGPU& mirror);
+		// Whether a frame's forward passes draw with what only tools ask for: a lighting debug view, a reflection probe's capture or a
+		// technique a capture turned off. No game's frames do.
+		bool NeedsToolForms(const SceneRenderOptions& options) const;
+		// PipelineKey::MaterialForms of a key that is whole but for it: of `forms` what its pass reads and its draws have. What makes one
+		// key from another asks again: the prepass reads the ripples only with the surface target.
+		static uint32_t GetMaterialForms(const PipelineKey& key, const PipelineForms& forms);
+		static bool ReadsMaterials(Pass pass); // Whether its pixel shaders do: only those have specializations
+		// The forms the frames draw with (m_MaterialForms). ChooseMaterialForms takes what the scene and the options need, and keeps what
+		// earlier frames of the scene (or of the one it is a clone of: GoesOnWithMaterialForms) needed; with
+		// SceneRendererSpecification::WaitForPipelines off only once PrepareMaterialForms has the pipelines of the frames before in them, those
+		// of the mirrored views and of the frames that begin or cease to show a plane too. True once all are there.
+		bool GoesOnWithMaterialForms(const RenderScene& renderScene) const;
+		void ChooseMaterialForms(const RenderScene& renderScene, const SceneRenderOptions& options);
+		bool PrepareMaterialForms(uint32_t materialForms);
+		// The pipelines the earlier frames drew with, in `materialForms`: their mirrored and surface twins too, and those with the field of
+		// a light of `light`'s layout, which frames begin to read some time after its passes began (null: without). True once all are there.
+		bool PrepareRunningPipelines(uint32_t materialForms, const GlobalIlluminationLayout* light);
+		// `key`, and for a forward pass its forms with the field and the near probes that `light` has.
+		static std::vector<PipelineKey> GetFieldForms(const PipelineKey& key, const GlobalIlluminationLayout* light);
+		// Whether the frame shows the lit picture because its lighting view's pipelines are not there yet: of a view of global
+		// illumination that light's too, which the scene need not have.
+		bool WaitsForLightingView(Scene& scene, const SceneRenderOptions& options, const nvrhi::FramebufferInfo* target);
+		PipelineForms GetFramePipelineForms() const; // What the frame gives GetScenePipeline's keys
 		// The key a frame with `forms` draws `key`'s submeshes with: only the forms its pass has.
 		static PipelineKey CompletePipelineKey(PipelineKey key, const PipelineForms& forms);
 		FrameFeatures GetFrameFeatures(const PostProcessComponent& postProcess, const SceneRenderOptions& options) const;
@@ -2312,12 +2388,12 @@ namespace Strata
 		// The framebuffer whose formats such a pipeline is made for; null until this renderer has what the pass draws into. The shaders of
 		// a pass whose targets come late come with them.
 		nvrhi::IFramebuffer* GetScenePassFramebuffer(const PipelineKey& key) const;
-		// Has the pipeline of such a key compiled on a worker; true once it is there. False, and nothing asked for, without its framebuffer:
-		// a new mirrored view has none yet, and those with motion vectors come last (EnsureMotionTargets).
+		// Has the pipeline of such a key compiled on a worker; true once it is there. The scene's passes, not the tools'. False, and nothing
+		// asked for, without its shaders: those with motion vectors come to a new mirrored view after its targets (EnsureMotionTargets).
 		bool PrepareScenePipeline(const PipelineKey& key);
-		// A scene pixel shader's form for box-projected materials, and with `ripples` for rippling ones too
-		// (Include/MaterialTextures.slang's c_MaterialForms), made once.
-		nvrhi::IShader* GetMaterialSpecialization(nvrhi::IShader* shader, bool ripples);
+		// A scene pixel shader's form that holds `forms` (RenderData::c_MaterialForm* bits, not 0; Include/MaterialTextures.slang's
+		// c_MaterialForms), made once.
+		nvrhi::IShader* GetMaterialSpecialization(nvrhi::IShader* shader, uint32_t forms);
 		// Fullscreen-triangle pipeline for a pixel shader and target format, cached per format.
 		nvrhi::IGraphicsPipeline* GetFullscreenPipeline(std::vector<std::pair<nvrhi::FramebufferInfo, nvrhi::GraphicsPipelineHandle>>& cache, nvrhi::IShader* pixelShader,
 			nvrhi::IBindingLayout* layout, const nvrhi::FramebufferInfo& framebufferInfo);
@@ -2337,6 +2413,10 @@ namespace Strata
 		void AddSoftShadowMaskPipelines(PipelineRequests& pipelines);
 		void AddSceneColorPipeline(PipelineRequests& pipelines);
 		void AddScreenReflectionPipelines(PipelineRequests& pipelines);  // Checkerboard's
+		void AddReflectionDepthPipeline(PipelineRequests& pipelines);
+		void CreateReflectionResolveLayout();
+		// The set of Effects/ReflectionResolve.comp and its half-size form.
+		nvrhi::BindingSetHandle CreateReflectionResolveSet(nvrhi::ITexture* traced, nvrhi::ITexture* resolved);
 		void AddSpatialReflectionPipelines(PipelineRequests& pipelines); // Spatial's and SpatialHigh's, with their nearest depths and their resolve
 		[[nodiscard]] bool AddReflectionProbePipelines(PipelineRequests& pipelines);
 		[[nodiscard]] static bool AddAtmospherePipelines(PipelineRequests& pipelines, AtmosphereState& atmosphere);
@@ -2687,11 +2767,10 @@ namespace Strata
 			std::optional<LentField> Field;
 			// The computed sky of its previous frame (EnvironmentMaps): never written by the borrower (BorrowEnvironment).
 			Ref<const EnvironmentMaps> Environment;
-			// Where temporal anti-aliasing resolves the view's frame: its offset of the sequence, in the borrower's own texels, and the
-			// turn of its noise.
+			// Where temporal anti-aliasing resolves the view's frame: its offset of the sequence, in the borrower's own texels.
 			bool Temporal = false;
 			glm::vec2 Jitter = glm::vec2(0.0f);
-			float NoiseTurn = 0.0f;
+			uint32_t MaterialForms = 0; // The view's (SceneRenderer::ChooseMaterialForms), whose pipelines it had prepared for its mirrors
 			// Its frame has motion vectors, and so has the borrower's: against the view's previous frame, whose instances and joints the
 			// view still holds, and the borrower's own previous camera. MotionHistory: both are of the frame before this one.
 			bool Motion = false;
@@ -2912,6 +2991,11 @@ namespace Strata
 		// without GI.
 		struct GlobalIlluminationResources;
 		bool EnsureGlobalIlluminationResources(const GlobalIlluminationLayout& layout);
+		bool HasGlobalIlluminationResources(const GlobalIlluminationLayout& layout) const;
+		// The layout of the quality's level (High's where that is Off: the views), marched where the graphics card traces no rays.
+		std::optional<GlobalIlluminationLayout> MakeGlobalIlluminationLayout() const;
+		// Of PreparePipelines: every pass's, the rays' too where the layout has them.
+		void AddGlobalIlluminationPipelines(PipelineRequests& pipelines) const;
 		// Hands every GI resource to `released` (the scene binding sets then bind the dummies again): a frame that does not want
 		// GI, a new quality, the render targets.
 		void ReleaseGlobalIllumination(std::vector<nvrhi::ResourceHandle>& released);
@@ -3038,6 +3122,7 @@ namespace Strata
 		float m_AerialScale = 0.0f;    // The sky's AerialPerspectiveScale in atmosphere frames (UpdateEnvironment), 0 when off
 		bool m_AerialFrame = false;    // The frame draws aerial perspective (SetAerialPerspective)
 		float m_AerialDistance = 0.0f; // Its volume's far distance in meters
+		nvrhi::BufferHandle m_NoAtmosphereConstants; // GetAirBindings' in frames without the haze
 		nvrhi::ITexture* m_BoundAerialVolume = nullptr; // Aerial perspective's volume (or the black one) referenced by m_SceneBindingSet
 		nvrhi::ITexture* m_BoundReflectionProbes = nullptr; // The probes' cube array (or the black one) referenced by m_SceneBindingSet
 		nvrhi::BindingLayoutHandle m_IBLBindingLayout;
@@ -3298,6 +3383,9 @@ namespace Strata
 		std::vector<RenderData::DecalData> m_FrameDecals;
 		std::vector<RenderData::DecalBounds> m_FrameDecalBounds;
 		bool m_DecalsFrame = false;
+		uint32_t m_MaterialForms = 0;        // RenderData::c_MaterialForm* bits the frame's pipelines hold (ChooseMaterialForms)
+		uint64_t m_MaterialFormsSceneId = 0; // RenderScene::GetId of the scene they are of (0: none yet), and its GetCloneSource
+		uint64_t m_MaterialFormsCloneSource = 0;
 
 		nvrhi::BindingLayoutHandle m_SceneBindingLayout;
 		nvrhi::BindingSetHandle m_SceneBindingSet;
@@ -3511,7 +3599,6 @@ namespace Strata
 		uint64_t m_TemporalDeviceFrame = 0;
 		uint64_t m_TemporalSceneId = 0;
 		glm::vec2 m_TemporalJitterClip = glm::vec2(0.0f);
-		float m_NoiseTurn = 0.0f; // The frame's turn of the per-pixel noise (FrameConstants::TemporalParams.z)
 		bool m_ResetHistory = false;
 		uint32_t m_HistoryResets = 0;
 		// The history's two textures, used in turn: the newest image is m_HistoryIndex's, whose binding sets of the exposure, the
@@ -3532,7 +3619,7 @@ namespace Strata
 		struct MaterialSpecialization
 		{
 			nvrhi::IShader* Base = nullptr;
-			bool Ripples = false;
+			uint32_t Forms = 0;
 			nvrhi::ShaderHandle Shader;
 		};
 		std::vector<MaterialSpecialization> m_MaterialShaders; // GetMaterialSpecialization's
@@ -3875,6 +3962,7 @@ namespace Strata
 			uint64_t TablesVersion = 0;
 			uint64_t PoolContentVersion = 0;
 			uint64_t TextureUploadVersion = 0; // While the scene has alpha-masked materials (0 otherwise)
+			bool BoxProjections = false;       // While it has them: whether the casters' pipelines hold them yet (m_MaterialForms)
 			ProxyVisibilityFilter Visibility;  // The casters left out (the frame's filter, SceneRenderOptions::ExcludeProxyBits)
 			std::array<nvrhi::ITexture*, ShadowCascades::c_MapTextures> ShadowMaps = {};
 			bool operator==(const ShadowCacheContent&) const = default;
@@ -3956,24 +4044,36 @@ namespace Strata
 		std::array<nvrhi::BindingSetHandle, 2> m_ScreenReflectionSets;
 		nvrhi::ITexture* m_BoundScreenReflections = nullptr;
 		// Spatial reflections (Reflections Spatial and SpatialHigh): whether the reflection resources made are theirs (the target
-		// at SRV 18 is then full resolution, written by the resolve), the frame copies its color for the next frame's trace, the
-		// trace's raw target, the full-resolution color copy and its copy set, the pipelines and binding sets of the trace and the
-		// resolve, and the copy the next frame reads: the frame that made it (RenderCount + 1), its scene and its pre-exposure.
+		// at SRV 18 is then full resolution, written by the resolve), the frame keeps its picture for the next frame's trace, the
+		// trace's raw target, the full-resolution color copy of frames without TAA and its copy set, the pipelines and binding sets of the
+		// trace and the resolve, and the picture the next frame reads: the frame that made it (RenderCount + 1), its scene and its pre-exposure.
 		bool m_SpatialReflectionResources = false;
 		bool m_ReflectionCopyFrame = false;
 		nvrhi::TextureHandle m_TracedReflectionTexture;
 		nvrhi::TextureHandle m_ReflectionColorTexture;
-		nvrhi::TextureHandle m_ReflectionNearestTexture; // From which depth on a ray is in front of 8x8 pixels: what the march asks first
+		nvrhi::TextureHandle m_ReflectionDepthTexture;   // The depth with its narrow gaps closed: what rays meet in frames with TAA
+		nvrhi::TextureHandle m_ReflectionNearestTexture; // From which depth on a ray is in front of 8x8 pixels of it: what the march asks first
 		nvrhi::BindingSetHandle m_ReflectionColorCopySet;
 		nvrhi::BindingLayoutHandle m_SpatialReflectionLayout;
-		nvrhi::ComputePipelineHandle m_SpatialReflectionPipeline;
-		nvrhi::ComputePipelineHandle m_SpatialReflectionLightSurfacePipeline;
-		nvrhi::BindingSetHandle m_SpatialReflectionSet;
+		// Of the frames without temporal anti-aliasing's offset and of those with it.
+		std::array<nvrhi::ComputePipelineHandle, 2> m_SpatialReflectionPipelines;
+		std::array<nvrhi::ComputePipelineHandle, 2> m_SpatialReflectionLightSurfacePipelines;
+		// The pictures a spatial trace reads: the color copy, or one of the TAA history's two textures. The trace's set for each, the sets that
+		// make the scene-color copy's first level of the history's, and the one the latest frame left for the next.
+		static constexpr uint32_t c_ReflectionColorCopy = 0;
+		static constexpr uint32_t c_ReflectionHistory = 1; // And 2, for m_HistoryTextures[1]
+		std::array<nvrhi::BindingSetHandle, 3> m_SpatialReflectionSets;
+		std::array<nvrhi::BindingSetHandle, 2> m_ReflectionLevelSets;
+		uint32_t m_ReflectionSource = c_ReflectionColorCopy;
 		nvrhi::BindingLayoutHandle m_ReflectionNearestLayout;
 		nvrhi::ComputePipelineHandle m_ReflectionNearestPipeline;
 		nvrhi::BindingSetHandle m_ReflectionNearestSet;
+		nvrhi::BindingLayoutHandle m_ReflectionDepthLayout;
+		nvrhi::ComputePipelineHandle m_ReflectionDepthPipeline;
+		nvrhi::BindingSetHandle m_ReflectionDepthSet;
 		nvrhi::BindingLayoutHandle m_ReflectionResolveLayout;
 		nvrhi::ComputePipelineHandle m_ReflectionResolvePipeline;
+		nvrhi::ComputePipelineHandle m_ReflectionResolveHalfPipeline; // Checkerboard's, whose trace has half the size
 		nvrhi::BindingSetHandle m_ReflectionResolveSet;
 		// Traced reflections: whether the scene and the quality ask for them on this device (then the ray tracing scene is kept, also
 		// while it is not ready and the spatial ones show), whether the frame draws them, and whether the resources made are theirs.
@@ -3985,6 +4085,10 @@ namespace Strata
 		nvrhi::BindingLayoutHandle m_TraceReflectionLayout;
 		std::array<nvrhi::ComputePipelineHandle, 3> m_TraceReflectionPipelines; // Hits without the field, with it, with its near probes too
 		nvrhi::BindingSetHandle m_TraceReflectionSet;
+		// The outdoor air along the rays (Effects/ReflectionAir.comp), in frames with haze or height fog.
+		nvrhi::BindingLayoutHandle m_ReflectionAirLayout;
+		nvrhi::ComputePipelineHandle m_ReflectionAirPipeline;
+		nvrhi::BindingSetHandle m_ReflectionAirSet;
 		// The passes that make a surface's lobe of its rays: the gather, the resolve and the spread.
 		nvrhi::BindingLayoutHandle m_ReflectionGatherLayout;
 		nvrhi::BindingLayoutHandle m_ReflectionFilterLayout; // The latter two's
@@ -4133,7 +4237,6 @@ namespace Strata
 		{
 			nvrhi::TextureHandle Accumulation;
 			nvrhi::BindingSetHandle TraceSet; // Set 3 of the pipeline that traces
-			nvrhi::BufferHandle NoAtmosphere; // Stands for the atmosphere's constants in frames without haze
 			// The lights paths meet (Include/PathLights.slang's u_PathLamps): the drawn ones but for effects' own, then the light
 			// surfaces that show one.
 			nvrhi::BufferHandle Lamps;

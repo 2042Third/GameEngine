@@ -119,26 +119,27 @@ namespace Strata
 
 		uint64_t AmbientOcclusionBytes(const RendererQualitySettings& settings, glm::uvec2 output)
 		{
-			// The levels of the depth that High's and Ultra's samples read, in a scene whose Post Process asks for the occlusion
+			// The levels of the depth that the samples read from Medium on, in a scene whose Post Process asks for the occlusion
 			// (SceneRenderer::EnsureAmbientOcclusionDepth). The two occlusion targets are the same at every quality and not counted.
-			const bool levels = RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).DepthLevels && RenderData::ReachesAODepthLevels(output.y);
-			return levels ? RenderData::GetAODepthBytes(output) : 0;
+			return RendererQuality::GetAmbientOcclusionSamples(settings.AmbientOcclusionQuality).ReadsDepthLevels(output.y) ? RenderData::GetAODepthBytes(output) : 0;
 		}
 
 		uint64_t ReflectionsBytes(const RendererQualitySettings& settings, glm::uvec2 output)
 		{
-			// For a scene whose Post Process asks for screen-space reflections (SceneRendererScreenReflections.cpp): Checkerboard's
-			// (with TAA) RGBA16F surface target and half-resolution reflections; the spatial modes' RGBA16F surface target, traced and
-			// resolved reflections, viewport-sized, and the previous frame's color they read: a full-resolution copy beside the
-			// half-resolution one glass also reads, with its blurred levels (SceneRendererGlass.cpp), both R11G11B10F where the
-			// device stores it.
+			// For a scene whose Post Process asks for screen-space reflections (SceneRendererScreenReflections.cpp): the RGBA16F surface
+			// target, the depth the march looks at and the nearest depths it asks first (R32F, for every 8x8 pixels), and the
+			// traced and resolved reflections (RGBA16F), at half resolution with Checkerboard, viewport-sized with the spatial modes. These also
+			// read the blurred levels of the half-resolution color copy, which glass reads too (SceneRendererGlass.cpp; R11G11B10F where the
+			// device stores it). Without TAA they have a full-resolution color copy (R11G11B10F) in place of the depth, as large.
 			const uint64_t pixels = static_cast<uint64_t>(output.x) * output.y;
+			const glm::uvec2 cells = RenderData::GetReflectionNearestDepthSize(output);
+			const uint64_t depths = (pixels + static_cast<uint64_t>(cells.x) * cells.y) * 4;
 			switch (settings.Reflections)
 			{
 				case ReflectionsQuality::Checkerboard:
 				{
 					const uint64_t halfPixels = static_cast<uint64_t>(std::max(1u, (output.x + 1) / 2)) * std::max(1u, (output.y + 1) / 2);
-					return pixels * 8 + halfPixels * 8;
+					return pixels * 8 + halfPixels * 8 * 2 + depths;
 				}
 				case ReflectionsQuality::Spatial:
 				case ReflectionsQuality::SpatialHigh:
@@ -148,8 +149,7 @@ namespace Strata
 					uint64_t copyTexels = 0;
 					for (uint32_t level = 0; level < 6 && (level == 0 || std::min(halfWidth, halfHeight) >> level > 0); level++)
 						copyTexels += static_cast<uint64_t>(std::max(1u, halfWidth >> level)) * std::max(1u, halfHeight >> level);
-					const glm::uvec2 cells = RenderData::GetReflectionNearestDepthSize(output); // The nearest depths the march asks first (R32F)
-					return pixels * (8 * 3 + 4) + copyTexels * 4 + static_cast<uint64_t>(cells.x) * cells.y * 4;
+					return pixels * 8 * 3 + copyTexels * 4 + depths;
 				}
 				case ReflectionsQuality::Traced:
 				case ReflectionsQuality::TracedHigh:
@@ -280,8 +280,23 @@ namespace Strata
 			AmbientOcclusionSamples Samples;
 		};
 		constexpr AmbientOcclusionName c_AmbientOcclusionNames[] = { { AmbientOcclusionLevel::Low, "Low", { 1, 4 } },
-			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6 } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
+			{ AmbientOcclusionLevel::Medium, "Medium", { 2, 6, true, 2160, 1.0f / 48.0f, false } }, { AmbientOcclusionLevel::High, "High", { 3, 8, true } },
 			{ AmbientOcclusionLevel::Ultra, "Ultra", { 4, 12, true } } };
+
+		// Whether a view of so many rows has samples far enough from their pixel to read a coarser level: the farthest lies at the
+		// largest radius, and at most the 1.3 pixels that GTAO.comp keeps from the pixel itself beyond it.
+		constexpr bool ReachesAODepthLevels(const AmbientOcclusionSamples& samples, uint32_t rows)
+		{
+			return (RenderData::c_AOMaxRadiusFraction * static_cast<float>(rows) + 1.3f) * samples.DepthTexelFraction >= 2.0f;
+		}
+		// AmbientOcclusionSamples::DepthLevelRows: levels are never made that no sample reads, and High and Ultra leave none out.
+		static_assert(std::ranges::all_of(c_AmbientOcclusionNames, [](const AmbientOcclusionName& entry)
+		{
+			return !entry.Samples.DepthLevels || ReachesAODepthLevels(entry.Samples, entry.Samples.DepthLevelRows);
+		}));
+		static_assert(!ReachesAODepthLevels(c_AmbientOcclusionNames[2].Samples, c_AmbientOcclusionNames[2].Samples.DepthLevelRows - 1)
+			&& !ReachesAODepthLevels(c_AmbientOcclusionNames[3].Samples, c_AmbientOcclusionNames[3].Samples.DepthLevelRows - 1));
+
 		struct ReflectionsName
 		{
 			ReflectionsQuality Quality;
@@ -289,7 +304,7 @@ namespace Strata
 			ScreenReflectionSteps Steps;
 		};
 		constexpr ReflectionsName c_ReflectionsNames[] = { { ReflectionsQuality::Off, "Off", { 24, 6, 1 } },
-			{ ReflectionsQuality::Checkerboard, "Checkerboard", { 24, 6, 1 } }, { ReflectionsQuality::Spatial, "Spatial", { 32, 6, 2 } },
+			{ ReflectionsQuality::Checkerboard, "Checkerboard", { 24, 6, 2 } }, { ReflectionsQuality::Spatial, "Spatial", { 32, 6, 2 } },
 			{ ReflectionsQuality::SpatialHigh, "SpatialHigh", { 48, 8, 3 } }, { ReflectionsQuality::Traced, "Traced", { 32, 6, 2 } },
 			{ ReflectionsQuality::TracedHigh, "TracedHigh", { 48, 8, 3 } } };
 
@@ -1011,11 +1026,12 @@ namespace Strata
 				reflectionModes.emplace_back(entry.Name);
 			section.Fields.push_back(EnumField("Reflections", "Reflections", "How the reflections of scenes whose Post Process has Screen Space "
 				"Reflections on are traced: Off draws none; Checkerboard reflects the screen at half resolution and needs TAA; Spatial and SpatialHigh "
-				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 150 MiB more GPU memory per view "
+				"reflect the screen at every pixel with or without TAA (32 and 48 steps), for more GPU time and about 105 MiB more GPU memory per view "
 				"at 3840x2160; Traced and TracedHigh send rays through the scene, so that floors, water and metal also reflect what is not on the "
 				"screen: Traced from surfaces up to roughness 0.5, TracedHigh from all, for about 100 MiB more than Spatial at 3840x2160 and the "
-				"scene's ray tracing structures. Rough floors in rooms can come out darker with them. They need a graphics card that traces rays "
-				"(others show Spatial and SpatialHigh); a game that started without ray tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
+				"scene's ray tracing structures. With Global illumination at High instead of HighTraced, floors in rooms can come out darker with "
+				"them. They need a graphics card that traces rays (others show Spatial and SpatialHigh); a game that started without ray "
+				"tracing shows them from its next start.", std::move(reflectionModes), ReflectionsQualityToString(high.Reflections)));
 			section.Fields.push_back(EnumField("MotionBlurQuality", "Motion blur samples", "Samples per pixel of the motion blur, in scenes that "
 				"use it: more samples show less streak noise where things move fast, for more GPU time (Off: no motion blur).",
 				EnumOptions(c_MotionBlurSamplesNames), MotionBlurSamplesToString(high.MotionBlurQuality)));
@@ -1212,10 +1228,7 @@ namespace Strata
 				return result;
 			const RendererQualitySettings settings = FromEffectiveValue(result);
 			if (!IsTracedReflections(settings.Reflections))
-			{
-				result["Reflections"] = ReflectionsQualityToString(settings.Reflections == ReflectionsQuality::SpatialHigh ? ReflectionsQuality::TracedHigh
-					: ReflectionsQuality::Traced);
-			}
+				result["Reflections"] = ReflectionsQualityToString(ReflectionsQuality::Traced);
 			result["GlobalIllumination"] = GlobalIlluminationLevelToString(GetTracedGlobalIllumination(settings.GlobalIllumination));
 			result["Preset"] = PresetToString(RendererQualityPreset::Custom);
 			return result;

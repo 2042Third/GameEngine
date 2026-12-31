@@ -270,17 +270,17 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 		// Cascades plus the local lights' atlas of one view (with the rect lights' depth ranges over it, a twelfth more, and their
 		// back faces' atlas of its size), the sky's prefiltered cube (4 MiB at 256 per face, 16 at 512), and the
 		// screen-space reflections' and the motion blur's targets but at Low, which turns both off (RowTraits::MemoryBytes; the
-		// reflections': Checkerboard 19.8 MiB at 1920 x 1080 and 79.1 MiB at 3840 x 2160, Spatial 58.1 and 232.5 MiB; the motion
+		// reflections': Checkerboard 31.8 MiB at 1920 x 1080 and 127.1 MiB at 3840 x 2160, Spatial 58.1 and 232.5 MiB; the motion
 		// blur's: 24.2 and 96.9 MiB), the reflection probes' cubes (17.0 MiB at 128 per face, 68.0 at 256) and, at High and Ultra,
 		// global illumination's layout (233.3 MiB at every size with the sub-voxel cells a renderer keeps by default; the Ultra
-		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB). Planar reflections add their planes' views and
+		// preset's row is High) and ambient occlusion's depth levels (10.5 and 41.5 MiB; at Medium the second only). Planar reflections add their planes' views and
 		// the targets on the surfaces: 70.1, 122.3, 252.7 and 363.4 MiB at 1920 x 1080 from Low to Ultra, 196.7, 248.7, 434.6 and
 		// 877.6 at 3840 x 2160. Whole MiB, rounded down.
 		CHECK(TextOf(PageKey("Memory1080.Low")) == "136 MiB");
-		CHECK(TextOf(PageKey("Memory1080.Medium")) == "384 MiB");
+		CHECK(TextOf(PageKey("Memory1080.Medium")) == "396 MiB");
 		CHECK(TextOf(PageKey("Memory1080.High")) == "1.09 GiB");
 		CHECK(TextOf(PageKey("Memory1080.Ultra")) == "2.53 GiB");
-		CHECK(TextOf(PageKey("Memory2160.Medium")) == "643 MiB");
+		CHECK(TextOf(PageKey("Memory2160.Medium")) == "732 MiB");
 		CHECK(TextOf(PageKey("Memory2160.High")) == "2.48 GiB");
 		CHECK(TextOf(PageKey("Memory2160.Ultra")) == "3.3 GiB");
 		// Custom's column under High shows where a switch to Custom starts: High's values.
@@ -447,6 +447,69 @@ TEST_SUITE("Editor.UI.GraphicsQuality")
 			"Ray tracing is switched off: start without --no-ray-tracing. Players without ray tracing see the same.");
 		CHECK_FALSE(IsDrawn(PageKey("Rays.TurnOnInScene")));
 		CHECK(IsDrawn(PageKey("Rays.Stop")));
+	}
+
+	TEST_CASE("On Ultra Use Ray Tracing sets Traced, its tooltip says what that means, and the way back is Ultra")
+	{
+		HarnessEditor editor;
+		editor.Frames(1);
+		CreateProject(editor, "GraphicsQualityRaysUltra");
+		GraphicsQualityPage page(*editor.Context().GetSettingsRegistry().Find(RendererQuality::c_SectionId));
+		EditorPanelContext panelContext { editor.Context(), editor.Layer->GetCommands(), editor.Layer->GetCommandRunner() };
+		PageLayer layer(page, panelContext);
+		page.SetTracesRays(true);
+		const auto choose = [&](const nlohmann::json& value)
+		{
+			editor.Run("project.setSettings", { { "section", RendererQuality::c_SectionId }, { "value", value } });
+			editor.Harness.Frame(layer);
+			editor.Harness.Frame(layer);
+		};
+		const auto hover = [&](const char* button)
+		{
+			const std::optional<UI::ItemProbe::Item> item = UI::ItemProbe::Find(PageKey(button));
+			REQUIRE(item.has_value());
+			editor.Harness.MoveMouse(item->GetCenter());
+			for (int frame = 0; frame < 8; frame++)
+				editor.Harness.Frame(layer, 0.1f);
+			return TextOf(PageKey("Rays.Tooltip"));
+		};
+		const auto says = [](const std::string& text, const char* part) { return text.find(part) != std::string::npos; };
+
+		choose({ { "Preset", "Ultra" } });
+		std::string tooltip = hover("Rays.Use");
+		CAPTURE(tooltip);
+		CHECK(says(tooltip, "Sets Reflections to Traced, and"));
+		CHECK(says(tooltip, "in rooms with global illumination"));
+		CHECK(says(tooltip, "Decals and particles are not in them"));
+		CHECK(says(tooltip, "Players without ray tracing then draw High's screen-space reflections"));
+		CHECK_FALSE(says(tooltip, "which cost more than these")); // Ultra's own cost more
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Use"), layer));
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		CHECK((*StoredQuality(editor))["Preset"] == "Custom");
+		CHECK((*StoredQuality(editor))["Reflections"] == "Traced");
+		CHECK(hover("Rays.Stop") == "Back to the preset Ultra, whose values these are but for the rays");
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Stop"), layer));
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		CHECK((*StoredQuality(editor))["Preset"] == "Ultra");
+		CHECK((*StoredQuality(editor))["Reflections"] == "SpatialHigh");
+
+		// High's players without rays keep what they had: nothing to say.
+		choose({ { "Preset", "High" } });
+		CHECK_FALSE(says(hover("Rays.Use"), "Players without ray tracing"));
+		// Low draws neither reflections nor global illumination.
+		choose({ { "Preset", "Low" } });
+		tooltip = hover("Rays.Use");
+		CHECK(says(tooltip, "which cost more than these"));
+		CHECK_FALSE(says(tooltip, "in rooms with global illumination"));
+
+		// Values of someone's: what stands there now, not what stood there before, which only Undo knows.
+		choose({ { "Preset", "Custom" }, { "Reflections", "SpatialHigh" }, { "ShadowCascades", 2 } });
+		REQUIRE(editor.Harness.ClickItem(PageKey("Rays.Use"), layer));
+		editor.Harness.Frame(layer);
+		editor.Harness.Frame(layer);
+		CHECK(hover("Rays.Stop") == "Sets Reflections to Spatial and Global illumination to High; the other Custom values stay");
 	}
 
 	TEST_CASE("Use Ray Tracing asks before it writes over Custom values chosen earlier")

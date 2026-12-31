@@ -1708,6 +1708,245 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 		CHECK(gpu.GetNewErrorCount() == 0);
 	}
 
+	TEST_CASE("What a floor reflects lies behind the fog and the haze along its rays, and rooms keep both out, in view or not")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		struct Air
+		{
+			const char* Name;
+			bool Haze;      // Else fog
+			bool Rooms;
+			float Distance; // To what the floor shows
+			float Roughness;
+			float Start = 0.0f; // Of the fog, from the camera
+		};
+		// The haze is the atmosphere's, as thick as it gets. The camera's far plane at 100 meters ends it, along these rays too.
+		for (const Air& air : { Air { "fog", false, false, 12.0f, 0.0f }, Air { "fog on a rough floor", false, false, 12.0f, 0.3f }, Air { "fog from 9 meters on", false, false, 12.0f, 0.0f, 9.0f },
+				 Air { "fog and rooms", false, true, 12.0f, 0.0f }, Air { "haze", true, false, 60.0f, 0.0f }, Air { "haze and rooms", true, true, 60.0f, 0.0f } })
+		{
+			CAPTURE(air.Name);
+			SceneTestAssets assets;
+			FloorScene scene(assets, air.Roughness);
+			const float size = air.Distance / 12.0f;
+			scene.Floor.GetComponent<TransformComponent>().Scale = glm::vec3(4.0f * air.Distance);
+			// Dark, so that what the air adds shows, one of them above the view.
+			const glm::vec3 low(-3.0f * size, 2.0f * size, -air.Distance);
+			const glm::vec3 high(3.0f * size, 9.0f * size, -air.Distance);
+			scene.AddBox(assets, Glowing(glm::vec3(0.3f, 0.02f, 0.02f)), low, glm::vec3(4.0f, 4.0f, 2.0f) * size);
+			scene.AddBox(assets, Glowing(glm::vec3(0.02f, 0.3f, 0.02f)), high, glm::vec3(4.0f, 4.0f, 2.0f) * size);
+			if (air.Haze)
+			{
+				AddSun(scene.Contents, glm::normalize(glm::vec3(0.3f, -0.6f, -0.5f)), 3.0f, false);
+				for (auto [entity, sky] : scene.Contents.GetRegistry().view<SkyLightComponent>().each())
+				{
+					sky.Source = SkyLightSource::Atmosphere;
+					sky.AerialPerspective = true;
+					sky.AerialPerspectiveScale = SkyLightComponent::c_MaxAerialPerspectiveScale;
+				}
+			}
+			else
+			{
+				HeightFogComponent& fog = scene.Contents.CreateEntity("Fog").AddComponent<HeightFogComponent>();
+				fog.Density = 0.06f;
+				fog.HeightFalloff = 0.05f;
+				fog.StartDistance = air.Start;
+				fog.ColorFromSky = false;
+				fog.Color = glm::vec3(0.1f, 0.15f, 0.4f);
+			}
+			if (air.Rooms)
+			{
+				// From the boxes to halfway before them.
+				for (const glm::vec3& center : { low, high })
+				{
+					Entity room = scene.Contents.CreateEntity("Room");
+					room.GetComponent<TransformComponent>().Translation = center + glm::vec3(0.0f, 0.0f, 3.0f * size);
+					room.MarkModified<TransformComponent>();
+					ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+					probe.Extents = glm::vec3(2.5f, 2.5f, 5.0f) * size;
+					probe.Room = true;
+				}
+			}
+			const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f) * size, glm::vec3(0.0f, -1.2f, 0.0f) * size);
+			SceneRenderer renderer(ReflectionSpecification("Air", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			if (air.Rooms) // The one above the view is not the view's
+				CHECK(renderer.GetStats().Rooms == 1);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<FloorRay> rays = FindFloorRays(camera, ReadIDs(renderer), GetID(scene.Floor));
+			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(256));
+			// The boxes, and the sky beside them, whose rays never end.
+			for (const char* place : { "in view", "above the view", "the sky" })
+			{
+				CAPTURE(place);
+				const bool sky = std::string(place) == "the sky";
+				const glm::vec3& center = std::string(place) == "in view" ? low : high;
+				std::vector<float> apart;
+				glm::dvec3 shown(0.0);
+				glm::dvec3 expected(0.0);
+				for (const FloorRay& ray : rays)
+				{
+					const glm::vec3 wide = glm::vec3(air.Roughness > 0.0f ? 8.0f : 4.6f, air.Roughness > 0.0f ? 8.0f : 4.6f, 2.5f) * size;
+					if (sky ? FindBox(ray.Origin, ray.Direction, low, wide) || FindBox(ray.Origin, ray.Direction, high, wide)
+							: !FindBox(ray.Origin, ray.Direction, center, glm::vec3(3.4f, 3.4f, 2.0f) * size))
+						continue;
+					const size_t pixel = static_cast<size_t>(ray.Pixel.y) * c_ViewSize + ray.Pixel.x;
+					apart.push_back(std::abs(GetLuminance(picture[pixel]) / GetLuminance(reference[pixel]) - 1.0f));
+					shown += picture[pixel];
+					expected += reference[pixel];
+				}
+				REQUIRE(apart.size() > 200);
+				std::sort(apart.begin(), apart.end());
+				const glm::dvec3 ratio = shown / expected;
+				MESSAGE(fmt::format("{}, {}: {} pixels, median {:.4f} off traced, 95th percentile {:.4f}; the light over it {:.3f} {:.3f} {:.3f}, {:.3f} {:.3f} {:.3f} nits", air.Name,
+					place, apart.size(), apart[apart.size() / 2], apart[apart.size() * 19 / 20], ratio.r, ratio.g, ratio.b,
+					expected.r / static_cast<double>(apart.size()), expected.g / static_cast<double>(apart.size()), expected.b / static_cast<double>(apart.size())));
+				CHECK(apart[apart.size() / 2] < (air.Roughness > 0.0f ? 0.03f : 0.01f));
+				for (int channel = 0; channel < 3; channel++)
+					CHECK(std::abs(ratio[channel] - 1.0) < (air.Roughness > 0.0f ? 0.08 : 0.01)); // Blurred, a box's light goes beside it
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Fog comes and goes along the traced reflections' rays, and where its pass cannot be bound they are without it, which the log says once")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		using Refusal = SceneRenderer::RayTracingRefusal;
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.1f);
+		scene.AddBox(assets, Glowing(glm::vec3(0.3f, 0.02f, 0.02f)), glm::vec3(0.0f, 2.0f, -8.0f), glm::vec3(4.0f, 4.0f, 2.0f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 1.5f, 5.0f), glm::vec3(0.0f, -1.2f, 0.0f));
+		SceneRenderer renderer(ReflectionSpecification("FogSwitch", ReflectionsQuality::Traced));
+		renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+		Settle(gpu, renderer, scene.Contents, camera);
+		// Of the reflections alone: the fog before the floor itself is not the rays'.
+		const auto render = [&]()
+		{
+			for (int frame = 0; frame < 2; frame++)
+				REQUIRE(renderer.Render(scene.Contents, camera));
+			CHECK(renderer.GetStats().TracedReflections);
+			return ReadHDRBits(renderer.GetScreenReflectionTexture());
+		};
+		const LogCapture log;
+		const auto countErrors = [&]()
+		{
+			size_t errors = 0;
+			for (const LogEntry& entry : log.GetEntries())
+				errors += entry.Level >= LogLevel::Error ? 1 : 0;
+			return errors;
+		};
+		const std::vector<uint16_t> clear = render();
+		renderer.SetRayTracingRefusal(Refusal::ReflectionAir);
+		CHECK(render() == clear); // Nothing to bind without air
+		CHECK(countErrors() == 0);
+		renderer.SetRayTracingRefusal(Refusal::None);
+
+		Entity fog = scene.Contents.CreateEntity("Fog");
+		HeightFogComponent& air = fog.AddComponent<HeightFogComponent>();
+		air.Density = 0.06f;
+		air.ColorFromSky = false;
+		air.Color = glm::vec3(0.1f, 0.15f, 0.4f);
+		const std::vector<uint16_t> foggy = render();
+		CHECK(foggy != clear);
+		CHECK(countErrors() == 0);
+		renderer.SetRayTracingRefusal(Refusal::ReflectionAir);
+		for (int frame = 0; frame < 20; frame++)
+			CHECK(render() == clear);
+		CHECK(countErrors() == 1);
+		renderer.SetRayTracingRefusal(Refusal::None);
+		CHECK(render() == foggy);
+		fog.RemoveComponent<HeightFogComponent>();
+		CHECK(render() == clear);
+		CHECK(countErrors() == 1);
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	TEST_CASE("Water seen in a mirror ripples as the path tracer shows it, and still water lies still there")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		// The sky is bright overhead and dark at the horizon: a wave shows by what its slope reflects.
+		SceneTestAssets assets;
+		FloorScene scene(assets, 0.0f);
+		for (auto [entity, sky] : scene.Contents.GetRegistry().view<SkyLightComponent>().each())
+			sky.EnvironmentMap = assets.Add(CreateEnvironmentTexture(glm::vec3(4.0f), glm::vec3(0.1f)), "Gradient");
+		Entity mirror = scene.AddBox(assets, scene.Mirror, glm::vec3(0.0f, 2.0f, -3.0f), glm::vec3(6.0f, 4.0f, 0.1f));
+		const SceneCamera camera = LookAt(glm::vec3(0.0f, 3.0f, 1.0f), glm::vec3(0.0f, 1.0f, -3.0f));
+		// Still, in waves of many pixels, and in waves finer than a pixel in the distance: there one ray a pixel must not pick a slope.
+		for (const auto& [ripples, waves] : { std::pair(0.0f, 2.0f), std::pair(0.4f, 2.0f), std::pair(0.4f, 0.3f) })
+		{
+			CAPTURE(ripples);
+			CAPTURE(waves);
+			MaterialProperties water;
+			water.BaseColor = glm::vec4(0.02f, 0.03f, 0.03f, 1.0f);
+			water.Metallic = 0.0f;
+			water.Roughness = 0.05f;
+			water.Ripples = ripples;
+			water.RippleSize = waves;
+			scene.Floor.GetComponent<MeshRendererComponent>().Material = assets.AddMaterial(water);
+			scene.Floor.MarkModified<MeshRendererComponent>();
+			SceneRenderer renderer(ReflectionSpecification("Water", ReflectionsQuality::Traced));
+			renderer.SetViewportSize(c_ViewSize, c_ViewSize);
+			Settle(gpu, renderer, scene.Contents, camera);
+			REQUIRE(renderer.GetStats().TracedReflections);
+			const std::vector<glm::vec3> picture = ReadPicture(renderer);
+			const std::vector<uint32_t> ids = ReadIDs(renderer);
+			const std::vector<glm::vec3> reference = TracePicture(gpu, renderer, scene.Contents, camera, PathOptions(256));
+			// Along the mirror's rows, whose water is equally far away: how the light varies about the row's mean, in both pictures.
+			double together = 0.0;
+			glm::dvec2 squares(0.0);
+			glm::dvec2 light(0.0);
+			uint32_t pixels = 0;
+			for (uint32_t y = 0; y < c_ViewSize; y++)
+			{
+				std::vector<glm::dvec2> row;
+				glm::dvec2 mean(0.0);
+				for (uint32_t x = 0; x < c_ViewSize; x++)
+				{
+					const PixelRay ray = GetPixelRay(camera, glm::vec2(x, y) + 0.5f, glm::vec2(c_ViewSize));
+					const glm::vec3 place = ray.Origin + ray.Direction * ((-2.95f - ray.Origin.z) / ray.Direction.z);
+					const float below = place.y / std::max(-ray.Direction.y, 1.0e-6f); // How far the mirrored ray goes to the water
+					if (ids[static_cast<size_t>(y) * c_ViewSize + x] != GetID(mirror) || below > 8.0f)
+						continue;
+					row.push_back(glm::dvec2(GetLuminance(picture, x, y), GetLuminance(reference, x, y)));
+					mean += row.back();
+				}
+				mean /= std::max(static_cast<double>(row.size()), 1.0);
+				for (const glm::dvec2& value : row)
+				{
+					together += (value.x - mean.x) * (value.y - mean.y);
+					squares += (value - mean) * (value - mean);
+					light += value;
+				}
+				pixels += static_cast<uint32_t>(row.size());
+			}
+			REQUIRE(pixels > 2000);
+			const glm::dvec2 varies = glm::sqrt(squares / static_cast<double>(pixels)) * static_cast<double>(pixels) / light;
+			const double alike = together / std::max(std::sqrt(squares.x * squares.y), 1.0e-12);
+			MESSAGE(fmt::format("Ripples {} of {} m: over {} pixels the water's light varies by {:.3f} of it (traced {:.3f}), alike by {:.3f}; {:.3f} times the light", ripples, waves, pixels, varies.x,
+				varies.y, alike, light.x / light.y));
+			// Waves come out a tenth darker than the path tracer's: a ray here takes all slopes in its pixel for one and a wider lobe, as the water's own
+			// pixels do, where the path tracer looks at a quarter as much with each of many. Looking at a quarter here has the light right to 3%, and
+			// other waves in every pixel (the last limit tells).
+			const bool still = ripples == 0.0f;
+			const bool fine = waves < 1.0f;
+			CHECK(std::abs(light.x / light.y - (still ? 0.98 : 0.89)) < 0.03);
+			CHECK(std::abs(varies.x / varies.y - (still ? 0.93 : fine ? 1.03 : 0.85)) < 0.05);
+			CHECK(alike > (still ? 0.92 : fine ? 0.76 : 0.875));
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
 	TEST_CASE("A copy of the scene goes on tracing, another scene waits for its own structures")
 	{
 		GPUContext gpu;

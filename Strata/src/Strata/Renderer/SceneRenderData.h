@@ -102,9 +102,9 @@ namespace Strata
 			// left out, SceneRenderOptions::ProbeCapture), else 0
 			glm::vec4 MaterialParams;
 			// x: 1 when the motion history holds the renderer's previous frame; y: the pre-exposure, the power of two every writer of
-			// the HDR target multiplies its luminance by (SceneRendererStats::PreExposure); z: the frame's rotation of per-pixel noise
-			// (local shadows' PCF, the checkerboard screen-space reflections) in turns, 0 without temporal anti-aliasing; w: 1 where the
-			// prepass reads rough surfaces (normal, roughness) without that offset (frames with traced reflections: Scene/DepthPrepass.frag)
+			// the HDR target multiplies its luminance by (SceneRendererStats::PreExposure); z: unused; w: 1 where the
+			// prepass reads rough surfaces (normal, roughness) without that offset (frames with screen-space or traced reflections:
+			// Scene/DepthPrepass.frag)
 			glm::vec4 TemporalParams;
 			// Temporal anti-aliasing's offset of the frame's samples in clip units (added to Projection, ViewProjection and their
 			// inverses; 0 without it): xy this frame's, zw the renderer's previous frame's
@@ -138,6 +138,12 @@ namespace Strata
 			glm::vec4 ClipPlane;
 		};
 		static_assert(sizeof(FrameConstants) == 8 * 64 + 29 * 16);
+		// What a scene pixel shader's specialization holds (specialization constant 0, Include/MaterialTextures.slang's
+		// ST_MATERIAL_FORM_*): what its draws' materials need, and in the forward passes what the frame draws for tools.
+		constexpr uint32_t c_MaterialFormBox = 1u;
+		constexpr uint32_t c_MaterialFormRipples = 2u;
+		constexpr uint32_t c_MaterialFormCoat = 4u;
+		constexpr uint32_t c_MaterialFormTools = 8u;
 		// FrameConstants::CaptureSwitches.x (Include/Scene.slang's ST_CAPTURE_*).
 		constexpr uint32_t c_CaptureNoSpecularEnergy = 1u;
 		constexpr uint32_t c_CaptureNoHorizonFade = 2u;
@@ -532,7 +538,7 @@ namespace Strata
 		// The room buffer (scene set SRV 86), written and read only in frames whose scene has a room (FrameConstants::SkyParams.z).
 		struct RoomBuffer
 		{
-			glm::uvec4 Counts; // x: rooms in the list
+			glm::uvec4 Counts; // x: the rooms the view's rays may cross, first in the list; y: all in the list
 			glm::vec4 ScreenBounds; // UVs of the image the rooms lie in (RoomList::GetScreenBounds): rays through the rest cross none
 			RoomData Rooms[c_MaxRooms];
 		};
@@ -654,35 +660,25 @@ namespace Strata
 			float MinRadiusPixels;   // max(c_AOMinRadiusFraction * viewport height, 1.5): the radius on screen at least...
 			float MaxRadiusPixels;   // ...and at most c_AOMaxRadiusFraction * viewport height
 			float ThinOccluderDecay; // 1 - 0.9^(6 / StepsPerSide): how far a horizon relaxes toward a lower sample per step
-			float DepthTexelFraction; // c_AODepthTexelFraction
+			float DepthTexelFraction; // The quality's (AmbientOcclusionSamples::DepthTexelFraction)
 			// c_AODepthLevels - 1. The shader could hold both constants itself, but NVIDIA's driver then keeps a slower pipeline: with
 			// the last level a parameter it optimizes the pipeline within seconds, and the walk of the First Person sample costs 0.85
 			// to 0.95 ms at 3840x2160 and High instead of 1.18 (RTX 5090, driver 621.01, 2026-12-24).
 			uint32_t LastDepthLevel;
+			float AveragedLevels; // 1 or 0: AmbientOcclusionSamples::AveragedLevels
 			float MostVisibility; // The most a pixel writes before the denoiser: 1, or above it where the denoiser holds the mean to 1
 		};
-		static_assert(sizeof(AOParameters) == 40);
+		static_assert(sizeof(AOParameters) == 44);
 		// Ambient occlusion's radius on screen, as fractions of the viewport's height: a far surface keeps at least 0.3% (6.5
 		// pixels at 2160 rows: distant creases keep a line), a near one at most 12% (259 pixels at 2160 rows; 0.6.0 capped it at
 		// 256 pixels at every size), so its cost and look do not depend on the resolution.
 		constexpr float c_AOMinRadiusFraction = 0.003f;
 		constexpr float c_AOMaxRadiusFraction = 0.12f;
 		constexpr float c_AOMinRadiusPixels = 1.5f;
-		// The levels of the depth GTAO's samples read at High and Ultra (Effects/AODepthMips.comp: the full depth and two coarser
+		// The levels of the depth GTAO's samples read from Medium on (Effects/AODepthMips.comp: the full depth and two coarser
 		// ones), and the pixels each way a group of its dispatch covers, to whole multiples of which its size is rounded up.
 		constexpr uint32_t c_AODepthLevels = 3;
 		constexpr uint32_t c_AODepthGroupSize = 16;
-		// A sample's texel of those levels is at most this fraction of its distance from the pixel: level 1 begins 64 pixels away
-		// and level 2 at 128, so of the largest radius (259 pixels at 2160 rows) the first half of the steps keeps the full depth,
-		// and with it the creases and the thin things near a pixel. A larger fraction is a little faster, but thin things'
-		// occlusion flickers more in motion (Docs/DeveloperGuide.md, "Ambient occlusion").
-		constexpr float c_AODepthTexelFraction = 1.0f / 32.0f;
-		// Whether a view of this many rows has samples far enough from their pixel to read a coarser level (from 523 rows): the
-		// farthest lies at the largest radius, and at most the 1.3 pixels that GTAO.comp keeps from the pixel itself beyond it.
-		constexpr bool ReachesAODepthLevels(uint32_t viewportHeight)
-		{
-			return (c_AOMaxRadiusFraction * static_cast<float>(viewportHeight) + 1.3f) * c_AODepthTexelFraction >= 2.0f;
-		}
 		// The size of the levels' texture for a viewport, and its bytes (R32F).
 		constexpr glm::uvec2 GetAODepthSize(glm::uvec2 viewport)
 		{
@@ -697,17 +693,8 @@ namespace Strata
 			return texels * 4;
 		}
 
-		// Effects/ScreenSpaceReflections.comp: the trace of a frame's screen-space reflections.
-		struct ScreenReflectionParameters
-		{
-			float Intensity;    // PostProcessComponent::ScreenSpaceReflectionsIntensity: the confidence's scale
-			float MaxRoughness; // PostProcessComponent::ScreenSpaceReflectionsMaxRoughness: rougher surfaces reflect nothing
-			float HistoryScale; // The frame's pre-exposure over the TAA history's (what the trace fetches is the previous frame)
-			uint32_t Frame;     // The TAA history's frame count: which pixel of each 2x2 block traces, and the steps' offset
-		};
-		static_assert(sizeof(ScreenReflectionParameters) == 16);
-
-		// Pixels a side of a texel of the nearest depths the spatial march asks before a pixel's own (Effects/ReflectionNearestDepth.comp;
+		// Pixels a side of a texel of the nearest depths the screen-space march asks before a pixel's own (Effects/ReflectionDepth.comp with TAA,
+		// Effects/ReflectionNearestDepth.comp without;
 		// c_NearestDepthCell in Include/ScreenReflectionDepth.slang).
 		constexpr uint32_t c_ReflectionNearestDepthCell = 8;
 		// The size of their texture: every pixel of the viewport has a cell, and its edges may cut the last ones.
@@ -716,19 +703,20 @@ namespace Strata
 			return (viewport + (c_ReflectionNearestDepthCell - 1)) / c_ReflectionNearestDepthCell;
 		}
 
-		// Effects/ScreenSpaceReflectionsSpatial.comp's push constants (RendererQualitySettings::Reflections Spatial, SpatialHigh).
-		struct SpatialReflectionParameters
+		// The push constants of Effects/ScreenSpaceReflectionsSpatial.comp and its half-resolution form (RendererQualitySettings::Reflections Spatial,
+		// SpatialHigh and Checkerboard).
+		struct ScreenReflectionParameters
 		{
-			float Intensity;        // As ScreenReflectionParameters'
-			float MaxRoughness;
-			float HistoryScale;     // The frame's pre-exposure over the previous frame's color copy's
+			float Intensity;        // PostProcessComponent::ScreenSpaceReflectionsIntensity: the confidence's scale
+			float MaxRoughness;     // PostProcessComponent::ScreenSpaceReflectionsMaxRoughness: rougher surfaces reflect nothing
+			float HistoryScale;     // The frame's pre-exposure over that of the previous frame's color
 			uint32_t Steps;         // Steps of the march along the ray (RendererQuality::GetScreenReflectionSteps)
 			uint32_t RefineSteps;   // Bisections of a hit
 			uint32_t ColorLevels;   // Levels of the half-resolution color copy
 			uint32_t MaxCandidates = 1; // Refined candidates a ray may reject before it finds nothing
 			uint32_t FetchAll = 0;      // 1: every step's depth is fetched, whatever the nearest depth around it says
 		};
-		static_assert(sizeof(SpatialReflectionParameters) == 32);
+		static_assert(sizeof(ScreenReflectionParameters) == 32);
 
 		// Effects/TracedReflections.comp's and ReflectionGather.comp's push constants (Include/TracedReflections.slang mirrors it).
 		struct TracedReflectionParameters

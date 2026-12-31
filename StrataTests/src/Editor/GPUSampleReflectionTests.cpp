@@ -69,7 +69,7 @@ namespace
 		SceneRendererSpecification specification = ExactSpecification();
 		specification.Quality = RendererQuality::GetPreset(RendererQualityPreset::High);
 		specification.Quality.Reflections = reflections;
-		specification.DebugName = "Sample Crates";
+		specification.DebugName = "Sample";
 		SceneRenderer renderer(specification);
 		renderer.SetViewportSize(view.Size.x, view.Size.y);
 		const SceneCamera camera = GetCamera(view);
@@ -189,12 +189,61 @@ TEST_SUITE("GPU.SceneRenderer.TracedReflections")
 							continue;
 						}
 						CHECK(with.P99Range <= 1.25 * without.P99Range + 1.0);
-						// A known limit: a glint a few pixels wide in a groove of the close crate comes and goes with TracedHigh.
-						const bool glint = view.Size.y > 1000 && reflections == ReflectionsQuality::TracedHigh;
-						CHECK(with.LargestBlock <= (glint ? 17.0 : 1.25 * without.LargestBlock + 1.0));
+						CHECK(with.LargestBlock <= 1.25 * without.LargestBlock + 1.0);
 						CHECK(with.MeanSecondDifference <= 1.25 * without.MeanSecondDifference + 0.1);
 					}
 				}
+			}
+		}
+		CHECK(gpu.GetNewErrorCount() == 0);
+	}
+
+	// The underside of the hut's roof is five pixels high in the yard's views and hundreds wide. In one of temporal anti-aliasing's eight offsets
+	// it counted as a wide face, whose light the mirror's picture gives, and a patch in the color of the sunlit wall behind it flashed there.
+	TEST_CASE("The edge of the First Person sample's roof does not flash against the evening sky")
+	{
+		GPUContext gpu;
+		REQUIRE(gpu.IsValid());
+		if (!HasRayQueries(gpu))
+			return;
+		{
+			Perf::ScopedApplicationJobSystem jobs;
+			SampleMeshes sample("FirstPerson", false);
+			sample.OpenScene("Scenes/Level.stscene");
+			Scene& scene = sample.GetScene();
+			PostProcessComponent& post = GetPostProcess(scene);
+			const float compensation = post.Exposure;
+			size_t suns = 0;
+			for (const entt::entity entity : scene.GetRegistry().view<DirectionalLightComponent>())
+			{
+				scene.GetRegistry().patch<DirectionalLightComponent>(entity, [](DirectionalLightComponent& sun) { sun.Intensity = 0.3f; });
+				suns++;
+			}
+			REQUIRE(suns == 1);
+			SampleSurface roof { "roof", {} };
+			const auto drawn = scene.GetRegistry().view<NameComponent, MeshRendererComponent>();
+			for (const entt::entity entity : drawn)
+			{
+				if (drawn.get<NameComponent>(entity).Name == "Roof Edge")
+					roof.Entities.push_back(static_cast<uint32_t>(entity) + 1);
+			}
+			REQUIRE_FALSE(roof.Entities.empty());
+			const glm::vec3 hut(-1.0f, 1.0f, -7.0f);
+			const std::vector<SampleView> views = {
+				{ "the yard", glm::uvec2(1920, 1080), glm::vec3(9.0f, 1.62f, 4.0f), hut },
+				{ "the yard, nearer to the hut", glm::uvec2(1920, 1080), glm::vec3(10.0f, 1.62f, 2.5f), hut },
+				{ "the yard, farther off", glm::uvec2(1920, 1080), glm::vec3(10.0f, 1.62f, 6.0f), hut }
+			};
+			for (const SampleView& view : views)
+			{
+				const std::string what = view.Name;
+				CAPTURE(what);
+				post.AutoExposure = true;
+				post.Exposure = compensation;
+				const SurfaceSteadiness without = MeasureView(gpu, sample, view, ReflectionsQuality::Off, { roof })[0];
+				REQUIRE(without.Pixels > 5'000);
+				for (const ReflectionsQuality reflections : { ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh })
+					CHECK(MeasureView(gpu, sample, view, reflections, { roof })[0].LargestBlock <= without.LargestBlock + 2.0);
 			}
 		}
 		CHECK(gpu.GetNewErrorCount() == 0);

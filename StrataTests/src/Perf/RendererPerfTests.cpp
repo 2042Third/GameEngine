@@ -2108,12 +2108,11 @@ TEST_SUITE("PerfGPU.Renderer")
 		SceneTestAssets assets;
 
 		// Render100kCubesShadowed4K's scene without a Post Process, so ambient occlusion runs with the component's defaults
-		// (its 1 m radius): Medium's 2 x 6 samples per side (0.6.0's), High's 3 x 8 and Ultra's 4 x 12, which read the
-		// depth's levels. GPU.AO's median is the stage's cost, the levels included. Most of this view is far away, where the
+		// (its 1 m radius): Medium's 2 x 6 samples per side, High's 3 x 8 and Ultra's 4 x 12, which all read the depth's levels at
+		// this size. GPU.AO's median is the stage's cost, the levels included. Most of this view is far away, where the
 		// radius is small, so the levels save little: 0.37 ms at High and 0.58 at Ultra, 0.40 and 0.66 without them (2026-12-24).
 		// The targets lie between the two; the entries are provisional until the next campaign measures them, so they report and
-		// never fail: PerfGPU.Samples' First Person cases hold what the levels save (their AOMedianMs). Medium's is recorded for the campaign
-		// to compare with 0.6.0's.
+		// never fail: PerfGPU.Samples' First Person cases hold what the levels save (their AOMedianMs).
 		constexpr size_t c_Count = 100'000;
 		constexpr uint32_t c_Width4K = 3840;
 		constexpr uint32_t c_Height4K = 2160;
@@ -2420,6 +2419,23 @@ TEST_SUITE("PerfGPU.Renderer")
 				MESSAGE("Wet ground at 3840x2160: GPU.Reflections ", skippingMs, " ms, ", readingMs, " ms reading every depth");
 				return Perf::MetricValues { { "PerfGPU.Renderer.SSRSkippingToReading4K", skippingMs / readingMs } };
 			});
+			// Under temporal anti-aliasing the depth that rays meet is made without narrow things, and Checkerboard traces at all.
+			GetPostProcess(scene).AntiAliasingMethod = AntiAliasingMode::TAA;
+			SceneRendererSpecification halfSpecification = makeSpecification(true);
+			halfSpecification.Quality.Reflections = ReflectionsQuality::Checkerboard;
+			SceneRenderer half(halfSpecification);
+			SceneRenderer temporal(makeSpecification(true));
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.SSRCheckerboard4KStageGPU", "PerfGPU.Renderer.SSRSpatialTAA4KStageGPU" }, [&]
+			{
+				double halfMs = std::numeric_limits<double>::max();
+				double temporalMs = std::numeric_limits<double>::max();
+				for (uint32_t round = 0; round < c_Rounds; round++)
+				{
+					halfMs = std::min(halfMs, measure(half, scene, "Wet ground, Checkerboard"));
+					temporalMs = std::min(temporalMs, measure(temporal, scene, "Wet ground, Spatial with TAA"));
+				}
+				return Perf::MetricValues { { "PerfGPU.Renderer.SSRCheckerboard4KStageGPU", halfMs }, { "PerfGPU.Renderer.SSRSpatialTAA4KStageGPU", temporalMs } };
+			});
 		}
 		{
 			Scene scene("DryGround4K");
@@ -2534,6 +2550,39 @@ TEST_SUITE("PerfGPU.Renderer")
 			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.TracedReflections4KStageGPU" }, [&]
 			{
 				return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflections4KStageGPU", measure(renderer, scene, GridView(c_Count), true, "Traced reflections 4K") } };
+			});
+
+			// What the haze and the fog along those rays cost where they cost the most: every room is listed, and all lie about the view.
+			Entity sky = scene.CreateEntity("Sky");
+			SkyLightComponent& atmosphere = sky.AddComponent<SkyLightComponent>();
+			atmosphere.Source = SkyLightSource::Atmosphere;
+			atmosphere.AerialPerspective = true;
+			Entity fog = scene.CreateEntity("Fog");
+			fog.AddComponent<HeightFogComponent>().Density = 0.001f;
+			for (uint32_t index = 0; index < RenderData::c_MaxRooms; index++)
+			{
+				Entity room = scene.CreateEntity("Room");
+				room.GetComponent<TransformComponent>().Translation =
+					glm::vec3(static_cast<float>(index % 8) - 3.5f, 0.0f, static_cast<float>(index / 8) - 1.5f) * glm::vec3(0.25f * halfExtent, 0.0f, 0.5f * halfExtent);
+				room.MarkModified<TransformComponent>();
+				ReflectionProbeComponent& probe = room.AddComponent<ReflectionProbeComponent>();
+				probe.Extents = glm::vec3(0.1f * halfExtent, 0.05f * halfExtent, 0.2f * halfExtent);
+				probe.Room = true;
+			}
+			Perf::CheckBudgetsConfirmed({ "PerfGPU.Renderer.TracedReflectionsAir4KAddedGPU" }, [&]
+			{
+				double stages[2] = {};
+				for (const bool air : { true, false })
+				{
+					sky.GetComponent<SkyLightComponent>().AerialPerspective = air;
+					sky.MarkModified<SkyLightComponent>();
+					if (!air)
+						fog.RemoveComponent<HeightFogComponent>();
+					stages[air ? 1 : 0] = measure(renderer, scene, GridView(c_Count), true, air ? "Traced reflections 4K through haze, fog and rooms" : "Traced reflections 4K without air");
+					CHECK((renderer.GetStats().Rooms > 0) == air);
+				}
+				MESSAGE("Haze, fog and ", RenderData::c_MaxRooms, " rooms along the traced reflections' rays at 3840x2160: GPU.Reflections ", stages[0], " ms without, ", stages[1], " ms with");
+				return Perf::MetricValues { { "PerfGPU.Renderer.TracedReflectionsAir4KAddedGPU", stages[1] - stages[0] } };
 			});
 		}
 		{

@@ -164,6 +164,8 @@ namespace Strata
 		// the box buckets only then.
 		bool HasBoxProjectedMaterials() const { return m_BoxProjectedMaterials > 0; }
 		bool HasAlphaMaskedMaterials() const { return m_AlphaMaskedMaterials > 0; }
+		// Whether a material slot's flags say coated (RenderData::c_CullMaterialCoated).
+		bool HasCoatedMaterials() const { return m_CoatedMaterials > 0; }
 		// The material slots whose flags say transparent, in no order: the GPU's culling leaves their instances to the CPU.
 		std::span<const uint32_t> GetTransparentMaterialSlots() const { return m_TransparentSlots; }
 		// The box-world materials (RenderData::c_MaterialBoxWorld) by their MaterialData::ProjectionIndex: the material slot of
@@ -352,6 +354,7 @@ namespace Strata
 		std::unordered_map<AssetHandle, std::vector<uint32_t>> m_TextureUsers; // Texture -> material slots naming it
 		uint32_t m_DoubleSidedMaterials = 0;
 		uint32_t m_BoxProjectedMaterials = 0;
+		uint32_t m_CoatedMaterials = 0;
 		uint32_t m_AlphaMaskedMaterials = 0;
 		std::vector<uint32_t> m_TransparentSlots;
 		std::vector<uint32_t> m_TransparentPositions; // Per material slot: its place in m_TransparentSlots (~0: not listed)

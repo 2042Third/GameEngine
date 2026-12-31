@@ -589,8 +589,9 @@ namespace Strata
 		if (!(frame.FogParams.x > 0.0f) && !(frame.FogParams.z > 0.0f))
 			return;
 		const glm::mat4 viewProjection = camera.Projection * camera.View;
-		m_Rooms.Gather(scene, camera.Position, everyRay ? nullptr : &viewProjection);
-		m_Stats.Rooms = static_cast<uint32_t>(m_Rooms.GetRooms().size());
+		// The rays of traced reflections go where the view does not, the rest of the frame's start at the camera.
+		m_Rooms.Gather(scene, camera.Position, everyRay ? nullptr : &viewProjection, m_TracedReflectionFrame);
+		m_Stats.Rooms = m_Rooms.GetViewCount();
 		if (!m_Rooms.HasRooms())
 			return;
 		frame.SkyParams.z = 1.0f;
@@ -602,7 +603,7 @@ namespace Strata
 	{
 		const std::span<const RenderData::RoomData> rooms = m_Rooms.GetRooms();
 		RenderData::RoomBuffer list;
-		list.Counts = glm::uvec4(rooms.size(), 0u, 0u, 0u);
+		list.Counts = glm::uvec4(m_Rooms.GetViewCount(), rooms.size(), 0u, 0u);
 		// Two pixels wider, for the frame's jitter and the pixels an edge crosses.
 		const glm::vec2 margin(2.0f * frame.ViewportSize.z, 2.0f * frame.ViewportSize.w);
 		list.ScreenBounds = m_Rooms.GetScreenBounds() + glm::vec4(-margin, margin);

@@ -13,13 +13,23 @@
 // rays grazing a floor, whose nearer pixels below the ray fill every coarse cell: at 3840x2160 a polished floor reflected
 // a wall as broken stripes.)
 //
-// What a ray sees is the previous frame's color before its transparent surfaces (the scene-color copy, made every frame at
-// these qualities after the sky), fetched where the hit surface was along its motion vector and scaled to this frame's
-// pre-exposure: last frame's light moved to where it is now, not an accumulation, so each frame's reflections are complete in
-// themselves. Smooth surfaces read the copy at full resolution; rougher ones the half-resolution copy's blurred levels at
-// roughness x (levels - 1), as glass does, blended over roughness 0.05 to 0.15. A frame without a previous copy (the first,
-// a camera cut, a reset) is not traced. Output: rgb the reflected luminance (pre-exposed) times the confidence, a the
-// confidence (as the Checkerboard trace's). With ST_SSR_LIGHT_SURFACES (Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp,
+// What a ray sees is the previous frame's picture, fetched where the hit surface was along its motion vector and scaled to this frame's
+// pre-exposure: last frame's light moved to where it is now, never one reflection mixed with an earlier one. With temporal anti-aliasing that
+// is the picture it resolved, its history: a frame of its own shows a thin bright thing at some of its offsets and not at others, and a
+// reflection made of that would come and go with it. Otherwise it is the scene-color copy, made after the sky and before the transparent
+// surfaces. Smooth surfaces read it at full resolution; rougher ones the half-resolution copy's blurred levels at roughness x (levels - 1), as
+// glass does, blended over roughness 0.05 to 0.15. A frame without a previous picture (the first, a camera cut, a reset) is not traced. The
+// depths the rays are marched against have their narrow gaps closed for the same reason (Effects/ReflectionDepth.comp).
+//
+// With ST_HALF_TRACE (registered as Effects/ScreenSpaceReflections.comp) this is the trace of Checkerboard, Medium's: the first pixel of
+// every 2x2 block, into a half-resolution target (its resolve: Effects/ReflectionResolveHalf.comp), with fewer steps, and the history at full
+// resolution whatever the roughness.
+//
+// With ST_NO_OFFSET (registered as Effects/ScreenSpaceReflectionsSpatialNoOffset.comp and ...NoOffsetLightSurfaces.comp) it is that of frames
+// without temporal anti-aliasing, which show the same in every frame of a still view: the depth has no gaps closed, and what keeps a find from
+// coming and going with the frame's offset is left out: it cost 0.05 to 0.1 ms at 3840x2160 behind a branch that was never taken.
+//
+// Output: rgb the reflected luminance (pre-exposed) times the confidence, a the confidence. With ST_SSR_LIGHT_SURFACES (Effects/ScreenSpaceReflectionsSpatialLightSurfaces.comp,
 // frames with a rect light) light surfaces trace nothing and send no light; frames without rect lights run this form as it
 // always was.
 
@@ -27,13 +37,17 @@
 Texture2D<float4> u_Depth : register(t22);
 Texture2D<float4> u_Surface : register(t23); // xy: octahedral view-space normal (normal-mapped), z: roughness
 Texture2D<float4> u_Velocity : register(t24);
-Texture2D<float4> u_PreviousColor : register(t25);       // Full resolution
+Texture2D<float4> u_PreviousColor : register(t25);       // Full resolution or the TAA's history
 Texture2D<float4> u_Normals : register(t26);             // The prepass's geometric view-space normals (octahedral)
+#ifndef ST_HALF_TRACE
 Texture2D<float4> u_PreviousColorLevels : register(t27); // Half resolution, blurred levels
-Texture2D<float4> u_ClearDepth : register(t29);          // GetClearDepth of every 8x8 pixels (Effects/ReflectionNearestDepth.comp)
+#endif
+Texture2D<float4> u_ClearDepth : register(t29);          // GetClearDepth of every 8x8 pixels, negative where u_ClosedDepth holds them (Effects/ReflectionDepth.comp)
+Texture2D<float4> u_ClosedDepth : register(t30);         // The depth without narrow gaps and things, only in cells that had some
 [vk::image_format("rgba16f")] RWTexture2D<float4> o_Reflections : register(u0);
 
 #include "Include/ScreenReflections.slang"
+#include "Include/HalfReflections.slang"
 
 struct SpatialReflectionParameters
 {
@@ -48,8 +62,14 @@ struct SpatialReflectionParameters
 };
 [[vk::push_constant]] ConstantBuffer<SpatialReflectionParameters> u_Reflections;
 
-// The 4x4 ordered-dither order (GTAO.comp's): every 4x4 block of pixels holds each of the 16 offsets once.
-static const uint c_PatternOrder[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
+// How far from a pixel its find still reaches, for IsOwnedByPlane: the resolve's kernel and, at half resolution, twice that and the forward
+// pass's bilinear lookup.
+#ifdef ST_HALF_TRACE
+static const int c_Reach = 7;
+#else
+static const int c_Reach = 2;
+#endif
+
 static const float c_SharpRoughness = 0.05; // Up to this roughness the full-resolution copy alone
 static const float c_BlurredRoughness = 0.15; // From this roughness its blurred levels alone
 
@@ -62,21 +82,48 @@ struct MarchPoint
 	float SceneDistance;
 };
 
-float SceneDistanceAt(float3 point, int2 size)
+// Whether a pixel's cell held something narrow: what rays meet there is in u_ClosedDepth, elsewhere it is the frame's depth.
+bool IsCellClosed(int2 pixel)
 {
-	int2 pixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
-	float depth = u_Depth.Load(int3(pixel, 0)).r;
-	return depth > 0.0 ? GetViewDistance(depth) : c_SkyDistance;
+#ifdef ST_NO_OFFSET
+	return false;
+#else
+	return u_ClearDepth.Load(int3(pixel / c_NearestDepthCell, 0)).r < 0.0;
+#endif
 }
 
+MarchPoint MakeMarchPoint(float along, float rayDepth, float metDepth)
+{
+	MarchPoint result;
+	result.Along = along;
+	result.RayDistance = GetViewDistance(rayDepth);
+	result.SceneDistance = metDepth > 0.0 ? GetViewDistance(metDepth) : c_SkyDistance;
+	return result;
+}
+
+// The point `along` the ray, whose pixel's cell is known to hold something narrow or not.
+MarchPoint MarchPointAt(ScreenRay ray, float along, int2 size, bool closed)
+{
+	float3 point = ray.Start + ray.Delta * along;
+	int2 pixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
+	float met;
+	if (closed)
+		met = u_ClosedDepth.Load(int3(pixel, 0)).r;
+	else
+		met = u_Depth.Load(int3(pixel, 0)).r;
+	return MakeMarchPoint(along, point.z, met);
+}
+
+// The same where it is not known. Both are fetched at once: few cells hold something narrow, and to wait for the cell first took a tenth of the
+// trace's time.
 MarchPoint MarchPointAt(ScreenRay ray, float along, int2 size)
 {
 	float3 point = ray.Start + ray.Delta * along;
-	MarchPoint result;
-	result.Along = along;
-	result.RayDistance = GetViewDistance(point.z);
-	result.SceneDistance = SceneDistanceAt(point, size);
-	return result;
+	int2 pixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
+	float met = u_Depth.Load(int3(pixel, 0)).r;
+	if (IsCellClosed(pixel))
+		met = u_ClosedDepth.Load(int3(pixel, 0)).r;
+	return MakeMarchPoint(along, point.z, met);
 }
 
 // The view-space position of the ray's point `along` it.
@@ -85,6 +132,63 @@ float3 GetRayPosition(ScreenRay ray, float along)
 	float3 point = ray.Start + ray.Delta * along;
 	float4 position = mul(u_Frame.InverseProjection, float4(UVToNDC(point.xy), point.z, 1.0));
 	return position.xyz / position.w;
+}
+
+// The pixel that shows the surface whose depth stands at a pixel: that one, or where another's stands in (Effects/ReflectionDepth.comp) the
+// one beside it that the depth is from.
+int2 GetShownPixel(int2 pixel, int2 size)
+{
+	static const int2 c_Around[8] = { int2(0, 1), int2(0, -1), int2(1, 0), int2(-1, 0), int2(0, 2), int2(0, -2), int2(2, 0), int2(-2, 0) };
+	if (!IsCellClosed(pixel))
+		return pixel;
+	float depth = u_ClosedDepth.Load(int3(pixel, 0)).r;
+	if (u_Depth.Load(int3(pixel, 0)).r == depth)
+		return pixel;
+	for (uint index = 0u; index < 8u; index++)
+	{
+		int2 beside = clamp(pixel + c_Around[index], int2(0), size - 1);
+		if (u_Depth.Load(int3(beside, 0)).r == depth)
+			return beside;
+	}
+	return pixel;
+}
+
+// The plane of the surface a pixel shows, in view space.
+void GetSurfacePlane(int2 pixel, int2 size, out float3 planePoint, out float3 planeNormal)
+{
+	pixel = GetShownPixel(pixel, size);
+	float4 planeView = mul(u_Frame.InverseProjection, float4(UVToNDC((float2(pixel) + 0.5) * u_Frame.ViewportSize.zw), u_Depth.Load(int3(pixel, 0)).r, 1.0));
+	planePoint = planeView.xyz / planeView.w;
+	planeNormal = OctahedralDecode(TexelFetch(u_Normals, pixel, 0).rg);
+}
+
+// The pixel that shows what a ray met, false if it is the ground that the ray runs over (IsRayGround). What lies as that ground does may also be
+// the upper edge of a thing that stands there, a pixel high in some frames and not drawn in others: then the thing, beside it at the ray's
+// distance, is what the ray met.
+bool FindMetPixel(ScreenRay ray, float along, int2 size, out int2 pixel)
+{
+	static const int2 c_Beside[4] = { int2(0, 1), int2(0, -1), int2(1, 0), int2(-1, 0) };
+	float3 point = ray.Start + ray.Delta * along;
+	int2 center = GetShownPixel(clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1), size);
+	pixel = center;
+	if (!IsRayGround(ray, center))
+		return true;
+#ifdef ST_NO_OFFSET
+	return false;
+#else
+	float rayDistance = GetViewDistance(point.z);
+	for (uint index = 0u; index < 4u; index++)
+	{
+		int2 beside = clamp(center + c_Beside[index], int2(0), size - 1);
+		float depth = u_Depth.Load(int3(beside, 0)).r;
+		if (depth > 0.0 && abs(GetViewDistance(depth) - rayDistance) <= GetThickness(rayDistance) && !IsRayGround(ray, beside))
+		{
+			pixel = beside;
+			return true;
+		}
+	}
+	return false;
+#endif
 }
 
 // Bisects a segment along which the ray passes behind the plane of a surface it was in front of (a line crosses a plane once)
@@ -204,7 +308,7 @@ float4 TraceReflection(int2 pixel, int2 size)
 	if (depth <= 0.0)
 		return float4(0.0);
 	// Where planes claim the pixel and what is around it nothing found here would show. (The frame constants say that there are planes.)
-	if (u_Frame.ReflectionParams.x > 1.0 && IsOwnedByPlane(pixel, size, 2))
+	if (u_Frame.ReflectionParams.x > 1.0 && IsOwnedByPlane(pixel, size, c_Reach))
 		return float4(0.0);
 	float4 surface = u_Surface.Load(int3(pixel, 0));
 	float roughnessFade = clamp((u_Reflections.MaxRoughness - surface.z) / max(0.25 * u_Reflections.MaxRoughness, 1e-4), 0.0, 1.0);
@@ -222,8 +326,11 @@ float4 TraceReflection(int2 pixel, int2 size)
 	// Steps along t in [0, 1] (the ray's start to its end), closer together near the start (contact reflections), the first a
 	// pixel or more away (the surface itself is not a hit). Every pixel of a 4x4 block starts at another of 16 offsets (GTAO's
 	// order), so neighbors sample between each other's steps and the resolve averages them.
-	uint2 phase = uint2(pixel) & 3u;
-	float offset = (float(c_PatternOrder[phase.y * 4u + phase.x]) + 0.5) / 16.0;
+#ifdef ST_HALF_TRACE
+	float offset = GetStepOffset(pixel / 2);
+#else
+	float offset = GetStepOffset(pixel);
+#endif
 	float minStep = 1.0 / ray.Pixels;
 	// A candidate is a step whose segment from the previous point crossed the surface at either end's pixel: in front of its
 	// depth at the previous point, behind it at this one. Of the previous pixel's surface it is its plane (the geometric
@@ -242,9 +349,11 @@ float4 TraceReflection(int2 pixel, int2 size)
 	// depth. Those depths, scattered over the screen, were most of the march's cost, so they are fetched only where the nearest depth of the
 	// cell around the point, or around the one before, leaves room for a crossing. The steps are the same ones either way.
 	float previousClear = -1.0; // The start's own surface is none
+	bool previousClosed = false;
 	bool previousFetched = true;
 	uint candidates = 0u;
 	float hitAlong = -1.0;
+	int2 hitPixel = pixel;
 	for (uint index = 0u; index <= u_Reflections.Steps && hitAlong < 0.0; index++)
 	{
 		float fraction = (float(index) + offset) / float(u_Reflections.Steps);
@@ -253,24 +362,50 @@ float4 TraceReflection(int2 pixel, int2 size)
 			break; // A short ray's last step is already past that point
 		float3 point = ray.Start + ray.Delta * along;
 		int2 stepPixel = clamp(int2(point.xy * u_Frame.ViewportSize.xy), int2(0), size - 1);
-		float currentClear = u_ClearDepth.Load(int3(stepPixel / c_NearestDepthCell, 0)).r;
+		float cell = u_ClearDepth.Load(int3(stepPixel / c_NearestDepthCell, 0)).r;
+		float currentClear = abs(cell);
+#ifdef ST_NO_OFFSET
+		bool currentClosed = false;
+#else
+		bool currentClosed = cell < 0.0;
+#endif
 		if (u_Reflections.FetchAll == 0u && point.z >= max(previousClear, currentClear))
 		{
 			previous.Along = along;
 			previousClear = currentClear;
+			previousClosed = currentClosed;
 			previousFetched = false;
 			continue;
 		}
 		if (!previousFetched)
-			previous = MarchPointAt(ray, previous.Along, size);
-		MarchPoint current = MarchPointAt(ray, along, size);
+			previous = MarchPointAt(ray, previous.Along, size, previousClosed);
+		MarchPoint current = MarchPointAt(ray, along, size, currentClosed);
 		bool candidate = false;
-		if (previous.RayDistance <= current.SceneDistance && current.RayDistance > current.SceneDistance)
+		bool front = previous.RayDistance <= current.SceneDistance;
+#ifndef ST_NO_OFFSET
+		// The ray's start is on what its pixel shows, so it is behind nothing; right at the foot of a wall it may seem to be by a hair, the wall's depth
+		// a row higher being less.
+		front = front || (previous.Along <= 0.0 && previous.RayDistance <= current.SceneDistance + GetThickness(current.SceneDistance));
+#endif
+		if (front && current.RayDistance > current.SceneDistance)
 		{
 			candidate = true;
 			hitAlong = RefineCrossing(ray, previous, current, size);
+#ifdef ST_HALF_TRACE
+			// A slit wider than those that were closed misleads the bisection: it takes it for a place before the surface and closes in on the
+			// slit's edge, beyond where the ray went through. The surface's plane tells where that was. The full-resolution trace, whose steps are
+			// shorter and whose rays are four times as many, shows no difference and leaves out the cost (0.04 ms at 3840x2160).
+			if (hitAlong < 0.0 && current.SceneDistance < c_SkyDistance)
+			{
+				float3 planePoint;
+				float3 planeNormal;
+				GetSurfacePlane(stepPixel, size, planePoint, planeNormal);
+				if (dot(GetRayPosition(ray, previous.Along) - planePoint, planeNormal) > 0.0 && dot(GetRayPosition(ray, current.Along) - planePoint, planeNormal) < 0.0)
+					hitAlong = RefinePlaneCrossing(ray, previous, current, planePoint, planeNormal, size);
+			}
+#endif
 			// The floor the ray runs along, met by a pixel's one depth, is no candidate and does not count as one.
-			if (hitAlong >= 0.0 && IsRayGround(ray, clamp(int2((ray.Start + ray.Delta * hitAlong).xy * u_Frame.ViewportSize.xy), int2(0), size - 1)))
+			if (hitAlong >= 0.0 && !FindMetPixel(ray, hitAlong, size, hitPixel))
 			{
 				candidate = false;
 				hitAlong = -1.0;
@@ -281,13 +416,15 @@ float4 TraceReflection(int2 pixel, int2 size)
 		{
 			float2 previousUV = (ray.Start + ray.Delta * previous.Along).xy;
 			int2 previousPixel = clamp(int2(previousUV * u_Frame.ViewportSize.xy), int2(0), size - 1);
-			float4 planeView = mul(u_Frame.InverseProjection, float4(UVToNDC((float2(previousPixel) + 0.5) * u_Frame.ViewportSize.zw), u_Depth.Load(int3(previousPixel, 0)).r, 1.0));
-			float3 planePoint = planeView.xyz / planeView.w;
-			float3 planeNormal = OctahedralDecode(TexelFetch(u_Normals, previousPixel, 0).rg);
+			float3 planePoint;
+			float3 planeNormal;
+			GetSurfacePlane(previousPixel, size, planePoint, planeNormal);
 			if (dot(GetRayPosition(ray, current.Along) - planePoint, planeNormal) < 0.0)
 			{
 				candidate = true;
 				hitAlong = RefinePlaneCrossing(ray, previous, current, planePoint, planeNormal, size);
+				if (hitAlong >= 0.0)
+					FindMetPixel(ray, hitAlong, size, hitPixel);
 			}
 		}
 		if (candidate && hitAlong < 0.0)
@@ -303,23 +440,35 @@ float4 TraceReflection(int2 pixel, int2 size)
 	if (hitAlong < 0.0)
 		return float4(0.0);
 	float2 hitUV = (ray.Start + ray.Delta * hitAlong).xy;
-	int2 hitPixel = clamp(int2(hitUV * u_Frame.ViewportSize.xy), int2(0), size - 1);
+	int2 metPixel = clamp(int2(hitUV * u_Frame.ViewportSize.xy), int2(0), size - 1);
+	// In a gap the picture shows what is behind it: the surface beside it is what the ray met.
+	if (IsCellClosed(metPixel) && u_Depth.Load(int3(metPixel, 0)).r < u_ClosedDepth.Load(int3(metPixel, 0)).r)
+		hitUV += float2(hitPixel - metPixel) * u_Frame.ViewportSize.zw;
 
-	// The hit surface where the previous frame showed it.
-	float2 previousUV = hitUV - u_Velocity.Load(int3(hitPixel, 0)).rg;
+	// The hit surface where the previous frame showed it. This frame's offset (temporal anti-aliasing's) comes off: the picture is the history,
+	// which holds pixel centers, or a frame drawn without one.
+	float2 previousUV = hitUV - u_Velocity.Load(int3(hitPixel, 0)).rg - float2(0.5, -0.5) * u_Frame.JitterParams.xy;
 	if (any((previousUV < float2(0.0))) || any((previousUV > float2(1.0))))
 		return float4(0.0);
 	float3 sharp = u_PreviousColor.SampleLevel(u_LinearClampSampler, previousUV, 0.0).rgb;
+#ifdef ST_HALF_TRACE
+	float3 color = sharp * u_Reflections.HistoryScale;
+#else
 	float colorLevel = surface.z * float(max(u_Reflections.ColorLevels, 1u) - 1u);
 	float3 blurred = u_PreviousColorLevels.SampleLevel(u_LinearClampSampler, previousUV, colorLevel).rgb;
 	float3 color = lerp(sharp, blurred, smoothstep(c_SharpRoughness, c_BlurredRoughness, surface.z)) * u_Reflections.HistoryScale;
+#endif
 #ifdef ST_SSR_LIGHT_SURFACES
-	float blurredWeight = smoothstep(c_SharpRoughness, c_BlurredRoughness, surface.z);
+#ifdef ST_HALF_TRACE
+	float blurRadius = 0.0;
+#else
+	float blurRadius = smoothstep(c_SharpRoughness, c_BlurredRoughness, surface.z) > 0.0 ? exp2(ceil(colorLevel) + 1.0) : 0.0;
+#endif
 	// A ray that met a light surface keeps its confidence and sends no light: the probes' and sky's specular are replaced by
 	// nothing there, and the area light's own highlight is the panel's reflection, once. The texels the color's fetches blend
 	// count too (the blurred level's half-resolution texels reach 2^(level + 1) pixels): a hit beside the panel would otherwise
 	// take its light, a bright outline around its image.
-	if (IsNearLightSurface(hitUV, blurredWeight > 0.0 ? exp2(ceil(colorLevel) + 1.0) : 0.0))
+	if (IsNearLightSurface(hitUV, blurRadius))
 		color = float3(0.0);
 #endif
 	float confidence = roughnessFade * GetHitConfidence(hitUV, hitPixel, ray) * min(u_Reflections.Intensity, 1.0);
@@ -330,9 +479,17 @@ void st_Main()
 {
 	int2 pixel = int2(st_GlobalInvocationID.xy);
 	int2 size = int2(u_Frame.ViewportSize.xy);
+#ifdef ST_HALF_TRACE
+	int2 texel = pixel;
+	if (any(texel * 2 >= size))
+		return;
+	pixel = GetHalfTracePixel(u_Depth, u_Surface, texel, size);
+	o_Reflections[texel] = TraceReflection(pixel, size);
+#else
 	if (pixel.x >= size.x || pixel.y >= size.y)
 		return;
 	o_Reflections[pixel] = TraceReflection(pixel, size);
+#endif
 }
 
 // --- Entry point ---

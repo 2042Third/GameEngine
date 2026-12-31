@@ -10,6 +10,10 @@
 
 static const float c_PicturePlaneSharpness = 50.0; // As ReflectionResolve.comp's
 static const int c_LeastPictureSize = 8;           // Of the first level (SceneRenderer::EnsureTracedReflectionResources): the fourth has a texel at least
+// How many pixels wide the lobe of something far is, up to where its places are laid by how near things are; from twice it on they are laid
+// the same way whatever stands there, which holds the picture still. Lobes of the mirror's rays, which are less wide in all, turn sooner.
+static const float c_NarrowLobe = 12.0;
+static const float c_NarrowMirrorLobe = 8.0;
 
 // The last texel of a level.
 int2 GetLastPictureTexel(uint level)
@@ -33,6 +37,19 @@ float3 GetPicturePosition(float2 uv, PicturePlane plane)
 	float3 along = far.xyz / far.w - from;
 	float facing = dot(plane.Normal, along);
 	return from + along * ((plane.Offset - dot(plane.Normal, from)) / (abs(facing) > 1.0e-8 ? facing : 1.0e-8));
+}
+
+// How many pixels wide the lobe of something far is.
+float GetFarLobeWidth(float roughness)
+{
+	return roughness * roughness * u_Frame.ViewportSize.y * (u_Frame.CameraForward.w > 0.5 ? 1.0 : 0.5 * abs(u_Frame.Projection[1][1]));
+}
+
+// Whether a flat surface's rays leave from the pixels' middles whatever temporal anti-aliasing's offset is. Narrower lobes of the mirror's
+// rays keep the offset, which smooths the edges of what is seen in them.
+bool HasStillPicture(float roughness)
+{
+	return HasLobeRays(roughness) || GetFarLobeWidth(roughness) > c_NarrowMirrorLobe;
 }
 
 // Where the ray of a rough flat surface's pixel leaves: from the pixel's middle whatever temporal anti-aliasing's offset is. A lamp that is
@@ -74,9 +91,14 @@ uint PackNearness(float nearness)
 }
 
 // Of a packed one, or a mean of several.
+float4 GetNearnessOctaves(float4 packed)
+{
+	return packed / 160.0 - 14.0;
+}
+
 float GetNearness(float packed)
 {
-	return exp2(packed / 160.0 - 14.0);
+	return exp2(GetNearnessOctaves(float4(packed)).x);
 }
 
 float UnpackNearness(uint packed)

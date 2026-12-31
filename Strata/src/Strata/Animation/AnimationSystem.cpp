@@ -1289,11 +1289,25 @@ namespace Strata
 		const Entity animator(record.Handle, &m_Scene);
 		const Entity character = FindCharacter(animator);
 		const Entity ignored = character ? character : animator;
+		// Whether the probe one comes after found what makes it worth its cost (those cast before it have their results).
+		const float grown = graph.PostPhysicsTransform.Scale / graph.WorldTransform.Scale;
+		const auto isWanted = [&](size_t probe)
+		{
+			const GraphProbeIndex after = requests[probe].After;
+			if (after == c_NoGraphProbe)
+				return true;
+			if (after < 0 || static_cast<size_t>(after) >= probe)
+				return false;
+			const GraphProbeResult& result = results[static_cast<size_t>(after)];
+			return result.Hit && result.Distance >= requests[probe].AfterDistance * grown;
+		};
 		uint32_t cast = 0;
 		for (size_t probe = 0; probe < requests.size() && probe < results.size(); probe++)
 		{
 			// A miss unless the ray is cast and hits; rays a node asked for with values that are no ray are not cast.
 			results[probe] = GraphProbeResult();
+			if (!isWanted(probe))
+				continue;
 			const GraphProbeRequest request = MoveProbe(requests[probe], graph.WorldTransform, graph.PostPhysicsTransform);
 			if (!physics || !IsFinite(request.Origin) || !IsFinite(request.Direction) || !(glm::dot(request.Direction, request.Direction) > 0.0f)
 				|| !std::isfinite(request.MaxDistance) || !(request.MaxDistance > 0.0f))

@@ -22,12 +22,13 @@ namespace Strata
 
 	}
 
-	GameRenderer::GameRenderer()
+	GameRenderer::GameRenderer(bool waitForPipelines)
 	{
 		SceneRendererSpecification specification;
 		specification.DebugName = "Game";
 		// A game neither picks by pixel nor outlines a selection: no entity-ID buffer (a 32-bit target of the window's size).
 		specification.EntityIDs = false;
+		specification.WaitForPipelines = waitForPipelines;
 		specification.MaxPlanarReflections = SceneRendererSpecification::c_MaxPlanarReflections; // As many as the quality says
 		m_Renderer = CreateScope<SceneRenderer>(specification);
 

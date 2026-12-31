@@ -46,7 +46,9 @@
 //   entity ids (without ST_NO_ENTITY_IDS: ForwardGlassNoEntityIDs.frag) and, with ST_VELOCITY (ForwardGlassVelocity.frag,
 //   ForwardGlassNoEntityIDsVelocity.frag, after Scene/MeshVelocity.vert), their motion, into the attachments after the
 //   color, as the prepass does for opaque surfaces. Their HDR alpha is 1: the TAA does not take them for blended surfaces.
-// Every variant shades a clear coat where the material has one (a branch on its flag, the same for a whole draw).
+// Every variant shades a clear coat where the material has one (a branch on its flag, the same for a whole draw), in the pipelines of
+// coated materials alone, and knows what tools draw with (the lighting debug views, reflection probes' captures, what a capture turned
+// off) in those of such frames alone: c_MaterialForms (Include/MaterialTextures.slang), which the driver compiles the rest without.
 // Each of them has a twin with ST_FORWARD_FIELD (Scene/ForwardField.frag, ForwardTransparentField.frag, ForwardGlassField.frag
 // and so on), which reads global illumination's field (Include/GIField.slang): the frames that join the field into the image
 // or show one of its views draw with the twins (SceneRenderer's PipelineKey::Field). The variants without it hold nothing of
@@ -118,31 +120,50 @@ Texture2DArray<float4> u_AreaShadowMasks : register(t59);
 StructuredBuffer<PlanarSurfaceBuffer> u_PlanarSurfaces : register(t23);
 #endif
 
+// Whether the frame may draw with what only tools ask for (SceneRenderer::NeedsToolForms): false in a game's pipelines, which hold none
+// of it. Everything that reads MaterialParams.y or .w or one of the switches of CaptureSwitches that change the shading asks this first.
+bool IsToolForm()
+{
+	return (c_MaterialForms & ST_MATERIAL_FORM_TOOLS) != 0u;
+}
+
 // The frame's lighting debug view (ST_LIGHTING_VIEW_*, SceneRenderOptions::LightingView): the same for every pixel.
 uint GetLightingView()
 {
-	return uint(u_Frame.MaterialParams.y + 0.5);
+	return IsToolForm() ? uint(u_Frame.MaterialParams.y + 0.5) : 0u;
+}
+
+// 1 in a reflection probe's capture (SceneRenderOptions::ProbeCapture), else 0.
+float GetProbeCapture()
+{
+	return IsToolForm() ? u_Frame.MaterialParams.w : 0.0;
+}
+
+// Whether a capture turned a technique off (ST_CAPTURE_*).
+bool IsTurnedOff(uint technique)
+{
+	return IsToolForm() && (u_Frame.CaptureSwitches.x & technique) != 0u;
 }
 
 // GetSpecularEnergy and GetReflectingNormal (Include/PBR.slang) as the frame shades them: 1 and the normal itself where a capture turned them off
 // (FrameConstants::CaptureSwitches, a uniform branch; 0 in every other frame).
 float3 GetFrameSpecularEnergy(float3 f0, float2 dfg)
 {
-	if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_SPECULAR_ENERGY) != 0u)
+	if (IsTurnedOff(ST_CAPTURE_NO_SPECULAR_ENERGY))
 		return float3(1.0);
 	return GetSpecularEnergy(f0, dfg);
 }
 
 float3 GetFrameReflectingNormal(float3 normal, float3 vertexNormal, float3 view)
 {
-	if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) != 0u)
+	if (IsTurnedOff(ST_CAPTURE_NO_HORIZON_FADE))
 		return normal;
 	return GetReflectingNormal(normal, vertexNormal, view);
 }
 
 ImageLobe GetFrameImageLobe(float3 reflected, float3 normal, float3 vertexNormal, float roughness)
 {
-	if ((u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_CUT) != 0u)
+	if (IsTurnedOff(ST_CAPTURE_NO_HORIZON_CUT))
 	{
 		ImageLobe lobe;
 		lobe.Direction = reflected;
@@ -150,7 +171,7 @@ ImageLobe GetFrameImageLobe(float3 reflected, float3 normal, float3 vertexNormal
 		return lobe;
 	}
 	// Without the normals turned back a reflection may lie under the face: it shows what is there.
-	return GetImageLobe(reflected, normal, (u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_HORIZON_FADE) != 0u ? normal : vertexNormal, roughness);
+	return GetImageLobe(reflected, normal, IsTurnedOff(ST_CAPTURE_NO_HORIZON_FADE) ? normal : vertexNormal, roughness);
 }
 
 // The views whose values are not light (occlusion, albedo, the clusters' lights): written unexposed, without fog or what glass
@@ -175,7 +196,7 @@ bool IsLightKindView(uint view)
 // showed as bright patches in the wrong places. `sourceAlpha2` widens the highlights for the light's size (Include/PBR.slang).
 float3 LightSurface(SurfaceData surface, ClearcoatData coat, float diffuseWeight, float3 lightDirection, float3 radiance, float sourceAlpha2)
 {
-	float specularWeight = 1.0 - u_Frame.MaterialParams.w;
+	float specularWeight = 1.0 - GetProbeCapture();
 	uint lightingView = GetLightingView();
 	float3 light;
 	if (IsLightKindView(lightingView))
@@ -404,7 +425,7 @@ float3 ShadeLitSurface(float3 albedo, float baseAlpha, float3 emissive, float me
 #else
 				float areaDiffuseWeight = 1.0;
 #endif
-				float areaSpecularWeight = 1.0 - u_Frame.MaterialParams.w;
+				float areaSpecularWeight = 1.0 - GetProbeCapture();
 				// The views of one kind of light keep the rect light's of that kind alone, as LightSurface does for the others
 				// (branches on the uniform view: other frames shade with the weights of before).
 				uint areaView = GetLightingView();
@@ -597,7 +618,10 @@ void st_Main()
 	// The surface is shaded before anything is discarded: a quad whose other pixels discarded has no implicit derivatives
 	// (texture levels of detail, the shadow's filter) left (Architecture.Shaders).
 	float4 baseColor = material.BaseColor * SampleMaterialTexture(material.BaseColorMap, uv);
-	float3 emissive = material.Emissive.rgb * SampleMaterialTexture(material.EmissiveMap, uv).rgb;
+	// A material that emits nothing, as most do, reads no map for it (a branch on the material, the same for a whole draw).
+	float3 emissive = float3(0.0);
+	if (any(material.Emissive.rgb != float3(0.0)))
+		emissive = material.Emissive.rgb * SampleMaterialTexture(material.EmissiveMap, uv).rgb;
 #ifdef ST_DECALS
 	// The decals over a lit surface of an instance that receives them (a branch on its material and instance, the same for a
 	// whole quad): their base color and emission here, their normal, roughness, metallic and occlusion where the lit branch
@@ -615,7 +639,7 @@ void st_Main()
 	// the room its light lit, not the panel, whose light and highlight the area light adds per pixel. So does a mirrored view
 	// (SceneRenderOptions::LightSources): the light's highlight on the mirror is the panel's reflection.
 	if ((instance.Flags & ST_INSTANCE_LIGHT_SURFACE) != 0u
-		&& (u_Frame.MaterialParams.w > 0.5 || (u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_LIGHT_FACES) != 0u))
+		&& (GetProbeCapture() > 0.5 || (u_Frame.CaptureSwitches.x & ST_CAPTURE_NO_LIGHT_FACES) != 0u))
 		emissive = float3(0.0);
 #endif
 	float3 color = baseColor.rgb + emissive;
@@ -656,7 +680,7 @@ void st_Main()
 		coat.Roughness = 0.0;
 		coat.Normal = shadingNormal;
 		coat.SpecularEnergy = 1.0;
-		if ((material.Flags & ST_MATERIAL_CLEARCOAT) != 0u)
+		if ((c_MaterialForms & ST_MATERIAL_FORM_COAT) != 0u && (material.Flags & ST_MATERIAL_CLEARCOAT) != 0u)
 		{
 			coat.Strength = clamp(material.Clearcoat * SampleMaterialTexture(material.ClearcoatMap, uv).r, 0.0, 1.0);
 			coat.Roughness = clamp(material.ClearcoatRoughness * SampleMaterialTexture(material.ClearcoatRoughnessMap, uv).g, 0.0, 1.0);

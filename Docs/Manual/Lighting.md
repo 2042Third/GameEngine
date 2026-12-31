@@ -449,10 +449,12 @@ the scene itself: see the end of this section.
 page ([Graphics.md](Graphics.md#ray-tracing)). Rays then find what the screen does not show, also behind the camera and the
 backs of things in front of a mirror, lit by the sun and the four strongest lamps there with their shadows, and rougher surfaces blur it as
 their material says. They go up to roughness 0.5, fading out at 0.65 (TracedHigh: to any), whatever the Max Roughness above says; the
-Intensity applies. Haze, fog, particles, decals and what lies behind glass are not in them, and a mirror in a mirror shows the probes and the
-sky. A glowing bulb leaves its pool of light on a rough floor that is flat; on ground that rolls and on round things it hardly shows: there, give the
+Intensity applies. What they show lies behind the haze and the fog on its way, and water in them ripples. Particles, decals and what lies
+behind glass are not in them: a stain that a decal paints on a wall is missing from the puddle below it (give the wall a material of its own
+where that matters, or lay a Planar Reflection on the puddle, which shows both). A mirror in a mirror shows the probes and the sky. A glowing bulb leaves its pool of light on a rough floor that is flat; on ground that rolls and on round things it hardly shows: there, give the
 lamp a point or spot light too, whose highlight every surface shows. Where a Planar Reflection covers a surface whole, it alone shows;
-where it fades out, rays fill in, so no line shows between them.
+where it fades out, rays fill in, so no line shows between them. What a lamp beside or behind the view leaves on wet ground is faint, or
+missing where the ground is rather smooth: its own point or spot light shows there as well.
 
 ## Planar reflections
 
@@ -597,6 +599,8 @@ averaged again from there; a sun that keeps moving trails a little behind.
 - **Global Illumination Intensity** (1): how much of the traced light shades surfaces; 1 as traced.
 - It runs at the **Graphics Quality**'s Global illumination level: High at High and Ultra, none at Low and Medium (see
   Graphics). Without it, the image is exactly what it was before.
+- **The first time you switch it on**, or choose another level, its shaders are made ready beside your work: the view goes on
+  as it was, says "Global illumination is getting ready", and the light shows a few seconds later. Later starts have them.
 - **Most players of an exported game start without it**: while the project's preset is High, the default, only graphics cards
   with 15 GiB or more get it ([What a player starts with](Graphics.md#what-a-player-starts-with)). Give every closed room a
   baked Room Probe as well, and look at your scene without it before you give the game away.

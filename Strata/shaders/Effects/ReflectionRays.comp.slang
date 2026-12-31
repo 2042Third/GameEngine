@@ -52,16 +52,18 @@ bool IsBent(float4 surface, float3 normal)
 // A flat rough surface narrower than this many pixels (at 1080 rows), as a crate's board, mirrors a few pixels of the room: all but nothing of
 // its light comes from the few rays that look for the rest, and patches of it jump with every offset of temporal anti-aliasing and as the view
 // moves. It sends rays as a curved one does, whose bright light is held back: a little darker, and calm.
-// From the first width on some pixels, from the second on all make the picture, by a pattern of 4x4 pixels that the resolve levels: with a single
-// limit a face just as wide would change its light whole with every offset. What is left shows on polished metal before a window that is as wide
-// as this in a standing view: patches of it change by up to a seventh there.
-static const float c_PictureFrom = 48.0;
+// From the first width on some pixels take their light from the picture, from the second on all, by a pattern of 4x4 pixels that the resolve levels:
+// with a single limit a face just as wide would change its light whole with every offset. Between the two such a face sends both kinds of
+// rays, a chessboard's pixels the lobe's and the others the picture's, whatever they take themselves: an edge that moves by a pixel then
+// changes how much of each is shown, and not what they show.
+static const float c_PictureFrom = 50.0;
 static const float c_PictureWhole = 64.0;
 // Hairs, a gap's side or a door's edge, send none and show the probe's light: their pixels come and go with the offset, and what a single ray
 // meets through the gap would light the wall beside it in some frames.
 static const float c_HairWidth = 8.0;
 
 static const uint c_WidthSteps = 64u; // A pixel each at 1080 rows: an offset moves an edge by one, and coarser steps would make more of it
+static const float2 c_EdgeOn = float2(0.3, 0.5); // Cosines between the view and a face's normal up to which it is measured along the normal too, and from which not
 static const uint c_WidthStride = 16u; // Looked at one after the other: a gap wider than this ends the face, whatever lies behind it on its plane
 
 bool GoesOnAt(float2 place, float3 position, float3 normal)
@@ -76,12 +78,42 @@ bool GoesOnAt(float2 place, float3 position, float3 normal)
 	return abs(dot(between, normal)) <= 0.02 * length(between);
 }
 
+// Whether something stands before a plane at a place.
+bool IsHiddenAt(float2 place, float3 position, float3 normal)
+{
+	int2 other = int2(round(place));
+	if (any(other < 0) || any(other >= int2(u_Frame.ViewportSize.xy)))
+		return false;
+	float depth = u_Depth.Load(int3(other, 0)).r;
+	if (depth <= 0.0)
+		return false;
+	float3 between = GetViewPosition(other, depth) - position;
+	return dot(between, normal) > 0.002 * length(between); // Little at the foot of what stands there
+}
+
+// Whether a plane goes on at a place and well past it. A post before a street is as narrow as a look: the strips of ground on whose way one
+// fell were taken for narrow boards, others in every frame. What lies behind has to be wide, though, or a crate's boards between the ribs
+// before them would be one wide face.
+bool GoesOnPast(float2 place, float2 step, float3 position, float3 normal)
+{
+	if (GoesOnAt(place, position, normal))
+		return true;
+	if (!IsHiddenAt(place, position, normal))
+		return false;
+	for (uint behind = 0u; behind < 3u; behind++)
+	{
+		if (!GoesOnAt(place + step * float(c_WidthStride / 2u * ((2u << behind) - 1u)), position, normal)) // Half a stride on, then three and seven
+			return false;
+	}
+	return true;
+}
+
 // How far a plane goes on from a place on it, in steps of the most that is asked for (0 to c_WidthSteps).
 uint GetReach(float2 place, float2 most, float3 position, float3 normal)
 {
 	float2 step = most / float(c_WidthSteps);
 	uint reach = 0u;
-	while (reach < c_WidthSteps && GoesOnAt(place + step * float(reach + c_WidthStride), position, normal))
+	while (reach < c_WidthSteps && GoesOnPast(place + step * float(reach + c_WidthStride), step, position, normal))
 		reach += c_WidthStride;
 	for (uint finer = c_WidthStride >> 1; finer > 0u && reach < c_WidthSteps; finer >>= 1)
 		reach += GoesOnAt(place + step * float(reach + finer), position, normal) ? finer : 0u;
@@ -117,26 +149,39 @@ float2 GetWayInPicture(float3 position, float3 direction)
 // The width is measured across the whole face through the pixel, level and upright along it, as the edges of nearly everything built run: all
 // of a box's side then gets one answer. Two answers on one face show, for one finds a little less light than the other: along slanted lines a
 // plain box had a square in its middle and patches in its corners.
+//
+// Seen from its edge, a face is a sliver in the picture, and both of those ways run along it: the underside of a roof's overhang, five pixels
+// high and hundreds wide, was as wide as its roof wherever the ways' pixels stayed on it, in one of temporal anti-aliasing's offsets, and
+// took the light of the wall behind it: a patch in the wall's color flashed there. Along its normal such a face is measured across the
+// sliver. That says only whether the picture shows enough of it, never that it is a hair, and nothing of a face that is seen from the front,
+// whose normal runs any way at all in the picture.
 float GetFlatWidth(int2 pixel, float depth, float3 normal, float scale)
 {
 	float3 position = GetViewPosition(pixel, depth);
 	float3 level = cross(mul(u_Frame.View, float4(0.0, 1.0, 0.0, 0.0)).xyz, normal);
 	if (dot(level, level) < 1.0e-4) // The top of a thing: along the world's axes
 		level = mul(u_Frame.View, float4(1.0, 0.0, 0.0, 0.0)).xyz;
-	const float2 ways[2] = { GetWayInPicture(position, level), GetWayInPicture(position, cross(normal, level)) };
+	const float2 ways[3] = { GetWayInPicture(position, level), GetWayInPicture(position, cross(normal, level)), GetWayInPicture(position, normal) };
+	float facing = abs(u_Frame.CameraForward.w > 0.5 ? normal.z : dot(normal, normalize(position)));
 	uint least = c_WidthSteps;
-	for (uint look = 0u; look < 2u; look++)
+	for (uint look = 0u; look < 3u; look++)
 	{
+		if (look == 2u && (facing >= c_EdgeOn.y || least <= uint(c_HairWidth))) // It would change nothing
+			break;
 		float2 most = ways[look] * (c_PictureWhole * scale);
-		float2 from = GetInside(float2(pixel), ways[1u - look] * 1.5, position, normal);
+		float2 from = look < 2u ? GetInside(float2(pixel), ways[1u - look] * 1.5, position, normal) : float2(pixel);
 		uint reach = GetReach(from, most, position, normal);
-		if (reach < c_WidthSteps)
-			least = min(least, reach + GetReach(from, -most, position, normal));
+		if (reach >= c_WidthSteps)
+			continue;
+		uint both = reach + GetReach(from, -most, position, normal);
+		if (look == 2u)
+			both = max(both, uint(c_HairWidth)) + uint(float(c_WidthSteps) * saturate((facing - c_EdgeOn.x) / (c_EdgeOn.y - c_EdgeOn.x)));
+		least = min(least, both);
 	}
 	return float(least) * (c_PictureWhole / float(c_WidthSteps));
 }
 
-// From how wide a face on a pixel is of the picture. The pixels that send the picture's rays come first.
+// From how wide a face on a pixel takes its light from the picture.
 float GetLeastWidth(int2 pixel)
 {
 	static const uint c_Pattern[16] = { 0u, 8u, 2u, 10u, 12u, 4u, 14u, 6u, 3u, 11u, 1u, 9u, 15u, 7u, 13u, 5u };
@@ -271,7 +316,10 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		float width = testedWidth;
 		if (!isTested)
 			form = GetForm(pixel, depth, width);
-		bool flat = form == c_FlatForm && width >= GetLeastWidth(pixel);
+		bool fromPicture = form == c_FlatForm && width >= GetLeastWidth(pixel);
+		bool lobe = HasLobeRays(roughness);
+		bool both = form == c_FlatForm && lobe && !covered && width >= c_PictureFrom && width < c_PictureWhole;
+		bool flat = both ? !SendsLobeRay(pixel) || SendsFillRay(pixel) : fromPicture; // By its ray
 		if (!tested)
 		{
 			tested = true;
@@ -285,14 +333,13 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			o_Traced[pixel] = float4(0.0);
 			continue;
 		}
-		bool lobe = HasLobeRays(roughness);
-		if (!SendsRay(pixel, roughness, flat, covered))
+		if (!both && !SendsRay(pixel, roughness, flat, covered))
 		{
 			o_Traced[pixel] = float4(0.0, 0.0, 0.0, flat ? c_ServedByPicture : -1.0);
 			continue;
 		}
 		float3 start = position;
-		if (flat && lobe)
+		if (flat && HasStillPicture(roughness))
 		{
 			PicturePlane plane;
 			plane.Normal = geometricNormal;
@@ -313,9 +360,9 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 			float3 leaving = reflect(-view, GetReflectionHalfVector(GetReflectionSample(cell), normal, view, alpha));
 			if (dot(leaving, geometricNormal) > c_LowestReflection)
 				rayAlpha = alpha;
-			else if (lobe && HasSparsePicture(roughness))
+			else if (lobe && (both || HasSparsePicture(roughness)))
 			{
-				o_Traced[pixel] = float4(0.0, 0.0, 0.0, covered ? 0.0 : c_ServedByPicture);
+				o_Traced[pixel] = float4(0.0, 0.0, 0.0, covered ? 0.0 : fromPicture ? c_ServedByPicture : -1.0);
 				continue;
 			}
 		}
@@ -330,11 +377,12 @@ void main(uint3 dispatchID : SV_DispatchThreadID)
 		o_Traced[pixel] = float4(mul(toWorld, start - position), 1.0);
 		float density = 0.0;
 		if (picture)
-			density = covered ? c_CoveredDensity : 1.0;
+			density = covered ? c_CoveredDensity : !fromPicture && lobe ? c_LobePictureDensity : 1.0;
 		else if (flat)
-			density = covered ? c_CoveredFillDensity : c_FillDensity;
+			density = covered ? c_CoveredFillDensity : fromPicture ? c_FillDensity : c_LobeFillDensity;
 		else if (rayAlpha > 0.0)
 			density = min(GetLobeShare(saturate(dot(normal, halfVector)), rayAlpha), 0.97);
-		o_Rays[pixel] = PackReflectionRay(direction, density);
+		uint ray = PackReflectionRay(direction, density);
+		o_Rays[pixel] = lobe ? MarkFromPicture(ray, fromPicture) : ray;
 	}
 }

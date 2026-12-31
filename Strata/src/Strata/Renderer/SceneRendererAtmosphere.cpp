@@ -367,6 +367,22 @@ namespace Strata
 		return m_AerialFrame && m_Atmosphere && m_Atmosphere->AerialVolume ? m_Atmosphere->AerialVolume.Get() : Renderer::GetBlack3DTexture();
 	}
 
+	SceneRenderer::AirBindings SceneRenderer::GetAirBindings()
+	{
+		if (m_AerialFrame && m_Atmosphere)
+			return { m_Atmosphere->Transmittance, m_Atmosphere->MultipleScattering, m_Atmosphere->Constants };
+		if (!m_NoAtmosphereConstants)
+		{
+			m_NoAtmosphereConstants = m_Device->createBuffer(nvrhi::BufferDesc()
+				.setByteSize(sizeof(RenderData::AtmosphereConstants))
+				.setIsConstantBuffer(true)
+				.setInitialState(nvrhi::ResourceStates::ConstantBuffer)
+				.setKeepInitialState(true)
+				.setDebugName(m_Specification.DebugName + ".NoAtmosphere"));
+		}
+		return { Renderer::GetBlackTexture(), Renderer::GetBlackTexture(), m_NoAtmosphereConstants };
+	}
+
 	bool SceneRenderer::SetAerialPerspective(const SceneCamera& camera, RenderData::FrameConstants& frame)
 	{
 		// Orthographic views keep no distance along their rays to haze by.

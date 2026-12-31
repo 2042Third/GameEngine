@@ -487,7 +487,7 @@ TEST_SUITE("Renderer.Quality")
 
 	TEST_CASE("The reflections' modes: their names, marches, whether they are spatial or traced, and what stands in for rays")
 	{
-		// Checkerboard is Strata 0.6.0's trace (24 + 6 steps); the spatial modes march farther per ray on the depth pyramid.
+		// Checkerboard marches as the spatial modes do, a ray for four pixels in Strata 0.6.0's 24 + 6 steps.
 		const ReflectionsQuality modes[] = { ReflectionsQuality::Off, ReflectionsQuality::Checkerboard, ReflectionsQuality::Spatial, ReflectionsQuality::SpatialHigh,
 			ReflectionsQuality::Traced, ReflectionsQuality::TracedHigh };
 		const char* const names[] = { "Off", "Checkerboard", "Spatial", "SpatialHigh", "Traced", "TracedHigh" };
@@ -507,7 +507,7 @@ TEST_SUITE("Renderer.Quality")
 		}
 		CHECK_FALSE(RendererQuality::ReflectionsQualityFromString("spatial").has_value());
 		const ScreenReflectionSteps checkerboard = RendererQuality::GetScreenReflectionSteps(ReflectionsQuality::Checkerboard);
-		CHECK((checkerboard.Steps == 24u && checkerboard.RefineSteps == 6u && checkerboard.MaxCandidates == 1u));
+		CHECK((checkerboard.Steps == 24u && checkerboard.RefineSteps == 6u && checkerboard.MaxCandidates == 2u));
 		const ScreenReflectionSteps spatial = RendererQuality::GetScreenReflectionSteps(ReflectionsQuality::Spatial);
 		CHECK((spatial.Steps == 32u && spatial.RefineSteps == 6u && spatial.MaxCandidates == 2u));
 		const ScreenReflectionSteps spatialHigh = RendererQuality::GetScreenReflectionSteps(ReflectionsQuality::SpatialHigh);
@@ -846,7 +846,7 @@ TEST_SUITE("Renderer.Quality")
 			const nlohmann::json rays = RendererQuality::WithRays(value, model);
 			CHECK(section.Validate(rays, section.Version).has_value());
 			CHECK(rays["Preset"] == "Custom");
-			CHECK(rays["Reflections"] == (preset == RendererQualityPreset::Ultra ? "TracedHigh" : "Traced"));
+			CHECK(rays["Reflections"] == "Traced"); // Of Ultra too: TracedHigh costs twice as much in a room and is chosen by hand only
 			CHECK(RendererQuality::UsesRays(read(rays)));
 			// Everything else as the preset draws it, global illumination at the traced form of its own level.
 			RendererQualitySettings expected = RendererQuality::GetPreset(preset);
@@ -859,12 +859,20 @@ TEST_SUITE("Renderer.Quality")
 			CHECK(RendererQuality::WithoutRays(rays, model) == RendererQuality::Normalize(value, model));
 		}
 		// A tuning of someone's: only the rows of rays change, and nothing is lost on the way back.
-		const nlohmann::json tuned = ValidValue(section, { { "Preset", "Custom" }, { "ShadowCascades", 2 }, { "Reflections", "SpatialHigh" },
+		const nlohmann::json tuned = ValidValue(section, { { "Preset", "Custom" }, { "ShadowCascades", 2 }, { "Reflections", "Spatial" },
 			{ "GlobalIllumination", "Off" } });
 		nlohmann::json rays = tuned;
-		rays["Reflections"] = "TracedHigh";
+		rays["Reflections"] = "Traced";
 		CHECK(RendererQuality::WithRays(tuned, model) == rays);
 		CHECK(RendererQuality::WithoutRays(rays, model) == tuned);
+		// SpatialHigh chosen by hand asks for no TracedHigh either, and TracedHigh chosen by hand stays, there and on the way back.
+		nlohmann::json far = tuned;
+		far["Reflections"] = "SpatialHigh";
+		CHECK(RendererQuality::WithRays(far, model) == rays);
+		nlohmann::json every = tuned;
+		every["Reflections"] = "TracedHigh";
+		CHECK(RendererQuality::WithRays(every, model) == every);
+		CHECK(RendererQuality::WithoutRays(every, model) == far);
 		// Without rays there is nothing to turn off.
 		CHECK(RendererQuality::WithoutRays(tuned, model) == tuned);
 		// Global illumination alone asks for them too.
@@ -966,13 +974,12 @@ TEST_SUITE("Renderer.Quality")
 		RendererQualitySettings oddSky = high;
 		oddSky.EnvironmentResolution = 300;
 		CHECK(MemoryBytes(oddSky, { 3840, 2160 }, "EnvironmentResolution") == texelsOfLevels(256) * 6 * 8);
-		// Screen-space reflections, for a scene that asks for them: Checkerboard's RGBA16F surface target and half-resolution
-		// reflections; the spatial modes' RGBA16F surface target, traced and resolved reflections, their R11G11B10F full-resolution
-		// color copy, the half-resolution copy's six levels (1920 x 1080 down to 60 x 33 at 3840 x 2160) and the march's 32-bit depth of
-		// every 8x8 pixels; none when off.
-		CHECK(MemoryBytes(medium, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 8 + 1920ull * 1080 * 8);
-		CHECK(MemoryMiB(medium, { 3840, 2160 }, "Reflections") == 79);
-		CHECK(MemoryBytes(medium, { 1921, 1081 }, "Reflections") == 1921ull * 1081 * 8 + 961ull * 541 * 8);
+		// Screen-space reflections, for a scene that asks for them: the RGBA16F surface target, the 32-bit depth that rays are marched
+		// against and the one of every 8x8 pixels; Checkerboard's half-resolution traced and resolved reflections, or the spatial modes'
+		// viewport-sized ones and the half-resolution color copy's six levels (1920 x 1080 down to 60 x 33 at 3840 x 2160); none when off.
+		CHECK(MemoryBytes(medium, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 12 + 1920ull * 1080 * 16 + 480ull * 270 * 4);
+		CHECK(MemoryMiB(medium, { 3840, 2160 }, "Reflections") == 127);
+		CHECK(MemoryBytes(medium, { 1921, 1081 }, "Reflections") == 1921ull * 1081 * 12 + 961ull * 541 * 16 + 241ull * 136 * 4);
 		const uint64_t halfCopy4K = 1920ull * 1080 + 960 * 540 + 480 * 270 + 240 * 135 + 120 * 67 + 60 * 33;
 		CHECK(MemoryBytes(high, { 3840, 2160 }, "Reflections") == 3840ull * 2160 * 28 + halfCopy4K * 4 + 480ull * 270 * 4);
 		CHECK(MemoryMiB(high, { 3840, 2160 }, "Reflections") == 232);
@@ -994,14 +1001,16 @@ TEST_SUITE("Renderer.Quality")
 			CHECK(MemoryMiB(traced, { 3840, 2160 }, "Reflections") == 335);
 			CHECK(MemoryBytes(traced, { 16, 16 }, "Reflections") == 256 * 36 + (64 + 16 + 4 + 1) * 16 + 280);
 		}
-		// Ambient occlusion, for a scene that asks for it: the depth's levels High's and Ultra's far samples read, R32F, of the
-		// output's size rounded up to 16 pixels and two halvings of it; none below, nor in a view of fewer than 523 rows, whose
-		// samples all lie nearer than 64 pixels.
+		// Ambient occlusion, for a scene that asks for it: the depth's levels the far samples read from Medium on, R32F, of the
+		// output's size rounded up to 16 pixels and two halvings of it; none at Low, nor in a view of fewer than 523 rows, whose
+		// samples all lie nearer than 64 pixels, or at Medium of fewer than 2160, where they save nothing.
 		CHECK(MemoryBytes(high, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540) * 4);
 		CHECK(MemoryBytes(ultra, { 1920, 1080 }, "AmbientOcclusionQuality") == (1920ull * 1088 + 960 * 544 + 480 * 272) * 4);
 		CHECK(MemoryBytes(high, { 640, 523 }, "AmbientOcclusionQuality") == (640ull * 528 + 320 * 264 + 160 * 132) * 4);
 		CHECK(MemoryBytes(high, { 640, 522 }, "AmbientOcclusionQuality") == 0);
-		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
+		CHECK(MemoryBytes(medium, { 3840, 2160 }, "AmbientOcclusionQuality") == (3840ull * 2160 + 1920 * 1080 + 960 * 540) * 4);
+		CHECK(MemoryBytes(medium, { 3840, 2159 }, "AmbientOcclusionQuality") == 0);
+		CHECK(MemoryBytes(medium, { 2560, 1440 }, "AmbientOcclusionQuality") == 0);
 		CHECK(MemoryBytes(RendererQuality::GetPreset(RendererQualityPreset::Low), { 3840, 2160 }, "AmbientOcclusionQuality") == 0);
 		// Reflection probes, for a view that shows one: 16 slots of six levels and the scratch cube's whole chain, RGBA16F.
 		CHECK(MemoryBytes(medium, { 3840, 2160 }, "ReflectionProbeResolution") == 17821680);

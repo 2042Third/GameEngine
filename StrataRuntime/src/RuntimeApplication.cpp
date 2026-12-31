@@ -121,9 +121,10 @@ namespace Strata
 				ReportStartFailure(error);
 				return;
 			}
-			// The renderer follows the game's graphics options (IGameGraphics), --quality among them.
+			// The renderer follows the game's graphics options (IGameGraphics), --quality among them. A run that ends by itself waits for
+			// pipelines: its last frame must not depend on what the graphics driver has stored.
 			if (renders)
-				m_Renderer = CreateScope<GameRenderer>();
+				m_Renderer = CreateScope<GameRenderer>(endsByItself);
 			// The game's pacing (vsync, uncapped), which loading caps (GameRuntime::GetFrameRateCap).
 			m_GamePacing = Application::Get().GetMaxFrameRate();
 			if (!m_Options.PerfLogPath.empty())
@@ -180,8 +181,13 @@ namespace Strata
 				Application::Get().Close();
 				return;
 			}
-			// Window changes the game asked for during its update; the swapchain follows at the next frame.
-			m_WindowService->ApplyRequests();
+			// Window changes the game asked for during its update. The frame is drawn as the window is now: the first picture of a
+			// scene whose scripts apply the player's display options has them, and no stall for a new swapchain follows it.
+			if (m_WindowService->ApplyRequests())
+			{
+				if (GraphicsModule* graphics = Application::Get().GetModules().Find<GraphicsModule>())
+					graphics->FollowWindow();
+			}
 			if (m_Renderer)
 			{
 				// Frames of minimized windows are skipped by the application; this frame has a back buffer, which the GPU waits
@@ -242,8 +248,17 @@ namespace Strata
 			specification.Columns.push_back(std::move(columns));
 			// What the game's renderer drew, after them (empty in headless runs, which render nothing).
 			specification.Columns.push_back(GameRenderer::MakePerfLogColumns(m_Renderer.get()));
-			// What the renderer and its device hold and have counted, last: long runs watch them for growth (Tools/Soak.py).
+			// What the renderer and its device hold and have counted: long runs watch them for growth (Tools/Soak.py).
 			specification.Columns.push_back(GameRenderer::MakeDevicePerfLogColumns());
+			// How often the game changed its window: beside Renderer.SwapchainCreations, whether that frame was drawn as the window was
+			// then (StrataRuntime.ThirdPersonOptionsFrame).
+			specification.Columns.push_back({ { "Window.Changes" }, [this](FramePerfRow& row)
+			{
+				if (m_WindowService)
+					row.Add(static_cast<double>(m_WindowService->GetChangeCount()), 0);
+				else
+					row.AddEmpty();
+			} });
 			m_PerfLog = FramePerfLog::Create(m_Options.PerfLogPath, FrameProfiler::Get(), specification, &error);
 			if (!m_PerfLog)
 			{

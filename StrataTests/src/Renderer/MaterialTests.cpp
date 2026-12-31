@@ -363,6 +363,12 @@ TEST_SUITE("Renderer.Material")
 		CHECK_FALSE(MaterialGPU::HasClearcoat(glass));
 		CHECK_FALSE(MaterialGPU::IsTransmissive(MaterialProperties {}));
 		CHECK_FALSE(MaterialGPU::HasClearcoat(MaterialProperties {}));
+		// The culling flag that gives a coated material's draws the pipelines with the coat's code.
+		CHECK((MaterialGPU::GetFlags(coated) & RenderData::c_CullMaterialCoated) != 0u);
+		CHECK((RenderData::c_CullMaterialViewSpecialized & RenderData::c_CullMaterialCoated) != 0u);
+		CHECK((MaterialGPU::GetFlags(coated) & RenderData::c_CullMaterialBoxProjected) == 0u);
+		CHECK((MaterialGPU::GetFlags(glass) & RenderData::c_CullMaterialCoated) == 0u);
+		CHECK((MaterialGPU::GetFlags(MaterialProperties {}) & RenderData::c_CullMaterialCoated) == 0u);
 	}
 
 	TEST_CASE("The dielectric F0 comes from the IOR, 1.5 exactly 0.04")

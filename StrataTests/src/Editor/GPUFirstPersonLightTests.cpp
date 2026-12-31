@@ -1,6 +1,7 @@
 #include "Editor/SampleSceneTestUtils.h"
 #include "Perf/PerfUtils.h"
 #include "Perf/RendererPerfUtils.h"
+#include "Reference/Pictures.h"
 #include "Renderer/GIScenes.h"
 #include "Renderer/RayTracingTestUtils.h"
 #include "Renderer/SceneRendererTestUtils.h"
@@ -40,22 +41,13 @@ namespace
 	constexpr float c_PreExposure = 1.0f / 1280.0f;
 	constexpr float c_Exposure = 1.0f / 300.0f; // The room's walls (about 60 nits) at a third of the display's range
 
-	// The luminance of blocks of 16 x 16 pixels as a display shows it (codes of 255: a filmic curve and the display's gamma).
+	// The luminance of blocks of 16 x 16 pixels as a display shows it.
 	std::vector<float> ReadDisplayedBlocks(SceneRenderer& renderer)
 	{
-		const std::vector<glm::vec3> picture = TAA::ReadHDR(renderer.GetResolvedHDRTexture());
-		const glm::uvec2 count = c_Size / c_Block;
-		std::vector<float> blocks(static_cast<size_t>(count.x) * count.y, 0.0f);
-		for (uint32_t y = 0; y < c_Size.y; y++)
-		{
-			for (uint32_t x = 0; x < c_Size.x; x++)
-			{
-				const float light = std::max(glm::dot(picture[static_cast<size_t>(y) * c_Size.x + x], TAA::c_LuminanceWeights), 0.0f) / c_PreExposure * c_Exposure;
-				const float curve = std::clamp(light * (2.51f * light + 0.03f) / (light * (2.43f * light + 0.59f) + 0.14f), 0.0f, 1.0f);
-				blocks[static_cast<size_t>(y / c_Block) * count.x + x / c_Block] += 255.0f * std::pow(curve, 1.0f / 2.2f) / static_cast<float>(c_Block * c_Block);
-			}
-		}
-		return blocks;
+		const ReadbackImage picture = TAA::ReadHalfImage(renderer.GetResolvedHDRTexture());
+		REQUIRE(glm::uvec2(picture.Width, picture.Height) == c_Size);
+		REQUIRE(picture.Pixels.size() >= static_cast<size_t>(c_Size.x) * c_Size.y * picture.BytesPerPixel);
+		return MeasureDisplayedBlocks(picture.Pixels.data(), c_Size, c_Block, TAA::c_LuminanceWeights, c_Exposure / c_PreExposure);
 	}
 
 	// The sample's level beside the room's south-east corner, lit by the field, and what a case changes from frame to frame.

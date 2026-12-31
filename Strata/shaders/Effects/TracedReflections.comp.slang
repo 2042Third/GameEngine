@@ -1,3 +1,4 @@
+#define ST_RAY_HIT_RIPPLES 1.0
 #include "Include/RayHit.slang"
 #include "Include/TracedReflections.slang"
 

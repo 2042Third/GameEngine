@@ -1415,7 +1415,7 @@ TEST_SUITE("GPU.SceneRenderer.AreaLights")
 					Scene scene;
 					PostProcessComponent& post = AddNeutralPostProcess(scene);
 					post.ScreenSpaceReflections = screenReflections;
-					// The checkerboard tracer runs under TAA only (its frames fill the blocks in turn); the spatial one needs no history.
+					// The checkerboard tracer runs under TAA only (it reads the history); the spatial one needs no history.
 					post.AntiAliasing = true;
 					post.AntiAliasingMethod = reflections == ReflectionsQuality::Checkerboard ? AntiAliasingMode::TAA : AntiAliasingMode::FXAA;
 					AddDarkSky(scene);

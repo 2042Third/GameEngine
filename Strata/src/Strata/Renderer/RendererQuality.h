@@ -83,9 +83,24 @@ namespace Strata
 	{
 		uint32_t Slices = 2;
 		uint32_t StepsPerSide = 6;
-		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): High and Ultra. Low and
-		// Medium keep Strata 0.6.0's reads.
+		// The samples far from their pixel read coarser levels of the depth (Effects/AODepthMips.comp): from Medium on. Low's
+		// few samples miss the texture cache too rarely to pay for the levels and their memory. In views of at least
+		// `DepthLevelRows` rows: below 523 no sample of High and Ultra lies the 64 pixels away where level 1 begins
+		// (RendererQuality.cpp checks it), and Medium's levels cost more than they save at 1440 rows, as much at 1800, and less at 2160.
 		bool DepthLevels = false;
+		uint32_t DepthLevelRows = 523;
+		// With the levels a sample's texel is at most this fraction of its distance from the pixel: at 1/32 level 1 begins 64 pixels
+		// away and level 2 at 128, so of the largest radius (259 pixels at 2160 rows) the first half of the steps keeps the full
+		// depth, and with it the creases and the thin things near a pixel. A larger fraction is a little faster, but thin things'
+		// occlusion flickers more in motion. Medium's few samples each weigh more: 1/48 (level 1 from 96 pixels).
+		float DepthTexelFraction = 1.0f / 32.0f;
+		// Whether a coarser level's texel is the average of what it covers, which keeps thin things calm in motion, or one pixel's
+		// depth (Medium): the average leaves the corners of rooms up to 2 codes lighter in 8x8 pixels with Medium's few samples, one
+		// pixel's depth hardly any (Docs/DeveloperGuide.md, "Ambient occlusion").
+		bool AveragedLevels = true;
+
+		// Whether a view of this many rows reads the levels.
+		constexpr bool ReadsDepthLevels(uint32_t rows) const { return DepthLevels && rows >= DepthLevelRows; }
 	};
 
 	// How point and spot lights' shadow edges are filtered (RendererQualitySettings::LocalShadowSoftness): Fixed, Strata 0.6.0's
@@ -99,9 +114,9 @@ namespace Strata
 	};
 
 	// Reflections of the scene (PostProcessComponent::ScreenSpaceReflections asks for them; the row scales or turns off what
-	// a scene asks): Off; Checkerboard, Strata 0.6.0's trace (half resolution, a pixel of each 2x2 block per frame, the TAA's
-	// history as its color: only with TAA); Spatial and SpatialHigh, every pixel at full resolution with a spatial resolve and
-	// the previous frame's color (with or without TAA); Traced and TracedHigh, a ray per pixel through the scene itself, which
+	// a scene asks): Off; Checkerboard, half resolution (the same pixel of each 2x2 block in every frame, resolved within the frame, the
+	// TAA's history as its color: only with TAA); Spatial and SpatialHigh, every pixel at full resolution with the same resolve and
+	// the previous frame's picture (with or without TAA); Traced and TracedHigh, a ray per pixel through the scene itself, which
 	// also reflects what the screen does not show, on graphics cards that trace rays (elsewhere, and until the scene is ready to
 	// trace, they are Spatial and SpatialHigh). The values never change meaning (the section stores their names).
 	enum class ReflectionsQuality : uint8_t
@@ -150,7 +165,7 @@ namespace Strata
 	{
 		uint32_t Steps = 24;
 		uint32_t RefineSteps = 6;
-		uint32_t MaxCandidates = 1; // Crossings Spatial's march may refine and reject before a ray finds nothing (Checkerboard's takes the first)
+		uint32_t MaxCandidates = 1; // Crossings the march may refine and reject before a ray finds nothing
 	};
 
 	// The costly knobs of a renderer: what a person, project or player chooses for a machine, never a scene's look (that
@@ -200,8 +215,8 @@ namespace Strata
 		// is filtered from stays 512): 512 keeps mirror-like reflections of the sky sharp at 4K. Six levels at both sizes, RGBA16F:
 		// 4 MiB at 256, 16 MiB at 512 per set of maps (the atmosphere keeps two).
 		uint32_t EnvironmentResolution = 256;
-		// The reflections' mode (ReflectionsQuality): Spatial and SpatialHigh add a full-resolution trace, resolve and
-		// color copy (about 150 MiB more than Checkerboard at 3840x2160; DG "Reflections"); Traced and TracedHigh trace rays.
+		// The reflections' mode (ReflectionsQuality): Spatial and SpatialHigh trace and resolve at full resolution and read
+		// blurred levels of the picture (about 105 MiB more than Checkerboard at 3840x2160; DG "Reflections"); Traced and TracedHigh trace rays.
 		ReflectionsQuality Reflections = ReflectionsQuality::Checkerboard;
 		// The motion blur's gather samples, for scenes whose Post Process turns it on (8 at Medium; Off at Low turns it off).
 		MotionBlurSamples MotionBlurQuality = MotionBlurSamples::Samples8;
@@ -373,11 +388,13 @@ namespace Strata
 		// tuning is kept, otherwise they become the values in effect (Normalize). Rows that do not follow the preset keep
 		// their values. Preset becomes "Custom". `value` as for Normalize.
 		nlohmann::json MakeCustomStart(const nlohmann::json& value, const OptionModel& model);
-		// The value in effect as a Custom choice whose rows trace rays where they can: Reflections as TracedHigh for SpatialHigh and
-		// Traced for the rest (Off too: it is what was asked for), GlobalIllumination as the traced level of its own (Off stays:
-		// it is no matter of rays). `value` as for Normalize; the engine's model only (another's comes back normalized).
+		// The value in effect as a Custom choice whose rows trace rays where they can: Reflections as Traced (from Off
+		// too: it is what was asked for), GlobalIllumination as the traced level of its own (Off stays: it is no matter of rays).
+		// TracedHigh is only ever chosen by hand: in a room with global illumination it costs twice as much and changes little.
+		// `value` as for Normalize; the engine's model only (another's comes back normalized).
 		nlohmann::json WithRays(const nlohmann::json& value, const OptionModel& model);
-		// The way back: the named preset whose WithRays the value is, else the value with those rows as they draw without rays.
+		// The way back: the named preset whose WithRays the value is, else the value with those rows as they draw without rays (Traced as
+		// Spatial: a SpatialHigh chosen by hand comes back with Undo only).
 		nlohmann::json WithoutRays(const nlohmann::json& value, const OptionModel& model);
 	}
 

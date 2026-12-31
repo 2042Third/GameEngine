@@ -62,8 +62,8 @@ namespace Strata
 		constexpr uint32_t c_MaterialTransmissive = 1u << 5;
 		// A box projection: its texture coordinates are meters (but on skinned meshes, which keep theirs).
 		constexpr uint32_t c_MaterialBoxProjected = 1u << 6;
-		// Its draws in the view take the pixel shaders' specialization: box-projected or rippling.
-		constexpr uint32_t c_MaterialViewSpecialized = c_MaterialBoxProjected | (1u << 7);
+		// Its draws in the view take the pixel shaders' specialization: box-projected, rippling or coated.
+		constexpr uint32_t c_MaterialViewSpecialized = c_MaterialBoxProjected | (1u << 7) | (1u << 8);
 		// The GPU's culling reads these flags from the material table (Include/Culling.slang).
 		static_assert(c_MaterialAvailable == RenderData::c_CullMaterialAvailable && c_MaterialDoubleSided == RenderData::c_CullMaterialDoubleSided
 			&& c_MaterialAlphaMask == RenderData::c_CullMaterialAlphaMask && c_MaterialTransparent == RenderData::c_CullMaterialTransparent

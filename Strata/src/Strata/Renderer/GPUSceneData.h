@@ -93,9 +93,11 @@ namespace Strata::RenderData
 	// and its draws take the pixel shaders' box specialization (the buckets' box-projected bits, SceneDrawBatch::BoxProjected).
 	constexpr uint32_t c_CullMaterialBoxProjected = 1u << 6;
 	// Moving ripples (MaterialRipples): the view's draws take the box-projected ones' buckets and pipelines, whose shaders then hold
-	// the ripples' code too (PipelineKey::Ripples), so that no other draw does.
+	// the ripples' code too (PipelineKey::MaterialForms), so that no other draw does.
 	constexpr uint32_t c_CullMaterialRipples = 1u << 7;
-	constexpr uint32_t c_CullMaterialViewSpecialized = c_CullMaterialBoxProjected | c_CullMaterialRipples;
+	// A clear coat (MaterialGPU::HasClearcoat): the same, so that only coated draws' shaders hold the coat's code.
+	constexpr uint32_t c_CullMaterialCoated = 1u << 8;
+	constexpr uint32_t c_CullMaterialViewSpecialized = c_CullMaterialBoxProjected | c_CullMaterialRipples | c_CullMaterialCoated;
 
 	// Visibility feedback (Scene/Cull.comp's counting passes, packed by CullFeedback.comp, read back frames later): how the
 	// frame uses each mesh and material slot it touched. The use bits are SceneRenderer's request marks.
@@ -119,8 +121,8 @@ namespace Strata::RenderData
 
 	// Draw buckets: one per pipeline state and vertex arena. A view bucket's index: mirrored (bit 0), double-sided (bit 1),
 	// geometry (bits 2-3, c_CullGeometry*), the occlusion culling's second phase (bit 4: what the first phase did not draw,
-	// found visible against the depth pyramid), box-projected or rippling (bit 5: c_CullMaterialViewSpecialized, the pixel shaders'
-	// specialization); shadow buckets follow the view's, c_CullShadowBucketsPerCascade per cascade, alpha-masked in bit 4,
+	// found visible against the depth pyramid), box-projected, rippling or coated (bit 5: c_CullMaterialViewSpecialized, the pixel
+	// shaders' specialization); shadow buckets follow the view's, c_CullShadowBucketsPerCascade per cascade, alpha-masked in bit 4,
 	// the cascade's second phase in bit 5 and box-projected in bit 6 (alpha-masked casters only: the others run no pixel
 	// shader); then the local shadow views' (point and spot lights), c_CullLocalShadowBucketsPerView per view of a batch of
 	// at most c_CullMaxLocalShadowViews, alpha-masked in bit 4 and box-projected (alpha-masked only) in bit 5. Buckets the
@@ -138,7 +140,7 @@ namespace Strata::RenderData
 	constexpr uint32_t c_CullBuckets = c_CullFirstLocalShadowBucket + c_CullMaxLocalShadowViews * c_CullLocalShadowBucketsPerView;
 	constexpr uint32_t c_CullNoBucket = ~0u;
 
-	constexpr uint32_t c_CullViewBoxProjected = 32; // A view bucket's box-projected (or rippling) bit
+	constexpr uint32_t c_CullViewBoxProjected = 32; // A view bucket's bit for the specialized draws: box-projected, rippling or coated
 
 	constexpr uint32_t MakeViewBucket(bool mirrored, bool doubleSided, uint32_t geometry, bool secondPhase = false, bool boxProjected = false)
 	{

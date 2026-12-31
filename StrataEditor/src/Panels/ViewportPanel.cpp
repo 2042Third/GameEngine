@@ -655,6 +655,10 @@ namespace Strata
 			if (request.RevealHidden)
 				EditorActions::RevealHidden(context, panelContext.Commands);
 		}
+		if (!rendered || !renderer->GetSceneRenderer().GetStats().GlobalIlluminationWaitsForPipelines)
+			sub.LightWaitsSince.reset();
+		else if (!sub.LightWaitsSince)
+			sub.LightWaitsSince = viewport.Now();
 		if (view)
 			DrawOverlays(context, sub, *view, panelContext.Frame, overlayTop);
 		if (view && sub.ShowsHints && !canvas)
@@ -2040,6 +2044,14 @@ namespace Strata
 			const float width = ImGui::CalcTextSize(view.Notice.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(imageMin.x + (sub.Image.Size.x - width) * 0.5f, imageMin.x), imageMin.y + margin), { view.Notice },
 				colors.Warning);
+		}
+		else if (sub.LightWaitsSince && context.GetViewport().Now() - *sub.LightWaitsSince >= c_LightNoticeDelay)
+		{
+			// Who switched it on sees nothing change yet.
+			const std::string text = "Global illumination is getting ready: it shows in a moment";
+			const float width = ImGui::CalcTextSize(text.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+			ViewportToolbar::DrawTextBox(drawList, ImVec2(std::max(imageMin.x + (sub.Image.Size.x - width) * 0.5f, imageMin.x), imageMin.y + margin), { text }, colors.Text);
+			UI::ItemProbe::Record("Viewport.LightNotice", true, 0, text);
 		}
 
 		// Each view's own stats: what its renderer drew this frame.

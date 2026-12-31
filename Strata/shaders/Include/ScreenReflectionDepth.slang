@@ -10,7 +10,7 @@
 static const float c_MinThickness = 0.05;
 static const float c_ThicknessScale = 0.02;
 static const float c_SkyDistance = 1.0e30; // The depth buffer's 0 (nothing drawn): nothing to cross
-static const int c_NearestDepthCell = 8; // Pixels a side of a texel of Effects/ReflectionNearestDepth.comp: RenderData::c_ReflectionNearestDepthCell
+static const int c_NearestDepthCell = 8; // Pixels a side of a texel of Effects/ReflectionDepth.comp: RenderData::c_ReflectionNearestDepthCell
 
 // The view distance (along the camera's forward axis) of a depth: the inverse projection's z and w rows do not depend on x and
 // y (the jitter only offsets them). Only for depths in front of the far plane (above 0, reversed-Z).
@@ -32,7 +32,7 @@ float GetThickness(float distance)
 float GetClearDepth(float nearestDepth)
 {
 	if (nearestDepth <= 0.0)
-		return -1.0;
+		return 0.0;
 	float distance = GetViewDistance(nearestDepth);
 	distance -= 1.05 * GetThickness(distance);
 	if (distance < 1e-4)

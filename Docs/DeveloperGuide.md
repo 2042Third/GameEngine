@@ -466,14 +466,18 @@ build/windows/bin/Debug/StrataTests.exe --test-suite=Core*   # run a subset dire
 
 - **Shards.** CTest runs the suites that have no CTest of their own (`GPU*`, `EndToEnd*`, `Package*`, `Perf.*`,
   `PerfGPU.*`, `FeatureTest`, `Editor.FeatureTest`, `Platform.DockIcon`; the GI suites `GPU.SceneRenderer.GlobalIllumination*`,
-  which trace reference images and take as long in Debug as the other `GPU*` suites together, run in
-  `StrataTests.GPU.GlobalIllumination` beside `StrataTests.GPU`, and once more on rays in
-  `StrataTests.GPU.GlobalIlluminationRays`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
+  which trace reference images and take as long in Debug as the other `GPU*` suites together, run beside
+  `StrataTests.GPU` in the `StrataTests.GPU.GlobalIllumination.*` CTests, and once more on rays in
+  `StrataTests.GPU.GlobalIlluminationRays.*`) in shards, one CTest `StrataTests.Core.<Shard>` each (label `core`;
   `ctest -R StrataTests.Core` selects them all): Core, Asset, Scene, SceneTiming, AnimationGraph, Systems, Settling,
   LoaderFaults, Renderer, Network, Samples, VFX, EditorUI, EditorUIGeneral, EditorUISettings, EditorUIAssets,
   EditorUIPanels, EditorViews, EditorDaily, EditorGizmo, EditorKeymap, EditorShaping, EditorData, EditorMigration,
   EditorWorlds, EditorAnimation, EditorCommands and Editor (the editor's suites split by their Debug time, each about a
   minute at most; `Editor.UI`, `Editor.UI.ProjectSettings` and `Editor.ProjectMigration`, single suites, a little more).
+  The GI CTests are the `OwnTests` entries with a `RaysTest`, the name their suites run again under with `--gi-rays` (but for
+  those `RaysExclude` names); each has 3,000 s, so split an entry that needs more than half of it in Debug on a busy machine
+  (`Testing.Shards` fails for a GI suite whose entry has no `RaysTest`). At 0.11.0 the longest took under 7 minutes alone. Never
+  run them beside the CPU label of the same build.
   EditorGizmo holds `Editor.UI.Gizmo` (the transform gizmo driven through real input), EditorKeymap `Editor.Keymap` and
   `Editor.UI.Keymap` (the keymap and the keys and drags it binds, pressed in a Scene view) and EditorShaping
   `Editor.Shaping` and `Editor.UI.Shaping` (resizing from one side and the 3D cursor), which EditorUI and Editor leave
@@ -825,7 +829,7 @@ that what works on that card alone shows early.
   the hardware prefetchers follow heap blocks only when they recognize the pattern by the reading instruction's address:
   a perf difference between builds of identical sources points at such a layout effect; compare the builds' profiles
   before blaming noise.
-- Perf tests measure Medium, 0.6.0's costs, unless their metric names a preset (`...High4K`):
+- Perf tests measure Medium, 0.6.0's costs (but for scenes with reflections: "Quality settings"), unless their metric names a preset (`...High4K`):
   `SceneRendererSpecification`'s default is Medium, the projects the editor's perf tests write store `Renderer.Quality`
   Medium, and the exported games they start run with `--quality medium` ("Quality settings").
 - **The perf lock and the build semaphore** (`Tools/PerfLock.py`, standard library only) keep agents that share a
@@ -1009,7 +1013,9 @@ python -I Tools/Soak.py --out soak --timeout 43 -- build/windows/bin/Release/Str
   `CompletedSubmissions` and `SwapchainCreations` (`GraphicsDevice::GetCounters`, all 64-bit), `FramesInFlight` and
   `PooledFrameQueries` (the device's frame pacing), `FrameNumber` (`Renderer::GetFrameNumber`), `BindlessSlots` and
   `BindlessCapacity`, `DeferredReleases`, `StagingBuffersCreated`, `StagingIdleMB`, `StagingPendingMB`,
-  `TimestampSlots` (the GPU profiler's) and `UploadBatches`.
+  `TimestampSlots` (the GPU profiler's) and `UploadBatches`. The log's last column, `Window.Changes`
+  (`GameWindowService::GetChangeCount`), counts how often the game changed its window: `SwapchainCreations` grows in the same row
+  when that frame was drawn as the window was then (`StrataRuntime.ThirdPersonOptionsFrame`).
   NVRHI's descriptor pools and binding sets and the renderer's binding-set and pipeline caches have no count of their
   own: they are judged only through the device's and the process's memory.
 - **Report** (printed, and `report.json`, `samples.csv` and the program's output `program.log` in `--out`): the exit
@@ -1238,9 +1244,10 @@ exercised by it.
   does not fit a 4K display with its caption, and the runtime has no exclusive fullscreen), and measures 70 s of the tour
   from the first frame drawn with nothing loading: `GPUBusyMs` (median and 95th percentile) and, at High, `WorkMs`
   (`PerfGPU.Samples.ShowcaseHigh1440.*`, `.ShowcaseUltra1440.*`).
-- **The frames people play** are guarded on the First Person Kit at High, with vsync off:
+- **The frames people play** are guarded on the First Person Kit at High and Medium, with vsync off:
   `PerfGPU.Samples.FirstPersonHighGI4K.*` (its level's global illumination on, 3840 x 2160, fullscreen, so the primary
-  display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), each
+  display must have that size) and `.FirstPersonHigh1440.*` (as it ships, in a window of 2560 x 1440), and
+  `.FirstPersonMedium4K.*` (as it ships, fullscreen: what holds the cheap presets), each
   `GPUBusyMs` (median and 95th percentile), `GPU.AO` and `WorkMs` (medians) over 6 s of the level's own demo, by the time the
   frames lasted, not by their number (`Perf::TimeWeightedPercentile`): without vsync the cheap frames that keep the
   sun's cascades come faster, and how long the cascades are kept differs from run to run (the message gives
@@ -2476,7 +2483,9 @@ Gameplay API (host functions appended to ABI version 1 and wrapped by the SDK; t
   editor or test translation unit includes the SDK's C++ headers (`Architecture.ScriptSDK`).
 - The game's shell belongs to the program running it, through engine services (`Core/EngineServices.h`, provided while it
   runs the game with `EngineServices::ScopedProvider`): `Game::SetWindowMode`, `SetResolution`, `SetVSync`,
-  `GetWindowSize` and `IsFocused` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame;
+  `GetWindowSize` and `IsFocused` go to `IGameWindow` (StrataRuntime's `GameWindowService` applies them after the frame's
+  update and before it is drawn, into a swapchain made again for them within that frame, `GraphicsModule::FollowWindow`: the
+  player's options, which scripts apply as their scene starts, are in its first picture, with no stall after it;
   the editor's `EditorGameWindow` only records them for `editor.status` and the Game view's notice), save files
   (`Game::WriteSaveFile`, `ReadSaveFile`/`ReadSaveText`, `DeleteSaveFile`, `ListSaveFiles`) to `IGameSaves` (`<user
   data>/<Game>/Saves` in a shipped game, `<project>/.strata/Saves` in the editor). `Game::IsFocused` is the focus of the
@@ -3441,7 +3450,18 @@ own (Esoterica's foot IK node takes targets and leaves the ground to games).
   `RightFootPassing`, the right one during `RightFootDown` and `LeftFootPassing`, with weights summing to at least 0.5)
   it stays where it went down in the world, until the event ends or it drifts `MaxLockDistance` from where the
   animation puts it (then it waits for the event to end); a foot let go returns over `UnlockTime`, and one that locks
-  while returning locks where it is. Lock feet only where the character moves as its clips do (root motion): a
+  while returning locks where it is. A foot over a **gap** (a crack, the notch where the corners of blocks meet) stays at the
+  height of the character's ground: a ray is thinner than a foot, and one that falls into a notch would pull the foot after
+  it for a frame and let it go again. Where a foot's own ray finds ground more than 0.02 below the character's, level rays look
+  for the gap's walls at that depth, both ways along three lines through the foot, `GapWidth` far
+  (`GraphProbeRequest::After`: on level ground they are asked for and not cast; the second of a line only where the first hit;
+  six at most). Two hits on walls that face each other (their normals at least 105 degrees apart), together no farther apart
+  than `GapWidth`, are a gap. That is the gap's own width wherever in it the foot is, so a foot is carried across the whole of
+  one or steps into all of it, never both. What is no gap: the edge of a step (a wall on one side only), the corner of a step
+  and a curb (walls at a right angle), a ditch wider than `GapWidth`, ground whose sides are no higher than 0.02 below the
+  character's (cracks in a slope below it) and a hole with nothing under it within `MaxStepDown`. Stairs that go down between
+  walls no farther apart than `GapWidth` count as one. Make it about as wide as the character's capsule (the default 0.6 is a
+  default Character Controller's): what the body does not sink into, the feet do not either. Lock feet only where the character moves as its clips do (root motion): a
   character a script moves at its own speed drags locked feet until they let go. The weight (Enable, `BlendInTime`,
   `BlendOutTime`) scales every offset, turn and lock's pull; at 0 nothing is requested and locks are dropped.
 - **FootIK on IK-control feet:** the optional `LeftKnee` and `RightKnee` properties name the knees of a rig whose feet
@@ -3661,7 +3681,8 @@ that runs in CI (`StrataTests/Editor/AnimationGraphCommands.json.in`, test `Stra
   once, so no press waits to fire after the gesture ends. The layer's weight is the states' (0 in `None`), so the legs
   walk, run and jump below a wave.
 - **FootIK** (`Pelvis` `Body`, feet `Foot.L` and `Foot.R` with knees `LowerLeg.L` and `LowerLeg.R`: the robot's feet
-  are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `BlendInTime`
+  are IK controls, [Animation IK](#animation-ik)): `MaxStepDown` 1, `MaxPelvisDrop` 0.6, `PelvisSpeed` 2, `GapWidth` 2
+  (0.8 m at the robot's scale, its capsule's width: the notches where four of the first island's blocks meet), `BlendInTime`
   0.15 and `BlendOutTime` 0.1 s, so it lets go in the air and takes hold on landing. `LockFeet` is off: the script moves
   the controller at its own speed, not by root motion, and locked feet would be dragged.
 - **Scripts** (`Samples/ThirdPerson/Scripts`): `ThirdPersonPlayer` turns the robot to where it walks, or, while `Gameplay/Aim`
@@ -5657,6 +5678,9 @@ editor, previewed in the Scene view while the scene is edited.
 
 ### Inspectors
 
+- **Scripts whose module is not loaded** (not built yet, or without the class) show the values the entity stores for their
+  fields with the same widgets, disabled (`DrawStoredOverrides`): entities and assets by name, never by ID. Values left at the
+  class's default are not in the scene, so they show only once the module is loaded.
 - **Sections:** a registration groups its properties with `PropertyBuilderBase::Section(name)`, which puts every property
   registered after it into that section until the next call (`PropertyInfo::Section`; `component.list` and the component
   schema snapshot report `Section`). Registration order never changes, so a section need not be contiguous: a property
@@ -5935,7 +5959,10 @@ editor, previewed in the Scene view while the scene is edited.
   holds any other item, undo and redo do nothing.
   Saving a scene without a file, and Save Scene As, ask in the editor (`UI/SaveSceneDialog`): a name and a folder of the project,
   `Scenes` at first (a copy: its own scene's folder), since a scene saved outside the assets is lost to the project; a name that is taken
-  is refused with the reason. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
+  is refused with the reason. The button beside the folder names a new one inside it, which the save makes (Cancel leaves nothing
+  behind). A new asset's folders that exist keep the spelling they have on the disk (`EditorAssetManager::FindFolderSpelling`, in
+  `ReserveNativeAsset`, for commands too: use `GetReservedPath` afterwards): "levels" beside "Levels" is one folder on Windows and
+  macOS, and one asset. The unsaved changes question's Save opens the same dialog above itself and goes on once the scene is saved.
   Ctrl+O is File > Open Scene...: a file dialog in the project's asset directory filtered to `.stscene`, then
   `scene.open` through the runner once the question about unsaved changes is answered
   (`EditorLayer::OpenSceneFile`). Shortcuts that act on the selection (Delete, Ctrl+D, Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+A, F2,
@@ -6736,8 +6763,8 @@ suites `Editor.Shaping` and `Editor.UI.Shaping`, shard EditorShaping).
   fields `SpecularEnergyCompensation`, `HorizonFade`, `HorizonCut` (false: image light is read as if nothing lay under the horizon),
   `SpatialReflectionResolve` (false: the forward pass reads each pixel's
   traced reflection, copied over the resolved target), `SpatialReflectionSkips` (false: their march reads every step's depth, for the
-  same picture), `AmbientOcclusionDepthLevels` (false: High's and Ultra's ambient
-  occlusion reads the full depth), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
+  same picture), `AmbientOcclusionDepthLevels` (false: ambient
+  occlusion reads the full depth at every quality), `GlobalIlluminationBounceGain` (`GlobalIlluminationSettings::
   BounceGain`, 0 is one bounce) and `FXAASubpixel` (0.25 or 0.75: `PostProcess/FXAAWideSubpixel.frag`, a variant, so the
   default's shader is unchanged). A capture with any renders through a renderer of its own
   (`EditorViewport::GetSwitchedCaptureRenderer`: the capture renderer's specification with the switches over it, kept for
@@ -7491,10 +7518,10 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   when asked or for TAA: "Motion vectors and TAA"), the sun's screen-space shadow mask (the cascades' filter at every
   opaque pixel of the prepass, contact shadows and an edge-aware blur; the forward pass's opaque surfaces read it) and
   the reduction of the prepass depth the cascades' fit reads back ("Sun shadows"), ground-truth ambient occlusion and
-  its denoiser, the reflection probes' conversions and the screen-space reflections ("Reflections": the Checkerboard
-  trace, or for the Spatial modes the full-resolution trace and its resolve, which read the previous frame's color
-  copy), forward PBR (opaque surfaces with an EQUAL depth test and forced early depth testing), sky, a copy of the image
-  so far (for glass, and with a full-resolution one beside it for the Spatial reflections of the next frame),
+  its denoiser, the reflection probes' conversions and the screen-space reflections ("Reflections": the trace at half or
+  full resolution and its resolve, which read the previous frame's picture), forward PBR (opaque surfaces with an EQUAL
+  depth test and forced early depth testing), sky, a copy of the image so far (for glass, and without TAA, with a
+  full-resolution one beside it, for the Spatial reflections of the next frame),
   transparent surfaces: glass first, then the blended ones back to front ("Clear coat and glass"), every surface hazed
   by aerial perspective and then fogged by the scene's height fog ("Fog and atmosphere"), the temporal anti-aliasing
   resolve when the scene chooses it, then post-processing from the scene's `PostProcessComponent` ("Post-processing":
@@ -7523,7 +7550,7 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
   the framebuffer's formats and samples are (`PipelineCache::IsSame`: a new field of NVRHI's description joins it and its
   test). What is made stays until `Renderer::Shutdown`; what a scene will need soon is compiled on another
   thread with `PrepareGraphicsPipeline`. Each renderer keeps the handles it was given, so frames that need nothing new never search.
-  The ray tracing structures and the editor's UI keep pipelines of their own.
+  Only the editor's UI keeps pipelines of its own.
 - **Nothing compiles in a frame:** where the driver has a pipeline nowhere stored (a first start, a new driver, a new
   build), one takes it 20 ms to 1.5 s, and the first frame of a level needs fifty: First Person's stood still for 5.3 s after
   2.9 s in the renderer's constructor. Three things keep that from the players, in this order:
@@ -7542,11 +7569,20 @@ mechanical, so a lighting bug in code nobody changed may be a conversion slip (i
     `ISceneEffectPass::AddPipelines` or `ISceneOverlayPass::AddPipelines`; `GPU.SceneRenderer.Pipelines` renders prepared
     scenes after `PipelineCache::Clear` and names what a frame still waited for (`GetWaits`): give it a scene that has the
     new thing. Effects and skinned meshes are prepared in every scene of a project that has one, and the
-    UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: global
-    illumination's own passes, what prepares itself beside the running frames (traced and planar reflections), kinds of
-    materials and of lights that nothing in the scene has yet, another quality or Post Process chosen while the scene runs, and
+    UI's and the text's pipelines always: scripts and a world's cells bring them in later. Not prepared: what
+    prepares itself beside the running frames (traced and planar reflections, and the pipelines of a
+    running scene's first box-projected, rippling or coated material and of a lighting view: [Material forms](#material-forms)), other kinds of
+    materials (the first glass, blended, masked or double-sided one) and of lights that nothing in the scene has yet, another quality or Post Process chosen while the scene runs, and
     what an editor view that never drew will show. StrataRuntime prepares nothing for a run of `--frames`, whose last frame
     has to show the scene on a machine that compiled nothing yet too.
+  - *When global illumination is switched on.* Its passes (`SceneRendererGlobalIlluminationPasses.cpp`: the layouts, and
+    `AddPipelines` and `AddRayPipelines`, which the frame and the preparation share) have dozens of pipelines. With
+    `SceneRendererSpecification::WaitForPipelines` off, as in games and the editor's views, a frame that comes to need them,
+    or another level's, is drawn as before while they compile (`SceneRendererStats::GlobalIlluminationWaitsForPipelines`: pending
+    and not settled, whatever the light drawn meanwhile says of itself); a Scene view says so once that took half a second. A lighting view of
+    it in a scene without it shows the lit picture until then. The frames also need their draws' pipelines once more, with the light's field, in the mirrored
+    views and with every material form (`SceneRenderer::PrepareRunningPipelines`), so the light and a new kind of material wait for each other. Tests,
+    captures and runs of `--frames` or `--seconds` wait instead: which frame shows what must not depend on what the driver has stored.
   - *Kept for the next start.* `GraphicsModuleSpecification::PipelineCachePath` names the file the driver's compiled
     pipelines are read from before the device is made and written to once nothing new came for five seconds, and at the
     end (`Renderer/PipelineCacheFile`): `Pipelines.cache` in the game's data folder (in the folder of `--save-directory` when
@@ -7608,15 +7644,17 @@ lights, Post Process and the sky), and never a resolution below the output's.
 | `AntiAliasing`, `MotionBlur`, `DepthOfField`, `FilmGrain`, `ChromaticAberration` (players' rows, under every preset: they only turn off what a scene uses) | Scene | Scene | Scene | Scene |
 | Cascades' memory per view (D32) | 12 MiB | 64 MiB | 320 MiB, 1.25 GiB from 1440 rows | 1.25 GiB |
 | Atlas memory per view (with its depth ranges in scenes with rect lights or, at High and Ultra, sized point and spot lights: +5.6 and +22 MiB; soft and rect lights' masks: 8.3 MB a layer at 2160 rows, with two half-resolution targets for soft lights, 8.3 MB, and 33 MB of full-resolution scratch for rect lights) | 16 MiB | 64 MiB | 64 MiB | 256 MiB |
-| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
+| Ambient occlusion's depth levels per view (scenes that ask for it; "Ambient occlusion") | none | none, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows | 10 MiB, 42 MiB at 2160 rows |
 | Prefiltered sky per set of maps (RGBA16F, six levels; the atmosphere keeps two sets) | 4 MiB | 4 MiB | 16 MiB | 16 MiB |
-| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 84 MiB, 335 MiB at 2160 rows, without the scene's structures) | none | 20 MiB, 79 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
+| Reflections' targets per view (scenes that ask for them; "Reflections"; `Traced`: 84 MiB, 335 MiB at 2160 rows, without the scene's structures) | none | 31 MiB, 127 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows | 58 MiB, 232 MiB at 2160 rows |
 | Motion blur's targets per view (scenes with motion blur) | none | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows | 24 MiB, 97 MiB at 2160 rows |
 | Reflection probes per view (16 slots, scenes with probes; 1.7 MiB of it the rooms' light by place) | 19 MiB | 19 MiB | 70 MiB | 70 MiB |
 | Planar reflections per view (scenes with as many planes; estimate) | 70 MiB, 197 MiB at 2160 rows | 122 MiB, 249 MiB at 2160 rows | 253 MiB, 435 MiB at 2160 rows | 363 MiB, 878 MiB at 2160 rows |
 | Global illumination per view (scenes that ask for it; Low's layout 38.7 MiB) | none | none | 233.3 MiB | 300.2 MiB |
 
-- **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning;
+- **Medium is Strata 0.6.0's costs** and `SceneRendererSpecification`'s default, so tests and tools keep their meaning
+  (but for ambient occlusion, which takes less time and from 2160 rows 42 MiB more, and for scenes with reflections, which take 0.15 to
+  0.35 ms more at 3840x2160 since they stand still: "Reflections");
   High, the default of the `Renderer.Quality` section, is Medium below 1440 output rows but for rows that cost at every
   size (`ShadowResolution`, 4096 against 2048, and `ShadowCascades`, five against four: the stable cascades' detail;
   `ShadowFilterQuality`, `AmbientOcclusionQuality`, `EnvironmentResolution`, `Reflections`, and `MotionBlurQuality`,
@@ -7645,7 +7683,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   frame that wants it starts the clipmap over. Rows that turn the motion blur off (`MotionBlurQuality` Off, the players'
   `MotionBlur` Off) release its targets and sets (`ReleaseMotionBlurTargets`), and the players' `DepthOfField` Off the
   depth of field's (`ReleaseDepthOfFieldTargets`, with the motion blur's gather of its output), and an
-  `AmbientOcclusionQuality` of Low or Medium the depth's levels (`ReleaseAmbientOcclusionDepth`), so the memory the rows'
+  `AmbientOcclusionQuality` that reads no levels in a view of these rows (Low; Medium below 2160) the depth's (`ReleaseAmbientOcclusionDepth`), so the memory the rows'
   estimates no longer count is free at once; the next frame that blurs or focuses makes them again. It returns whether
   the cascades, the atlas, the environment or the reflections changed, and then restarts the temporal history. Callers
   apply the quality right after `SetViewportSize` in a frame, so Auto resolves for its rows; equal knobs cost one comparison. An allocation that fails halves the cascades (down to 1024) or the atlas (down to 2048),
@@ -8076,12 +8114,12 @@ lights, Post Process and the sky), and never a resolution below the output's.
   the exported game does; entering Play keeps both). It is counted in frames, never in time: slow frames never reset it. Tests
   may render many frames back to back without device frames: the renderer waits for its own oldest frames before its
   frame constants' versions run out (`SceneRenderer::ReserveFrameConstantVersions`; Architecture rules, NVRHI pitfalls).
-- With TAA, the Checkerboard screen-space reflections turn their per-pixel noise by the golden ratio's fraction of a turn
-  per frame of the history (`TemporalParams.z`, counted from the reset so captures are deterministic), and the history
-  averages it; without TAA the turn is 0 and the images are unchanged. The shadow filters turn nothing: the sun's a fixed
-  blue-noise tile, whose grain the shadow mask's blur takes in the frame ("Sun shadows"), the local lights' a fixed
-  interleaved gradient noise per pixel ("Local light shadows"; `GPU.SceneRenderer.TAA` checks it holds still).
-  Ambient occlusion never turns either: it resolves its pattern within the frame ("Ambient occlusion").
+- No pass turns its samples by the frame for the history to average: what clamps the history to a pixel's neighbors lets
+  a bright find through, and it flickers (Checkerboard's reflections did so until wave 11). The shadow filters turn
+  nothing: the sun's a fixed blue-noise tile, whose grain the shadow mask's blur takes in the frame ("Sun shadows"), the
+  local lights' a fixed interleaved gradient noise per pixel ("Local light shadows"; `GPU.SceneRenderer.TAA` checks it
+  holds still). Ambient occlusion and the reflections resolve their patterns within the frame ("Ambient occlusion",
+  "Reflections").
 - Renderers of single images settle or turn TAA off: `viewport.capture` and the project's picture render their still view
   again until the history holds `c_TemporalSettleFrames` (8) complete frames (a frame still incomplete for another reason
   starts it again while its own bounded wait lasts, so a view that stays incomplete still settles once that wait ended),
@@ -8132,7 +8170,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   the transparent pass it is their transmittance; glass, drawn without blending with its own depth and velocity, writes
   1. A new writer keeps this or the reactive mask goes wrong (the HDR-alpha case of `GPU.SceneRenderer.TAA`
   fails). Only the TAA reads it. The history's alpha holds the signed view distance (above); screen-space reflections
-  fetch only the history's color ("Reflections").
+  read the history's color ("Reflections"), and so show in a reflection what the transparent surfaces did there.
 - **Sharpening** lives in the tone mapping (`Tonemap.frag`, `TonemapParameters::Sharpening`, written only on frames the
   TAA resolved): four `Load` neighbors, in compressed luminance the center moves from their mean by
   `Sharpening * (1 - R)^8` (R the five taps' range), bounded to the range widened by that amount times R and below
@@ -8813,7 +8851,7 @@ lights, Post Process and the sky), and never a resolution below the output's.
   history in world or probe space the same way, or resolves within the frame.
 - **Lighting debug views** (`SceneRenderOptions::LightingView`, `SceneLightingView`; `R/SceneRendererLightingView.cpp`) show
   and measure the scene's light, so a lighting change is checked against numbers rather than by eye. The forward pass reads
-  the view from `MaterialParams.y` (a uniform branch, nothing when 0): **Lighting** shades every lit surface with albedo 1 and
+  the view from `MaterialParams.y`, in pipelines of its own ([Material forms](#material-forms)): **Lighting** shades every lit surface with albedo 1 and
   no emission (unlit ones as they are), **Indirect** keeps only the image light (sky, probes, screen-space reflections) and
   drops emission, **AmbientOcclusion** returns the occlusion that darkens indirect light (material times screen, before
   multi-bounce), **Albedo** writes the base color; the last two are *value views*: written without the pre-exposure (a
@@ -9101,14 +9139,15 @@ lights, Post Process and the sky), and never a resolution below the output's.
   `SetQuality` changes only the push constants and the depth's levels, below) into the raw target, then
   `Effects/AODenoise.comp` writes the target the forward pass reads (scene SRV 11). Both targets are of the viewport's size,
   R16F where stored (else R32F): 2 x 16.6 MiB at 3840x2160, made with the render targets.
-- **The depth's levels** (High and Ultra, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
+- **The depth's levels** (from Medium on, `AmbientOcclusionSamples::DepthLevels`): a pixel's far samples lie far apart in
   the depth texture (the radius reaches 259 pixels at 2160 rows), where neighbors miss the texture cache. So
   `Effects/AODepthMips.comp` (from XeGTAO, `ThirdPartyNotices.md`) first writes the depth and two coarser levels of it in
   one dispatch (0.03 ms at 3840x2160, 0.01 at 1920x1080), and `GTAODepthMips.comp` (`GTAO.comp` with `ST_AO_DEPTH_MIPS`)
-  reads the level whose texel is at most `c_AODepthTexelFraction`, 1/32, of the sample's distance: level 1 from 64 pixels, 2
-  from 128, so the first half of the steps reads the full depth. A texel averages what lies near the farthest of the 2x2
-  below it, in device depth, which is linear across the screen: flat ground stays exactly flat at any slant, an edge's texel
-  belongs to the surface behind, and one over background is background. The samples are the same, never fewer.
+  reads the level whose texel is at most `AmbientOcclusionSamples::DepthTexelFraction`, 1/32 (Medium: 1/48), of the sample's
+  distance: level 1 from 64 pixels, 2 from 128, so the first half of the steps reads the full depth. At High and Ultra a
+  texel averages what lies near the farthest of the 2x2 below it, in device depth, which is linear across the screen: flat
+  ground stays exactly flat at any slant, an edge's texel belongs to the surface behind, and one over background is
+  background. The samples are the same, never fewer.
   - **Cost:** `GPU.AO` over the First Person sample's demo at 3840x2160 falls from 1.23-1.32 to 0.84-0.96 ms at High and
     from 1.90-2.05 to 1.36-1.59 at Ultra, at High from 0.70 to 0.54 at 1440 rows and from 0.34 to 0.30 at 1080, and in the
     Open World from 0.62 to 0.57 at 2160 rows and from 0.14 to 0.13 at 1080 (RTX 5090, driver 621.01, processes interleaved,
@@ -9118,22 +9157,47 @@ lights, Post Process and the sky), and never a resolution below the output's.
     never made that swap, and the same demo cost 1.18 ms.
   - **Picture:** the occlusion stays within 0.0013 RMS of the full depth's, a sixth or less of what High and Ultra themselves
     miss against 16 x 48 samples. In grass it is 0.01, and one-sided: a blade thinner than a texel partly drops out of the far
-    samples, which leaves the grass 0.002 to 0.003 lighter, never darker.
+    samples, which leaves the grass 0.002 to 0.003 lighter, never darker. Medium's levels do not average, and lose no blade.
   - **The fraction is a measured limit.** In motion without anti-aliasing thin things' occlusion flickers more with coarser
     texels. In the worst 32-pixel blocks of the yard's strafe at 3840x2160 (`Tests::YardStrafe`: a crate behind a lamp post)
     the full depth measures 0.55% at High and 0.43% at Ultra, 1/32 0.63 and 0.58, 1/26 0.72 and 0.67, 1/20 0.86 and 0.91, and
     1/10 1.83 and 1.89; a close view of the fence 0.25% at High and 0.28 with 1/32; per pixel 1/32 adds at most 2%. In the
     displayed image the yard's worst blocks go from 1.06 to 1.11% without anti-aliasing and from 1.09 to 1.14% with TAA. 1/20
     would save another ninth to sixth. `GPU.SceneRenderer.AmbientOcclusion` holds the yard, the fence and thin poles to this
-    at both qualities (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra), and
+    at every quality with levels (its narrower picture measures the yard at 0.77% and 0.93 at High, 0.63 and 0.82 at Ultra,
+    1.00 and 1.03 at Medium), and
     `PerfGPU.Samples.FirstPersonHigh*.AOMedianMs` holds the time.
   - **Memory:** the levels (R32F, the viewport rounded up to 16 pixels) are made by the first frame that needs them (a view of
-    at least 523 rows, `RenderData::ReachesAODepthLevels`: in smaller ones no sample lies 64 pixels away) and released by
-    `SetQuality` and a resize. When they cannot be made the frame counts as degraded, says so once and reads the full depth, as
-    `SceneRendererSpecification::AmbientOcclusionDepthLevels` false does (tests, and `viewport.capture`'s renderer switch of
-    that name); `RefuseAmbientOcclusionDepthLevels` refuses them for tests.
-  - Low and Medium read the full depth with Strata 0.6.0's instructions, bit for bit. **Change a sample's mathematics in both
-    of `GTAO.comp`'s loops** (`UpdateHorizon` for the levels).
+    at least 523 rows, below which no sample lies 64 pixels away, and at Medium 2160:
+    `AmbientOcclusionSamples::ReadsDepthLevels`) and released by `SetQuality` and a resize. When they cannot be made the frame
+    counts as degraded, says so once and reads the full depth, as `SceneRendererSpecification::AmbientOcclusionDepthLevels`
+    false does (tests, and `viewport.capture`'s renderer switch of that name); `RefuseAmbientOcclusionDepthLevels` refuses
+    them for tests.
+  - **Medium reads them too** since 2026-12-29, in its own way: cache misses were half of its time, though it takes fewer
+    samples (with every sample pulled in to a few pixels the pass costs half). Its few samples weigh more, and the averaged
+    levels left a few 8x8 blocks beside a room's vertical edges 1 to 2 codes lighter; begun far enough out to avoid that (level
+    1 at 144 pixels) they saved nothing. So a texel of its levels is **the depth of the first pixel it covers**
+    (`AmbientOcclusionSamples::AveragedLevels` false), and the sample is rebuilt at that pixel: a sample of the full depth, up
+    to 3 pixels beside its place. Level 1 begins at 96 pixels (1/48),
+    and `GPU.AO` falls from 0.81 to 0.62 ms in the dearest views at 3840x2160. They save nothing at 1800 rows and cost 0.01 ms more
+    than they save at 1440, so Medium makes them from 2160 on.
+    *What it changes:* 99.9% of a picture's pixels stay within a code of 255, but single 8x8 blocks do not in their mean: in the Showcase's
+    shot 5 some 20 of them, where the lit rafters meet the slit above the wall, are up to 1.9 codes lighter, at rest and in motion,
+    in every run; in the First Person room one or two by 1.1. The spots stay on their rafters from frame to frame, and nobody saw them
+    in presented frames. High and Ultra keep the average, whose thin things are calmer in motion, and their
+    picture. Low's 1 x 4 would gain 0.01 to 0.04 ms in most views, too little for 42 MiB on the cards it is for: it reads the
+    full depth.
+- **One sample function.** Every quality's samples go through `UpdateHorizon`, over the full depth or its levels, and it holds
+  nothing a sample does not need: the view position from the inverse projection's nonzero terms, one unsigned comparison for
+  the viewport's bounds, the level from the distance's exponent. The slice's integral is written with the horizons' own sines
+  and cosines and the normal's, `(sin^2(a) + sin^2(b)) cos(n) + ((a - sin(a) cos(a)) - (b - sin(b) cos(b))) sin(n)` over 2 for
+  the horizons' angles `a` and `b`, the same value as GTAO's arcs without their three sines and cosines and an arc cosine.
+  `GPU.AO` at 3840x2160 over nine views of the First Person kit, the Third-Person Adventure and the Showcase (RTX 5090, driver
+  621.01, standing and walking, the lowest of two or more processes that have run for some seconds: before the driver
+  swaps its pipelines in, the dearest rooms take up to half as much again): Medium 0.37-0.84 ms before, 0.39-0.64 after (with its
+  levels); High 0.58-0.96 before, 0.52-0.85 after; Ultra 0.87-1.60 before, 0.82-1.39 after. Tried and left out, as they gave
+  nothing: levels of linear depth (they save a division a sample), a level 0 that is not copied, and gathered loads in the
+  denoiser, which takes 0.12 to 0.16 ms at every quality.
 - **No history:** GTAO's slice rotation and step offset come from a fixed 4x4 pattern (the 4x4 ordered-dither order
   `IsLODFadeDrawn` uses, two orders of it), never from the frame, so every 4x4 block of pixels holds the 16 rotations once.
   `AODenoise` (16x16 groups over a 24x24 group-shared tile of occlusion, linear depth and normal) resolves the pattern with
@@ -10009,7 +10073,8 @@ probe-field levels and local lights follow.
   waits up to `c_MaxCaptureGIFrames` (`c_GIMaxSettleFrames` + 16) frames for it to settle (the capture renderer voxelizes
   without a budget, so only scenes past a frame's work items or triangle groups, or bouncing light, wait; `waitedFrames`
   counts them); every capture's result has
-  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays, rayBoost}`.
+  `globalIlluminationSettled`, `editor.perf`'s `renderStats` `globalIllumination: {ran, pending, settled, rays, rayBoost}`
+  (`ran` false and `pending` true while it was switched on and its pipelines compile; null without it).
 - **Statistics** (`SceneRendererStats`): `GlobalIllumination`, `GlobalIlluminationPending`, `GlobalIlluminationSettled`,
   `GlobalIlluminationShaded` (the frame drew with the forward shaders that read the field),
   `GIVoxelizedTriangles`, `GIQueuedRegions`, `GIWaitingProxies`, `GIMovingProxies` (moving, or resting for less than
@@ -10107,7 +10172,10 @@ probe-field levels and local lights follow.
     look-dev camera) against `TraceCornellReference` (6,000 paths): mean |log2| 0.434, 60.9% within 1.25 times and 77.4%
     within 1.5, 36 points under a quarter, the back band (z under -1.5) at p10 0.31 and median 0.79, the faces' medians
     0.85 (back), 1.18 (floor), 1.08 (ceiling), 0.94 (red) and 1.02 (green).
-  - **The triangle tracer** (`StrataTests/src/Renderer/TriangleTracer.h`): a CPU path tracer over a scene's mesh triangles
+  - **The triangle tracer** (`StrataTests/src/Renderer/TriangleTracer.h`; its paths and `TraceCornellReference` are in
+    `StrataTests/Reference/`, a library **optimized in Debug too**, asserts kept, with what else a test computes for millions of
+    rays or texels, such as reading whole pictures (`Reference/Pictures.h`, `TAA::ReadHDR`): unoptimized that took most of
+    the GI suites' time, so put new such loops there): a CPU path tracer over a scene's mesh triangles
     (a median-split hierarchy; materials' base color times one minus metallic and their emission, no texture maps; the
     brightest sun with shadow rays, a constant or procedural sky without the sun's disk; it refuses what it cannot model:
     texture maps, transmission, atmospheres, environment maps, active point, spot and rect lights, skinned meshes and
@@ -10323,9 +10391,10 @@ probe-field levels and local lights follow.
     mean error rises from 2.8 to 4.1% and from 6.9 to 10%, a panel switched off leaves twelve times the light allowed, a
     stopped box's light is 15% off, and a still picture settles after 79 frames and moves by up to 2.2% afterwards (0.4%
     allowed).
-  - **Tests:** the GI suites run a second time with `--gi-rays` (CTest `StrataTests.GPU.GlobalIlluminationRays`; "skipped: no ray
-    tracing" on a device without), which turns each level a case names through `GetTracerLevel` into its traced twin, but for the
-    voxels' own cases (`GPU.SceneRenderer.GlobalIlluminationVoxels`) and the CPU's frame time, which no ray changes. A case that reads the
+  - **Tests:** the GI suites run a second time with `--gi-rays` (CTests `StrataTests.GPU.GlobalIlluminationRays.*`; "skipped: no ray
+    tracing" on a device without), which turns each level a case names through `GetTracerLevel` into its traced twin, but for what that
+    would only repeat: the voxels' own cases (`GPU.SceneRenderer.GlobalIlluminationVoxels`), the count of this process's GPU time
+    and `GPU.SceneRenderer.GlobalIlluminationRays`, whose cases name their levels themselves. A case that reads the
     voxels' light names the march (`MarchedRoomSpecification`): rays leave the voxels dark but in the `voxels` view.
     `GPU.SceneRenderer.GlobalIlluminationRays` holds what only rays give (lamps, characters, waits and failures, the twin on other
     cards). Where exact hits behave otherwise, better or worse, a case states both limits, `PerTracer(march, rays)`, with the reason
@@ -11090,8 +11159,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   `Scene/Forward.frag` (every surface), `VFX/ParticleLight.comp` (`GetOutdoorAir` once, then `SeeThrough` for what it
   scatters and what it lets through) and `Scene/Skybox.frag` (`ApplyOutdoorAirToSky`: only fog, the sky holds its own air)
   call it, and so does every new pass that shades what a camera sees. `Include/Rooms.slang` walks the outdoor pieces of a ray
-  (`MakeOutdoorRay`, `FindRooms`, then `NextOutdoorPiece` until its end): intervals in the boxes by the slab test, their union
-  by repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
+  (`MakeOutdoorRay`, `FindRooms`, or `FindEveryRoom` for one that does not start at the camera, then `NextOutdoorPiece` until its
+  end): intervals in the boxes by the slab test, their union by repeatedly leaving the farthest room that begins before the piece; a ray wholly inside one room, as a camera in it sees,
   ends at the first test.
   The union changes continuously with the camera, so nothing jumps in a doorway, between rooms that overlap (fitted neighbors
   do) or as a ray crosses a whole room.
@@ -11102,8 +11171,11 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   keeps the plain lookup.
 - **A scene without an active room takes the old path, bit for bit** (`FrameConstants::SkyParams.z`, whether the scene has a
   room at all, listed or not: culling the list by the view must never change which path runs). Lists for rays from the camera
-  leave out the rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) list every room, and so must a pass whose
-  rays go elsewhere: a mirrored view's, or a ray traced from a surface (`Gather` without the view's matrix). Particles are
+  leave out the rooms outside its view; bakes (`SceneRenderOptions::ProbeCapture`) and the path-traced view list every room, and so must
+  whatever else has only rays that go elsewhere (`Gather` without the view's matrix). A frame of both kinds, one with traced reflections,
+  lists the view's rooms and after them the others, as far as they fit (`others`; `RoomCounts` x and y): no room out of view takes the place
+  of one in it, and the camera's rays neither test nor pay for them. Such a pass binds the haze's tables through
+  `SceneRenderer::GetAirBindings`, which stand in for them in frames without haze, and walks the air with `Include/PathAir.slang`. Particles are
   lit at their centers with the view's list, so one whose center lies outside the view keeps the haze of a room that does
   too.
 - **Cost:** a pixel tests every listed room when its ray passes the part of the image they cover
@@ -11112,7 +11184,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   again. The First Person kit's and the Showcase's views pay up to 0.03 ms; `PerfGPU.Renderer.Rooms4K` has eight rooms.
   Clustering them can wait until a scene needs it. The search costs memory too: the driver of the reference machine takes
   about 15 MB more for a process as soon as a forward shader holds a loop over the rooms, whatever the loop looks like and
-  whatever the preset (seen in `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`).
+  whatever the preset (seen in `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`). Traced reflections' rays test every
+  listed room, also those out of view: 26 more of them took 0.11 ms more of `GPU.Reflections` at the Outpost at 4K.
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
   a drawn mesh inside it (54 rays at most, 5 under an open sky; a mesh that is missing is no wall). `RoomHazeWatch`
@@ -11382,22 +11455,20 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   trace in the mode of the `Reflections` quality row (`ReflectionsQuality`, "Quality settings"): none at Low (Off),
   Checkerboard at Medium (Strata 0.6.0's, with TAA only), Spatial at High and SpatialHigh at Ultra (with or without TAA).
   The scene asks for them and the row scales or turns off what it asks, so the setting has no inactive reason for TAA.
-  **Checkerboard** fetches the previous frame's resolved image, the TAA's history, and leaves its noise to the TAA. From
-  the history's second frame on (`SceneRendererStats::ScreenSpaceReflections`), the prepass's surface variant (`ST_PREPASS_SURFACE`, `Scene/DepthPrepassSurface.frag`,
-  pipelines with `PipelineKey::Surface`, after the velocity target) also writes the surface target: RGBA16F at full
+  All three are one march and one resolve (below); Checkerboard's reads the TAA's history, which it cannot do without.
+  From the history's second frame on (`SceneRendererStats::ScreenSpaceReflections`), the prepass's surface variant
+  (`ST_PREPASS_SURFACE`, `Scene/DepthPrepassSurface.frag`, pipelines with `PipelineKey::Surface`, after the velocity
+  target) also writes the surface target: RGBA16F at full
   resolution, the normal-mapped view-space normal (octahedral; `GetShadingNormal` of `Include/MaterialTextures.slang`, as
   the forward pass shades it), the roughness and the metallic factor, the maps sampled before any discard; unlit surfaces
   write roughness 1. It is cleared to 0 first: passes read a pixel's neighbors past an object's outline too, and what the memory held there
-  made single pixels of identical renders differ. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the probes' conversions) then
-  traces at half resolution, each texel from one pixel of its 2x2 block (another each frame): the view reflected about
-  that normal, cut where it leaves the screen, passes the far plane or (toward the camera) nears the near plane, is
-  marched in screen space, where UV and depth change linearly along it, in 24 steps closer together near its start
-  (offset by interleaved gradient noise that turns each frame, `TemporalParams.z`), then refined by six bisections. It
-  hits the first surface it passes behind by less than its step's change of depth plus the larger of 5 cm and 2% of the
-  distance (the surface's own depth changes between the step's pixels: without that margin rays miss faces they cross,
-  `GPU.SceneRenderer.SSR`'s "whole" case), and
-  fetches the history (bilinear) where that surface was, along the velocity at the hit pixel, scaled to the frame's
-  pre-exposure: alpha the confidence, `ScreenSpaceReflectionsIntensity` times fades over the last quarter below
+  made single pixels of identical renders differ. `Effects/ScreenSpaceReflections.comp` (in `GPU.Reflections`, after the
+  probes' conversions), the half-resolution form of the Spatial modes' trace (`ST_HALF_TRACE`), then traces a pixel of
+  every 2x2 block: the view reflected about that normal, cut where it leaves the screen, passes the far plane or (toward
+  the camera) nears the near plane, is
+  marched in screen space, where UV and depth change linearly along it, in 24 steps with up to two rejected crossings,
+  and its hit fetches the history (bilinear) where that surface was, along the velocity at the hit pixel, scaled to the
+  frame's pre-exposure: alpha the confidence, `ScreenSpaceReflectionsIntensity` times fades over the last quarter below
   `ScreenSpaceReflectionsMaxRoughness`, hits on surfaces the ray meets from behind (the depth buffer holds front faces)
   and, only for a ray whose end is where it leaves the screen (`ScreenRay::LeavesScreen`, not the far or the near plane),
   a fade over the last tenth of the screen's smaller side the ray has left to its exit (`GetHitConfidence`: what it would
@@ -11415,8 +11486,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   found (`IndirectInputs::ScreenReflectionOcclusion`, Lagarde's formula on it alone: exactly 1 without a map), since no
   screen-space ray sees crevices below a pixel. Pixels without a screen reflection keep the expression bit for bit
   (`GPU.SceneRenderer.SSR`: "Ambient occlusion leaves a mirror's reflection alone"; Strata 0.7.0 darkened the
-  reflections beside objects on wet ground). Transparent surfaces get none (deferred). Memory: the surface target's 8 and the result's 2 bytes per pixel (about 20 MiB at 1920x1080), made by
-  the first frame that traces, released with the targets. Pixels that find nothing render bit for bit as without
+  reflections beside objects on wet ground). Transparent surfaces get none (deferred). Memory per pixel: the surface target's 8 bytes, 2 each for the trace and the resolve and 4 for the
+  depth without narrow things (about 31 MiB at 1920x1080), made by the first frame that traces, released with the targets. Pixels that find nothing render bit for bit as without
   reflections (`GPU.SceneRenderer.SSR`: a rough floor and a cube above the view; its other cases are the mirror floor
   against the CPU's prediction on both paths, a moving cube's reflection that keeps up only when fetched along the hit's
   motion, and that Checkerboard traces nothing without TAA). `PerfGPU.Renderer.SSR` and `...GPU` (provisional) measure
@@ -11426,8 +11497,9 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   picture render one more frame for it, keeping the history: `c_MaxCaptureReflectionFrames`,
   `ProjectThumbnail::c_MaxReflectionFrames`), the prepass writes the same surface target and
   `Effects/ScreenSpaceReflectionsSpatial.comp` traces every pixel at full resolution: the same reflected ray
-  (`Include/ScreenReflections.slang`, shared with Checkerboard's trace), marched against the full-resolution depth over its
-  whole length in 32 steps closer together near its start (SpatialHigh 48, `RendererQuality::GetScreenReflectionSteps`),
+  (`Include/ScreenReflections.slang`), marched against the full-resolution depth (without what is too narrow, below)
+  over its whole length in 32 steps closer together near its start (SpatialHigh 48, Checkerboard 24,
+  `RendererQuality::GetScreenReflectionSteps`),
   its steps offset by ambient occlusion's fixed 4x4 order, never by the frame. (A hierarchical march over a nearest-depth
   pyramid ran out of iterations on rays grazing a floor, whose nearer pixels below the ray fill every coarse cell: at
   3840x2160 a polished floor reflected a wall as broken stripes, which `GPU.SceneRenderer.SSR`'s wall case and the
@@ -11445,7 +11517,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   the segment (a post between two points on the wall behind it) bisects what lies beyond the occluder once more; while the
   low end is behind an occluder, a surface nearer than the ray already was there counts as in front and the low end's own
   depth is not compared (it hides the surface the ray met). A false candidate does not end the march: up to
-  `MaxCandidates` of them (Spatial 2, SpatialHigh 3; the push constants' `SpatialReflectionParameters::MaxCandidates`),
+  `MaxCandidates` of them (Checkerboard and Spatial 2, SpatialHigh 3; the push constants'
+  `ScreenReflectionParameters::MaxCandidates`),
   after which the ray finds nothing and the probes or the sky fill in, which bounds the cost in clutter. After its steps
   the march takes one more point, half a pixel before the ray's end: the offset steps stop up to a step short of it, and
   toward the far plane that step spans everything beyond some tens of meters (on `lookdev.sheet` rays toward the far
@@ -11459,14 +11532,16 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   belongs. Wave 8 tried keeping validated back-facing hits at half confidence ("option F"): a ray toward an object's back
   passes behind its front by more than the tolerance and validates nothing, so no silhouette filled, and only front-lit
   rims appeared at silhouettes and box edges (`lookdev.sheet.angle` and `lookdev.wet` at 4K High, no AA and FXAA);
-  `GPU.SceneRenderer.SSR`'s ball case holds the crescent. Checkerboard's march is
-  unchanged (Medium's 0.6.0 costs; TAA averages its noise). What a ray sees is the previous frame's color before its transparent surfaces: in these modes every frame copies
-  its HDR image after the sky into the scene-color copy glass reads (half resolution, blurred levels) and, beside it, into
-  a full-resolution copy (`Effects/SceneColorCopy.comp` with a destination of the source's size, in `GPU.Transparent`),
-  and the next frame fetches where the hit surface was along its motion vector (these modes draw motion vectors), scaled
-  to its own pre-exposure: the full-resolution copy up to roughness 0.05, the blurred levels at roughness x (levels - 1)
-  from 0.15, blended between. That is last frame's light moved to where it is now, not an accumulation: each frame's
-  reflections are complete in themselves, and a still view gives the same image frame after frame once the reflections
+  `GPU.SceneRenderer.SSR`'s ball case holds the crescent.
+  **What a ray sees** is the previous frame's picture (`SceneRenderer::KeepReflectionColor`), and the next frame fetches
+  it where the hit surface was along its motion vector (these modes draw motion vectors), scaled to its own
+  pre-exposure. In a frame that TAA resolves it is the TAA's history, whose first half-resolution levels are made after
+  the resolve (`Effects/SceneColorCopy.comp`, the texture glass reads, in `GPU.Transparent`); otherwise the frame's
+  color before its transparent surfaces, copied into those levels after the sky and, beside them, into a full-resolution
+  copy (the same shader with a destination of the source's size), which frames with TAA neither make nor hold. The
+  full-resolution picture serves up to roughness 0.05, the blurred levels at roughness x (levels - 1) from 0.15, blended
+  between. That is last frame's light moved to where it is now; the reflections keep no history of their own: each
+  frame's are complete in themselves, and a still view gives the same image frame after frame once the reflections
   of reflections settled (a bounce a frame). `Effects/ReflectionResolve.comp` then resolves each pixel from its 5x5
   neighborhood as a ratio estimator under the separable kernel (0.5, 1, 1, 1, 0.5): a neighbor's result weighs the
   kernel's weight times the center's GGX lobe toward the neighbor's mirror direction over the density the neighbor's ray
@@ -11487,20 +11562,22 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   Showcase's pictures stay the same to the byte, and at 4K High it takes 0.12 to 0.4 ms off the stage where the screen shows few reflections
   (0.58 to 0.29 ms, 0.57 to 0.17; the Third-Person sample 0.41 to 0.15) and 0.02 to 0.2 where it is full of them. Tried beside it and not
   kept: an R32F copy of the depth for the march (slower), and its steps' depths fetched four at a time (0.02 to 0.05 ms) or eight (nothing).
-  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` first makes, for every 8x8
-  pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare (`GetClearDepth` in
-  `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front of its own cell's and the previous
+  The march's own cost is its steps' depths, scattered over the screen, so `Effects/ReflectionNearestDepth.comp` (with TAA `Effects/ReflectionDepth.comp`, below) first makes,
+  for every 8x8 pixels, the depth from which on a point lies in front of them all with the thickness tolerance to spare
+  (`GetClearDepth` in `Include/ScreenReflectionDepth.slang`; R32F, 0.5 MiB at 3840x2160). A step whose point is in front
+  of its own cell's and the previous
   step's could pass neither candidate test, whatever its pixel's depth, and leaves that depth unread. Every step is still taken (the
   hierarchical march above skipped steps, and lost surfaces), so what a ray finds is the same to the bit:
   `SceneRendererSpecification::SpatialReflectionSkips` off reads every depth, and `GPU.SceneRenderer.SSR` compares the two. At 4K High
   it takes 0.07 to 0.21 ms off the Showcase's wet views (0.95 to 0.78 ms, 1.28 to 1.22) and adds 0.03 ms where little reflects; cells of 16
-  pixels gain the same there and cost 0.07. The perf case's cubes gain nothing (0.52 to 0.55 ms; the resolve's early end had taken it from 0.59),
+  pixels gain the same there and cost 0.07. The perf case's cubes gained nothing (0.52 to 0.55 ms, 0.59 today; the resolve's early end had taken it from 0.59),
   SpatialHigh 0.58 (0.70 before both), so another case guards both savings: `PerfGPU.Renderer.SSRSkippingToReading4K` is the stage's time
   over wet ground by that of the march that reads every depth (0.72), `SSRDryGround4KStageGPU` its time over dry ground with a puddle.
   A change of a candidate test must keep what `GetClearDepth` promises. The resolve writes the full-resolution target the
   forward pass reads at SRV 18 (the same premultiplied lookup). Memory at 3840x2160: the surface target 63 MiB (as
-  Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), the full-resolution copy 32 MiB (B10G11R11; 63 MiB in
-  the RGBA16F fallback), beside the scene-color copy (11 MiB): about 150 MiB more than Checkerboard,
+  Checkerboard's), the trace and the resolve 63 MiB each (RGBA16F), beside the scene-color copy (11 MiB), and 32 MiB more: with TAA the
+  depth without narrow things, without it the full-resolution copy (B10G11R11; 63 MiB in the RGBA16F fallback); the one lets go when the other
+  takes over (`SceneRenderer::EnsureReflectionColorSource`). Together 232 MiB, about 105 more than Checkerboard,
   made by the first frame that asks, released with the targets and when the row's mode changes. `GPU.SceneRenderer.SSR`
   runs the mirror floor's edge, rough-floor, off-screen and moving-cube cases in both modes (Spatial with FXAA), checks
   that Spatial traces without TAA where the CPU predicts, alike on both paths, with the same image in every later frame,
@@ -11510,7 +11587,57 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   what the reflections add to the flicker meter's `Blocks` and `Mean` ("GPU tests").
   `PerfGPU.Renderer.SSRSpatial4K` (+ `GPU`, `StageGPU`: `GPU.Reflections`, target 1.2 ms; provisional) measures Spatial
   on the 100,000-cube grid at 3840x2160 with FXAA, and `SSRSpatialHigh4K` (target 1.8 ms) SpatialHigh there: clutter is
-  where rejected candidates cost.
+  where rejected candidates cost. `SSRCheckerboard4KStageGPU` and `SSRSpatialTAA4KStageGPU`
+  (provisional) are the stage over wet ground in frames with TAA, which close narrow gaps first. They depend on what the
+  process did before, as ambient occlusion's stage does: after `PerfGPU.Editor`'s cases, as in `StrataTests.PerfGPU`,
+  0.56 and 0.60 to 0.74 ms, alone or after any other suite 0.22 and 0.59. Compare runs of the same cases only.
+  **Still in every frame:** these modes keep no history, and TAA moves the picture by another part of a pixel in each
+  frame of its cycle: a pixel whose ray finds a thing in some of the eight and misses it in others flickers, and no
+  settled picture shows it (the Showcase's puddle at shot 4 jumped by 24 codes at High and 33 at Ultra with a still
+  camera). Nothing averages that away afterwards, so each choice below makes a ray find the same thing every time, or
+  too little of it every time. Frames without TAA have no offset: they march the depth as it is
+  (in a strafe past the Showcase's shot 4 closing took the puddle's jumps from 25 codes to 24 there, for 0.2 ms), with a
+  form of the trace that leaves this out (`ST_NO_OFFSET`, `...SpatialNoOffset.comp`: a branch on the frame constants saved
+  0.01 ms, the form 0.05 to 0.1). Only lone finds are held back there too, for movement brings them as the offset does: in
+  a strafe without TAA the largest jump on shot 4's steel fell from 80 codes to 26, on shot 2's mud from 43 to 29.
+  - *What the depth holds.* `Effects/ReflectionDepth.comp` copies the depth without what is a pixel or two wide: a slit
+    with one surface on both sides closes, and a thin thing close before one surface lies on it (at most four thickness
+    tolerances; the picture still has it there). Whether such a slit or slat is drawn at all is up to the frame's
+    offset. The march reads that copy, which only the 8x8 cells that hold something narrow have (their clear depth is
+    negative): a whole one cost 0.2 ms at 3840x2160. Normals, motion and the ray's own ground come from the pixel that
+    really shows the surface (`GetShownPixel`). What stands free, a post or a wire, keeps its depth. The limit: where bars
+    and the gaps between them are both a pixel or two wide, a far fence, the gaps close and it is mirrored as if solid.
+  - *Where a ray starts:* where the middle of the pixel shows the surface (`BeginScreenRay` takes the frame's offset
+    off), unless the neighbors on that side show another one (`ContinuesToMiddle`: a floor's plane goes on behind the
+    wall that stands on it), and in frames that trace the screen the prepass reads rough materials' maps there too
+    ("Steady under TAA" below).
+  - *What a ray sees:* the TAA's resolved history and levels made from it, not the frame's raw color, which holds a thin
+    bright thing in some frames only.
+  - *Slits wider than two pixels* mislead the bisection, which takes them for a place before the surface: when it fails,
+    Checkerboard refines the crossing of the plane of the surface behind the step instead. The other two show no
+    difference, and leave it out.
+  - *Lone finds:* the resolve holds back what is brighter than the fourth brightest find of the 25 rays around
+    (`GetKneeAround`): up to three rays that met a glint give a dim spot, and what four found, a lamp or a flame a few
+    pixels wide, keeps its light (a knee over the finds' mean took most of a lamp's). How far a find is believed has no
+    say, so a component's intensity never changes what is held back. Light below the knee stays as it is, to the bit.
+  - *Checkerboard* turned its steps' offsets and its choice of a pixel in each 2x2 block by the frame and left the rest
+    to TAA, whose clip to the neighborhood let every other find through; now both are fixed, and a block whose first
+    pixel shows something much rougher than another traces that one (`GetHalfTracePixel`): at the foot of a wall the
+    first pixel is the wall's in some frames. The first stays a block's own although a floor's topmost row can then have
+    no ray (under the Showcase's barrel at shot 4 it is a light line one pixel high): with the last, whose rays start
+    right at the foot, blocks there jumped by 42 codes, not 12.
+
+  `GPU.SceneRenderer.SSR`'s cases hold each of these at the modes that have it (level and upright slits, bumpy ground,
+  a thin post that must stay, sparks, a small lamp's light), but for the check of the neighbors where a ray starts: no
+  scene measured shows a difference; it keeps a start at a silhouette from sliding far along the surface's plane. An
+  edge of a reflection still moves as much as the edges of what it shows do, and what hides behind another thing's
+  outline is not on the screen: the bus's image in the Showcase's farther puddle at shot 4 keeps a hole there. It
+  costs, at 3840x2160 in the Showcase and the First Person sample on an RTX 5090 (2026-12-29, two runs of each engine
+  by turns), 0.08 to 0.43 ms of `GPU.Reflections` at High (shot 6: 1.24 to 1.67), 0.09 to 0.56 at Ultra and 0.15 to
+  0.34 at Medium, whose trace before took 0.04 to 0.23, and 0.01 to 0.05 of `GPU.Prepass`; `GPU.Transparent`, without
+  the full-resolution copy, gives 0.03 to 0.11 back. Of Medium's part 0.1 ms is there with every one of its shaders
+  ending at once (the threads and the barriers of three passes) and 0.06 the resolve's; groups of a quarter of the
+  threads made the depths no faster. Without TAA it costs 0.02 to 0.04 ms (the perf cases' cubes).
 - **Traced reflections** (the row's `Traced` and `TracedHigh`; `SceneRenderer::TraceReflections` in
   `SceneRendererScreenReflections.cpp`, in `GPU.Reflections`): rays through the frame's ray tracing scene
   ("Ray tracing") from the prepass's depth and surface target, so floors, water and metal also show what the screen does
@@ -11518,7 +11645,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   sharpness, and the line between them would show. No history and no random number that changes with the frame: a still
   view's frames are the same to the bit, and TAA is not needed.
   - **Steady under TAA:** without a history nothing evens out what a pixel's rays do from frame to frame, so they hang on
-    the surface, never on the frame's offset. In frames with traced reflections the prepass reads the maps of materials
+    the surface, never on the frame's offset. In frames with traced or screen-space reflections the prepass reads the
+    maps of materials
     with a roughness factor above 0.2 where the pixel's middle lies without the offset (`TemporalParams.w`,
     `DepthPrepass.frag`; smooth ones keep it, which smooths a sharp reflection's edges; the factor decides, for the map is
     not read yet). Read with it, a bump sent a pixel's ray to a window in some frames and past it in others: varnished
@@ -11527,7 +11655,8 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     of a cycle. What is left of few rays that meet bright things is made dimmer rather than restless (the knees below).
     "Frames in a row" ("GPU tests") is how it is judged.
   - **How rough:** `Traced` reflects surfaces up to roughness 0.5 and fades out over 0.15 above it (`GetTracedShare`; the
-    roughness alone decides), `TracedHigh` all. The Post Process's maximum roughness, a limit for sharp screen-space
+    roughness alone decides), `TracedHigh` all: the page's Use Ray Tracing sets `Traced` at every preset
+    (`RendererQuality::WithRays`), since the rest costs a room twice as much and shows little. The Post Process's maximum roughness, a limit for sharp screen-space
     rays, does not count; its switch and its intensity do (an intensity of 0 sends none). 0.5 is where a study of the Outpost
     ended: two thirds of the light's error that rays can take away lies below it, and above it a pixel's rays cost more and
     change less. No pixel that a planar reflection covers shows any (as the planes do, water is judged by its material's own roughness,
@@ -11540,18 +11669,28 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     the flat face must also be wide in the picture (`GetFlatWidth`, measured both ways through the pixel, level and
     upright along the face, so that all of a box's side gets one answer, and from a little inside the face for a pixel
     at its edge, whose way along that edge would leave the face by rounding, `GetInside`; not beside a thing in front of
-    the face, along whose outline the measure would change with TAA's offset): of a narrow one's light all but nothing
-    comes from the few fill rays, and patches of it jump. Up to 48 pixels (at 1080 rows) a face sends rays as curved
-    surfaces do, from 64 on the picture's, between them some pixels of each. Such rays' bright light is held back, so a
-    small face that mirrors a window is dimmer than it should be, and calm. Narrower than 8 pixels (a gap's side, a
+    the face, along whose outline the measure would change with TAA's offset; and past a thin thing that stands before a
+    face which goes on wide behind it, `GoesOnPast`: the few looks of a way met a far lamp post in some frames, and the ground
+    beside it was a narrow board in those. Without "wide behind it" a crate's boards between their ribs join, and jump by half a code
+    more as the view strafes; and a face seen nearly from its edge, `c_EdgeOn`, also along its normal: in the picture it is
+    a sliver along which both other ways run. The underside of First Person's roof, five pixels high, counted as a wide face
+    in one of TAA's offsets, and a patch in the color of the sunlit wall flashed there): of a narrow one's light all but nothing
+    comes from the few fill rays, and patches of it jump. Up to 50 pixels (at 1080 rows) a face sends rays as curved
+    surfaces do, from 64 on the picture's. Between them it sends both, the lobe's from a chessboard's pixels and the
+    picture's from the others, and the wider it is the more of its pixels show the picture's light (`MarkFromPicture`; the
+    resolve averages each kind by itself and mixes them by their number): an edge that TAA's offset moves by a pixel then
+    changes how much of each is shown, not what they show. Asking every pixel of 5x5 for its kind took 0.15 ms at 4K: a group
+    asks once (`s_Kinds`). A narrow face's rays have their bright light held back as curved
+    surfaces' do, so one that mirrors a window is dimmer than it should be, and calm. Narrower than 8 pixels (a gap's side, a
     door's edge) it sends none and shows the probe's light. Bumps of a normal map do not count above roughness 0.2
     (`c_MirrorRayRoughness`), where the rays leave the triangle and the bumps turn the gather's lobe; below it a pixel
     whose bumps turn it leaves the picture and sends its own bent ray, which the gather of curved surfaces serves:
     ripples and wet normal maps. Above roughness 0.1 (`c_FillRoughness`) one pixel in sixteen (one in 32 from 1,600 rows
     on) sends a ray of its lobe instead, about the triangle's normal, to find what the picture does not hold
     (`SendsFillRay`; `ReflectionFill.comp` reckons with the very start it left from, `GetFlatRayStart`). Where the lobe
-    of something far is at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of rough
-    floors leave from a lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels
+    of something far is at least 64 pixels wide (`c_SparseLobe`), one pixel of 2x2 sends the mirror's. Rays of
+    floors whose lobe is wider than 8 pixels for something far (`HasStillPicture`: all above roughness 0.2, at 1080 rows those
+    above 0.09) leave from a lattice without TAA's offset, moved a little by the pixel's row and column: a lamp two pixels
     wide then meets as many of them wherever it lies, and does not blink as the camera moves. Curved surfaces send the
     mirror's ray up to roughness 0.2 and above it one drawn from the lobe, from every other pixel (a chessboard), at one
     of sixteen parts of the lobe by the pixel's place and one of sixteen patterns by its block's. The lobe's last 8%
@@ -11567,7 +11706,15 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     that nothing shows.
   - **What a hit shows** is `ShadeHit`'s ("Light at a hit"): the sun and its shadow, up to four lamps each with its
     shadow (`c_TracedReflectionLamps`), rect lights, emission, and the light around it, from global illumination's field in
-    frames that join it (`TracedReflectionsField.comp`).
+    frames that join it (`TracedReflectionsField.comp`), and the ripples of water, filtered over the ray's footprint (`ST_RAY_HIT_RIPPLES`).
+    It is as bright as the camera sees the same place: where a room's reflections are too dark, its drawn walls are, and the light to look
+    for is the diffuse one's ("How close it comes").
+  - **The air along the rays** (`Effects/ReflectionAir.comp`, `SceneRenderer::AddReflectionAir`): in frames with haze or height fog a pass
+    after the trace dims what each ray brought and adds the air's own light, before the picture and the gather read it, so that all that is
+    made of the rays has it. It is the path tracer's (`Include/PathAir.slang`), with the haze added up at the middles of two steps instead of
+    places drawn anew, which would flicker. The fog's start distance counts from the camera, through the surface. Rays cross rooms that the
+    view does not, which the frame lists after the view's own ("Rooms"). A pass of its own because the trace may not grow, a thread of
+    which takes 2x2 pixels as the trace's does; without haze and fog it does not run.
   - **The mirror's picture** (`Effects/ReflectionPicture.comp`, `Include/ReflectionPicture.slang`): levels of the flat
     surfaces' mirror rays, each half the size of the one before, down to texels half the view's height wide
     (`RendererQuality::GetReflectionPictureSize`, which the memory estimate uses too). A texel holds the light, the plane it
@@ -11578,8 +11725,16 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     pixels (32x32 from 1,600 rows on), the lobe's rays that met such things. The second (`ReflectionFillSpread.comp`, a group
     for each tile, a thread for each of the 81 tiles around it) weighs them for the tile that asks, by how much light its own
     lobe takes from where a ray ended over how densely such rays were drawn: a lamp that a few of hundreds of rays met stands
-    as its soft glow. None counts for more than a sixth of what is missing around (`c_LeastHits`): a lamp that a single ray
-    met would come and go.
+    as its soft glow. **What a single ray met shows nothing:** as the camera moves another ray meets it or none does, and on wet
+    ground beside lamps it stood as a round glow, whole in one frame and gone in the next. A ray counts by how many times its light all
+    of them bring, each held to as much as it: three times bring nothing, eight times all (`c_FewHits`, `c_EnoughHits`), and fewer do
+    where a ray brings little of all the light around, for that hardly shows as it comes and goes (`c_StrongHit`, `c_LeastPart`), but not
+    on a narrow face, for which few rays look (`c_ManyRays`). What most rays met counts among the hits, so an evenly lit
+    room loses none. The sums at eight limits side by side stand for the comparison of every ray with every other. A share of all
+    that is missing instead, as it was, contains the lamp itself and holds nothing back; and a fixed share of the usual light puts out the
+    glows that tens of rays agree on. In place of what is held back stands the usual light. How much of the lobe is missing ends at the
+    outline of what hides it, so nearer tiles count more for it than for the light, which is then scaled to it: even surroundings
+    stay even whatever their picture lacks. Judge a change by the street of lamps, moving, and by the cases of a lamp's glow, at once.
   - **The gather** (`Effects/ReflectionGather.comp`) of a flat surface (`GatherPicture`) reads places of the picture around
     the pixel: twelve, from 1,600 rows on eight (six up to roughness 0.2). They lie the denser the nearer to the pixel, each
     in the level whose texels are as wide as the gaps between them, so that nothing small falls through, and each is weighed
@@ -11599,14 +11754,29 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     the number of patterns alone leaves a weave or squares.
   - **What decides the picture's look**, each found by a picture that went wrong: nothing may switch between neighboring
     texels. How near things are around the pixel (`PictureLook::Nearest`) is read evenly between texels, never by their
-    brightness, or a rectangle stands in every glow at 3840x2160. Texels stay small over the lobe's middle (`finest`), or a
-    tube's streak is twice as wide, but not too small, or the sixty-four patterns show as arcs. What a place holds counts by
-    how far away all of it is, its light by how far away the bright of it is. A place outside the view counts nothing, and the
-    fill stands for it, not the picture's edge. At a crease the wide texels may be the other surface's, so the first look asks
-    finer levels until half of what it finds is the pixel's own (`c_LeastPictureShare`). Lobes are the visible-normal ones,
-    `GetRayDensity` with its factor of the view's angle: without it the fill's light at roughness 0.45 was an eighth short.
-    Judge a change with posts and boxes standing *between* the floor and the lamp, at the view's edges, and at 720, 900, 1080
-    and 2160 rows, not on an empty floor at one size.
+    brightness, or a rectangle stands in every glow at 3840x2160. **Only narrow lobes ask it**, those that are less than 12 to 24 pixels
+    wide for something far (`c_NarrowLobe`; up to roughness 0.2, where the rays are the mirror's, 8 to 16,
+    `c_NarrowMirrorLobe`). For a wide one the answer jumped with every offset of TAA: at a far post's foot a
+    texel of a coarse level shows the ground in one frame and the post in the next, and what is near was centimeters or the
+    lamp's meters away; the places' density, their levels and the spread's steps all follow from it, and the end of the lamp's
+    streak changed by 15 codes. A wide lobe takes everything to be as far away as the viewer is (without perspective, as the view is high),
+    or as near as what stands on *both* sides of the way that streaks run in the picture (`FindStanding`: 12 and 28 pixels away at 1080
+    rows): so it knows the wall whose foot the floor meets, before which it would show the window's sheen at its full strength up to
+    the last row, and a post does not count. It lays its places for something eight times nearer up to roughness 0.22, twice
+    as far from 0.3 on (`c_WideLobeDensities`): dense places show best what stands on the ground, but on rougher ground they
+    make the lamps' streaks a third cloudier and split a thin tube's at 0.45. Each place still brings its own distance, so
+    what stands on the ground keeps its foot, if a little softer there. **The order of `GatherPicture`'s first lines matters
+    to its cost**: with the flanks looked at later, or the width written after the loop, the driver makes a shader of it that
+    takes 0.35 ms longer at 3840x2160 for the same picture, and next to nothing more at 1920x1080. Time the street of lamps
+    at 3840x2160 after every change there. The gather also works from the pixel's middle without TAA's offset, as the rays
+    do. Texels stay small over the lobe's middle (`finest`), or a tube's streak is twice as wide, but not too small, or the
+    sixty-four patterns show as arcs. What a place holds counts by how far away all of it is, its light by how far away the
+    bright of it is. A place outside the view counts nothing, and the fill stands for it, not the picture's edge. At a crease
+    the wide texels may be the other surface's, so the first look asks finer levels until half of what it finds is the
+    pixel's own (`c_LeastPictureShare`). Lobes are the visible-normal ones, `GetRayDensity` with its factor of the view's
+    angle: without it the fill's light at roughness 0.45 was an eighth short. Judge a change with posts and boxes standing
+    *between* the floor and the lamp, at the view's edges, and at 720, 900, 1080 and 2160 rows, not on an empty floor at one
+    size; and its steadiness on frames in a row, still and moving, never on settled pictures ([GPU tests](#gpu-tests), "Frames in a row").
   - **On curved surfaces bright things are held back** (`c_KneeOverSurroundings`): the gather and the resolve average a
     color c as c / (1 + luminance / knee) and undo it afterwards, the gather's knee 9 times what most of the sixteen rays
     bring (at least 0.25, for mirror rays 4, of the white that is displayed), the resolve's 8 times what most of its
@@ -11618,21 +11788,31 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     takes light. Where a surface breaks, as at a crate's rounded edge, TAA's offset shows one side in some frames and the
     other in others, and few rays serve either: such a pixel counts a tenth in the resolve (`c_WeightAtBreak`), or what
     one of its rays met would light a patch of 10x16 pixels in two frames of eight.
-  - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.041
-    (screen-space 0.067), at its bus 0.053 (0.073). In First Person's concrete room by day 0.229 (0.228), with global
-    illumination 0.434 (0.393), at night 0.956 (1.065) and with global illumination 0.152 (0.120): the sheen of its window
-    is there, which the screen's reflections leave out, but what the rays meet otherwise, the raster picture's walls, is
-    darker than the path tracer's, and the probe's flat light that stays without rays happens to lie nearer. In the
+  - **How close it comes**, by the median pixel's error against the path tracer: at the Outpost's wet apron 0.040
+    (screen-space 0.067), at its bus 0.051 (0.073); on the ground of Third Person's course made wet 0.041 (0.047) and of a street of
+    lamps at night 0.40 (0.55), where screen-space reflections show each bulb as three sharp blobs and the rays its long streak. In First
+    Person's concrete room by day 0.236 (0.244), at night 0.952 (1.065). **With global illumination a room's rays are as right as its diffuse
+    light**: with the field that marches voxels (`High`) they lose, 0.425 (0.412) by day and 0.150 (0.119) at night, and with the one that
+    traces (`HighTraced`, which Use Ray Tracing picks) they draw level by day, 0.257 to 0.261 (0.260), and win at night, 0.103 (0.159). No light is
+    missing at the hits: they show what the camera sees there, and the marched field leaves the walls themselves too dark. What the traced
+    field still lacks beside a patch of sun is the patch's own specular bounce, which no diffuse field holds. In the
     suite's scenes a tube's streak in floors of roughness 0.15 to 0.5 is 0.69 to 0.85 times as bright as the path tracer's
     and 1.1 to 1.2 times as wide, bulbs keep 85% to 105% of their light at roughness 0.1 to 0.45. **Known limits:** at
-    roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view is met by too few rays
-    below roughness 0.35 (dim, not broken); the dark reflection of a thin post before a lamp is missing; the floor before
-    a ramp's edge is a third too dark. A small face that mirrors a window is dimmer than it should be: the boards of First
-    Person's crates seen from across the room show 98/64/39 (red, green, blue, codes of 255) where the path tracer shows
-    118/85/61, polished metal loses a quarter of its codes. Such metal just as wide in the picture as faces change from
-    one kind of rays to the other (48 to 64 pixels) also flickers in a standing view, patches of it by up to 29 codes;
-    small glossy plates, balls and tubes before a window by up to 14 (without rays 2). First Person stands as still as
-    without rays, but for a glint a few pixels wide in a groove of a crate half a meter away at `TracedHigh`. In motion
+    roughness 0.15 a glow breaks off behind a post wider than the lamp, and a lamp beside the view or behind a
+    post, which only the fill's rays find, is dimmer the fewer of them meet it: at the edge of the view 0.27 of its light at roughness
+    0.5 and next to none below 0.4, for what one or two rays met is held back rather than shown as a spot; beside the foot of a glowing
+    post on ground of roughness 0.3 seven pixels show 1.1 to 1.7 times the light they should; the dark reflection of a thin
+    post before a lamp is missing; the floor before a ramp's edge is a third too dark; the sheen of First Person's window
+    ends in blue right at the far wall, where the path tracer's floor is already dark and brown (from (3, 1.62, -7.2) toward
+    (-2.5, 0.4, -5.8): 97/90/85, the path tracer 60/46/27, no reflections 98/83/61). A small face that mirrors a window is
+    dimmer than it should be: the boards of First Person's crates seen from across the room show 98/64/39 (red, green, blue,
+    codes of 255) where the path tracer shows 118/85/61, polished metal up to 50 pixels wide loses a quarter of its codes.
+    Just wider, up to 64 pixels, patches of it still change in a standing view, by up to 16 codes;
+    small glossy plates, balls and tubes before a window by up to 14 (without rays 2). Wet ground of roughness 0.1 to 0.2 before
+    small lamps still moves a little at the far posts' feet, by up to 9 codes at 720 rows and 5 at 1080 (above 0.2 by 1 to 4), and by
+    13 in single places at 0.07 to 0.1 and 2160 rows, where the lobe is a narrow one; the dark image of the bus in the smooth
+    puddle of the Outpost's shot 4 shimmers by 16 codes where the rays pass the bus's windows. First Person stands as still as
+    without rays (with thick fog outside, which brightens the window, the floor's strip at the wall's foot moves by 6 codes). In motion
     the light of windows boils a little where few rays meet them: patches of 8x8 pixels jump, at the 99th percentile over
     a strafe of 1.5 m/s, by 5.5 codes on those crates (without rays 2.9), by 6 on concrete walls at `TracedHigh` (0.9),
     and a smoothly painted barrel's pixels range over 7 codes (2.6). Judge a change at the picture's real pre-exposure: a
@@ -11644,28 +11824,40 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
     `SceneRendererStats::TracedReflectionsPending` says it waits; captures, thumbnails and tests wait for it. When the
     structures fail in the very frame that counts on them, that frame shows the probes and the sky, says it waits, and the
     next ones draw the stand-in until a new attempt succeeds.
-  - **What is not there yet:** the air between a surface and what it reflects (haze, fog), particles, what decals paint on the
-    hit, the ripples of water a ray meets, what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
+  - **What is not there yet:** particles, what decals paint on the hit (a stain on a wall is missing from the puddle below it, where
+    screen-space reflections show it), what lies behind glass and blended surfaces (opaque to rays, or not there: "What rays
     meet"), and reflections in reflections: a mirror seen in a mirror shows the probes and the sky. Characters and foliage are
     there, in their pose.
   - `GPU.SceneRenderer.TracedReflections` holds the box off the screen where the CPU predicts it, a hit's light against
     the direct view of the same place (in a room also with global illumination), and against the path tracer rough floors,
-    curved metal, a tube's streak, a window's sheen, a glow behind a passing post, at the view's edges and on a platform,
+    curved metal, fog and haze with rooms in and out of view, rippling water in a mirror, a tube's streak, a window's
+    sheen, a glow behind a passing post, at the view's edges and on a platform,
     ramps, bumps and ripples, a wall's foot, a corner and views with enough rows for fewer rays (1,024 at roughness 0.25,
     1,600); the fade, lamps, a tube and the sun's glint without flakes, still and strafing, at 160 and 1,600 rows, and
     with how much of their light is kept; a puddle that leaves no copies; a view without perspective; and the way without
     rays or when they fail. Frames in a row, standing still and strafing, each material against the same frames without
     reflections: a lived-in room of bumpy concrete, varnished crates, a painted barrel, a window and a bulb, and First
     Person's own crates (`Editor/GPUSampleReflectionTests.cpp`), which flickered where the made-up ones never did; a
-    smoothly painted barrel and plain faces of six widths have limits of their own, the known ones above. The planes'
-    composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.21 ms, target
-    1.8), `...Grass4KAddedGPU` (what 5,000 cards of grass add over screen-space: 2.09 ms, target 2) and
+    smoothly painted barrel and plain faces of six widths have limits of their own, the known ones above; a wet street of lamps, standing,
+    strafing and walking, and rippling water in a mirror are held to the same frames with screen-space reflections and to the water itself;
+    standing at 1280x720, no 8x8 pixels of the street change by more than 2 codes (0.6; 15.1 while wide lobes asked how near things are;
+    2.9 at 1080 and 1440 rows, 2.4 at 2160). A case of its own holds the street standing at roughness 0.2 and 1080 rows (4.3, limit
+    5.5; 22.5 before), without perspective (2.9, limit 4; 17) and in a view of 960x1600 (3.6, limit 4.5; 24), and another
+    First Person's roof against the evening sky from three places in the yard (no more than 2 codes beyond the view without
+    reflections; up to 63 before). The planes'
+    composition and the strafe cases run at `Traced` too. `PerfGPU.Renderer.TracedReflections4KStageGPU` (1.31 ms, target
+    1.8), `...Air4KAddedGPU` (what haze, fog and 32 rooms add to it: 0.12 ms), `...Grass4KAddedGPU` (what 5,000 cards of grass add over
+    screen-space: 2.35 ms, target 2) and
     `...Prepass4KStageGPU` (the depth prepass of a room of mapped materials under TAA, which reads their maps without its
     offset: 0.26 ms) are provisional.
   - **What it costs** (`GPU.Reflections` on the RTX 5090 at 3840x2160 / 2560x1440 / 1920x1080, in ms; the structures
-    take 0.07 to 0.13 on top): at the Outpost's apron 1.89 / 1.02 / 0.65 (`TracedHigh` 2.03 / 1.08 / 0.68, screen-space
-    1.16 / 0.51 / 0.28), in First Person's room 1.55 / 0.85 / 0.55 (3.26 / 1.68 / 0.99, screen-space 0.76 / 0.34 / 0.20)
-    and with global illumination, whose field every hit reads, 2.51 / 1.36 / 0.86 (5.48 / 2.79 / 1.65). The prepass
+    take 0.07 to 0.13 on top): at the Outpost's apron 2.08 / 1.19 / 0.77 (`TracedHigh` 0.15 more, screen-space
+    1.52 / 0.64 / 0.35), over its puddles before the bus 2.1 to 2.4 / 1.4 / 0.8 to 1.5 (`TracedHigh` 2.62 / 1.45 / 0.96,
+    screen-space 0.96 / 0.41 / 0.23), in First Person's room 1.65 / 0.96 / 0.64 (`TracedHigh` twice that, screen-space 0.71 / 0.33 / 0.19)
+    and with global illumination, whose field every hit reads, 2.57 / 1.5 to 1.8 / 0.97 (`TracedHigh` 5.5). Screen-space is
+    High's, with its steady march. The air along the rays is 0.03 to 0.04 of it at 3840x2160, in frames that have any
+    (switched off in one program). At 1920x1080 the limit, 0.5, is missed: no pass stands out, and eight places in the gather
+    instead of twelve would save 0.05 but show thin tubes on rough floors a sixth worse. The prepass
     takes 0.03 ms more in that room at 3840x2160 while rays are traced under TAA (`TemporalParams.w`). Under a planar
     reflection rays still go out for the surface beside it. What costs most is what a thread waits for: the fill's
     second dispatch took 0.6 ms as one thread per tile and takes 0.05 as a group per tile.
@@ -11893,8 +12085,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   stand for it, as in the frame's reflections; the camera sees it shine. A tagged mesh whose light is off or gone glows by
   itself. A glowing bulb that is not tagged adds its light to the lamp's, and only paths that happen to meet it bring it: bright
   dots.
-- **The outdoor air** (`Include/PathAir.slang`) lies along every piece of a path, not only before the camera, and rooms keep
-  it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
+- **The outdoor air** (`Include/PathAir.slang`, which traced reflections share) lies along every piece of a path, not only before the
+  camera, and rooms keep it out (`Include/Rooms.slang`; a frame that traces lists those the view does not see too, up to a frame's most). The fog is
   the frame's formula, its start distance counted along the path from the camera; the haze is the atmosphere's integral that
   also fills the frame's volume (`Include/AtmosphereAir.slang`), at places drawn anew by every sample, and the sky keeps its
   own. As in the frame nothing shades the air, lamps do not light it, and the light of the sun and the lamps reaches surfaces
@@ -11977,8 +12169,9 @@ samples}` and `viewport.comparePathTraced` are its only users.
   frame draws glass, the HDR image after the sky is box-filtered into a texture of half the viewport's size with 6
   levels (B10G11R11, or RGBA16F without `SupportsExtendedStorageFormats`, as half-resolution AO falls back;
   `SceneRendererSpecification::ExtendedStorageFormats` false forces the fallback for tests), made by the first such
-  frame and released with the targets (about 2.7 MB at 1920x1080). `SceneRendererStats::SceneColorCopies` is 1 in frames
-  that made it. Glass reads it at SRV 19 where the ray refracted by its normal and `IOR` leaves its volume after
+  frame and released with the targets (about 2.7 MB at 1920x1080). `SceneRendererStats::SceneColorCopies` counts them: a
+  frame resolved by TAA makes it again after the resolve for the next frame's Spatial reflections. Glass reads it at SRV
+  19 where the ray refracted by its normal and `IOR` leaves its volume after
   `Thickness` (in the mesh's units along its normal: times `|M^T n|` for the world matrix M and the world normal n, so
   a cube scaled into a thin wall with `Thickness` 1 is as thick as the wall; 0 is a thin wall, read behind the pixel
   itself), projected with the frame's jittered matrices, at the level `roughness * (levels - 1)`; Beer's law absorbs
@@ -12065,7 +12258,8 @@ samples}` and `viewport.comparePathTraced` are its only users.
   bits `c_CullViewBoxProjected`, `c_CullShadowBoxProjected` and `c_CullLocalShadowBoxProjected`, which double the
   bucket slots, `c_CullBuckets` 1472) takes the pixel shader's
   specialization (`SceneRenderer::GetMaterialSpecialization`), which sets the specialization constant `c_MaterialForms`
-  (its bit `ST_MATERIAL_FORM_BOX`; rippling materials share these pipelines: [Ripples](#ripples)).
+  (its bit `ST_MATERIAL_FORM_BOX`; rippling and coated materials share these pipelines: [Ripples](#ripples), [Material
+  forms](#material-forms)).
   Without it `GetMaterialUV` returns the mesh's coordinates whatever the material says, so the driver drops the box's
   code, its derivatives and its sampling branches from every other draw. Shadow casters split only when alpha-masked (the
   others run no pixel shader), and scenes without box-projected materials make no box buckets
@@ -12140,6 +12334,44 @@ samples}` and `viewport.comparePathTraced` are its only users.
   the precision of every offset axis 20 km out either way, the CPU sort key), `Editor.Thumbnails`' preview shape, `Editor.UI`'s New Material for blocks, round shapes and mixed selections, `Editor.UI.Placement`'s blockout
   material, and the feature project's Box object wall and Box world steps.
 
+### Material forms
+
+The forward pass is one shader with branches, and a branch costs even where no pixel takes it: the driver keeps registers for its
+code. So what only some draws or some frames need is compiled into **forms** of the pixel shaders, chosen by the specialization constant
+`c_MaterialForms` (`Include/MaterialTextures.slang`; `RenderData::c_MaterialForm*`, `PipelineKey::MaterialForms`), and code asks the
+constant before the material's flag or the frame:
+
+| Bit | Holds | In the pipelines of |
+| --- | --- | --- |
+| `Box` | the box projections | box-projected, rippling and coated materials' draws, in scenes with a box-projected material |
+| `Ripples` | the waves | the same draws, in scenes with a rippling material |
+| `Coat` | the clear coat | the same draws of the forward passes, in scenes with a coated material |
+| `Tools` | the lighting debug views, reflection probes' captures, and what a capture's renderer switches turned off | every forward draw of such a frame (`SceneRenderer::NeedsToolForms`), none of a game's |
+
+- **What they save** (RTX 5090, 3840x2160, the views of the three samples, 2026-12-29): the opaque pass of a view without coated
+  materials costs 7 to 10% less without the coat's code and 4 to 5% less without the tools', 0.02 to 0.1 ms together. The rooms', planar
+  reflections', reflection probes', screen-space reflections', lamps' and air's code measured nothing each on its own, and stays behind
+  uniform branches. **Add a bit only for what a measurement gives back**: every one can double a scene's pipelines.
+- **The picture is the same**: to the bit in what a game shows, within 16 steps of a half float (7 measured, under a rect light) in the
+  lighting views and a probe's capture, where the driver rounds otherwise. `GPU.SceneRenderer.Pipelines` draws box-projected, rippling,
+  coated, glass and blended materials, a decal, a character and global illumination on both draw paths beside
+  `SceneRendererSpecification::WholeMaterialForms`, whose every forward draw takes the form that holds everything. A new bit extends that test.
+- **Which draws take them** is decided once, by the culling flag: `MaterialGPU::GetFlags` gives a material `c_CullMaterialBoxProjected`,
+  `c_CullMaterialRipples` or `c_CullMaterialCoated`, any of which puts its draws in the view's specialized bucket
+  (`c_CullMaterialViewSpecialized`; `SceneDrawBatch::BoxProjected` on the CPU path), and `SceneRenderer::GetMaterialForms` gives a key what its
+  pass reads of the frame's forms (`m_MaterialForms`: what the scene has, `GetSceneMaterialForms`, and the tools'). They share one bucket, so a coated draw in a scene with box-projected
+  materials holds the box's code too.
+- **No frame people watch waits for them.** `PreparePipelines` asks for the scene's (the tools' with a frame that draws a lighting view or
+  a capture). What a running scene begins to need `SceneRenderer::ChooseMaterialForms` has compiled on workers, for every pipeline the
+  frames drew with so far, the mirrored views' and the prepass's other form included, and takes it once all of them are there: until
+  then the first coated, rippling or box-projected material is drawn without its coat, waves or projection
+  (`SceneRendererStats::MaterialFormsPending`), and a lighting view shows the lit picture (`LightingViewPending`). The shadow caches draw masked casters again when the
+  projection comes (`BoxProjections` in what they compare). Forms never leave while the scene goes on, its copy in Play too: the picture is the same without, and all
+  would be compiled anew. So it is with
+  `SceneRendererSpecification::WaitForPipelines` off, as in games and the editor's views; captures, thumbnails, bakes, runs of `--frames` or `--seconds` and
+  tests wait instead, for a picture must be whole. The mirrored views draw with their view's forms.
+  Still made in the frame that needs them: a pipeline state no draw had before (the first double-sided coat, the first glass), and the selection's outline.
+
 ### Ripples
 
 - `Ripples` (0 to 1, how steep), `RippleSize` (meters, the longest wave), `RippleSpeed` (times real water's) and
@@ -12155,16 +12387,16 @@ samples}` and `viewport.comparePathTraced` are its only users.
 - **Time is the scene's** (`Scene::GetTime`): the edited scene, a paused game and tests hold it still, and frames of a paused game are equal.
 - **One normal for everything:** `GetShadingNormal` (`Include/MaterialTextures.slang`) adds the waves after the normal map, so the
   prepass's surface target (planar and screen-space reflections, ambient occlusion) and the forward pass's light bend alike; the path tracer adds the same
-  (`ST_RAY_HIT_RIPPLES`), and starts its picture again as they move. The rays of GI and of traced
-  reflections meet water as if it were flat.
+  (`ST_RAY_HIT_RIPPLES`: the share of a ray's footprint that hides waves), and starts its picture again as they move. Traced reflections show
+  them on the water a ray meets. The rays of GI meet water as if it were flat.
 - **What a pixel cannot show becomes roughness.** Each wave is filtered by a Gaussian half a pixel wide over the pixel's footprint, and the
   slopes that takes away widen the specular lobe (`AddHiddenSlopes`): a lake far away is a broad glitter path, neither a mirror nor sparkling
   noise. Slopes are spread as Gauss spread them, without GGX's long tails, so the sun's highlight takes the hidden slopes' share of its width from Beckmann's
   distribution (`DistributionHiddenSlopes`, `SurfaceData::HiddenSlopes`); GGX alone lit the glitter path of a low sun up to 4.5 times too bright where a wave is a few
   pixels long. Its **light** is the finely drawn one's within a fifth there, on the path and beside it, and within a tenth from far away.
 - **No cost for others.** Rippling materials draw with the box-projected ones' buckets, sort key bit and pipelines ("No cost for Mesh" above:
-  `BoxProjected` there means either), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::Ripples`) only while the scene
-  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one makes those pipelines, 11 ms in one frame for the two of a scene of blocks; after that
+  `BoxProjected` there means any of them), whose specialization holds the ripples' code (`ST_MATERIAL_FORM_RIPPLES`, `PipelineKey::MaterialForms`) only while the scene
+  has a rippling material (`RenderSceneGPU::HasRipplingMaterials`). A scene's first one that comes while it runs lies still until they are compiled ([Material forms](#material-forms)); after that
   400 box-projected cubes at 4K cost 0.01 ms more with a rippling pond beside them than with a still one. A moving lake that fills most of a 4K view at High costs 0.5 to
   0.6 ms more than the same one flat (`PerfGPU.Renderer.RipplesLakeHigh4K`, RTX 5090), four fifths of it where its reflection is found and followed.
 - **Per view:** each renderer writes `MaterialRipples::c_RowCount` rows for each rippling material (`GetRipples`, by
@@ -12338,6 +12570,7 @@ samples}` and `viewport.comparePathTraced` are its only users.
     again. The traces skip pixels whose whole reach a plane claims (`IsOwnedByPlane`).
   - Rays that blur by the roughness themselves may take all that is left, `target + (1 - target.a) * traced`: the traced
     reflections do (`PlanarSurfacesMergeTraced.comp`), and send no ray only where the planes' weight is 1 (`GetPlanesLeave`).
+  - The planes' passes run after the traces, whose result they lie over.
 - **Lamps:** a mirror's picture holds the lamp's bulb, over which the point or spot light's highlight would lie as a second, blown-out one: the
   forward pass takes the highlight out by the planes' weight on a mirror (`GetMirroredHighlight`) and gives it back up to roughness 0.15, where
   a blurred picture of a small bulb cannot replace it. A bare light without a bulb so leaves no dot in a perfect mirror, as it shows none to a
@@ -12346,6 +12579,11 @@ samples}` and `viewport.comparePathTraced` are its only users.
   own layer; decals change the roughness and the normal after the prepass, so a puddle painted by a decal does not become a mirror.
 - **Sharp between texels:** where ripples bend the ray off a texel's center, and in a picture smaller than the frame, the picture is
   read with a Catmull-Rom kernel (`SampleMirrorSharp`), held between what its samples have.
+- **Exact on texels:** a flat mirror's rays end on the picture's texels, and what stands still in it does not move, but for the rounding of
+  floats: within 1/256 of a texel (`c_FilterStep` in `PlanarSurfaces.comp`) both are taken as exact. Without that the last bits of an
+  unchanged frame switched between two forms every few seconds on an RTX 5090, though the pass read the same bits, and 32 frames of
+  temporal anti-aliasing made up to 9 codes of it: of the pairs of pictures the tests compare, one in 500 differed. Make weights and
+  motion that are zero but for rounding zero in any pass whose result a history keeps.
 - **What belongs to the mirror** (`Include/PlanarPicture.slang`, `IsPictureSeen`): the picture shows everything above the plane, so past the foot
   of a wall that stands on it lies what is behind the wall, seen from under the floor. No flat mirror shows that, but a blur and a filter
   between texels would: light from outside in a dark room's floor. A texel counts where the camera sees the plane at the place its line of

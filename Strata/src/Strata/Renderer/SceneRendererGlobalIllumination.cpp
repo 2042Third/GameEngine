@@ -14,6 +14,7 @@
 #include "Strata/Renderer/RenderLights.h"
 #include "Strata/Renderer/RenderScene.h"
 #include "Strata/Renderer/RenderSceneGPU.h"
+#include "Strata/Renderer/RendererQuality.h"
 #include "Strata/Renderer/Renderer.h"
 #include "Strata/Renderer/ShaderLibrary.h"
 #include "Strata/Renderer/Texture.h"
@@ -21,7 +22,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <initializer_list>
 #include <span>
 #include <string>
 #include <utility>
@@ -54,26 +54,6 @@ namespace Strata
 		float GetBounceGain(const GlobalIlluminationSettings& settings, const GlobalIlluminationLayout& layout)
 		{
 			return layout.Bounces && std::isfinite(settings.BounceGain) ? std::clamp(settings.BounceGain, 0.0f, 1.0f) : 0.0f;
-		}
-
-		// A compute layout holding exactly a binding set's items (a volatile constant buffer as one).
-		nvrhi::BindingLayoutHandle GetLayoutFor(const nvrhi::BindingSetDesc& set)
-		{
-			nvrhi::BindingLayoutDesc desc;
-			desc.visibility = nvrhi::ShaderType::Compute;
-			for (const nvrhi::BindingSetItem& item : set.bindings)
-			{
-				nvrhi::BindingLayoutItem layoutItem = {};
-				layoutItem.slot = item.slot;
-				layoutItem.type = item.type;
-				layoutItem.size = 1;
-				if (item.type == nvrhi::ResourceType::PushConstants)
-					layoutItem.size = static_cast<uint16_t>(item.range.byteSize);
-				else if (item.type == nvrhi::ResourceType::ConstantBuffer && static_cast<nvrhi::IBuffer*>(item.resourceHandle)->getDesc().isVolatile)
-					layoutItem.type = nvrhi::ResourceType::VolatileConstantBuffer;
-				desc.bindings.push_back(layoutItem);
-			}
-			return Renderer::GetPipelines().GetBindingLayout(desc);
 		}
 
 		bool ReadTexture3D(nvrhi::IDevice* device, nvrhi::ITexture* texture, std::vector<uint8_t>& outTexels);
@@ -335,9 +315,26 @@ namespace Strata
 		return moved;
 	}
 
+	std::optional<GlobalIlluminationLayout> SceneRenderer::MakeGlobalIlluminationLayout() const
+	{
+		// A graphics card that traces no rays marches the traced levels' layouts.
+		GlobalIlluminationLevel level = m_Specification.Quality.GlobalIllumination;
+		if (!Renderer::GetGraphicsDevice().GetInfo().SupportsRayQuery)
+			level = RendererQuality::GetMarchedGlobalIllumination(level);
+		std::optional<GlobalIlluminationLayout> layout = GlobalIllumination::ComputeLayout(level != GlobalIlluminationLevel::Off ? level : GlobalIlluminationLevel::High);
+		if (layout)
+			layout->Cells = layout->Cells && m_Specification.GlobalIllumination.SubVoxelCells;
+		return layout;
+	}
+
+	bool SceneRenderer::HasGlobalIlluminationResources(const GlobalIlluminationLayout& layout) const
+	{
+		return m_GI && SameLayout(m_GI->Layout, layout);
+	}
+
 	bool SceneRenderer::EnsureGlobalIlluminationResources(const GlobalIlluminationLayout& layout)
 	{
-		if (m_GI && SameLayout(m_GI->Layout, layout))
+		if (HasGlobalIlluminationResources(layout))
 			return true;
 		if (m_GI)
 		{
@@ -533,49 +530,11 @@ namespace Strata
 			created = created && readback.Readback->IsValid();
 		}
 
-		// The voxelizer's layouts: the GI's constants (b1) and push constants (b2), the scene's instances and tables, the geometry
-		// pool, the frame's work; the level's textures, the scratch, the tiles and (but in the tiles' layout) their arguments.
-		const auto makeLayout = [&](bool tileArguments)
-		{
-			nvrhi::BindingLayoutDesc desc;
-			desc.visibility = nvrhi::ShaderType::Compute;
-			desc.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(1),
-				nvrhi::BindingLayoutItem::PushConstants(2, sizeof(RenderData::VoxelPassParameters)),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(30),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(31),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(32),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(33),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(34),
-				nvrhi::BindingLayoutItem::RawBuffer_SRV(35),
-				nvrhi::BindingLayoutItem::RawBuffer_SRV(36),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(37),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(38),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(39),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::Texture_UAV(1),
-				nvrhi::BindingLayoutItem::Texture_UAV(2),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
-				nvrhi::BindingLayoutItem::StructuredBuffer_UAV(4),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(6),
-				nvrhi::BindingLayoutItem::Texture_UAV(7)
-			};
-			if (tileArguments)
-				desc.bindings.push_back(nvrhi::BindingLayoutItem::RawBuffer_UAV(5));
-			nvrhi::BindingLayoutHandle handle = Renderer::GetPipelines().GetBindingLayout(desc);
-			created = created && handle;
-			return handle;
-		};
-		gi->VoxelLayout = makeLayout(true);
-		gi->TilesLayout = makeLayout(false);
+		// Its pipelines, all at once: compiled side by side, or prepared already (PreparePipelines).
 		if (created)
 		{
-			gi->TrianglesPipeline = CreateComputePipeline("GI/VoxelTriangles.comp", gi->VoxelLayout);
-			gi->TilesPipeline = CreateComputePipeline("GI/VoxelTiles.comp", gi->TilesLayout);
-			gi->FillPipeline = CreateComputePipeline("GI/VoxelFill.comp", gi->VoxelLayout);
-			gi->FinalizePipeline = CreateComputePipeline("GI/VoxelFinalize.comp", gi->VoxelLayout);
-			created = gi->TrianglesPipeline && gi->TilesPipeline && gi->FillPipeline && gi->FinalizePipeline;
+			PipelineRequests pipelines;
+			created = gi->AddPipelines(pipelines, m_FrameConstantBuffer, m_LinearClampSampler) && pipelines.Create(Renderer::GetPipelines());
 		}
 		gi->VoxelSets.resize(layout.Levels.size());
 		gi->TilesSets.resize(layout.Levels.size());
@@ -590,28 +549,6 @@ namespace Strata
 		gi->MoverBackup = createBuffer(layout.MoverBricks * c_BrickVoxels * backupWords * sizeof(uint32_t), 0, true, true, "MoverBackup");
 		gi->HistoryRegions = createBuffer(static_cast<uint64_t>(RenderData::c_GIMaxHistoryRegions) * sizeof(RenderData::GIHistoryRegion),
 			sizeof(RenderData::GIHistoryRegion), false, false, "HistoryRegions");
-		{
-			nvrhi::BindingLayoutDesc desc;
-			desc.visibility = nvrhi::ShaderType::Compute;
-			desc.bindings = {
-				nvrhi::BindingLayoutItem::VolatileConstantBuffer(1),
-				nvrhi::BindingLayoutItem::PushConstants(2, sizeof(RenderData::VoxelMoverPassParameters)),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
-				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(1),
-				nvrhi::BindingLayoutItem::Texture_UAV(0),
-				nvrhi::BindingLayoutItem::Texture_UAV(1),
-				nvrhi::BindingLayoutItem::Texture_UAV(2),
-				nvrhi::BindingLayoutItem::RawBuffer_UAV(3),
-				nvrhi::BindingLayoutItem::Texture_UAV(4)
-			};
-			gi->MoverLayout = Renderer::GetPipelines().GetBindingLayout(desc);
-			created = created && gi->MoverLayout;
-		}
-		if (created)
-		{
-			gi->MoverPipeline = CreateComputePipeline("GI/VoxelMovers.comp", gi->MoverLayout);
-			created = gi->MoverPipeline != nullptr;
-		}
 		for (uint32_t level = 0; level < layout.Levels.size() && created; level++)
 		{
 			const GlobalIlluminationResources::Level& textures = gi->Levels[level];
@@ -643,6 +580,21 @@ namespace Strata
 		gi->MemoryBytes = bytes;
 		m_GI = std::move(gi);
 		return true;
+	}
+
+	void SceneRenderer::AddGlobalIlluminationPipelines(PipelineRequests& pipelines) const
+	{
+		const std::optional<GlobalIlluminationLayout> layout = MakeGlobalIlluminationLayout();
+		if (!layout)
+			return;
+		GlobalIlluminationResources passes; // The frame that draws with them makes its own
+		passes.DescribeOnly(*layout);
+		if (!passes.AddPipelines(pipelines, m_FrameConstantBuffer, m_LinearClampSampler) || !layout->Rays)
+			return; // What fails is reported by the frame that needs it
+		RayTracingPrograms programs;
+		programs.AddPipelines(pipelines);
+		if (programs.Layout)
+			static_cast<void>(passes.AddRayPipelines(pipelines, { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), programs.Layout }));
 	}
 
 	void SceneRenderer::ReleaseGlobalIllumination(std::vector<nvrhi::ResourceHandle>& released)
@@ -1652,133 +1604,23 @@ namespace Strata
 		if (m_RayTracingRefusal == RayTracingRefusal::GlobalIllumination)
 			return false;
 		if (!m_RayTracingPrograms)
-			m_RayTracingPrograms = RayTracingPrograms::Create(m_Device);
+			m_RayTracingPrograms = RayTracingPrograms::Create();
 		if (!m_RayTracingPrograms)
 			return false;
-		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
-		const auto add3D = [&](nvrhi::BindingSetDesc& desc, uint32_t slot, nvrhi::ITexture* texture)
+		if (!gi.Trace.Layout)
 		{
-			desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(slot, texture ? texture : black, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
-				nvrhi::TextureDimension::Texture3D));
-		};
-		const auto addUAV = [](nvrhi::BindingSetDesc& desc, uint32_t slot, nvrhi::ITexture* texture)
-		{
-			desc.bindings.push_back(nvrhi::BindingSetItem::Texture_UAV(slot, texture, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
-				nvrhi::TextureDimension::Texture3D));
-		};
+			PipelineRequests pipelines;
+			if (!gi.AddRayPipelines(pipelines, { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout })
+				|| !pipelines.Create(Renderer::GetPipelines()))
+				return false;
+		}
 		bool created = true;
-		// `traces`: a pipeline with the scene's, the bindless textures' and the ray tracing scene's sets before the pass's own.
-		const auto makeSet = [&](GlobalIlluminationResources::Pass& pass, const nvrhi::BindingSetDesc& desc, const char* shader, bool traces)
+		gi.VisitRaySets([&](GlobalIlluminationResources::Pass GlobalIlluminationResources::* member, const nvrhi::BindingSetDesc& desc, const char*, bool)
 		{
-			pass.Traces = traces;
-			if (!pass.Layout)
-			{
-				pass.Layout = GetLayoutFor(desc);
-				if (pass.Layout && traces)
-				{
-					nvrhi::ComputePipelineDesc pipeline;
-					pipeline.CS = Renderer::GetShaderLibrary().Get(shader);
-					ST_CORE_VERIFY(pipeline.CS, "SceneRenderer: shader {} is missing", shader);
-					pipeline.bindingLayouts = { m_SceneBindingLayout, Renderer::GetBindlessTextures().GetLayout(), m_RayTracingPrograms->Layout, pass.Layout };
-					pass.Pipeline = Renderer::GetPipelines().GetComputePipeline(pipeline);
-				}
-				else if (pass.Layout)
-					pass.Pipeline = CreateComputePipeline(shader, pass.Layout);
-			}
-			nvrhi::BindingSetHandle set = pass.Pipeline ? m_Device->createBindingSet(desc, pass.Layout) : nullptr;
-			created = created && set;
-			pass.Sets.push_back(set);
-		};
-		// What the rays of a cascade read of the GI's own (Include/GIRays.slang's slots): its probes, its parents' rays, and the field the
-		// frame before left with the voxel levels its gather looks through.
-		const auto traceSet = [&](const GlobalIlluminationResources::Cascade& cascade, const GlobalIlluminationResources::Cascade* parent, uint32_t pushBytes)
-		{
-			nvrhi::BindingSetDesc desc;
-			desc.bindings = {
-				nvrhi::BindingSetItem::PushConstants(5, pushBytes),
-				nvrhi::BindingSetItem::ConstantBuffer(6, gi.ConstantBuffer),
-				nvrhi::BindingSetItem::ConstantBuffer(7, gi.PreviousFieldBuffer),
-				nvrhi::BindingSetItem::Sampler(12, gi.RepeatSampler)
-			};
-			add3D(desc, 91, cascade.Origins ? cascade.Origins : cascade.Validity);
-			add3D(desc, 92, parent ? cascade.WeightsA.Get() : nullptr);
-			add3D(desc, 93, parent ? cascade.WeightsB.Get() : nullptr);
-			add3D(desc, 94, parent ? parent->Atlas.Get() : nullptr);
-			add3D(desc, 95, gi.FrameField);
-			add3D(desc, 96, gi.PreviousValidity);
-			for (uint32_t level = 0; level < 3; level++)
-				add3D(desc, 97 + level, level < gi.Levels.size() ? gi.Levels[level].Material.Get() : nullptr);
-			add3D(desc, 100, gi.FieldDepth);
-			addUAV(desc, 0, cascade.Atlas);
-			return desc;
-		};
-		// The probes' parents' weights by rays between them (GI/ProbeWeights.comp's ST_GI_TRACED).
-		const auto weightsSet = [&](const GlobalIlluminationResources::Cascade& cascade, const GlobalIlluminationResources::Cascade& parent, uint32_t pushBytes)
-		{
-			nvrhi::BindingSetDesc desc;
-			desc.bindings = {
-				nvrhi::BindingSetItem::PushConstants(5, pushBytes),
-				nvrhi::BindingSetItem::ConstantBuffer(6, gi.ConstantBuffer)
-			};
-			add3D(desc, 91, cascade.Origins ? cascade.Origins : cascade.Validity);
-			add3D(desc, 92, parent.Validity);
-			addUAV(desc, 0, cascade.WeightsA);
-			addUAV(desc, 1, cascade.WeightsB);
-			return desc;
-		};
-		// Where the finest cascade's rays start: its probes the voxels moved, placed again among the triangles.
-		const auto originSet = [&](const GlobalIlluminationResources::Cascade& cascade, uint32_t pushBytes)
-		{
-			nvrhi::BindingSetDesc desc;
-			desc.bindings = {
-				nvrhi::BindingSetItem::PushConstants(5, pushBytes),
-				nvrhi::BindingSetItem::ConstantBuffer(6, gi.ConstantBuffer)
-			};
-			add3D(desc, 91, cascade.Validity);
-			addUAV(desc, 0, cascade.Origins);
-			return desc;
-		};
-		// FieldReduce.comp over the traced rays: what it reads and writes with the march, but the voxels.
-		const auto reduceSet = [&](const GlobalIlluminationResources::Cascade& cascade, std::initializer_list<nvrhi::ITexture*> outputs, uint32_t pushBytes)
-		{
-			nvrhi::BindingSetDesc desc;
-			desc.bindings = {
-				nvrhi::BindingSetItem::ConstantBuffer(1, gi.ConstantBuffer),
-				nvrhi::BindingSetItem::PushConstants(2, pushBytes),
-				nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions)
-			};
-			add3D(desc, 57, cascade.Origins ? cascade.Origins : cascade.Validity);
-			add3D(desc, 62, cascade.Atlas);
-			add3D(desc, 63, cascade.Validity);
-			uint32_t slot = 0;
-			for (nvrhi::ITexture* output : outputs)
-				addUAV(desc, slot++, output);
-			return desc;
-		};
-		for (size_t k = 0; k < gi.Cascades.size(); k++)
-		{
-			const GlobalIlluminationResources::Cascade* parent = k + 1 < gi.Cascades.size() ? &gi.Cascades[k + 1] : nullptr;
-			makeSet(gi.Trace, traceSet(gi.Cascades[k], parent, sizeof(RenderData::GIProbePassParameters)), "GI/CascadeRays.comp", true);
-			if (parent)
-				makeSet(gi.TracedWeights, weightsSet(gi.Cascades[k], *parent, sizeof(RenderData::GIProbePassParameters)), "GI/ProbeWeightsRays.comp", true);
-		}
-		makeSet(gi.TracedOrigins, originSet(gi.Cascades.front(), sizeof(RenderData::GIProbePassParameters)), "GI/ProbeOriginRays.comp", true);
-		makeSet(gi.TracedReduce, reduceSet(gi.Cascades.front(), { gi.Field, gi.FieldDepth, gi.FieldIrradiance, gi.FieldHistory, gi.FrameField, gi.FieldMean,
-			gi.FieldIrradianceMean, gi.FieldBound }, sizeof(RenderData::GIProbePassParameters)), "GI/FieldReduceRays.comp", false);
-		const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
-		if (nearTextures.Field)
-		{
-			for (size_t k = 0; k < nearTextures.Cascades.size(); k++)
-			{
-				const GlobalIlluminationResources::Cascade& parent = k + 1 < nearTextures.Cascades.size() ? nearTextures.Cascades[k + 1] : gi.Cascades.back();
-				makeSet(gi.NearTrace, traceSet(nearTextures.Cascades[k], &parent, sizeof(RenderData::GINearProbePassParameters)), "GI/CascadeRaysNear.comp", true);
-				makeSet(gi.NearTracedWeights, weightsSet(nearTextures.Cascades[k], parent, sizeof(RenderData::GINearProbePassParameters)), "GI/ProbeWeightsNearRays.comp",
-					true);
-			}
-			makeSet(gi.NearTracedReduce, reduceSet(nearTextures.Cascades.front(), { nearTextures.Field, nearTextures.Depth, nearTextures.Irradiance,
-				nearTextures.History, nearTextures.Unused, nearTextures.FieldMean, nearTextures.IrradianceMean }, sizeof(RenderData::GINearProbePassParameters)),
-				"GI/FieldReduceNearRays.comp", false);
-		}
+			GlobalIlluminationResources::Pass& pass = gi.*member;
+			pass.Sets.push_back(m_Device->createBindingSet(desc, pass.Layout));
+			created = created && pass.Sets.back();
+		});
 		return created;
 	}
 
@@ -1789,198 +1631,29 @@ namespace Strata
 		const GlobalIlluminationLayout& layout = gi.Layout;
 		const uint32_t levels = static_cast<uint32_t>(gi.Levels.size());
 		const uint32_t cascades = static_cast<uint32_t>(gi.Cascades.size());
-		nvrhi::ITexture* black = Renderer::GetBlack3DTexture();
-		nvrhi::ITexture* zeroUint = Renderer::GetZero3DUintTexture();
 		nvrhi::ITexture* environment = GetEnvironmentCube() ? GetEnvironmentCube() : Renderer::GetBlackCubeTexture();
 
 		// The binding sets, made again when the environment cube changes (the textures live as long as the resources).
 		if (!gi.LightBound || gi.BoundEnvironment != environment)
 		{
-			// What every light pass reads: the frame's and the GI's constants, the push constants, the sky, the levels' material
-			// and normal (and, for the march, radiance).
-			// The near cascades' passes push GINearProbePassParameters, the field's GIProbePassParameters.
-			const auto common = [&](bool radiance, uint32_t pushBytes = sizeof(RenderData::GIProbePassParameters))
-			{
-				nvrhi::BindingSetDesc desc;
-				desc.bindings = {
-					nvrhi::BindingSetItem::ConstantBuffer(0, m_FrameConstantBuffer),
-					nvrhi::BindingSetItem::ConstantBuffer(1, gi.ConstantBuffer),
-					nvrhi::BindingSetItem::PushConstants(2, pushBytes),
-					nvrhi::BindingSetItem::Texture_SRV(6, environment),
-					nvrhi::BindingSetItem::Sampler(8, m_LinearClampSampler),
-					nvrhi::BindingSetItem::Sampler(12, gi.RepeatSampler)
-				};
-				const auto add3D = [&](uint32_t slot, nvrhi::ITexture* texture)
-				{
-					desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(slot, texture ? texture : black, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
-						nvrhi::TextureDimension::Texture3D));
-				};
-				for (uint32_t level = 0; level < RenderData::c_GIMaxVoxelLevels; level++)
-				{
-					const bool present = level < levels;
-					add3D(41 + level, present ? gi.Levels[level].Material.Get() : nullptr);
-					add3D(45 + level, present ? gi.Levels[level].Normal.Get() : nullptr);
-					if (radiance)
-						add3D(49 + level, present ? gi.Levels[level].Radiance.Get() : nullptr);
-					// The marches' cell variants (Include/GIMarch.slang's ST_GI_CELL_MARCH) read the levels' cells.
-					// A level the layout lacks binds the unsigned placeholder: the cells are declared Texture3D<uint4>, and a view's numeric
-					// type must match the shader's.
-					if (radiance && gi.Layout.Cells)
-						desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(67 + level, present ? gi.Levels[level].Cells.Get() : zeroUint,
-							nvrhi::Format::UNKNOWN, nvrhi::AllSubresources, nvrhi::TextureDimension::Texture3D));
-				}
-				return desc;
-			};
-			const auto add3D = [&](nvrhi::BindingSetDesc& desc, uint32_t slot, nvrhi::ITexture* texture)
-			{
-				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(slot, texture ? texture : black, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
-					nvrhi::TextureDimension::Texture3D));
-			};
-			const auto addUAV = [](nvrhi::BindingSetDesc& desc, uint32_t slot, nvrhi::ITexture* texture)
-			{
-				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_UAV(slot, texture, nvrhi::Format::UNKNOWN, nvrhi::AllSubresources,
-					nvrhi::TextureDimension::Texture3D));
-			};
 			bool created = true;
-			// A pass's layout and pipeline come with its first set (every set of a pass holds the same items).
-			const auto makeSet = [&](GlobalIlluminationResources::Pass& pass, const nvrhi::BindingSetDesc& desc, const char* shader)
-			{
-				if (!pass.Layout)
-				{
-					pass.Layout = GetLayoutFor(desc);
-					pass.Pipeline = pass.Layout ? CreateComputePipeline(shader, pass.Layout) : nullptr;
-				}
-				nvrhi::BindingSetHandle set = pass.Pipeline ? m_Device->createBindingSet(desc, pass.Layout) : nullptr;
-				created = created && set;
-				pass.Sets.push_back(set);
-			};
 			for (GlobalIlluminationResources::Pass* pass : gi.GetLightPasses())
 				pass->Sets.clear();
 			for (GlobalIlluminationResources::Pass* pass : gi.GetRayPasses())
 				pass->Sets.clear();
 			gi.RaysBound = false;
-			for (uint32_t level = 0; level < levels; level++)
+			gi.VisitLightSets(m_FrameConstantBuffer, m_LinearClampSampler, environment,
+				[&](GlobalIlluminationResources::Pass GlobalIlluminationResources::* member, const nvrhi::BindingSetDesc& desc, const char*, bool)
 			{
-				nvrhi::BindingSetDesc desc = common(false);
-				add3D(desc, 53, gi.Levels[level].Emission);
-				// Re-injection reads the field the frame before left through Include/GIField.slang: its constants (b3), its faces
-				// (that frame's alone, not the history's), cascade 0's validity, its probes' depth moments and voxel levels 0-2 for the
-				// gather's visibility.
-				desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(3, gi.PreviousFieldBuffer));
-				add3D(desc, 35, gi.FrameField);
-				add3D(desc, 37, gi.Cascades.front().Validity);
-				for (uint32_t fieldLevel = 0; fieldLevel < 3; fieldLevel++)
-					add3D(desc, 38 + fieldLevel, fieldLevel < levels ? gi.Levels[fieldLevel].Material.Get() : nullptr);
-				add3D(desc, 54, gi.FieldDepth);
-				addUAV(desc, 0, gi.Levels[level].Radiance);
-				desc.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(7, gi.Counters));
-				makeSet(gi.Inject, desc, "GI/VoxelInject.comp");
-			}
-			for (uint32_t level = 1; level < levels; level++)
-			{
-				nvrhi::BindingSetDesc desc = common(false);
-				add3D(desc, 49, gi.Levels[level - 1].Radiance);
-				addUAV(desc, 0, gi.Levels[level].Radiance);
-				makeSet(gi.Downsample, desc, "GI/VoxelDownsample.comp");
-			}
-			for (uint32_t k = 0; k < cascades; k++)
-			{
-				const GlobalIlluminationResources::Cascade& cascade = gi.Cascades[k];
-				nvrhi::BindingSetDesc validity = common(false);
-				addUAV(validity, 0, cascade.Validity);
-				validity.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(7, gi.Counters));
-				makeSet(gi.Validity, validity, "GI/ProbeValidity.comp");
-				const bool top = k + 1 == cascades;
-				if (!top)
-				{
-					nvrhi::BindingSetDesc weights = common(false);
-					add3D(weights, 56, cascade.Validity);
-					add3D(weights, 57, gi.Cascades[k + 1].Validity);
-					addUAV(weights, 0, cascade.WeightsA);
-					addUAV(weights, 1, cascade.WeightsB);
-					makeSet(gi.Weights, weights, "GI/ProbeWeights.comp");
-				}
-				if (k == 0)
-					continue; // FieldReduce marches cascade 0
-				nvrhi::BindingSetDesc march = common(true);
-				add3D(march, 57, cascade.Validity);
-				add3D(march, 58, top ? nullptr : cascade.WeightsA.Get());
-				add3D(march, 59, top ? nullptr : cascade.WeightsB.Get());
-				add3D(march, 60, top ? nullptr : gi.Cascades[k + 1].Atlas.Get());
-				addUAV(march, 0, cascade.Atlas);
-				makeSet(gi.March, march, gi.Layout.Cells ? "GI/CascadeMarchCells.comp" : "GI/CascadeMarch.comp");
-			}
-			nvrhi::BindingSetDesc reduce = common(true);
-			const bool single = cascades == 1;
-			add3D(reduce, 57, gi.Cascades.front().Validity);
-			add3D(reduce, 58, single ? nullptr : gi.Cascades.front().WeightsA.Get());
-			add3D(reduce, 59, single ? nullptr : gi.Cascades.front().WeightsB.Get());
-			add3D(reduce, 60, single ? nullptr : gi.Cascades[1].Atlas.Get());
-			addUAV(reduce, 0, gi.Field);
-			addUAV(reduce, 1, gi.FieldDepth);
-			addUAV(reduce, 2, gi.FieldIrradiance);
-			addUAV(reduce, 3, gi.FieldHistory);
-			addUAV(reduce, 4, gi.FrameField);
-			addUAV(reduce, 5, gi.FieldMean);
-			addUAV(reduce, 6, gi.FieldIrradianceMean);
-			addUAV(reduce, 7, gi.FieldBound);
-			reduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-			makeSet(gi.Reduce, reduce, gi.Layout.Cells ? "GI/FieldReduceCells.comp" : "GI/FieldReduce.comp");
-			// The near cascades' sets, in their own passes (near cascade k's validity and weights set k, its march's k - 1, the
-			// finest's reduce 0): each one's parents are the next near cascade's probes, the last's the top cascade's.
-			const GlobalIlluminationResources::NearProbeTextures& nearTextures = gi.Near;
-			constexpr uint32_t c_NearPushBytes = sizeof(RenderData::GINearProbePassParameters);
-			if (nearTextures.Field && cascades > 1 && nearTextures.Cascades.size() + 1 == cascades)
-			{
-				const size_t nearCount = nearTextures.Cascades.size();
-				for (size_t k = 0; k < nearCount; k++)
-				{
-					const GlobalIlluminationResources::Cascade& cascade = nearTextures.Cascades[k];
-					const GlobalIlluminationResources::Cascade& parent = k + 1 < nearCount ? nearTextures.Cascades[k + 1] : gi.Cascades.back();
-					nvrhi::BindingSetDesc nearValidity = common(false, c_NearPushBytes);
-					addUAV(nearValidity, 0, cascade.Validity);
-					nearValidity.bindings.push_back(nvrhi::BindingSetItem::RawBuffer_UAV(7, gi.Counters));
-					makeSet(gi.NearValidity, nearValidity, "GI/ProbeValidityNear.comp");
-					nvrhi::BindingSetDesc nearWeights = common(false, c_NearPushBytes);
-					add3D(nearWeights, 56, cascade.Validity);
-					add3D(nearWeights, 57, parent.Validity);
-					addUAV(nearWeights, 0, cascade.WeightsA);
-					addUAV(nearWeights, 1, cascade.WeightsB);
-					makeSet(gi.NearWeights, nearWeights, "GI/ProbeWeightsNear.comp");
-					if (k == 0)
-						continue; // The finest near cascade's rays go straight into its field (the reduce below)
-					nvrhi::BindingSetDesc march = common(true, c_NearPushBytes);
-					add3D(march, 57, cascade.Validity);
-					add3D(march, 58, cascade.WeightsA);
-					add3D(march, 59, cascade.WeightsB);
-					add3D(march, 60, parent.Atlas);
-					addUAV(march, 0, cascade.Atlas);
-					makeSet(gi.NearMarch, march, gi.Layout.Cells ? "GI/CascadeMarchNearCells.comp" : "GI/CascadeMarchNear.comp");
-				}
-				const GlobalIlluminationResources::Cascade& finest = nearTextures.Cascades.front();
-				nvrhi::BindingSetDesc nearReduce = common(true, c_NearPushBytes);
-				add3D(nearReduce, 57, finest.Validity);
-				add3D(nearReduce, 58, finest.WeightsA);
-				add3D(nearReduce, 59, finest.WeightsB);
-				// The finest near cascade's parents: the next near cascade, or the top cascade where it is the only one. No layout has one
-				// near cascade today (Ultra has the field's count less one, three: GlobalIlluminationLayout.cpp), so the second form runs in
-				// no test; it is the last near cascade's own binding (CascadeMarchNear below), which Ultra's tests run.
-				add3D(nearReduce, 60, nearCount > 1 ? nearTextures.Cascades[1].Atlas.Get() : gi.Cascades.back().Atlas.Get());
-				addUAV(nearReduce, 0, nearTextures.Field);
-				addUAV(nearReduce, 1, nearTextures.Depth);
-				addUAV(nearReduce, 2, nearTextures.Irradiance);
-				addUAV(nearReduce, 3, nearTextures.History);
-				addUAV(nearReduce, 4, nearTextures.Unused);
-				addUAV(nearReduce, 5, nearTextures.FieldMean);
-				addUAV(nearReduce, 6, nearTextures.IrradianceMean);
-				nearReduce.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(61, gi.HistoryRegions));
-				makeSet(gi.NearReduce, nearReduce, gi.Layout.Cells ? "GI/FieldReduceNearCells.comp" : "GI/FieldReduceNear.comp");
-			}
+				GlobalIlluminationResources::Pass& pass = gi.*member;
+				pass.Sets.push_back(m_Device->createBindingSet(desc, pass.Layout));
+				created = created && pass.Sets.back();
+			});
 			gi.LightBound = created;
 			gi.BoundEnvironment = environment;
 			if (!created)
 			{
-				m_Errors.Report("failed to create global illumination's light pipelines or bindings; its views show today's light");
+				m_Errors.Report("failed to create global illumination's light bindings; its views show today's light");
 				return false;
 			}
 		}

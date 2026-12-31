@@ -711,6 +711,7 @@ namespace Strata
 		// Entries as the frame's uploads will write them: what changed since another renderer's frame uploaded them is seen
 		// alike by every renderer of the scene.
 		content.TextureEntryVersion = m_SceneGPU->HasAlphaMaskedMaterials() ? Renderer::GetTextureTable().GetEntryVersion() : 0;
+		content.BoxProjections = m_SceneGPU->HasAlphaMaskedMaterials() && (m_MaterialForms & RenderData::c_MaterialFormBox) != 0;
 		// New proxies whose upload waits (NewInstanceBytesPerFrame) appear later without a change of their own.
 		content.DeferredFrame = m_SceneGPU->GetDeferredProxies() > 0 ? m_RenderCount + 1 : 0;
 		content.LODErrorPixels = m_Specification.Quality.LODErrorPixels;

@@ -32,8 +32,8 @@ what each one costs:
 | Planar reflections (scenes with mirrors; how many at once, and their size) | 1, half size | 1, half size | 2, half size | 2, full size |
 | Global illumination (experimental; scenes that use it) | Off | Off | High | High |
 | Effects density (the share of particles effects make) | 0.5 | 1 | 1 | 1 |
-| Memory of one view, 1920 x 1080 (see below) | 136 MiB | 384 MiB | 1.09 GiB | 2.53 GiB |
-| Memory of one view, 3840 x 2160 | 263 MiB | 643 MiB | 2.48 GiB | 3.3 GiB |
+| Memory of one view, 1920 x 1080 (see below) | 136 MiB | 396 MiB | 1.09 GiB | 2.53 GiB |
+| Memory of one view, 3840 x 2160 | 263 MiB | 732 MiB | 2.48 GiB | 3.3 GiB |
 
 - **Medium** keeps Strata 0.6.0's shadow map sizes and sample counts. **High**, the default, adds smoother wide sun
   penumbrae at every size, and sharper sun shadows at every size: twice Medium's shadow map size each way below 1440
@@ -59,8 +59,8 @@ what each one costs:
   frame found hidden, and what was in view a frame before is drawn once more and gets its box in the next frame.
 - **Ambient occlusion samples** set how finely the ambient occlusion that darkens creases and contacts is traced, in
   scenes whose Post Process turns it on: more samples give smoother, truer occlusion for GPU time in the `GPU.AO` stage
-  (Medium's 2 x 6 is Strata 0.6.0's). High and Ultra also keep a few smaller copies of the depth, which make them
-  about a quarter cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p).
+  (Medium's 2 x 6 is Strata 0.6.0's). Medium to Ultra also keep a few smaller copies of the depth, which make them
+  cheaper at 4K, for 42 MiB more memory there (10 MiB at 1080p, where Medium needs none).
 - **Sky reflection resolution** is the size of the sky's reflection map: 512 keeps mirror-like reflections of the sky
   sharp at 4K, for 12 MiB more memory (4 MiB at 256, 16 MiB at 512; the physical atmosphere keeps two maps while the sun
   moves). It is filtered only when the sky changes.
@@ -78,9 +78,9 @@ what each one costs:
   Custom's, and so are **Three** and **Four** at half the size, for a scene with more mirrors in one view: every further one costs about
   0.5 ms and 200 MiB there (three 2.1 ms, four 2.5), and as much of the processor's time. In the editor mirrors show in the active view only: click the view to see them there.
 - **Reflections** apply only to scenes whose Post Process turns them on (its **Reflections**): on the screen's own picture, or
-  with rays (below). Of the screen-space ones, Medium keeps 0.6.0's half-resolution
-  trace, which needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
-  steps), for GPU time in the `GPU.Reflections` stage and memory: 20 MiB at 1920 x 1080 and 79 MiB at 3840 x 2160 at
+  with rays (below). Of the screen-space ones, Medium traces one pixel
+  of every four and needs TAA; High and Ultra trace every pixel at full resolution with any anti-aliasing (Ultra's rays take more
+  steps), for GPU time in the `GPU.Reflections` stage and memory: 31 MiB at 1920 x 1080 and 127 MiB at 3840 x 2160 at
   Medium, 58 MiB and 232 MiB at High and Ultra. Low turns them off. With them, a scene's look changes with the preset:
   the reflections it asks for show at full resolution from High on, and not at all at Low.
 - **Traced reflections** (the **Reflections** row's **Traced** and **TracedHigh**, set by hand or with the button below: no
@@ -89,18 +89,20 @@ what each one costs:
   bright windows leave soft pools of light on rough flat floors. Traced reflects surfaces up to roughness 0.5, TracedHigh
   every surface. They need a graphics card with ray tracing; on others the same choice draws as Every pixel (TracedHigh: with
   longer rays).
-  - **What they cost**, on a current high-end card: Traced takes 0.4 to 2.5 ms at 3840 x 2160, the most where dry ground
-    close by fills the view; over wet ground it takes 1.8 there, 1.0 at 2560 x 1440 and 0.6 at 1920 x 1080, against 0.2 to
-    1.2, up to 0.5 and up to 0.3 for Every pixel, which costs least where little on screen reflects, and about 0.1 ms more
-    for keeping the scene ready for rays. In a room with global illumination it takes 2.5 ms at 3840 x 2160. TracedHigh takes
-    about 2 ms outdoors, 3.3 in a room and 5.5 in a room with global illumination. Memory is 84 MiB at 1920 x 1080 and 335 MiB
+  - **What they cost**, on a current high-end card: Traced takes 0.4 to 2.6 ms at 3840 x 2160, the most in a room with
+    global illumination; over wet ground it takes 2.2 there, 1.4 at 2560 x 1440 and 0.8 at 1920 x 1080. Every pixel takes
+    0.4 to 1.7 at 3840 x 2160 and up to 0.4 at 1920 x 1080, the least where little on screen reflects. Keeping the scene
+    ready for rays takes about 0.1 ms more. TracedHigh takes 2.4 to 2.7 ms outdoors, 3.6 in a room and 5.6 in a room with
+    global illumination. Memory is 84 MiB at 1920 x 1080 and 335 MiB
     at 3840 x 2160, about 100 MiB more than Every pixel's there, and the scene's ray tracing structures on top.
-  - **What they do not show:** haze and fog between a surface and what it reflects, particles, decals, the ripples of water,
-    what lies behind glass, and reflections in reflections (a mirror in a mirror shows the reflection probes and the sky). On
+  - **What they do not show:** particles, decals (a stain that a decal paints on a wall is missing from the puddle below it:
+    [Lighting.md](Lighting.md#screen-space-reflections) says what to do), what lies behind glass, and
+    reflections in reflections (a mirror in a mirror shows the reflection probes and the sky). On
     ground that is not flat (terrain, a sagging road) and on round things lamps hardly show, so that they leave no dots; a
     thin post before a lamp leaves no dark line in its light, and on rather smooth floors (roughness 0.15) a pool of light
-    ends where a wide post hides the lamp. Small flat things, such as the boards of a crate across the room, show a window's
-    light dimmer than it should be, so that it does not flicker.
+    ends where a wide post hides the lamp. A lamp beside the view leaves little or no light on the ground before
+    you. Small flat things, such as the boards of a crate across the room, show a window's
+    light dimmer than it should be. Both are so that nothing flickers.
   - **A room looks darker than before?** Rays show the walls as dark as the engine lights them; without rays a floor shows the
     room's reflection probe instead, which is often brighter. Set Reflections to Every pixel (Spatial) and back to compare,
     and press **F9** in the Scene view for the path-traced picture, which shows how the light should lie. A lamp in the dark
@@ -196,7 +198,7 @@ default, an exported game looks at the player's computer each time it starts and
 ### The four settings that matter most
 
 When your game runs too slowly, or looks worse than it could, start with these four. The times are GPU time per frame of
-the First Person kit and the Showcase on an RTX 5090; expect about four to seven times as much on the cards most people
+the First Person kit and the Showcase on an RTX 5090, once the game has run for some seconds (the driver improves its shaders meanwhile); expect about four to seven times as much on the cards most people
 have.
 
 What the rows that differ between the presets take there at 3840 x 2160, in milliseconds, from the cheapest view to the dearest, standing
@@ -204,23 +206,23 @@ still, walking and turning. A whole frame also draws the scene itself, which cos
 
 | Setting (and its GPU stage) | Low | Medium | High | Ultra |
 | --- | --- | --- | --- | --- |
-| The whole frame, without global illumination | 1.5 to 2.7 | 2.1 to 3.7 | 2.6 to 6.0 | 3.0 to 6.9 |
-| Ambient occlusion samples (`GPU.AO`) | 0.3 to 0.5 | 0.3 to 1.1 | 0.4 to 1.3 | 0.7 to 2.0 |
-| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.02 to 0.2 | 0.2 to 1.2 | 0.2 to 1.5 |
-| Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.05 to 0.4 | 0.05 to 0.5 | 0.5 to 1.1 | 0.7 to 1.2 |
-| Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.7 | 0.2 to 0.8 |
+| The whole frame, without global illumination | 1.4 to 2.6 | 2.0 to 3.8 | 2.5 to 6.3 | 2.8 to 7.3 |
+| Ambient occlusion samples (`GPU.AO`) | 0.2 to 0.5 | 0.3 to 0.6 | 0.4 to 0.9 | 0.6 to 1.4 |
+| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.2 to 0.5 | 0.4 to 1.7 | 0.4 to 2.1 |
+| Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.04 to 0.2 | 0.06 to 0.5 | 0.5 to 1.2 | 0.5 to 1.2 |
+| Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.8 | 0.2 to 0.8 |
 
 The graph on the statistics panel usually shows a little more: other programs and the desktop take the graphics card too, for about a
 tenth of the time.
 
 1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
-   HighTraced takes about 3 ms less than High.
-2. **Reflections**, in scenes that use them: 0.2 to 1.2 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
-   traced ones 0.4 to 2.5, up to 5.5 with TracedHigh and global illumination in a room, on a card with ray tracing.
-3. **Ambient occlusion samples**: up to 1.1 ms at Medium, 1.3 at High (which reads smaller copies of the depth and so costs only a little
-   more) and 2.0 at Ultra at 3840 x 2160, less on smaller displays.
-4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.1 ms at High at 3840 x 2160 while the camera moves, next to
+   HighTraced takes 1.3 to 1.5 ms less than High.
+2. **Reflections**, in scenes that use them: 0.4 to 1.7 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
+   traced ones 0.4 to 2.6, on a card with ray tracing. TracedHigh, which only you choose, costs up to 5.6 in a room with global
+   illumination and shows little more.
+3. **Ambient occlusion samples**: up to 0.6 ms at Medium, 0.9 at High and 1.4 at Ultra at 3840 x 2160, less on smaller displays.
+4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.2 ms at High at 3840 x 2160 while the camera moves, next to
    nothing while it and the sun stand still, and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 
 ## Ray tracing
@@ -229,7 +231,8 @@ When your graphics card can trace rays, the **Graphics Quality** page says so, w
 **Reflections** to Traced, and **Global illumination**, where it is on, to the traced form of its level. They become Custom
 values, one undo step; every other row keeps what it had. If the Custom column still holds values you chose earlier, it asks
 before replacing them. **Stop Using Ray Tracing** goes back: to the preset you came from when nothing else was changed, or
-else to the same rows without rays (its tooltip says which).
+else to the same rows without rays (its tooltip says which; a longer-rayed Every pixel, SpatialHigh, that you had chosen by hand
+comes back with Undo only).
 
 **Nothing changes?** A scene decides itself whether it has reflections and global illumination: turn on **Reflections** in its
 **Post Process**. While the open scene asks for none, the page says so and offers **Turn On in This Scene**. Then look at something

@@ -1,6 +1,6 @@
 #include "Include/Common.slang"
 
-#define ST_RAY_HIT_RIPPLES
+#define ST_RAY_HIT_RIPPLES 0.25
 #include "Include/Scene.slang"
 #include "Include/Atmosphere.slang"
 #include "Include/RayHit.slang"

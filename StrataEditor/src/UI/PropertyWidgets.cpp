@@ -1069,6 +1069,21 @@ namespace Strata
 			return cleared;
 		}
 
+		// Disabled items still take drops and show tooltips.
+		bool IsLastItemDisabled()
+		{
+			return (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
+		}
+
+		void DisabledTooltip(const PropertyWidgetOptions& options)
+		{
+			if (options.DisabledHint.empty() || !ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled))
+				return;
+			UI::Tooltip(options.DisabledHint);
+			if (!options.ProbeKey.empty())
+				UI::ItemProbe::Record(ProbeKey(options.ProbeKey, "Tooltip"), true, 0, options.DisabledHint);
+		}
+
 		// Whether an asset property takes an asset of `type`: its filter (any type for None) or one of the further types.
 		bool AcceptsAsset(const PropertyInfo& property, const PropertyWidgetOptions& options, AssetType type)
 		{
@@ -1085,6 +1100,7 @@ namespace Strata
 			const std::string label = !handle.IsValid() && !options.NoneLabel.empty() ? std::string(options.NoneLabel) : GetAssetLabel(handle);
 			if (ReferenceButton(UI::GetAssetTypeIcon(type), label, options.Mixed, handle.IsValid(), options.ProbeKey, options.TrailingWidth))
 				ImGui::OpenPopup("AssetPicker");
+			const bool disabled = IsLastItemDisabled();
 			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 			{
 				if (handle.IsValid())
@@ -1094,12 +1110,14 @@ namespace Strata
 					if (!options.ProbeKey.empty())
 						UI::ItemProbe::Record(ProbeKey(options.ProbeKey, "Tooltip"), true, 0, tooltip);
 				}
+				else if (disabled)
+					DisabledTooltip(options);
 				else if (!options.NoneLabel.empty())
 					UI::Tooltip(fmt::format("None is chosen: {} is used in its place. Click to choose an asset, or drag one here from the Content Browser", label));
 				else
 					UI::Tooltip("Click to choose an asset, or drag one here from the Content Browser");
 			}
-			if (ImGui::BeginDragDropTarget())
+			if (!disabled && ImGui::BeginDragDropTarget())
 			{
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::c_Asset); payload && payload->DataSize == static_cast<int>(sizeof(AssetHandle)))
 				{
@@ -1215,9 +1233,12 @@ namespace Strata
 			const std::string label = !id.IsValid() ? std::string(noneLabel) : (entity ? entity.GetName() : fmt::format("Missing ({})", id.ToString()));
 			if (ReferenceButton(Icons::Box, label, options.Mixed, id.IsValid(), options.ProbeKey, options.TrailingWidth))
 				ImGui::OpenPopup("EntityPicker");
-			if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+			const bool disabled = IsLastItemDisabled();
+			if (disabled)
+				DisabledTooltip(options);
+			else if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
 				UI::Tooltip("Click to choose an entity, or drag one here from the Hierarchy");
-			if (ImGui::BeginDragDropTarget())
+			if (!disabled && ImGui::BeginDragDropTarget())
 			{
 				// The first of the dragged entities.
 				if (const ImGuiPayload* payload = ImGui::AcceptDragDropPayload(DragDrop::c_Entities); payload && payload->DataSize >= static_cast<int>(sizeof(UUID)))
