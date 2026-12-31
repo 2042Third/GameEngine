@@ -447,8 +447,8 @@ def reanalyze(directory, rules):
 # Self-test -------------------------------------------------------------------------------------------------------------
 
 def fake_program(mode, perf_log):
-    """A stand-in for a game: writes a perf log row per tick; 'leak' keeps memory, handles and device memory it takes,
-    'lost' reports a lost device, 'fail' exits with 1 and 'short' ends after two frames."""
+    """A stand-in for a game: writes a perf log row per tick; 'leak' keeps memory, handles and device memory it takes
+    until it ends, 'lost' reports a lost device, 'fail' exits with 1 and 'short' ends after two frames."""
     kept = []
     files = []
     frames = 2 if mode == 'short' else 60
@@ -469,8 +469,11 @@ def fake_program(mode, perf_log):
                 print('[critical] Strata: The graphics device was lost (vkQueueSubmit) after 30 frames. Rendering stops; '
                     'restart the application.', flush=True)
             time.sleep(0.05)
-    for file in files:
-        file.close()
+    if mode == 'leak':
+        # A program that leaks holds everything until the system takes it back. Letting go here instead showed in the last
+        # samples of a busy machine, where a program takes long to end (the pause: always), as handles that do not grow.
+        time.sleep(0.5)
+        os._exit(0)
     return 1 if mode == 'fail' else 0
 
 
