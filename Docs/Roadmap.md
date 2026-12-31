@@ -1356,10 +1356,12 @@ area; for people, the Manual pages named):
     0.2928), which v0.10.0 is over as well.
   - Hidden by the gate, found and cured before the release: the first opening of a world of a million entities held one
     frame for 85 to 95 ms, 41 to 44 in v0.10.0 (`PerfGPU.Editor.WorldOpen1MMaxFrame`, budget 66.09). The first look at a
-    scene, which leaves its surroundings out since this wave, kept and sorted the bounds of everything; it takes 44 to 47
-    ms again. The second attempt passed, because the project then held the scene's view and nothing was framed. That
-    case, `SceneOpen1MMaxFrame` (18 ms, then 1) and `SceneOpen10kPrefabInstancesMaxFrame` open for the first time in
-    every attempt now.
+    scene, which leaves its surroundings out since this wave, kept and sorted the bounds of everything; it takes 43 to 55
+    ms now, by turns with v0.10.0's 41 to 58. The second attempt passed, because the project then held the scene's view
+    and nothing was framed. That case, `SceneOpen1MMaxFrame` (18 ms, then 1) and `SceneOpen10kPrefabInstancesMaxFrame`
+    open for the first time in every attempt now. Left: things of 50 m and more are still kept and sorted
+    (`SceneBounds::GetContentBounds`), so a first look at a scene of very many of those is no quicker (read from the
+    code, not measured).
   - Open: three maxima whose later attempts the first one still warms, so a first time over the budget passes.
     `PerfGPU.Editor.ImportSettings4kMaxFrame`: the first time a 4096x4096 texture is imported again uncompressed holds a
     frame for up to 25 ms (v0.10.0: 21), the next times 3 to 5 (budget 5.799). `PerfGPU.Editor.ImportTexture4kMaxFrame`: 1.5 to
