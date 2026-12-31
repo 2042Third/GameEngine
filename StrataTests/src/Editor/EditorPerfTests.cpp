@@ -610,10 +610,12 @@ TEST_SUITE("Perf.Editor")
 			&error).IsValid(), error);
 
 		// The longest frame (an editor update and the command's poll) while scene.open opens it: the frame that swaps the scene
-		// in checks every instance against its prefab (PrefabSync's catch-up), a maximum by nature.
+		// in checks every instance against its prefab (PrefabSync's catch-up), a maximum by nature. The views kept of an earlier
+		// attempt go: the first frame of a scene without them frames the view on everything it holds.
 		Perf::CheckBudgetConfirmed("Perf.Editor.SceneOpen10kPrefabInstancesMaxFrame", [&]
 		{
 			run("scene.new", { { "force", true } });
+			context.GetViewport().ResetState();
 			const uint64_t checks = context.GetPrefabSync().GetCatchUpCheckCount();
 			EditorCommandResult result = commands.Execute(context, "scene.open", { { "scene", "Scenes/Forest.stscene" } });
 			double longest = 0.0;

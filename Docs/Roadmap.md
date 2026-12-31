@@ -1354,10 +1354,19 @@ area; for people, the Manual pages named):
     `RuntimePeakPrivateMemoryAllInView` (567 / 600, budget 550; both in the next bullet), and about 0.09 ms of
     `PerfGPU.Editor.EditFrameWorldIdle` (0.541 / 0.628, budget 0.5008) and `PlayFrameNested100k` (0.515 / 0.600, budget
     0.2928), which v0.10.0 is over as well.
-  - Hidden by the gate: **the first opening of a world of a million entities holds one frame for 85 to 95 ms, 41 to 44 in
-    v0.10.0** (`PerfGPU.Editor.WorldOpen1MMaxFrame`, budget 66.09). The test passes on its second attempt, which opens
-    the same scene again and takes 34 ms. The cause is open; the entry was left alone, so that the second opening is
-    not written down as the measurement.
+  - Hidden by the gate, found and cured before the release: the first opening of a world of a million entities held one
+    frame for 85 to 95 ms, 41 to 44 in v0.10.0 (`PerfGPU.Editor.WorldOpen1MMaxFrame`, budget 66.09). The first look at a
+    scene, which leaves its surroundings out since this wave, kept and sorted the bounds of everything; it takes 43 to 55
+    ms now, by turns with v0.10.0's 41 to 58. The second attempt passed, because the project then held the scene's view
+    and nothing was framed. That case, `SceneOpen1MMaxFrame` (18 ms, then 1) and `SceneOpen10kPrefabInstancesMaxFrame`
+    open for the first time in every attempt now. Left: things of 50 m and more are still kept and sorted
+    (`SceneBounds::GetContentBounds`), so a first look at a scene of very many of those is no quicker (read from the
+    code, not measured).
+  - Open: three maxima whose later attempts the first one still warms, so a first time over the budget passes.
+    `PerfGPU.Editor.ImportSettings4kMaxFrame`: the first time a 4096x4096 texture is imported again uncompressed holds a
+    frame for up to 25 ms (v0.10.0: 21), the next times 3 to 5 (budget 5.799). `PerfGPU.Editor.ImportTexture4kMaxFrame`: 1.5 to
+    2.3 ms, then 0.4 to 0.8 (budget 1.962). `PerfGPU.RayTracing.ManyMeshes.MaxFrameCPU`: the structures of the attempt
+    before are still there; built anew each time it takes 1.9 to 2.2 ms (budget 2.04, set at 1.68).
   - Over before this wave and hardly dearer now: `Perf.Asset.WarmScan10k` (647 / 683 ms, budget 455.5),
     `EditFrameNested100k` (0.535 / 0.583), `EditFrameNested1M` (0.333 / 0.350), `PlayFrameNested1M` (0.552 / 0.596),
     `SceneOpenOver1MMaxFrame` (1.51 / 2.00, one frame that reads 0.8 to 5.5 in both builds) and `ExportFrameStress`

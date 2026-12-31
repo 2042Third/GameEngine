@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 // The editor's start on a large project and its open of the realistic 1M world, as an agent drives them (CTest
@@ -32,10 +33,12 @@
 // (the editor publishes its session within its startup). The full launch, which waits for the scan and the start scene,
 // must succeed too; its time is reported.
 //
-// The world open: a headless editor on a fresh project with the realistic 1M world (Perf/WorldFixture.h, its file as the
-// fixture writes it: compact, read as a stream) opens it with scene.open: the open's time and its frames' longest, and the
+// The world open: a headless editor on a fresh copy of a project with the realistic 1M world (Perf/WorldFixture.h, its file as
+// the fixture writes it: compact, read as a stream) opens it with scene.open: the open's time and its frames' longest, and the
 // editor's peak private memory afterwards (editor.status). Then the world saved by the editor (the writer's layout, read in
-// parallel) is opened by a fresh editor the same way.
+// parallel) is opened by a fresh editor the same way. Every attempt is a first opening, whose last frame frames the view on
+// what the scene holds: a project opened before keeps its scenes' views, which an editor writes as it closes, after it
+// answered editor.quit, so removing its .strata before the next attempt would be too early.
 
 using namespace Strata;
 using namespace Strata::Tests;
@@ -75,13 +78,18 @@ namespace
 		return result;
 	}
 
-	// A fresh copy of the project, as a clone has it.
+	// A fresh copy of the project, as a clone has it: without .strata, which an editor that is closing may still write.
 	std::filesystem::path CopyProject(const std::filesystem::path& from, const std::filesystem::path& to)
 	{
-		std::error_code error;
-		std::filesystem::copy(from, to, std::filesystem::copy_options::recursive, error);
-		REQUIRE_MESSAGE(!error, error.message());
-		std::filesystem::remove_all(to / ".strata", error);
+		REQUIRE(FileSystem::CreateDirectories(to));
+		for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator(from))
+		{
+			if (entry.path().filename() == ".strata")
+				continue;
+			std::error_code error;
+			std::filesystem::copy(entry.path(), to / entry.path().filename(), std::filesystem::copy_options::recursive, error);
+			REQUIRE_MESSAGE(!error, error.message());
+		}
 		return to;
 	}
 
@@ -89,6 +97,20 @@ namespace
 	{
 		const Process::RunResult quit = RunCli({ "call", "editor.quit", "{\"force\": true}", "--project", FileSystem::ToUTF8(project) });
 		CHECK_MESSAGE(quit.ExitCode == 0, quit.ErrorOutput);
+	}
+
+	// Removes a directory that holds the projects and logs of editors told to quit: their files are free once they have ended,
+	// some time after they answered. What is left after that goes with the test's other temporary files, if it can.
+	void RemoveOnceClosed(const std::filesystem::path& directory)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		std::error_code error;
+		std::filesystem::remove_all(directory, error);
+		while (error && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			std::filesystem::remove_all(directory, error);
+		}
 	}
 
 	nlohmann::json Call(const std::filesystem::path& project, const std::string& method, const nlohmann::json& parameters = nlohmann::json::object())
@@ -107,12 +129,9 @@ namespace
 		double PeakPrivateMB = 0.0;
 	};
 
-	// A headless editor on the project (its session state removed first: a fresh start) opens the scene, and quits after
-	// `then` (when given) ran on it.
+	// A headless editor on the project, which none opened before, opens the scene, and quits after `then` (when given) ran on it.
 	WorldOpen OpenWorld(const std::filesystem::path& project, AssetHandle scene, const std::function<void()>& then = {})
 	{
-		std::error_code error;
-		std::filesystem::remove_all(project / ".strata", error);
 		const Process::RunResult launched = RunCli({ "launch", "--headless", "--project", FileSystem::ToUTF8(project) });
 		REQUIRE_MESSAGE(launched.ExitCode == 0, launched.ErrorOutput);
 		const nlohmann::json opened = Call(project, "scene.open", { { "scene", UUIDToJson(scene) } });
@@ -194,10 +213,11 @@ TEST_SUITE("PerfGPU.Editor")
 		ScopedEnvironmentVariable editorPath("STRATA_EDITOR_PATH", "");
 		const AssetHandle world = project->Scenes.front().Handle;
 
+		uint32_t copies = 0;
 		// The maximum frame and the peak memory are maxima by nature; the seconds are one open's.
 		Perf::CheckBudgetsConfirmed({ c_WorldOpen1MPeakPrivate, c_WorldOpen1MMaxFrame, c_WorldOpen1MSeconds }, [&]()
 		{
-			const WorldOpen open = OpenWorld(project->Directory, world);
+			const WorldOpen open = OpenWorld(CopyProject(project->Directory, root / fmt::format("Written{}", copies++)), world);
 			MESSAGE(fmt::format("The 1M world as written: open {:.2f} s, longest frame {:.1f} ms, peak {:.0f} MB", open.Seconds, open.MaxFrameMs, open.PeakPrivateMB));
 			return Perf::MetricValues { { c_WorldOpen1MPeakPrivate, open.PeakPrivateMB }, { c_WorldOpen1MMaxFrame, open.MaxFrameMs },
 				{ c_WorldOpen1MSeconds, open.Seconds * 1000.0 } };
@@ -217,11 +237,12 @@ TEST_SUITE("PerfGPU.Editor")
 		CHECK(head->ends_with("\"Entities\":["));
 		Perf::CheckBudgetsConfirmed({ c_WorldOpen1MSavedPeakPrivate, c_WorldOpen1MSavedSeconds }, [&]()
 		{
-			const WorldOpen open = OpenWorld(project->Directory, world);
+			const WorldOpen open = OpenWorld(CopyProject(project->Directory, root / fmt::format("Saved{}", copies++)), world);
 			MESSAGE(fmt::format("The 1M world as the editor saves it: open {:.2f} s, longest frame {:.1f} ms, peak {:.0f} MB", open.Seconds, open.MaxFrameMs,
 				open.PeakPrivateMB));
 			return Perf::MetricValues { { c_WorldOpen1MSavedPeakPrivate, open.PeakPrivateMB }, { c_WorldOpen1MSavedSeconds, open.Seconds * 1000.0 } };
 		});
+		RemoveOnceClosed(root); // Hundreds of megabytes a copy
 	}
 }
 
