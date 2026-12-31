@@ -628,7 +628,9 @@ that what works on that card alone shows early.
   `Perf::MetricValues`). **Failures are confirmed:** a metric over its budget is measured again, by running `measure`
   afresh (its own warm-up, its counters relative to its own start), up to `Perf::c_ConfirmationAttempts` (3) attempts
   in all, and fails only when every attempt is over budget; a metric within its budget once is decided, because noise
-  only adds to a measurement (the machine's other work, memory the driver keeps). Every attempt is printed, and the
+  only adds to a measurement (the machine's other work, memory the driver keeps). So every attempt starts as the first
+  did, or what costs only the first time passes unseen: a fresh copy of the project, an empty cache, no views kept of its
+  scenes (an editor writes them as it closes, after it answered `editor.quit`). Every attempt is printed, and the
   check records each metric in `build/<preset>/PerfResults/<config>.json`: one entry per metric with its value (the
   passing attempt's, else the smallest), unit, budget (`"Provisional": true` instead for a provisional metric), target
   and the values of all its attempts, and nothing else run-specific, so two runs compare with a diff (CTest clears the
