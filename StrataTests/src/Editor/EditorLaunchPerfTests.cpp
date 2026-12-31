@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 // The editor's start on a large project and its open of the realistic 1M world, as an agent drives them (CTest
@@ -96,6 +97,20 @@ namespace
 	{
 		const Process::RunResult quit = RunCli({ "call", "editor.quit", "{\"force\": true}", "--project", FileSystem::ToUTF8(project) });
 		CHECK_MESSAGE(quit.ExitCode == 0, quit.ErrorOutput);
+	}
+
+	// Removes a directory that holds the projects and logs of editors told to quit: their files are free once they have ended,
+	// some time after they answered. What is left after that goes with the test's other temporary files, if it can.
+	void RemoveOnceClosed(const std::filesystem::path& directory)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+		std::error_code error;
+		std::filesystem::remove_all(directory, error);
+		while (error && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+			std::filesystem::remove_all(directory, error);
+		}
 	}
 
 	nlohmann::json Call(const std::filesystem::path& project, const std::string& method, const nlohmann::json& parameters = nlohmann::json::object())
@@ -227,6 +242,7 @@ TEST_SUITE("PerfGPU.Editor")
 				open.PeakPrivateMB));
 			return Perf::MetricValues { { c_WorldOpen1MSavedPeakPrivate, open.PeakPrivateMB }, { c_WorldOpen1MSavedSeconds, open.Seconds * 1000.0 } };
 		});
+		RemoveOnceClosed(root); // Hundreds of megabytes a copy
 	}
 }
 
