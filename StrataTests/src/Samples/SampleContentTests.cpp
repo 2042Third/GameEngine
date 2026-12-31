@@ -10,6 +10,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -236,6 +237,47 @@ TEST_SUITE("Samples.Content")
 		}
 		CHECK_FALSE(error);
 		CHECK(rooms == std::map<std::string, int> { { "Level.stscene", 1 }, { "MainMenu.stscene", 1 } });
+	}
+
+	TEST_CASE("The kit's lever is one piece: its rod reaches from the axle into the knob")
+	{
+		// The rod is the built-in cylinder and the knob the built-in sphere, both 1 high before their Scale. With the rod half as
+		// long, the knob hung in the air above it. The level holds the prefab's values itself, so both are read.
+		for (const std::string& file : std::vector<std::string> { "Prefabs/Lever.stprefab", "Scenes/Level.stscene" })
+		{
+			INFO("file: ", file);
+			const std::optional<std::string> text = FileSystem::ReadText(GetSamplesDirectory() / "FirstPerson" / "Assets" / file);
+			REQUIRE(text);
+			const std::optional<nlohmann::json> document = JsonUtils::Parse(*text);
+			REQUIRE(document);
+			const nlohmann::json& entities = (*document)[document->contains("Prefab") ? "Prefab" : "Scene"]["Entities"];
+			const auto find = [&entities](const std::string& name) -> const nlohmann::json&
+			{
+				const auto found = std::find_if(entities.begin(), entities.end(), [&name](const nlohmann::json& entity)
+					{ return entity["Components"].value("/Name/Name"_json_pointer, std::string()) == name; });
+				INFO("entity: ", name);
+				REQUIRE(found != entities.end());
+				return *found;
+			};
+			const nlohmann::json& rod = find("Lever Rod");
+			const nlohmann::json& knob = find("Lever Knob");
+			CHECK(rod["Parent"] == find("Lever Handle")["ID"]);
+			CHECK(knob["Parent"] == rod["Parent"]);
+			CHECK(rod["Components"]["MeshRenderer"]["Mesh"] == "0000000000000005");
+			CHECK(knob["Components"]["MeshRenderer"]["Mesh"] == "0000000000000002");
+
+			// Heights in the handle's space, whose origin is on the axle's middle line.
+			const nlohmann::json& rodTransform = rod["Components"]["Transform"];
+			const nlohmann::json& knobTransform = knob["Components"]["Transform"];
+			const float rodCenter = rodTransform["Translation"][1].get<float>();
+			const float rodHalf = rodTransform["Scale"][1].get<float>() * 0.5f;
+			const float knobCenter = knobTransform["Translation"][1].get<float>();
+			const float knobRadius = knobTransform["Scale"][1].get<float>() * 0.5f;
+			const float axleRadius = find("Lever Axle")["Components"]["Transform"]["Scale"][0].get<float>() * 0.5f;
+			CHECK(std::abs(rodCenter - rodHalf) < axleRadius);
+			CHECK(rodCenter + rodHalf > knobCenter - knobRadius);
+			CHECK(rodCenter + rodHalf < knobCenter + knobRadius);
+		}
 	}
 
 	TEST_CASE("A showcase sample may hold 80 MB of source assets and others 25 MB")
