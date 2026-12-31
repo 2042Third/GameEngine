@@ -89,10 +89,10 @@ what each one costs:
   bright windows leave soft pools of light on rough flat floors. Traced reflects surfaces up to roughness 0.5, TracedHigh
   every surface. They need a graphics card with ray tracing; on others the same choice draws as Every pixel (TracedHigh: with
   longer rays).
-  - **What they cost**, on a current high-end card: Traced takes 0.4 to 2.6 ms at 3840 x 2160, the most in a room with
-    global illumination; over wet ground it takes 2.2 there, 1.4 at 2560 x 1440 and 0.8 at 1920 x 1080. Every pixel takes
-    0.4 to 1.7 at 3840 x 2160 and up to 0.4 at 1920 x 1080, the least where little on screen reflects. Keeping the scene
-    ready for rays takes about 0.1 ms more. TracedHigh takes 2.4 to 2.7 ms outdoors, 3.6 in a room and 5.6 in a room with
+  - **What they cost**, on a current high-end card: Traced takes 0.5 to 3.1 ms at 3840 x 2160, up to 2.7 in a room
+    with global illumination; over wet ground it takes 2.2 there, 1.4 at 2560 x 1440 and 0.8 at 1920 x 1080. Every pixel takes
+    0.2 to 1.7 at 3840 x 2160 and up to 0.4 at 1920 x 1080, the least where little on screen reflects. Keeping the scene
+    ready for rays takes 0.1 to 0.35 ms more. TracedHigh takes 2.4 to 2.7 ms outdoors, 3.6 in a room and 5.6 in a room with
     global illumination. Memory is 84 MiB at 1920 x 1080 and 335 MiB
     at 3840 x 2160, about 100 MiB more than Every pixel's there, and the scene's ray tracing structures on top.
   - **What they do not show:** particles, decals (a stain that a decal paints on a wall is missing from the puddle below it:
@@ -206,10 +206,10 @@ still, walking and turning. A whole frame also draws the scene itself, which cos
 
 | Setting (and its GPU stage) | Low | Medium | High | Ultra |
 | --- | --- | --- | --- | --- |
-| The whole frame, without global illumination | 1.4 to 2.6 | 2.0 to 3.8 | 2.5 to 6.3 | 2.8 to 7.3 |
+| The whole frame, without global illumination | 1.5 to 2.6 | 2.1 to 3.8 | 2.3 to 6.3 | 2.6 to 7.3 |
 | Ambient occlusion samples (`GPU.AO`) | 0.2 to 0.5 | 0.3 to 0.6 | 0.4 to 0.9 | 0.6 to 1.4 |
-| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.2 to 0.5 | 0.4 to 1.7 | 0.4 to 2.1 |
-| Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.04 to 0.2 | 0.06 to 0.5 | 0.5 to 1.2 | 0.5 to 1.2 |
+| Reflections, in scenes that use them (`GPU.Reflections`) | none | 0.2 to 0.5 | 0.2 to 1.7 | 0.3 to 2.1 |
+| Sun shadow resolution and cascades, while the camera moves (`GPU.Shadows`) | 0.04 to 0.4 | 0.06 to 0.5 | 0.7 to 1.2 | 0.5 to 1.2 |
 | Shadow filter taps (`GPU.ScreenShadows`) | 0.1 to 0.3 | 0.1 to 0.3 | 0.2 to 0.8 | 0.2 to 0.8 |
 
 The graph on the statistics panel usually shows a little more: other programs and the desktop take the graphics card too, for about a
@@ -218,11 +218,11 @@ tenth of the time.
 1. **Global illumination**, in scenes that use it: about 5.5 ms at any size and 1.5 ms more at 3840 x 2160 at High, more
    than everything else together. Low takes about 1.3 ms, but leaves rooms much too dark. On a card with ray tracing
    HighTraced takes 1.3 to 1.5 ms less than High.
-2. **Reflections**, in scenes that use them: 0.4 to 1.7 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
-   traced ones 0.4 to 2.6, on a card with ray tracing. TracedHigh, which only you choose, costs up to 5.6 in a room with global
+2. **Reflections**, in scenes that use them: 0.2 to 1.7 ms at High at 3840 x 2160 in the Showcase, the most over wet ground;
+   traced ones 0.5 to 3.1, on a card with ray tracing. TracedHigh, which only you choose, costs up to 5.6 in a room with global
    illumination and shows little more.
 3. **Ambient occlusion samples**: up to 0.6 ms at Medium, 0.9 at High and 1.4 at Ultra at 3840 x 2160, less on smaller displays.
-4. **Sun shadow resolution** (with the number of cascades): 0.5 to 1.2 ms at High at 3840 x 2160 while the camera moves, next to
+4. **Sun shadow resolution** (with the number of cascades): 0.7 to 1.2 ms at High at 3840 x 2160 while the camera moves, next to
    nothing while it and the sun stand still, and the largest use of memory: 320 MiB below 1440 rows and 1.25 GiB from there.
 
 ## Ray tracing

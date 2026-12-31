@@ -1301,19 +1301,21 @@ that day with main at 6b8e3755. Every measurement is from one RTX 5090. What it 
 area; for people, the Manual pages named):
 
 - **Frame rate** (`Docs/Manual/Graphics.md`): the sun's cascades lie in two depth textures below 1 GiB each, which draws
-  them again in 0.53 ms instead of 4.27 while the camera moves (First Person, High at 4K); reflections read depths only
-  where something could be crossed, ambient occlusion reads depth levels at Medium too, and the forward pass skips light
-  that is covered. Exported samples at 3840x2160 and High, GPU medians against 0.10.0: First Person walking 7.0 to 2.8
-  ms in the yard and 7.5 to 3.5 in the room, Third-Person walking 5.0 to 2.8, the Showcase's six views walking 6.3-9.3
-  to 3.9-5.8, standing 3.5-9.3 to 3.2-5.0. Low and Medium cost what 0.10.0's did in the median, before the steadier
-  reflections below, which Medium pays for in scenes that have them. Forward code only some materials need is compiled
-  into forms of its own, which a running scene makes on workers. The study found the samples bound by the GPU, the main
-  thread at 0.3 to 0.9 ms.
+  them again in 0.69 to 0.77 ms instead of 3.73 to 4.26 while the camera moves (First Person, High at 4K); reflections
+  read depths only where something could be crossed, ambient occlusion reads depth levels at Medium too, and the forward
+  pass skips light that is covered. Exported samples at 3840x2160 and High, GPU medians by turns with 0.10.0 (Release,
+  three starts each): First Person walking 6.1 to 2.8 ms in the yard and 7.3 to 3.5 in the room, Third-Person walking
+  and standing 5.1 to 2.8, the Showcase's six views walking 6.3-9.1 to 3.9-6.3. Standing, the kit (2.4 and 3.3, now 2.3 and 3.0) and the
+  Showcase (3.5-5.3, now 3.2-5.4) hardly change, and three of its views cost 0.12 to 0.33 ms more, two of them for the
+  steadier reflections below. Low costs what 0.10.0's did (1.1 to 2.6), Medium 1.5 to 3.8 for 1.3 to 3.5. Forward
+  code only some materials need is compiled into forms of its own, which a running scene makes on workers. The study
+  found the samples bound by the GPU, the main thread at 0.3 to 1.1 ms.
 - **First starts** (Docs/DeveloperGuide.md, "Scene renderer and lighting"; `Docs/Manual/Exporting.md`): pipelines are
   asked for while a level loads and compiled on workers, a game keeps the driver's cache in `Pipelines.cache`, and no
-  frame after a level's first shown one stood above 50 ms; the longest frame of a first start went from 871-2,205 to
-  9-14 ms. Global illumination switched on in a running view comes once its pipelines are compiled. An exported game
-  recommends a preset for the player's card.
+  frame after a level's first shown one stood above 50 ms; the longest frame of a first start went from 753-1,842 to
+  11-14 ms, and the level shows after 1.9 to 2.4 s instead of 3.0 to 5.4 (four samples exported by each release's own
+  package, three starts each with shaders the driver did not know). Global illumination switched on in a running view
+  comes once its pipelines are compiled. An exported game recommends a preset for the player's card.
 - **Ray tracing** (Docs/DeveloperGuide.md, "Ray tracing"; `Docs/Manual/Graphics.md`): acceleration structures from the
   geometry pool with skinned meshes, `Traced` and `TracedHigh` reflections without any history, with haze, fog and
   ripples along the rays and held still from frame to frame (known limits below), the probes' rays of global
@@ -1329,7 +1331,8 @@ area; for people, the Manual pages named):
 - **Steady reflections:** the three modes of screen-space reflections share one march and one resolve, and are calm in
   a still view (the worst spot of the Showcase's puddle 5.6 to 8.2 codes from frame to frame, 13 to 33 before; in a
   strafe 27 to 28, 33 to 35 before). They cost more than before: 0.08 to 0.43 ms at High at 3840x2160, 0.15 to 0.34 at
-  Medium and 0.09 to 0.56 at Ultra, and Medium holds 127 MiB for them instead of 79.
+  Medium and 0.09 to 0.56 at Ultra (against 0.10.0 in the exported Showcase, by view: -0.33 to +0.48, +0.13 to +0.35
+  and -0.33 to +0.61), and Medium holds 127 MiB for them instead of 79.
 - **Animations from Blender** (Docs/DeveloperGuide.md, "Blender"; `Docs/Manual/AnimateInBlender.md`): clips beside a
   model in `.stkeys`, a session with the person's own Blender whose saves reach the running game in about a second,
   drafted and mirrored clips, Use for Movement and Use..., ground speeds matched by measured footsteps, Foot IK over
@@ -1343,12 +1346,41 @@ area; for people, the Manual pages named):
 - **Global illumination** stays experimental and off by default: on rays it reaches about 0.9 to 1.1 of the path
   tracer's light in the test rooms (marched 0.22 to 0.35), all of its 85 cases pass there, and patches of wall no
   longer blink beside sun and flames.
-- Open: one private memory budget that wave 11's main misses,
-  `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`: 579 to 585 MB (budget 550). Three missed theirs, the largest part a
-  device with ray tracing, about 76 MB set aside by the driver whether or not anything is traced. An exported game now starts
-  its device with ray tracing only when its project or its player's options ask for it, and the measurement's sweeps like it:
+- Perf at the release (five `-L perf` runs of 6b8e3755's Release build on a quiet machine, the canary 1.00 to 1.05 of its
+  reference): 32 provisional budgets got their `Measured` and `Budget`, 24 went down, none went up, and 18 stay
+  `Provisional` (their runs spread more than 25%). 16 metrics were over their budgets in at least one run; by turns with
+  v0.10.0's Release build (3 to 8 pairs, first attempts' medians, v0.10.0 / now):
+  - This wave's own: `PerfGPU.Streaming.Mips.PeakPrivateMemory` 513 / 557 MB (budget 550) and 33 MB of
+    `RuntimePeakPrivateMemoryAllInView` (567 / 600, budget 550; both in the next bullet), and about 0.09 ms of
+    `PerfGPU.Editor.EditFrameWorldIdle` (0.541 / 0.628, budget 0.5008) and `PlayFrameNested100k` (0.515 / 0.600, budget
+    0.2928), which v0.10.0 is over as well.
+  - Hidden by the gate: **the first opening of a world of a million entities holds one frame for 85 to 95 ms, 41 to 44 in
+    v0.10.0** (`PerfGPU.Editor.WorldOpen1MMaxFrame`, budget 66.09). The test passes on its second attempt, which opens
+    the same scene again and takes 34 ms. The cause is open; the entry was left alone, so that the second opening is
+    not written down as the measurement.
+  - Over before this wave and hardly dearer now: `Perf.Asset.WarmScan10k` (647 / 683 ms, budget 455.5),
+    `EditFrameNested100k` (0.535 / 0.583), `EditFrameNested1M` (0.333 / 0.350), `PlayFrameNested1M` (0.552 / 0.596),
+    `SceneOpenOver1MMaxFrame` (1.51 / 2.00, one frame that reads 0.8 to 5.5 in both builds) and `ExportFrameStress`
+    (1.57 / 1.53).
+  - At their budgets, over in one to three runs of five and no dearer than v0.10.0 beyond the noise:
+    `ThumbnailsMaxFrame`, `EditFrameCubes50kNarrow` (0.471 / 0.504, budget 0.4735), `Render100kCubes` (0.210 / 0.184),
+    `Render1MCubes` (0.397 / 0.362) and `Perf.Scene.IdlePlayFrame1M` (0.0992 / 0.0947 us, budget 0.0939).
+  - Not decided: `PerfGPU.RayTracing.ShowcaseRays.ScatteredLamps`, new in this wave: 0.47 to 0.57 ms for a budget of
+    0.53, 0.41 when it was set on 2026-12-24.
+  - `RecoveryWriteMaxFrame100k`, `Streaming10kAssetsRefreshFrame`, `FindReferences10k`, `RecoverySnapshotMaxEntities`,
+    `PrefabApply10kInstances` and `RuntimePeakPrivateMemory`, over during the wave, hold their budgets on a quiet
+    machine; `FootIKSlope100` got a lower one (0.4312 ms). `SSRDryGround4KStageGPU` can read 0.34 or 0.59 in its first
+    attempts and 0.175 (budget 0.2653) from then on, most likely until the driver has replaced its first shader: it can
+    fail one day without a cause in the code, and `SSRCheckerboard4KStageGPU` stays provisional for the same reason.
+- Open: two private memory budgets that wave 11's main misses, `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`
+  (594 to 602 MB in the release's five runs, budget 550) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` (548 to 558,
+  budget 550). The five streaming peaks rose by 33 to 58 MB over v0.10.0; known parts are the six threads that compile
+  pipelines (14 to 23) and the forward shaders' search over the rooms (about 15). Earlier in the wave three missed
+  theirs, the largest part a device with ray tracing, about 76 MB set aside by the driver whether or not anything is
+  traced. An exported game now starts its device with ray tracing only when its project or its player's options ask for
+  it, and the measurement's sweeps like it:
   `RuntimePeakPrivateMemoryAllInView` was at 658 to 668, `PerfGPU.Streaming.RuntimePeakPrivateMemory` went from 652 to 670
-  to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the failing run
+  to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the first of them
   peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known. No memory metric covers a game
   that asks for rays (the driver's 76 MB, and 335 MiB of targets at 3840x2160 with traced reflections).
 - Open from wave 11's traced reflections (Docs/DeveloperGuide.md, "Traced reflections"; medians of a pixel's error against
@@ -1373,7 +1405,8 @@ area; for people, the Manual pages named):
   - Smooth wet ground is not quite still: the image of the bus in the Outpost's puddle (shot 4) shimmers by 16 codes standing, where its
     rays pass the bus's windows, and the far posts' feet in a street of lamps by up to 9 codes at roughness 0.1 to 0.2. A window's sheen
     on a floor runs on to the far wall's foot, where the path tracer's floor is dark.
-  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.21 ms with the structures and its air (limit 1.8)
+  - Costs at 3840x2160 over their targets: `Traced` at the Outpost 2.21 ms with the structures and its air (limit 1.8;
+    in an exported game up to 3.13 without the structures, in shot 5)
     and 0.90 at 1920x1080 (limit 0.5: "What it costs" in the guide says what was tried), in the room with global
     illumination 2.65 (limit 2.2); `TracedHigh` in that room 3.6 and with global illumination 5.6, which only a Custom
     choice picks; grass 2.35 (limit 2). The structures' stage reads 0.13 or 0.33 ms for one still view while the frame's
