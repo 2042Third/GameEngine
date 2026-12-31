@@ -421,7 +421,7 @@ shows: a polished floor, a pond or a metal plate reflects the characters and thi
 reflections move with them. Each frame the renderer follows the reflected rays across the image and takes the color the
 previous frame showed where a ray meets a surface. How depends on the project's Graphics Quality (its **Reflections**
 row): at **High** and **Ultra** every pixel traces at full resolution and neighboring pixels share what they found, with or
-without TAA, so reflections are sharp and need no history; at **Medium** (Strata 0.6.0's) they trace at half resolution
+without TAA, so reflections are sharp and need no history; at **Medium** they trace at half resolution
 and need TAA to smooth them; at **Low** there are none. With **Traced**, on a graphics card with ray tracing, the rays go through
 the scene itself: see the end of this section.
 
@@ -439,9 +439,9 @@ the scene itself: see the end of this section.
 - **Reflections Intensity** (1): how much they replace the probes' and the sky's reflection.
 - Transparent surfaces do not get them.
 - At Medium they need TAA (Anti Aliasing Method TAA): with FXAA or without anti-aliasing they are not drawn. Cost there:
-  about half a millisecond of GPU time at 1920x1080 on an Apple M2 Max with every surface reflecting, and about 20 MB of
-  video memory per view. At High and Ultra they work with any anti-aliasing and take about 230 MB of video memory per
-  view at 3840x2160 (about 60 MB at 1920x1080).
+  0.2 to 0.5 ms of GPU time at 3840x2160 on a current high-end card, and 127 MiB of video memory per view (31 MiB at
+  1920x1080). At High and Ultra they work with any anti-aliasing and take 232 MiB of video memory per view at 3840x2160
+  (58 MiB at 1920x1080).
 - The first frame of a view has nothing to reflect from yet: reflections appear from the second frame on (captures wait
   for it).
 

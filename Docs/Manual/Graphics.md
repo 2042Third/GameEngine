@@ -198,7 +198,7 @@ default, an exported game looks at the player's computer each time it starts and
 ### The four settings that matter most
 
 When your game runs too slowly, or looks worse than it could, start with these four. The times are GPU time per frame of
-the First Person kit and the Showcase on an RTX 5090, once the game has run for some seconds (the driver improves its shaders meanwhile); expect about four to seven times as much on the cards most people
+the First Person kit and the Showcase (the High Desert Outpost) on an RTX 5090, once the game has run for some seconds (the driver improves its shaders meanwhile); expect about four to seven times as much on the cards most people
 have.
 
 What the rows that differ between the presets take there at 3840 x 2160, in milliseconds, from the cheapest view to the dearest, standing
