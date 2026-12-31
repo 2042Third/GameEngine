@@ -1353,7 +1353,8 @@ area; for people, the Manual pages named):
   - This wave's own: `PerfGPU.Streaming.Mips.PeakPrivateMemory` 513 / 557 MB (budget 550) and 33 MB of
     `RuntimePeakPrivateMemoryAllInView` (567 / 600, budget 550; both in the next bullet), and about 0.09 ms of
     `PerfGPU.Editor.EditFrameWorldIdle` (0.541 / 0.628, budget 0.5008) and `PlayFrameNested100k` (0.515 / 0.600, budget
-    0.2928), which v0.10.0 is over as well.
+    0.2928), which v0.10.0 is over as well. Both frames were dearer in 7 of 8 pairs; what makes them so was not looked
+    for and is open.
   - Hidden by the gate, found and cured before the release: the first opening of a world of a million entities held one
     frame for 85 to 95 ms, 41 to 44 in v0.10.0 (`PerfGPU.Editor.WorldOpen1MMaxFrame`, budget 66.09). The first look at a
     scene, which leaves its surroundings out since this wave, kept and sorted the bounds of everything; it takes 43 to 55
