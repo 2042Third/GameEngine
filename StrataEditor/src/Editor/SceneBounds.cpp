@@ -340,28 +340,45 @@ namespace Strata
 		{
 			if (outHasSurroundings)
 				*outHasSurroundings = false;
-			std::vector<AABB> renderables;
-			const AABB placeholders = MeasureScene(scene, outPendingMeshes, ProxyVisibilityFilter {},
-				[&renderables](const AABB& bounds) { renderables.push_back(bounds); });
-			if (renderables.empty())
-				return placeholders;
-			std::sort(renderables.begin(), renderables.end(), [](const AABB& a, const AABB& b) { return GetLongestSide(a) < GetLongestSide(b); });
-			// The bounds of the first n, so that every cut below is one comparison.
-			std::vector<AABB> united(renderables.size() + 1);
-			for (size_t index = 0; index < renderables.size(); index++)
+			// Only things of at least c_SurroundingsSize can be surroundings: the rest is united as it is met. A scene of a million
+			// small things is then measured in one pass that keeps none of them, in the frame that shows it.
+			std::vector<AABB> large;
+			AABB smaller;
+			float largestSmaller = 0.0f;
+			const AABB placeholders = MeasureScene(scene, outPendingMeshes, ProxyVisibilityFilter {}, [&](const AABB& bounds)
+			{
+				if (const float size = GetLongestSide(bounds); size >= c_SurroundingsSize)
+				{
+					large.push_back(bounds);
+				}
+				else
+				{
+					smaller.Expand(bounds);
+					largestSmaller = std::max(largestSmaller, size);
+				}
+			});
+			if (large.empty())
+				return smaller.IsValid() ? smaller : placeholders;
+			std::sort(large.begin(), large.end(), [](const AABB& a, const AABB& b) { return GetLongestSide(a) < GetLongestSide(b); });
+			// The bounds of everything small and the first n large things, so that every cut below is one comparison.
+			std::vector<AABB> united(large.size() + 1);
+			united[0] = smaller;
+			for (size_t index = 0; index < large.size(); index++)
 			{
 				united[index + 1] = united[index];
-				united[index + 1].Expand(renderables[index]);
+				united[index + 1].Expand(large[index]);
 			}
-			size_t count = renderables.size();
-			while (count > 1)
+			size_t count = large.size();
+			while (count > 0)
 			{
 				// The largest and what is of its size go together and are measured together: a sea over a ground, the tiles of one.
-				AABB group = renderables[count - 1];
+				const float largest = GetLongestSide(large[count - 1]);
+				AABB group = large[count - 1];
 				size_t first = count - 1;
-				while (first > 0 && GetLongestSide(renderables[first - 1]) * 2.0f >= GetLongestSide(renderables[count - 1]))
-					group.Expand(renderables[--first]);
-				if (first == 0 || GetLongestSide(renderables[first]) < c_SurroundingsSize)
+				while (first > 0 && GetLongestSide(large[first - 1]) * 2.0f >= largest)
+					group.Expand(large[--first]);
+				// Nothing smaller is left, or something too small for surroundings is of their size.
+				if (first == 0 && (!smaller.IsValid() || largestSmaller * 2.0f >= largest))
 					break;
 				const AABB& rest = united[first];
 				const float size = GetLongestSide(group);
@@ -371,7 +388,7 @@ namespace Strata
 				count = first;
 			}
 			if (outHasSurroundings)
-				*outHasSurroundings = count < renderables.size();
+				*outHasSurroundings = count < large.size();
 			return united[count];
 		}
 
