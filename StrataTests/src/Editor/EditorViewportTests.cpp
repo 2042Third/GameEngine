@@ -1608,15 +1608,16 @@ TEST_SUITE("Editor.Viewport")
 		CHECK(SceneBounds::GetContentBounds(level).GetSize().x == doctest::Approx(60.0f));
 
 		// Something too small for surroundings that is at least half as large as the largest belongs to its group, which is
-		// then no surroundings, whatever else is far smaller.
+		// then no surroundings, however much wider than the rest its tiles are together.
 		Scene plaza("Plaza");
-		createBox(plaza, "Ground", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(80.0f, 1.0f, 80.0f));
+		for (int x = -2; x <= 2; x++)
+			createBox(plaza, "Paving", glm::vec3(80.0f * static_cast<float>(x), -0.5f, 0.0f), glm::vec3(80.0f, 1.0f, 80.0f));
 		createBox(plaza, "Fountain", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f));
 		bool hasSurroundings = false;
 		CHECK(SceneBounds::GetContentBounds(plaza, nullptr, &hasSurroundings).GetSize().x == doctest::Approx(2.0f));
 		CHECK(hasSurroundings);
-		createBox(plaza, "Carpet", glm::vec3(0.0f, 0.01f, 0.0f), glm::vec3(1.0f, 0.02f, 40.0f));
-		CHECK(SceneBounds::GetContentBounds(plaza, nullptr, &hasSurroundings).GetSize().x == doctest::Approx(80.0f));
+		createBox(plaza, "Carpet", glm::vec3(0.0f, 0.01f, 0.0f), glm::vec3(1.0f, 0.02f, 45.0f));
+		CHECK(SceneBounds::GetContentBounds(plaza, nullptr, &hasSurroundings).GetSize().x == doctest::Approx(400.0f));
 		CHECK_FALSE(hasSurroundings);
 	}
 
