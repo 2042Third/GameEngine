@@ -32,6 +32,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 // Frame times of the real editor (CTest StrataTests.PerfGPU: Release and Dist, with a GPU and a display): StrataEditor opens
@@ -244,7 +245,9 @@ TEST_SUITE("PerfGPU.Editor")
 		// playing are medians of a wait's frames (which ignore the frames the machine's other work slowed down). Opening a
 		// scene and starting to play are maxima by nature: the longest frame while the scene loads (the frame that swaps it in,
 		// and lets go of the scene it replaces, included) and the frame that starts playing, the hitches these loads must not
-		// cause. The working set is the editor's memory once the million entities are open, a level that stays.
+		// cause. The working set is the editor's memory once the million entities are open, a level that stays. Every run
+		// opens the scenes for the first time: a project keeps its scenes' views, and the frame that shows a scene without one
+		// frames the view on everything it holds.
 		const std::vector<std::string> frameMetrics = {
 			"PerfGPU.Editor.EditFrameNested100k", "PerfGPU.Editor.PlayFrameNested100k",
 			"PerfGPU.Editor.EditFrameNested1M", "PerfGPU.Editor.PlayFrameNested1M" };
@@ -253,6 +256,9 @@ TEST_SUITE("PerfGPU.Editor")
 			"PerfGPU.Editor.PlayStart1MMaxFrame", "PerfGPU.Editor.SceneOpenOver1MMaxFrame", "PerfGPU.Editor.SceneOpen100kCubesMaxFrame" });
 		Perf::CheckBudgetsConfirmed(metrics, [&]
 		{
+			std::error_code removeError;
+			std::filesystem::remove_all(project->GetIntermediateDirectory(), removeError);
+			REQUIRE_MESSAGE(!removeError, removeError.message());
 			// Maximized (the default): the frames draw the editor at the size people use it. --frames keeps the run from
 			// saving its panel layout over the user's; the script ends the run long before.
 			ProcessSpecification specification;
