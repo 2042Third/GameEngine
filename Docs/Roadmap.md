@@ -1344,7 +1344,7 @@ area; for people, the Manual pages named):
   scene with light and ground, one step to save, build and export, renamed projects, undo of import settings and in
   the middle of a drag, Alt+Up in the graph editor.
 - **Global illumination** stays experimental and off by default: on rays it reaches about 0.9 to 1.1 of the path
-  tracer's light in the test rooms (marched 0.22 to 0.35), all of its 85 cases pass there, and patches of wall no
+  tracer's light in the test rooms (marched 0.22 to 0.35), all of its 87 cases pass there, and patches of wall no
   longer blink beside sun and flames.
 - Perf at the release (five `-L perf` runs of 6b8e3755's Release build on a quiet machine, the canary 1.00 to 1.05 of its
   reference): 32 provisional budgets got their `Measured` and `Budget`, 24 went down, none went up, and 18 stay
