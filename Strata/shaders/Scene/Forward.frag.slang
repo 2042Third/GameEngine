@@ -17,6 +17,11 @@
 #include "Include/AreaShadows.slang"
 #endif
 #include "Include/Clusters.slang"
+#if !defined(ST_AREA_LIGHTS) && !defined(ST_FORWARD_FIELD)
+// The driver of the reference machine keeps no register of these forms in memory then, for which it would set 20 MB aside. The
+// others need that memory either way and run up to a tenth slower with it (DeveloperGuide, "Rooms").
+#define ST_ROOMS_ONE_LOOP
+#endif
 #include "Include/OutdoorAir.slang"
 #include "Include/AmbientOcclusionFit.slang"
 #ifdef ST_FORWARD_FIELD

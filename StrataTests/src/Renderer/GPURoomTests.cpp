@@ -327,6 +327,20 @@ TEST_SUITE("GPU.SceneRenderer.Rooms")
 		CHECK(matters > 0.1);
 		CHECK(measure(OrthographicLookAt(glm::vec3(0.0f, 0.5f, 1.0f), glm::vec3(0.0f, 0.0f, -10.0f), 8.0f), matters) <= 1);
 		CHECK(matters > 0.1);
+		// A room that begins beside the camera comes before the others in the list, and the rays enter it from within them: the walk
+		// has looked at it once by then and must do so again.
+		AddRoom(scene, glm::vec3(3.0f, 0.0f, -9.5f), glm::vec3(2.0f, 1.5f, 9.0f));
+		CHECK(measure(LookAt(glm::vec3(0.0f), ahead), matters) <= 1);
+		CHECK(matters > 0.1);
+		// A scene with a rect light draws with the shaders' forms that walk overlapping rooms in a loop within a loop, the views
+		// above with those that do it in one (ST_ROOMS_ONE_LOOP).
+		CHECK_FALSE(renderer.GetStats().AreaLightShading);
+		scene.CreateEntity("Rect Light").AddComponent<RectLightComponent>();
+		CHECK(measure(LookAt(glm::vec3(0.0f), ahead), matters) <= 1);
+		CHECK(renderer.GetStats().AreaLightShading);
+		CHECK(matters > 0.1);
+		CHECK(measure(LookAt(glm::vec3(-1.0f, 0.3f, -6.5f), ahead), matters) <= 1);
+		CHECK(matters > 0.1);
 		wall.SetActive(false);
 		CHECK(measure(LookAt(glm::vec3(0.0f), glm::vec3(0.3f, 1.4f, -10.0f)), matters) <= 1);
 		CHECK(matters > 0.05);

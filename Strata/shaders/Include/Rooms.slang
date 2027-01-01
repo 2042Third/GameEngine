@@ -129,7 +129,31 @@ void NextOutdoorPiece(inout OutdoorRay ray, out float from, out float to)
 		ray.Position = to;
 		return;
 	}
-	// On through the rooms that hold the position, each of which may lead into another (every turn drops one at least).
+	// On through the rooms that hold the position, each of which may lead into another. Both ways below give the same pieces, bit
+	// for bit: the last look at the rooms still ahead is over all of them, in order, from where the walk stands.
+#ifdef ST_ROOMS_ONE_LOOP
+	// One loop, which begins again with every room it drops, for shaders that would otherwise keep registers in memory
+	// (DeveloperGuide, "Rooms").
+	uint left = ray.Rooms;
+	while (left != 0u)
+	{
+		uint room = uint(firstbitlow(left));
+		left &= left - 1u;
+		float2 span = GetRoomSpan(room, ray.Start, ray.Direction);
+		if (span.x <= ray.Position)
+		{
+			ray.Position = max(ray.Position, span.y);
+			ray.Rooms &= ~(1u << room);
+			left = ray.Rooms;
+			to = ray.End;
+		}
+		else
+		{
+			to = min(to, span.x);
+		}
+	}
+#else
+	// A loop over the rooms in one that goes on while a turn drops any.
 	bool inside = true;
 	while (inside)
 	{
@@ -151,6 +175,7 @@ void NextOutdoorPiece(inout OutdoorRay ray, out float from, out float to)
 			}
 		}
 	}
+#endif
 	from = ray.Position;
 	ray.Position = to;
 }
