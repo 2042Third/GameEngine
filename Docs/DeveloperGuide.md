@@ -809,8 +809,8 @@ that what works on that card alone shows early.
   every texture at the level its view needs at the end (`MipsBelowWanted` 0), none evicted or loading.
   Private memory on Windows counts the process's device memory too (`DeviceMB` in the perf log): with ray tracing on, of
   the 621 to 640 MB this run peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the
-  graphics card. The test itself read 658 to 668 for the same run, about 30 MB more, for a reason not found: compare a test
-  with a test. A device with ray tracing costs about 76 MB of it (13 MB on the card, the rest set aside by the driver when
+  graphics card. The test itself read 658 to 668 for the same run: the log's MB are 2^20 bytes, the test's 10^6, which is
+  5% or about 28 MB. A device with ray tracing costs about 76 MB of it (13 MB on the card, the rest set aside by the driver when
   acceleration structures and ray queries are switched on, before anything is traced; leaving out the ray tracing pipelines
   NVRHI asks for changes nothing). Nothing in the stress project asks for rays, so its exported game starts without them
   ("Ray tracing") and so do the sweeps that stand for it: the game with the world in view then peaks at 579 to 585 MB in the

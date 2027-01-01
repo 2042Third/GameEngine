@@ -1351,7 +1351,7 @@ area; for people, the Manual pages named):
   `Provisional` (their runs spread more than 25%). 16 metrics were over their budgets in at least one run; by turns with
   v0.10.0's Release build (3 to 8 pairs, first attempts' medians, v0.10.0 / now):
   - This wave's own: `PerfGPU.Streaming.Mips.PeakPrivateMemory` 513 / 557 MB (budget 550) and 33 MB of
-    `RuntimePeakPrivateMemoryAllInView` (567 / 600, budget 550; both in the next bullet), and about 0.09 ms of
+    `RuntimePeakPrivateMemoryAllInView` (567 / 600, budget 550; both less since, next bullet), and about 0.09 ms of
     `PerfGPU.Editor.EditFrameWorldIdle` (0.541 / 0.628, budget 0.5008) and `PlayFrameNested100k` (0.515 / 0.600, budget
     0.2928), which v0.10.0 is over as well.
   - Hidden by the gate: **the first opening of a world of a million entities holds one frame for 85 to 95 ms, 41 to 44 in
@@ -1372,16 +1372,22 @@ area; for people, the Manual pages named):
     machine; `FootIKSlope100` got a lower one (0.4312 ms). `SSRDryGround4KStageGPU` can read 0.34 or 0.59 in its first
     attempts and 0.175 (budget 0.2653) from then on, most likely until the driver has replaced its first shader: it can
     fail one day without a cause in the code, and `SSRCheckerboard4KStageGPU` stays provisional for the same reason.
-- Open: two private memory budgets that wave 11's main misses, `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`
-  (594 to 602 MB in the release's five runs, budget 550) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` (548 to 558,
-  budget 550). The five streaming peaks rose by 33 to 58 MB over v0.10.0; known parts are the six threads that compile
-  pipelines (14 to 23) and the forward shaders' search over the rooms (about 15). Earlier in the wave three missed
-  theirs, the largest part a device with ray tracing, about 76 MB set aside by the driver whether or not anything is
-  traced. An exported game now starts its device with ray tracing only when its project or its player's options ask for
+- Open: a private memory budget that wave 11 misses, `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView` (571 to 589 MB in
+  eight runs, budget 550), as v0.10.0 does. By turns, medians of five first attempts, v0.10.0 / the release's first candidate / after the last
+  fix: that one 561 / 600 / 578, `Mips.PeakPrivateMemory` 511 / 560 / 537 (budget 550), `PeakPrivateMemory` 441 / 487 / 472,
+  `PeakPrivateMemoryAllResident` 552 / 600 / 580 and `RuntimePeakPrivateMemory` 563 / 601 / 578. Cured: the forward shaders'
+  walk over the rooms, for which the driver set memory aside (Docs/DeveloperGuide.md, "Rooms"); a scene with rect lights, clear
+  coats or global illumination still pays those 20 MB, and none of these tests has any. Left, 15 to 31 MB, most of it by the
+  threads that compile pipelines, since the driver keeps memory for each that ever did: with every pipeline compiled on the thread
+  that asks for it the peaks were at most 9 MB over v0.10.0's (by hand: the mip flight 512, now 536, so 517; the world in
+  view 567, 580, 563; the evicting sweep 437, 470, 446). One such thread for six gives back only 4 to 9 MB, because the thread
+  that waits compiles too. The threads stay: without them what a running scene comes to need would hold its frames.
+  Earlier in the wave three missed theirs, the largest part a device with ray tracing, about 76 MB set aside by the driver whether
+  or not anything is traced. An exported game now starts its device with ray tracing only when its project or its player's options ask for
   it, and the measurement's sweeps like it:
   `RuntimePeakPrivateMemoryAllInView` was at 658 to 668, `PerfGPU.Streaming.RuntimePeakPrivateMemory` went from 652 to 670
   to 583 (budget 650) and `PerfGPU.Streaming.Mips.PeakPrivateMemory` from 600 to 608 to 534 (550). By hand the first of them
-  peaked at 551 to 558 without ray tracing: why the test reads about 30 MB more is not known. No memory metric covers a game
+  peaked at 551 to 558 without ray tracing, in MB of 2^20 bytes: 578 to 585 of the test's. No memory metric covers a game
   that asks for rays (the driver's 76 MB, and 335 MiB of targets at 3840x2160 with traced reflections).
 - Open from wave 11's traced reflections (Docs/DeveloperGuide.md, "Traced reflections"; medians of a pixel's error against
   the path tracer):
