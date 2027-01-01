@@ -811,8 +811,8 @@ that what works on that card alone shows early.
   every texture at the level its view needs at the end (`MipsBelowWanted` 0), none evicted or loading.
   Private memory on Windows counts the process's device memory too (`DeviceMB` in the perf log): with ray tracing on, of
   the 621 to 640 MB this run peaked at by hand on 2026-12-24 (in three of 33 runs more, up to 684), 320 MB were on the
-  graphics card. The test itself read 658 to 668 for the same run, about 30 MB more, for a reason not found: compare a test
-  with a test. A device with ray tracing costs about 76 MB of it (13 MB on the card, the rest set aside by the driver when
+  graphics card. The test itself read 658 to 668 for the same run: the log's MB are 2^20 bytes, the test's 10^6, which is
+  5% or about 28 MB. A device with ray tracing costs about 76 MB of it (13 MB on the card, the rest set aside by the driver when
   acceleration structures and ray queries are switched on, before anything is traced; leaving out the ray tracing pipelines
   NVRHI asks for changes nothing). Nothing in the stress project asks for rays, so its exported game starts without them
   ("Ray tracing") and so do the sweeps that stand for it: the game with the world in view then peaks at 579 to 585 MB in the
@@ -11184,10 +11184,24 @@ flares) and `RenderPostDisplay` (the tone mapping, then FXAA or the morphologica
   (`RoomList::GetScreenBounds`) and ends beyond the nearest of them (`SkyParams.w`): about 0.013 ms of `GPU.Opaque` a room in
   view at 4K, 0.43 ms with 32, seen or behind walls. A ray through one room keeps the span its search found and tests no box
   again. The First Person kit's and the Showcase's views pay up to 0.03 ms; `PerfGPU.Renderer.Rooms4K` has eight rooms.
-  Clustering them can wait until a scene needs it. The search costs memory too: the driver of the reference machine takes
-  about 15 MB more for a process as soon as a forward shader holds a loop over the rooms, whatever the loop looks like and
-  whatever the preset (seen in `PerfGPU.Streaming.RuntimePeakPrivateMemoryAllInView`). Traced reflections' rays test every
+  A ray that crosses many of them with air in between pays for every gap: 32 in a row that all fill the image take 19 ms.
+  Clustering them can wait until a scene needs it. Traced reflections' rays test every
   listed room, also those out of view: 26 more of them took 0.11 ms more of `GPU.Reflections` at the Outpost at 4K.
+- **Memory of the walk:** `NextOutdoorPiece` has two ways on through overlapping rooms, which give the same pieces, bit for bit. A
+  loop over the rooms, inside one that goes on while a room is dropped, inside the caller's over the pieces is one loop too deep
+  for the driver of the reference machine (RTX 5090, 621.01): it gives such a forward shader fewer registers, keeps some in memory
+  (64 bytes for the plain form) and sets aside about 20 MB of the process's private memory with the first such pipeline. So the
+  forward forms without rect lights and without global illumination's field go on in one loop (`ST_ROOMS_ONE_LOOP`): none of that
+  memory in a scene of plain materials (the streaming tests' peaks fell by 15 to 24 MB; the first clear coat still takes it) and less
+  time (`GPU.Opaque` 8 to 11% less at 4K with one to four rooms that overlap). The other forms keep the two: most need the memory
+  either way, and global illumination's opaque pass took 8 to 11% longer with one loop, a room under eight rect lights 4%.
+  - The one loop begins again with every room it drops, so it looks once more at the rooms listed before that one which are still
+    ahead. The list goes from near to far, so these are few: 32 rooms that hold one position add what they did (1.1 to 1.7 ms of
+    `GPU.Opaque` at 4K). Only a place made for it is dearer: sixteen rooms that begin beside the camera and are entered late, with
+    sixteen ahead that lead one into the next, add 3.1 ms where the two loops add 1.7.
+  - `VK_KHR_pipeline_executable_properties` tells what a pipeline keeps in memory (the low 32 bits of NVIDIA's "Local Memory
+    Size"): ask it before a change of these loops, and compare warm starts. A pipeline the driver has not stored yet leaves up to
+    30 MB of its compiler's behind, which hides all of this.
 - Fit to Room and Room Probe turn `Room` on; a scene from before the field keeps its picture. `Editor/RoomHaze.h` finds the
   closed rooms that haze or fog still fills: active probes with `Room` off, 5 of whose 9 rays to each face of their box meet
   a drawn mesh inside it (54 rays at most, 5 under an open sky; a mesh that is missing is no wall). `RoomHazeWatch`

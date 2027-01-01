@@ -17,6 +17,12 @@
 #include "Include/AreaShadows.slang"
 #endif
 #include "Include/Clusters.slang"
+#if !defined(ST_AREA_LIGHTS) && !defined(ST_FORWARD_FIELD)
+// The driver of the reference machine keeps no register of these forms' plain pipelines in memory then, for which it would set 20 MB
+// aside (a clear coat's pipeline still makes it do so). Most of the other forms need that memory either way, and the two that were
+// measured took 4 to 11% longer with one loop (DeveloperGuide, "Rooms").
+#define ST_ROOMS_ONE_LOOP
+#endif
 #include "Include/OutdoorAir.slang"
 #include "Include/AmbientOcclusionFit.slang"
 #ifdef ST_FORWARD_FIELD
